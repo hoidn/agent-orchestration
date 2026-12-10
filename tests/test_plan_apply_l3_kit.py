@@ -50,3 +50,46 @@ def test_the_direct_program_compiles():
         source_path=source, entry_workflow="direct::run", provider_externs_path=source.parent / "providers.json",
         workspace_root=source.parent))
     assert built.program.tree["entry"] == "workflow:direct::run"
+
+
+def test_the_read_out_quotes_stage_a_by_task_beside_the_arms_never_pooled(tmp_path):
+    records = tmp_path / "records"
+    records.mkdir()
+    record(records, "opus", 1, passed=True, usd_total=2.0)
+    record(records, "direct", 1, passed=False, usd_total=1.0)
+    stage_a = tmp_path / "readout.json"
+    stage_a.write_text(json.dumps({"cells": [
+        {"task": "t1", "arm": arm, "passed": passed} for arm, passed in
+        (("pipeline", True), ("sonnet", True), ("haiku", False), ("luna", False))]}))
+
+    text = run_l3.readout(records, stage_a)
+
+    row = next(line for line in text.splitlines() if line.startswith("| t1 |"))
+    assert row.split("|")[2:9] == [" pass ", " - ", " fail ", " pass ", " pass ", " fail ", " fail "]
+    assert "not pooled" in text
+    assert "| opus | claude-opus-5-5 | 1 of 1 |" in text
+
+
+def test_no_task_separating_the_arms_gives_no_interval(tmp_path):
+    record(tmp_path, "opus", 1, passed=True, usd_total=2.0)
+    record(tmp_path, "direct", 1, passed=True, usd_total=1.0)
+    paired = run_l3.readout(tmp_path).split("Opus-planned against Opus alone")[1]
+    assert "no task separates" in paired and "inconclusive" in paired
+
+
+def events(path, *names):
+    path.write_text("".join(json.dumps({"seq": i, "event": name}) + "\n" for i, name in enumerate(names)))
+
+
+def test_stage_a_counts_as_stopped_on_a_stop_or_when_every_started_cell_settled(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger.jsonl"
+    monkeypatch.setattr(run_l3, "FT1_LEDGER", ledger)
+    assert not run_l3.ft1_stopped()
+    events(ledger, "start", "prepared", "settle", "start", "prepared")
+    assert not run_l3.ft1_stopped()
+    events(ledger, "start", "prepared", "settle", "start", "prepared", "settle")
+    assert run_l3.ft1_stopped()
+    events(ledger, "start", "pause")
+    assert not run_l3.ft1_stopped()
+    events(ledger, "start", "stop")
+    assert run_l3.ft1_stopped()

@@ -6,7 +6,8 @@ one agent session given the task statement only (l3_direct/direct.orc), no plan,
 terms are frozen in the plan's ledger.
 
   PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke triple, then the other 21 runs
-  python run_l3.py rehearsal RECORDS                                   one task, stand-in CLIs, no provider call
+  python run_l3.py rehearsal RECORDS CLAUDE CODEX [ARM]               one task and arm (opus by default), stand-in
+                                                                       CLIs, no provider call
   python run_l3.py readout RECORDS                                     the read-out from the run records
 
 Read only: FT-1's frozen runtime /home/ollie/ft1-rt (its oracle record, the task packages, `build_candidate` for the
@@ -37,8 +38,10 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 CHECKOUT = KIT.parents[1]
 FT1_RT = Path("/home/ollie/ft1-rt")
-FT1_COMMIT = "4b8fa4f52f0339507fad29b3d01717c7b04d906e"
+FT1_COMMIT = "b6de4f7bd8c7712f985280bc963c630c9b94200a"  # the runtime stage A ran on
 FT1_LEDGER = Path.home() / ".local/state/ft1-stage-a/ledger.jsonl"
+FT1_READOUT = Path.home() / "ft1-work/results/readout.json"  # stage A's cells, quoted by task beside L3's arms
+FT1_ARMS = ("pipeline", "sonnet", "haiku", "luna")
 STATE = Path.home() / ".local/state/plan-apply-check"
 PYTHON = "/home/ollie/miniconda3/bin/python"
 CODEX = Path.home() / ".local/codex-0.171.0/bin/codex"
@@ -124,8 +127,13 @@ def ft1_lines() -> int:
 
 
 def ft1_stopped() -> bool:
-    """FT-1 stage A's ledger exists and ends in its stop."""
-    return FT1_LEDGER.is_file() and json.loads(FT1_LEDGER.read_text().splitlines()[-1])["event"] == "stop"
+    """FT-1 stage A's ledger exists and ends in its stop, or in a settle with every started cell settled (the stage
+    finished)."""
+    if not FT1_LEDGER.is_file():
+        return False
+    found = [json.loads(line)["event"] for line in FT1_LEDGER.read_text().splitlines() if line.strip()]
+    finished = found[-1:] == ["settle"] and found.count("start") == found.count("settle")
+    return found[-1:] == ["stop"] or finished
 
 
 def build_workspace(task: str, root: Path, planner: str) -> tuple[Path, str]:
@@ -514,7 +522,7 @@ def clopper_pearson(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
     return round(lower, 3), round(upper, 3)
 
 
-def readout(records: Path) -> str:
+def readout(records: Path, stage_a: Path = FT1_READOUT) -> str:
     results = [json.loads(path.read_text()) for path in sorted(records.glob("*/result.json"))]
     lines = ["| arm | planner | passed | 95% exact interval | priced USD | planning USD | applied USD | wall s |",
              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -535,6 +543,7 @@ def readout(records: Path) -> str:
                      f"{r.get('apply_exit', '-')} | {r.get('resumed', '-')} | {r.get('run_outcome', '-')} | "
                      f"{r.get('passed')} | {r.get('hidden_failing', '-')} | {r.get('usd_total')} | {r.get('why') or ''} "
                      f"| {len(r.get('scan_hits', []))} | {len(r.get('tool_paths_outside', []))} |")
+    lines += ["", *stage_a_lines(results, stage_a)]
     lines += ["", *paired_lines(results, "opus", "direct", "Opus-planned against Opus alone"),
               *paired_lines(results, "haiku", "direct", "Haiku-planned (the labelled comparison) against Opus alone")]
     incidents = [r for r in results if r.get("incident")]
@@ -544,6 +553,30 @@ def readout(records: Path) -> str:
     lines += ["", "Leakage of the hidden sets or the fixed code was detected by scanning, not prevented: the planners "
               "and agents ran unconfined, and the main checkout that holds both was readable."]
     return "\n".join(lines) + "\n"
+
+
+def _cell(found: dict | None) -> str:
+    if not found or "passed" not in found:
+        return "-"
+    return "incident" if found.get("incident") else "pass" if found["passed"] is True else "fail"
+
+
+def stage_a_lines(results: list[dict], stage_a: Path) -> list[str]:
+    """One row a task: L3's arms, then FT-1 stage A's single runs of the same task (other runs, other arms, quoted
+    as they are, not pooled with L3's)."""
+    if not stage_a.is_file():
+        return [f"FT-1 stage A: no read-out at {stage_a}"]
+    cells = {(c["task"], c["arm"]): c for c in json.loads(stage_a.read_text())["cells"]}
+    mine = {(r["task"], r["arm"]): r for r in results}
+    tasks_seen = sorted({task for task, _ in [*cells, *mine]})
+    lines = ["By task: L3's arms, then FT-1 stage A's runs of the same task (separate runs, quoted beside L3's, "
+             "not pooled)", "",
+             f"| task | {' | '.join(ARMS)} | {' | '.join(f'FT-1 {arm}' for arm in FT1_ARMS)} |",
+             "| --- |" + " --- |" * (len(ARMS) + len(FT1_ARMS))]
+    for task in tasks_seen:
+        row = [_cell(mine.get((task, arm))) for arm in ARMS] + [_cell(cells.get((task, arm))) for arm in FT1_ARMS]
+        lines.append(f"| {task} | {' | '.join(row)} |")
+    return lines
 
 
 def paired_lines(results: list[dict], planned: str, alone: str, title: str) -> list[str]:
@@ -560,13 +593,14 @@ def paired_lines(results: list[dict], planned: str, alone: str, title: str) -> l
     if discordant:
         low, high = clopper_pearson(only_planned, discordant)
         low, high = round((2 * low - 1) * discordant / n, 3), round((2 * high - 1) * discordant / n, 3)
+        interval = f"{low} to {high}, " + ("inconclusive (the interval includes zero)" if low <= 0 <= high
+                                            else "the interval excludes zero")
     else:
-        low = high = 0.0
-    verdict = "inconclusive (the interval includes zero)" if low <= 0 <= high else "the interval excludes zero"
+        interval = "undefined: no task separates the arms, inconclusive"
     cost = [sum(a[arm].get("usd_total", 0) for a in pairs) for arm in (planned, alone)]
     return [f"{title}: {n} tasks, {sum(a[planned]['passed'] is True for a in pairs)} and "
             f"{sum(a[alone]['passed'] is True for a in pairs)} passed, {only_planned} only planned, {only_alone} only "
-            f"alone; difference in pass rate 95% exact paired interval {low} to {high}, {verdict}; priced "
+            f"alone; difference in pass rate 95% exact paired interval {interval}; priced "
             f"USD {cost[0]:.4f} against USD {cost[1]:.4f}.", ""]
 
 
@@ -593,7 +627,7 @@ def main(argv: list[str]) -> int:
     if mode == "rehearsal":
         clis = {"claude": argv[2], "codex": argv[3]}
         REHEARSAL_ENV.update({name: os.environ[name] for name in ("AGENT_SHIM_PLAN", "CLAUDE_CONFIG_DIR", "CODEX_HOME")})
-        results = stage(records, clis, True, [SMOKE], ("opus",))
+        results = stage(records, clis, True, [SMOKE], (argv[4] if len(argv) > 4 else "opus",))
     else:
         if os.environ.get("PLAN_APPLY_SPEND_AUTHORIZED") != "yes":
             raise SystemExit("set PLAN_APPLY_SPEND_AUTHORIZED=yes once the ledger row is written")
