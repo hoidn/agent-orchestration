@@ -113,7 +113,14 @@ def require_ft1_runtime() -> None:
 
 
 def ft1_lines() -> int:
-    return len(FT1_LEDGER.read_text().splitlines()) if FT1_LEDGER.is_file() else 0
+    """FT-1 stage A's ledger as this check last saw it: its line count, or -1 when there is no ledger (moved
+    aside for a new run of the stage, which this check must not run beside)."""
+    return len(FT1_LEDGER.read_text().splitlines()) if FT1_LEDGER.is_file() else -1
+
+
+def ft1_stopped() -> bool:
+    """FT-1 stage A's ledger exists and ends in its stop."""
+    return FT1_LEDGER.is_file() and json.loads(FT1_LEDGER.read_text().splitlines()[-1])["event"] == "stop"
 
 
 def build_workspace(task: str, root: Path, planner: str) -> tuple[Path, str]:
@@ -421,7 +428,7 @@ def _score(task: str, ws: Path, seeded: str, root: Path, facts: dict) -> dict:
 def arm_worker(arm: str, todo: list[str], records: Path, clis: dict, rehearsal: bool, ft1_start: int,
                results: dict) -> None:
     for task in todo:
-        if ft1_lines() != ft1_start:
+        if ft1_lines() != ft1_start or not ft1_stopped():
             results[(arm, task)] = {"arm": arm, "task": task, "not_run": "FT-1 stage A's ledger changed"}
             continue
         if any(r.get("limit_hit") for r in results.values()):
@@ -518,8 +525,8 @@ def main(argv: list[str]) -> int:
     if mode == "readout":
         print(readout(records))
         return 0
-    if FT1_LEDGER.is_file() and json.loads(FT1_LEDGER.read_text().splitlines()[-1])["event"] != "stop":
-        raise SystemExit("FT-1 stage A's ledger does not end in a stop: wait")
+    if not ft1_stopped():
+        raise SystemExit("FT-1 stage A's ledger is missing or does not end in a stop: wait")
     require_ft1_runtime()
     records.mkdir(parents=True, exist_ok=True)
     if mode == "rehearsal":
