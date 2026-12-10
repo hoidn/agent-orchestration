@@ -125,6 +125,16 @@ def schedule_frozen(entries, schedule, digest):
                 and receipt.get("runtime") and i < first)
 
 
+def rating_patch_matches(row, rated):
+    if not row.get("final_patch") or not rated.get("record_path"):
+        return False
+    patch = Path(row["final_patch"]).resolve()
+    records = Path(rated["record_path"]).resolve()
+    if row.get("records") and Path(row["records"]).resolve() != records:
+        return False
+    return patch.is_relative_to(records) and patch.is_file() and sha256(patch) == rated.get("patch")
+
+
 def score(row, name, measure, ratings):
     if row.get("outcome") == "failed":
         return Fraction(0), None
@@ -133,8 +143,10 @@ def score(row, name, measure, ratings):
     if measure == "fallback: hidden tests":
         return (Fraction(int(row["passed"])), None) if type(row.get("passed")) is bool else (None, "hidden unavailable")
     rated = ratings.get(name)
-    if not rated or rated.get("status") != "observed" or rated.get("score") is None:
+    if not rated or rated.get("status") != "rated" or rated.get("score") is None:
         return None, "canonical judge rating unavailable"
+    if not rating_patch_matches(row, rated):
+        return None, "canonical judge rating patch differs from settled attempt"
     value = exact(rated["score"])
     if not 0 <= value <= 8:
         raise ValueError(f"out of range score: {name}")
@@ -394,8 +406,63 @@ def second_screen_rows(entries):
         name = row.get("cell", "")
         if name.startswith("s7a/"):
             stage = "s2" if name.split("/")[2] == "direct_luna" else "s4"
-            translated.append(row | {"cell": stage + name[4:]})
+            translated.append(row | {"cell": stage + "/" + name[4:]})
     return translated
+
+
+def stage_identities(entries, stage):
+    return [r for r in entries if r.get("event") == "seed_identity" and r.get("stage") == stage]
+
+
+def require_s7a_identity(entries, family, extra):
+    identities = stage_identities(entries, "s7a")
+    confirmation = stage_identities(entries, "s7")
+    if len(identities) != 1 or len(confirmation) != 1:
+        raise ValueError("S7a screen requires unique source and confirmation identities")
+    source, target = identities[0], confirmation[0]
+    expected = {"family": family["identity"], "second_family": extra["identity"],
+                "mode": target.get("mode"), "runtime": target.get("runtime")}
+    if target.get("mode") not in ("live", "rehearsal") or not target.get("runtime"):
+        raise ValueError("S7a confirmation source mode/runtime unavailable")
+    if any(source.get(key) != value for key, value in expected.items()):
+        raise ValueError("S7a source family/mode/runtime binding differs from confirmation")
+    require_s7a_order(entries, source)
+
+
+def require_s7a_order(entries, source):
+    start = next((r for r in entries if r.get("event") == "start" and r.get("cell", "").startswith("s7a/")), None)
+    if start and entries.index(source) >= entries.index(start):
+        raise ValueError("S7a source identity must precede screen starts")
+
+
+def require_screen_slots(entries, tasks):
+    starts, settlements = indexed(entries, "start"), indexed(entries, "settle")
+    required = {f"s7a/{task}/{arm}/{trial}" for task in tasks for arm, trial in
+                (("direct_luna", 0), ("direct_haiku", 0), ("direct_haiku", 1))}
+    optional = {f"s7a/{task}/direct_sonnet/0" for task in tasks}
+    actual = {name for name in set(starts) | set(settlements) if name.startswith("s7a/")}
+    if actual - required - optional or required - actual or actual - set(starts) or actual - set(settlements):
+        raise ValueError("S7a screen slots differ from the frozen second inventory")
+    for name in actual:
+        validate_accounting(name, name.split("/")[2], settlements[name], starts)
+
+
+def require_sonnet_slots(entries, screened):
+    required = {f"s7a/{task}/direct_sonnet/0" for task, row in screened.items() if row["runs"] == [False, False, False]}
+    actual = {row["cell"] for row in entries if row.get("event") == "start"
+              and row.get("cell", "").startswith("s7a/") and "/direct_sonnet/" in row["cell"]}
+    if actual != required:
+        raise ValueError("S7a Sonnet starts differ from the all-fail screen rule")
+
+
+def verified_second_screen(family, extra, entries, schedule):
+    require_screen_slots(entries, extra["tasks"])
+    if extra["tasks"]:
+        require_s7a_identity(entries, family, extra)
+    checked = verify_records(entries, schedule | {"stage": "s7a"})
+    screened = run.screen(second_screen_rows(checked), extra["tasks"])
+    require_sonnet_slots(entries, screened)
+    return screened
 
 
 def second_freeze(family, schedule, entries, gate):
@@ -407,8 +474,7 @@ def second_freeze(family, schedule, entries, gate):
         raise ValueError("second-freeze tasks can enter held-out confirmation only")
     extra = require_family(bound_file(schedule["second_family"], "second family"))
     validate_second_family(family, extra)
-    translated = second_screen_rows(entries)
-    screened = run.screen(translated, extra["tasks"])
+    screened = verified_second_screen(family, extra, entries, schedule)
     if any(not row["screen_terminal"] for row in screened.values()):
         raise ValueError("second freeze requires the complete S7a screen")
     added = [t for t, row in screened.items() if row["band"].startswith("in band")]
@@ -433,10 +499,13 @@ def require_search(schedule, family, entries, gate):
     if (source.get("stage") != "s6" or source.get("family_identity") != family["identity"]
             or not source.get("decision_ready") or source.get("finalists") != schedule["finalists"]):
         raise ValueError("confirmation finalists differ from the completed frozen search")
+    checked = replay_search(source, schedule, gate)
+    require_search_mode(checked, entries, gate)
+    if checked["family_identity"] != family["identity"]:
+        raise ValueError("recomputed search belongs to another family")
     for arm in ("direct_haiku", "direct_luna", *schedule["finalists"]):
-        if source["artifacts"][arm]["sha256"] != schedule["programs"][arm]["sha256"]:
+        if checked["artifacts"][arm]["sha256"] != schedule["programs"][arm]["sha256"]:
             raise ValueError(f"program {arm} changed after search")
-    replay_search(source, schedule, gate)
 
 
 def replay_search(source, schedule, gate):
@@ -448,6 +517,9 @@ def replay_search(source, schedule, gate):
     prefix = Path(ledger_source["path"]).read_bytes()[:ledger_source["bytes"]]
     if hashlib.sha256(prefix).hexdigest() != ledger_source["sha256"]:
         raise ValueError("frozen search ledger prefix changed")
+    qualification_prefix = prefix[:gate["ledger_prefix_bytes"]]
+    if hashlib.sha256(qualification_prefix).hexdigest() != gate["ledger_sha256"]:
+        raise ValueError("search ledger does not extend the qualified calibration prefix")
     entries = [json.loads(line) for line in prefix.splitlines()]
     family_path = bound_file(sources["family"], "search family")
     schedule_path = bound_file(sources["schedule"], "search schedule")
@@ -464,30 +536,88 @@ def replay_search(source, schedule, gate):
                       schedule_sha256=sha256(schedule_path))
     if not checked["decision_ready"] or checked["finalists"] != source["finalists"]:
         raise ValueError("frozen search result does not reproduce from its ledger prefix")
+    return checked
+
+
+def record_owners(entries):
+    owners = {}
+    for row in entries:
+        if row.get("event") != "prepared" or not row.get("records"):
+            continue
+        records = str(Path(row["records"]).resolve())
+        if records in owners and owners[records] != row["cell"]:
+            raise ValueError(f"records directory reused across cells: {records}")
+        owners[records] = row["cell"]
+    return owners
+
+
+def prepared_binding(entries, row, prepared, starts, owners):
+    name = row["cell"]
+    records = Path(row["records"]).resolve()
+    preparation, start = prepared.get(name), starts.get(name)
+    if not preparation or not start or Path(preparation["records"]).resolve() != records:
+        raise ValueError(f"{name}: records binding differs from its start/prepared chain")
+    positions = {id(entry): i for i, entry in enumerate(entries)}
+    if not positions[id(start)] < positions[id(preparation)] < positions[id(row)]:
+        raise ValueError(f"{name}: start/prepared/settlement binding is out of order")
+    if owners.get(str(records)) != name:
+        raise ValueError(f"{name}: collected records binding is not unique")
+    return records
+
+
+def unit_binding(name, records, unit, identity):
+    _, task, arm, _ = name.split("/")
+    if (unit.get("arm") != arm or Path(unit.get("task", "")).name != task
+            or unit.get("runtime_commit") != identity.get("runtime")
+            or not identity.get("runtime") or Path(unit.get("records", "")).resolve() != records):
+        raise ValueError(f"{name}: record task/arm/runtime/directory binding differs")
+
+
+def patch_binding(name, records, unit, facts):
+    patch_name = facts.get("final_patch")
+    recorded = unit.get("patches", {}).get("final")
+    if not patch_name and not recorded:
+        return {}
+    if not patch_name or not recorded:
+        raise ValueError(f"{name}: collected final patch binding is missing")
+    patch = Path(patch_name).resolve()
+    if (not patch.is_relative_to(records) or not patch.is_file()
+            or (records / recorded).resolve() != patch):
+        raise ValueError(f"{name}: collected final patch binding differs")
+    return {"final_patch": str(patch), "final_patch_sha256": sha256(patch)}
+
+
+def verify_settlement(row, records, identity, table):
+    name, arm = row["cell"], row["cell"].split("/")[2]
+    unit, facts = load(records / "record.json"), load(records / "seed-select.json")
+    unit_binding(name, records, unit, identity)
+    for key in run.SUMMARY_KEYS:
+        if facts.get(key) != row.get(key):
+            raise ValueError(f"{name}: settlement differs from collected {key}")
+    cost = run.units.priced(records, table, max(run.PER_CALL_USD[m] for m in run.CALLS[arm]), run.L)
+    expected = run.worst_usd(arm) if row["status"] == "cut" else cost["usd"]
+    if exact(row["usd"]) != exact(expected):
+        raise ValueError(f"{name}: settlement differs from model-aware stream cost")
+    return row | patch_binding(name, records, unit, facts)
 
 
 def verify_records(entries, schedule):
-    """Reprice actual stream records and bind settlement facts; never launch a scoring command."""
+    """Bind unique start/prepared/settled attempts and reprice their streams offline."""
     table = load(bound_file(schedule["price_table"], "price table"))
+    starts, prepared, owners = indexed(entries, "start"), indexed(entries, "prepared"), record_owners(entries)
+    identities = {r["stage"]: r for r in entries if r.get("event") == "seed_identity"}
     found = []
     for row in entries:
         if row.get("event") != "settle" or not row.get("cell", "").startswith(schedule["stage"] + "/"):
             found.append(row)
             continue
-        arm = row["cell"].split("/")[2]
-        records = Path(row.get("records") or "/nonexistent-seed-select-record")
+        records = Path(row.get("records") or "/nonexistent-seed-select-record").resolve()
         if not (records / "seed-select.json").is_file() or not (records / "record.json").is_file():
-            found.append(row | {"status": "incident", "why": "collected run provenance unavailable"})
+            found.append(row | {"status": "scan pending" if row.get("status") == "observed" else row.get("status"),
+                                "why": "collected run provenance unavailable"})
             continue
-        facts = load(records / "seed-select.json")
-        for key in ("status", "outcome", "passed", "calls", "tokens"):
-            if facts.get(key) != row.get(key):
-                raise ValueError(f"{row['cell']}: settlement differs from collected {key}")
-        cost = run.units.priced(records, table, max(run.PER_CALL_USD[m] for m in run.CALLS[arm]), run.L)
-        expected = run.worst_usd(arm) if row["status"] == "cut" else cost["usd"]
-        if exact(row["usd"]) != exact(expected):
-            raise ValueError(f"{row['cell']}: settlement differs from model-aware stream cost")
-        found.append(row)
+        records = prepared_binding(entries, row, prepared, starts, owners)
+        found.append(verify_settlement(row, records, identities.get(schedule["stage"], {}), table))
     return found
 
 
