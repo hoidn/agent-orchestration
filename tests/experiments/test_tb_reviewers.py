@@ -446,6 +446,21 @@ def test_the_cli_sees_only_the_call_directory_at_tmp_work(launcher):
         found["launch"]["argv"][len(sandbox):])
 
 
+def test_the_mask_hides_the_run_ledger_other_home_entries_and_the_clis_transcripts(tmp_path):
+    home = support.make_home(tmp_path / "home")
+    for name in (".local/state/tb-p1", ".local/share/containers", ".claude/projects", ".codex/sessions"):
+        (home / name).mkdir(parents=True)
+
+    def hidden(cli, name):
+        return any((home / name).is_relative_to(p) for p in reviews.masked_entries(cli, home) +
+                   reviews.hidden_state(cli, home))
+    everyone = [hidden(cli, name) for cli in reviews.CLIS
+                for name in (".local/state/tb-p1", ".local/share/containers", "Documents")]
+    assert (all(everyone), hidden("claude", ".claude/projects"), hidden("codex", ".codex/sessions"),
+            hidden("claude", ".local/share/claude"), hidden("codex", ".local/codex-0.171.0"),
+            hidden("agy", ".local/bin")) == (True, True, True, False, False, False)
+
+
 # --- the gate -----------------------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")

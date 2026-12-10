@@ -73,8 +73,10 @@ BUDGET_MULTIPLE = 4  # Claude's --max-budget-usd, and the figure of an unmetered
 ERROR_RUN = 3  # this many `error` calls in a row on one CLI stop its lane
 VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
 CLIS = ("claude", "codex", "agy")
-ALLOWED_HOME = {"claude": (".claude", ".claude.json", ".local"), "codex": (".codex", ".local", ".nvm"),
-                "agy": (".gemini", ".local")}
+ALLOWED_HOME = {  # the home entries a CLI keeps; everything else under the home is hidden, ~/.local entry by entry
+    "claude": (".claude", ".claude.json", ".local/bin", ".local/share/claude", ".local/state/claude"),
+    "codex": (".codex", ".nvm", ".local/codex-0.171.0"), "agy": (".gemini", ".local/bin")}
+HIDDEN_STATE = {"claude": (".claude/projects",), "codex": (".codex/sessions", ".codex/archived_sessions"), "agy": ()}
 STATE_HOME = {"claude": (), "codex": (".codex",), "agy": (".gemini",)}  # bound writable inside the mask
 SECRET_NAMES = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.I)
 APPROVAL = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|\n]*\bAPPROVE tb-p1\b([^|\n]*)", re.M)
@@ -326,9 +328,28 @@ def scratch_root():
 
 
 def masked_entries(cli, home):
-    """The top-level entries of `home` hidden from `cli`: all but its own state and install entries and symlinks."""
-    return [entry for entry in sorted(Path(home).iterdir())
-            if entry.name not in ALLOWED_HOME[cli] and not entry.is_symlink()]
+    """The entries of `home` hidden from `cli`: all but its own state and install entries (`ALLOWED_HOME`, descending
+    into a directory that holds one) and symlinks. The run ledger under ~/.local/state is among them."""
+    home = Path(home)
+    keep = [Path(path).parts for path in ALLOWED_HOME[cli]]
+
+    def walk(directory):
+        out = []
+        for entry in sorted(directory.iterdir()):
+            parts = entry.relative_to(home).parts
+            if entry.is_symlink() or parts in keep:
+                continue
+            if entry.is_dir() and any(k[:len(parts)] == parts for k in keep):
+                out += walk(entry)
+            else:
+                out.append(entry)
+        return out
+    return walk(home)
+
+
+def hidden_state(cli, home):
+    """The CLI's own session transcripts, hidden inside its kept state directory."""
+    return [Path(home) / path for path in HIDDEN_STATE[cli] if (Path(home) / path).is_dir()]
 
 
 def sandbox_args(cli, home, call_dir, schema, out, dirs):
@@ -341,6 +362,8 @@ def sandbox_args(cli, home, call_dir, schema, out, dirs):
         args += ["--tmpfs", str(entry)] if entry.is_dir() else ["--ro-bind", "/dev/null", str(entry)]
     for name in STATE_HOME[cli]:
         args += ["--bind", str(home / name), str(home / name)]
+    for entry in hidden_state(cli, home):
+        args += ["--tmpfs", str(entry)]
     for directory in dirs:
         if str(directory).startswith("/tmp/") or any(Path(directory).is_relative_to(entry) for entry in masked):
             args += ["--ro-bind", str(directory), str(directory)]

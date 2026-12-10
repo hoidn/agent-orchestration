@@ -159,7 +159,8 @@ def write_plan(bin_dir, plan):
 def make_home(home):
     """A home holding the entries the CLIs' masks keep (and one they hide)."""
     home = Path(home)
-    for name in (".claude", ".codex", ".gemini", ".local", "Documents"):
+    for name in (".claude", ".codex", ".gemini", ".local/bin", ".local/share/claude", ".local/state/claude",
+                 ".local/codex-0.171.0", "Documents"):
         (home / name).mkdir(parents=True, exist_ok=True)
     (home / ".claude.json").write_text("{}")
     return home
