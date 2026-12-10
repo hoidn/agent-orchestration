@@ -698,7 +698,8 @@ def create_parser() -> argparse.ArgumentParser:
                                'Markdown file, or paper, change or memo (default: paper, or change with --diff)')
     review_parser.add_argument('--seat', action='append', metavar='NAME=VENDOR:MODEL[:EFFORT]',
                                help='A referee (repeatable, at most 5; VENDOR claude, codex or gemini); replaces the '
-                                    'default panel of one seat per vendor whose CLI is on PATH')
+                                    'default panel of one seat per vendor whose CLI is on PATH, which seats each '
+                                    "vendor's strongest model at effort high, the costliest choice per call")
     review_parser.add_argument('--rounds', type=int, default=1, metavar='R',
                                help='Rounds of review, 1 to 4 (default 1); from 2 on an author revises the document '
                                     'as a new file between rounds, until every seat accepts')

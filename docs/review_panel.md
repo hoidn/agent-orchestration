@@ -51,19 +51,21 @@ $ orchestrator review note.md
 
 The command makes the folder `note.review`, seats one referee per vendor
 whose CLI it found, and prints a line as each referee starts and delivers.
-At the end it prints a summary like this one (from stand-in referees; your
-seats, times and findings will differ):
+At the end it prints a summary. This one was captured from a run with
+stand-in referees, which return scripted verdicts and fixed usage in a
+fraction of a second; real referees take minutes, and your findings, times
+and usage will differ:
 
 ```text
 panel    claude (claude-opus-5-5, high) · codex (gpt-6.2-astra, high) · gemini (gemini-4-neon, high)    3 vendors
 subject  note.md   61 bytes   sha256 9f5bd35b23e7
 standard paper.md   705 bytes   sha256 78f4a4d0b3eb
 folder   note.review
-round 1  claude   not accept   0 blocker  1 major  1 minor    41.2s
-round 1  codex    accept       0 blocker  0 major  1 minor    1:03
-round 1  gemini   not accept   1 blocker  0 major  1 minor    52.7s
-         split: 2 of 3 do not accept; 2 passages, 1 raised by more than one seat; 1 quote not found
-usage    412,880 tokens   priced USD 3.87   (1 call unknown)
+round 1  claude   not accept   0 blocker  1 major  1 minor    0.2s
+round 1  codex    accept       0 blocker  0 major  1 minor    0.1s
+round 1  gemini   not accept   1 blocker  0 major  1 minor    0.3s
+         split: 2 of 3 do not accept; 2 passages, 1 raised by more than one seat; 1 about the whole document; 1 quote not found
+usage    44 tokens   priced at least USD 0.000209   (2 calls unknown)
 report   note.review/report.html
 ```
 
@@ -88,8 +90,8 @@ verdicts say.
   listed apart. Two findings on different lines that mean the same thing stay
   two rows: grouping is by place, not by meaning.
 - **Usage and cost.** Tokens and a price per call from the packaged price
-  table: priced tokens, not a bill. A model the table does not price (Gemini
-  today) shows `unknown`.
+  table: priced tokens, not a bill. A model the table does not price shows
+  `unknown`; the default Codex and Gemini models are not priced.
 - **The record.** Every call with the digests of the files it was given, and
   the prompt and result as delivered.
 - **Limits.** Referees are language models. The report shows what each said
@@ -202,6 +204,9 @@ or 143). Nothing already delivered is lost.
   document at any length.
 - **Spend.** `--max-cost-usd USD` stops the review before a call once the
   priced usage reaches the cap. It is refused when a referee's model is not in
-  the price table, so it cannot be used with a Gemini seat.
+  the price table. Neither default Codex model (`gpt-6.2-astra`) nor default
+  Gemini model (`gemini-4-neon`) is priced, so the cap is refused for the
+  default panel: to cap spend, seat priced models with `--seat`, and leave
+  Gemini out.
 - **The folder is an ordinary workspace.** `orchestrator report` and
   `orchestrator dashboard --workspace note.review` read it.

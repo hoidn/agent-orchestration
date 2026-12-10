@@ -1490,7 +1490,10 @@ orchestrator review --check
   (`orchestrator/review_assets/seats.json`); a vendor whose CLI is absent is
   left out and named in the terminal and the report. `--seat` (repeatable, at
   most five, effort `high` when omitted) replaces the table, and a named seat
-  whose CLI is absent is refused. Fewer than two distinct vendors is refused
+  whose CLI is absent is refused. The default seats are each vendor's
+  strongest model at effort `high` (`claude-opus-5-5`, `gpt-6.2-astra`,
+  `gemini-4-neon`), the costliest choice per call; `--seat` seats cheaper
+  ones. Fewer than two distinct vendors is refused
   unless `--single-vendor` is given; the panel then runs and the terminal and
   the report say "single-vendor panel: every referee is from one vendor".
   Presence is not login: a CLI that is installed and not logged in fails its
@@ -1534,7 +1537,9 @@ orchestrator review --check
   retry after a signal.
 - Spend cap. `--max-cost-usd USD` is refused before any launch when the
   packaged price table does not price a seat's model (or the author's, with
-  more than one round), naming each such model; otherwise it is the run's
+  more than one round), naming each such model. The table prices neither
+  default Codex model nor default Gemini model, so the cap is refused for the
+  default panel and can be used only with seats of priced models; otherwise it is the run's
   [spend cap](#evaluated-execution-target-235), passed to `run` and to each
   `resume` the command starts.
 - Terminal. While the run goes, one line per call as it starts, delivers or
