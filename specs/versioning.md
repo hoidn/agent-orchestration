@@ -1517,7 +1517,10 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   workspace root (`:workspace`), and its attempt's `prompt.txt`, carry the result file's absolute path on the
   output contract's `- path:` line (before: the workspace-relative path, which `agy` resolved against its launch
   directory). The digested and journaled prompt keeps the
-  workspace-relative line, so `input_parts`, input digests, effect identities and recorded runs are unchanged.
+  workspace-relative line, so `input_parts`, input digests, effect identities and recorded runs are unchanged. A
+  run recorded before the change resumes as it is: a failed `:workspace` step, such as an `orchestrator review`
+  folder whose Gemini seat failed `provider_result_missing`, is launched again with the same input digest and is now
+  sent the absolute path, so `orchestrator review --resume DIR` can complete such a review.
 
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
