@@ -428,7 +428,10 @@ fork's workspace, anything the user can: the home directory and the agent CLI's
 own files there (sessions, per-directory memory), `/tmp`, `OUT` of a `tune`
 (its log included), other forks' directories, and
 the parent's workspace through any path other than its own (a symbolic link to
-it, or another mount of it). Only the parent
+it, or another mount of it). A step can also rename an ancestor directory of the
+snapshot directory or of the parent's workspace: a hidden or bound path shadows
+only its own mount point, so the rename moves the whole tree on the host, the
+parent's run, its snapshots and other forks with it. Only the parent
 workspace's own path is shadowed. The parent's journal and files are protected
 from a fork's runtime because the runtime writes only under the bound path, not
 because a step is prevented from reaching them. `tune` keeps `--verify CMD` out of
