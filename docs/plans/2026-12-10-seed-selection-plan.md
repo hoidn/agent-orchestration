@@ -1,6 +1,6 @@
 # Seed Selection: A Few Simple Workflows That Measurably Do Well
 
-**Status: plan, zero spend, nothing approved to start.** The project's main line from 2026-12-10 (the owner's words
+**Status: accepted with the coordinator's rulings of 2026-12-10 (the [ledger](#13-ledger)); S1, S2 and S2L approved in size, nothing spent yet.** The project's main line from 2026-12-10 (the owner's words
 of that day: "successful seed selection is the most important unless you can farm better ideas, which until now
 you've failed aat"). Every stage spends only after its approval row in the [ledger](#13-ledger). This page owns the
 line's task split, candidates, allocation rule, confirmation rule, caps and ledger. `AGENTS.md` ("Experiment rules")
@@ -36,7 +36,7 @@ an unselected candidate is worse (an interval that includes zero is inconclusive
   (section 7); the login-token, tool-surface, meter-reserve and scan-triage rules (section 10).
 - **Harness evolution's allocation study** (simulator, K = 3 to 6): no adaptive rule saved trials over equal paired
   allocation, and the winner's estimate is optimistic mostly from the task sample. So winners are confirmed on fresh
-  tasks at a size frozen beforehand. K = 9 is simulated here (section 5).
+  tasks at a size frozen beforehand. K = 8 is simulated here (section 5).
 - **The proposer experiment:** Opus 5.5 writes the most distinct valid `.orc` programs per dollar. It is the
   mutator of the later search, not of this plan (section 4, "Who writes the seeds").
 
@@ -109,9 +109,8 @@ structure) to many seed arms (2026-11-12/13), and asked for a few seeds (2026-11
   one default placement (every worker `claude-haiku-5-5` at effort `medium`; a reviewer or second attempt on the
   other vendor, `gpt-6-luna` `medium`, for diversity). Moving a role to another model or effort is a one-token edit
   of a literal, which the later search's mutator makes; it is not a separate arm here.
-- **One placement probe.** `escalate` (check-and-repair with the repair on Sonnet) is the only arm that differs from
-  another by placement alone. It tests whether the placement dimension is live at all, which the later search needs
-  to know; it is labelled as such.
+- **No placement arms** (coordinator's ruling 3, on the owner's rule). The Sonnet-repair placement of `check_repair`
+  (first drafted here as an `escalate` arm) is a declared dimension of row 4, not an arm.
 - **The output is one primary seed plus up to two runners-up.** The primary seed is the best confirmed structure
   with its dimension list. Runners-up are kept only when they are structurally distinct (local mutation cannot
   easily cross from review to best-of-two), so they serve as alternative starting points, not as extra arms.
@@ -134,17 +133,23 @@ the program, as in harness evolution's pilot programs, so the shims' model lists
 | 6 | `retry` | up to three fresh attempts, the tree reset before each, stopping at the first that passes the wide check | Haiku | 3 / 0 / 0 | `pilot_programs/retry.orc` (30) |
 | 7 | `best_of_2` | two independent attempts kept apart (Haiku, then Luna, the tree saved and reset between); the wide check selects; a Haiku selector call reads both diffs when both or neither pass; the chosen tree restored | Haiku, Luna, Haiku selector | 2 / 1 / 0 | adapted from `seeds/candidates_select.orc` (49; its repair tail removed for the selector) |
 | 8 | `test_first` | a call that writes tests for each behaviour the statement names and no implementation; a call that implements until those tests and the wide check pass; one repair on a wide-check failure | Haiku | 3 / 0 / 0 | new (about 40) |
-| 9 | `escalate` | change, the wide check, one Sonnet repair on failure (the placement probe) | Haiku coder, Sonnet repairer | 1 / 0 / 1 | `check_repair.orc` with one repair and a Sonnet literal (about 30) |
 | — | `direct_sonnet` | one implementer call: the calibration's stronger arm and the confirmation's quality reference, not a seed candidate | Sonnet | 0 / 0 / 1 | `single.orc` with a Sonnet literal |
 
 `pilot_programs/` and `seeds/` are `experiments/harness_evolution/` on branch `pivot/harness-evolution`. Harness
 evolution's `plan_check_repair` and `takeover` are compositions of rows 3, 4 and 6 and are left to the later search.
-Search K = 9 (rows 1 to 9).
+Search K = 8 (rows 1 to 8). `check_repair_luna` (row 4 with Luna in both roles) is run only in S1 and S2L, as a
+placement point that needs no Claude call; it is not a search arm.
+
+**Declared dimensions, per role** (for the later search; none is an arm here): the model of each role from
+`claude-haiku-5-5`, `gpt-6-luna` and `claude-sonnet-5-5`; its effort from `low`, `medium` and `high`; the wording of
+each prompt (two to four sentences); the number of repair or retry rounds; and, named in advance, the Sonnet repairer
+of `check_repair`.
 
 **Effort and model reasons.** Haiku is the cost default for every repeated worker call. Luna (the third tier) is a
 baseline and the cross-vendor reviewer and second attempt, for diversity of errors. Sonnet appears only where the
-design needs a stronger model: the calibration's stronger arm, the confirmation's quality reference and the one
-placement probe. No Fable model anywhere.
+design needs a stronger model: the calibration's stronger arm and the confirmation's quality reference. If the
+Sonnet-over-Haiku calibration fails, `claude-opus-5-5` becomes the stronger arm for the calibration subset only
+(coordinator's ruling 8), with the reason in the ledger. No Fable model anywhere.
 
 ### The wide check: a visible check that can fail
 
@@ -164,7 +169,7 @@ allocation decides, not a forecast).
 ### Who writes the seeds
 
 Hand-written by the implementing development subagent (Opus 5.5, the strong model the rule "Who writes a workflow"
-asks for), following `docs/lisp_workflow_drafting_guide.md` and the existing programs. Reason: seven of the ten files
+asks for), following `docs/lisp_workflow_drafting_guide.md` and the existing programs. Reason: most of the files
 are existing, reviewed programs re-pointed at the wide check, and three are small adaptations; an Opus experiment
 call through the proposer's `mutator.orc` would add spend and variance for no gain on three small files, and no
 Claude experiment call is possible before 2026-12-16. Opus as an experiment-call author is the later search's
@@ -179,26 +184,27 @@ line-limit test (the pattern of `tests/experiments/test_seed_set_programs.py`).
 **Rule, frozen here as the default: equal paired allocation with a fixed budget.** Every candidate runs the same
 search-band tasks the same number of times, task by task, so every comparison is paired and a pause leaves a
 balanced prefix. Trials per candidate and task: `r_s = clip(ceil(22 / B_s), 2, 4)`, with `B_s` the search band size,
-so each candidate gets at least 22 paired task-trials where the band allows (nominal B_s = 9, r_s = 3, 243 units).
+so each candidate gets at least 22 paired task-trials where the band allows (nominal B_s = 9, r_s = 3, 216 units).
 No early stop.
 
 **Prior simulation, run while planning (zero spend; the rules of `experiments/harness_evolution/allocation.py`,
-equal paired, top-two Thompson paired, and successive elimination at δ = 0.1 adapted to keep the top three).** K = 9;
+equal paired, top-two Thompson paired, and successive elimination at δ = 0.1 adapted to keep the top three).** K = 8;
 per-task Haiku pass rates uniform on 0.15 to 0.85 (band tasks); candidate effects with task-level spread 0.10;
 the truly best is the best on 40 fresh tasks; 400 repetitions. P(the truly best is among the three named), equal /
 Thompson / elimination:
 
 | Effects | Band tasks, units | Equal | Thompson | Elimination |
 | --- | --- | --- | --- | --- |
-| one +20, two +10, one −5 | 11, 198 | 0.88 | 0.86 | 0.91 |
-| one +20, two +10, one −5 | 16, 288 | 0.96 | 0.93 | 0.94 |
-| one +15 | 11, 198 | 0.86 | 0.85 | 0.83 |
-| one +15 | 16, 288 | 0.90 | 0.88 | 0.92 |
-| graded +20 to −5 | 11, 198 | 0.86 | 0.82 | 0.87 |
-| graded +20 to −5 | 16, 288 | 0.91 | 0.88 | 0.93 |
+| one +20, two +10, one −5 | 11, 176 | 0.92 | 0.86 | 0.91 |
+| one +20, two +10, one −5 | 16, 256 | 0.93 | 0.89 | 0.94 |
+| one +15 | 11, 176 | 0.86 | 0.82 | 0.84 |
+| one +15 | 16, 256 | 0.91 | 0.87 | 0.92 |
+| graded +20 to −5 | 11, 176 | 0.90 | 0.86 | 0.86 |
+| graded +20 to −5 | 16, 256 | 0.94 | 0.84 | 0.92 |
 
-Thompson sampling names the single best slightly more often (0.65 against 0.57 at 11 tasks and 198 units, first
-scenario) but includes it in the top three less often, which is what the confirmation needs. Elimination ties with
+Thompson sampling names the single best slightly more often (0.72 against 0.65 at 16 tasks and 256 units, first
+scenario) but includes it in the top three less often, which is what the confirmation needs. (A first run at K = 9,
+before the coordinator made `escalate` a dimension, gave the same ordering.) Elimination ties with
 equal allocation within the simulator's noise. So equal paired allocation is the default, as in harness evolution.
 
 **Freeze rule (S5, before the search's first call).** The simulator is rebuilt from FT-1's per-task outcomes and the
@@ -210,8 +216,8 @@ budget and its stopping rule (fixed budget; for elimination, the leftover units 
 into the S6 approval row. An adaptive rule steers on the hidden-test outcome of each unit (available at once); the
 final ranking uses the primary measure.
 
-**Finalists, frozen here.** Rank the nine by the primary measure's mean over the search band (the mean of per-task
-means). Finalists: the top three non-baseline candidates (rows 3 to 9) whose point estimate exceeds `direct_haiku`'s
+**Finalists, frozen here.** Rank the eight by the primary measure's mean over the search band (the mean of per-task
+means). Finalists: the top three non-baseline candidates (rows 3 to 8) whose point estimate exceeds `direct_haiku`'s
 and whose runs complete at least 95% of the time (study 1's rule 1). If none exceeds it, the top one is still a
 finalist: the confirmation measures it, a forecast does not drop it. `direct_luna` and `direct_haiku` are in the
 confirmation as baselines whatever their rank.
@@ -235,7 +241,7 @@ twice, Sonnet) and both anchors; a retest of identical batches on the first ten.
 | G3 stronger arm | Sonnet mean minus Haiku mean at least 0.5 (section 3) |
 | G4 coverage | at least 90% of the 80 calibration runs pooled and rated; no forbidden-model hit |
 
-**Deviations from study 2, for the coordinator to confirm.** (1) Judges run one after another: `claude-haiku-5-5`
+**Deviations from study 2, accepted by the coordinator (rulings 4).** (1) Judges run one after another: `claude-haiku-5-5`
 first; `claude-sonnet-5-5` judges the same pools only if Haiku fails V1 to V4. The cheaper passing judge is selected
 either way, so this changes only what is spent. (2) G1 and G2 (Haiku means in a band) are replaced by the
 difficulty screen, which does that job on hidden tests for every task. **If no judge passes:** the hidden-test pass
@@ -303,29 +309,30 @@ and S1 measures it.
 | S1 Luna smoke | 12-13 to 12-14 | `direct_luna` and `check_repair_luna` once on `4618696441-withheld` (outside the family; Luna failed its visible node in FT-1, so the repair path runs) | Luna ≤ 4 | 0.10 / 2 | 0 | 2 to 7 points | 1 h |
 | S2 Luna screen | first freeze (12-15 20:00) to 12-16 | `direct_luna` once per task | Luna N = 45 | 1.35 / 5 | 0 | 25 to 75 points | 3 h |
 | S2L Luna probe (optional) | 12-16 to 12-17, only if the Codex meter reads ≤ 60% after S2 | `check_repair_luna` once per search-side task (a placement point of row 4), paired with S2; feeds the simulator only | Luna ≤ 3 × 0.4N = 54 | 0.90 / 4 | 0 | 20 to 40 points | 3 h |
-| S3 Haiku smoke | 12-16, after L3's launch reading | the ten programs once on `4618696441-withheld` | Haiku ≤ 17, Luna ≤ 3, Sonnet ≤ 2 | 1.10 / 8 | 1.5 points | 2 points | 3 h |
+| S3 Haiku smoke | 12-16 09:00, on the coordinator's word | the nine programs (eight candidates and `direct_sonnet`) once on `4618696441-withheld` | Haiku ≤ 16, Luna ≤ 3, Sonnet ≤ 1 | 0.95 / 8 | 1.2 points | 2 points | 3 h |
 | S4 Haiku screen and calibration runs | 12-16 to 12-17 | `direct_haiku` twice per task; `direct_sonnet` once on the 20 calibration tasks and once on each other all-fail task | Haiku 2N = 90; Sonnet ≤ 20 + 0.2N = 29 | 13.10 / 25 | 17 points | 0 | 10 h |
 | S5 judge gate and allocation freeze | 12-17 to 12-18 | Haiku judge on 20 pools and 10 retests; Sonnet judge only if Haiku fails; G3 with its top-up rule; the simulator rebuilt and the rule frozen | judge Haiku ≤ 32; judge Sonnet ≤ 32; Sonnet top-up ≤ 20 | 0.80 / 30 (USD 14.20 more if the Sonnet judge and the top-up both run) | 1 point (up to 19) | 0 | 1 day |
-| S6 search | 12-18 if the Claude meter reads ≤ 0.60, else 12-23 | nine candidates × B_s × r_s, task by task; selected judge on every run | Haiku ≤ 17 × 27 = 459, Luna ≤ 81, Sonnet ≤ 27; judge ≤ 45 | 19 / 45 | 23 points | about 81 calls' worth | 1.5 to 2 days |
+| S6 search | 12-18 to 12-20 | eight candidates × B_s × r_s, task by task; selected judge on every run | Haiku ≤ 16 × 27 = 432, Luna ≤ 81; judge ≤ 45 | 15 / 40 | 16 points | about 81 calls' worth | 1.5 to 2 days |
 | S7a second-freeze screen | 12-22 20:00 to 12-23 | the band rule's runs on the new tasks | Luna 10, Haiku 20, Sonnet ≤ 3 | 2.40 / 8 | 3 points | about 10 calls' worth | 4 h |
 | S7 confirmation | 12-23 to 12-28 | section 7's arms on the held-out band; selected judge | set by formula at the finalists' row: per task ≤ 40 Haiku, 16 Luna, 13 Sonnet worst case; nominal 18 tasks | 32 / 80 | 40 points (57 if the Sonnet judge is selected) | 100 to 290 calls' worth, by the finalists | 4 to 5 days |
 
-**Totals, central:** about USD 73 priced (USD 67 Claude, about 87 points of Claude window across two weeks; USD 6
+**Totals, central:** about USD 69 priced (USD 63 Claude, about 80 points of Claude window across two weeks; USD 6
 Luna, about 260 Luna calls). Ceilings sum to about USD 200 and are reservation bounds, not forecasts.
 
 **What can start before the 2026-12-16 reset:** S0 entirely; S1; S2 after the first freeze; S2L if the Codex meter
 allows; continued mining for the second freeze; the wide-check replay and the prior simulation (done, section 5).
 Nothing calls Claude before 09:00 PST on 2026-12-16.
 
-**Claude window, week of 12-16:** L3 is earmarked about two-thirds and launches only below 0.20, so this plan's
-Claude stages start only after L3's launch reading is recorded (they would otherwise push the window past L3's
-gate). S3 to S5 need about 20 points, the third L3 leaves. S6 runs in that week only if the meter reads 0.60 or less
-after S5, else at the 12-23 reset with S7 after it.
+**Claude window, week of 12-16 (coordinator's ruling 1: seed selection first).** S3 to S6 take the fresh window
+first: about 35 points central (about 55 if the Sonnet judge and the calibration top-up both run), so S6 ends about
+12-20 without waiting for the 12-23 reset. L3 starts only after S6 is done, or on the coordinator's word; its gate
+(launch below 0.20) then needs the coordinator's ruling, since this line will have used the window first. S7 runs
+in the window that opens on 12-23. This line's 0.85 stop applies to every stage.
 
 **Pause rules (every stage).** FT-1's: a usage limit, paid extra usage or a Codex credit balance pauses every start;
 the unit in flight finishes or is cut (a cut unit is void at its worst case); resume with `--after-limit` after the
 vendor's reset. Claude: no new start once any unit's `rate_limit_event` reads 0.85 or more (the 0.90 owner reserve
-stays untouched, with room for L3's runs in flight). Codex: no new Luna-bearing start once a Luna unit's own records
+stays untouched). Codex: no new Luna-bearing start once a Luna unit's own records
 read 85% or more of the weekly window (read from the unit's records inside its private home before cleanup, never
 from `~/.codex`). Login tokens: a unit starts only if the token outlives its wall-clock limit plus 15 minutes; a unit
 refused for token life starts after the refresh with nothing reserved. S6 and S7 run task by task, every arm and
@@ -340,10 +347,13 @@ trial of a task before the next, so a pause leaves a balanced prefix and the rea
 - *Tasks and audit:* L3's kit, `experiments/plan_apply_check/l3/` (the list, audited copies, oracle record) and
   `l3_tasks.py` (mining, study 2's Tasks 6 to 9, the oracle check), branch `pivot/plan-apply-l3`; study 2's packages
   in `experiments/seed_set/tasks/`.
-- *Runner:* harness evolution's `experiments/harness_evolution/pilot.py` (branch `pivot/harness-evolution`), itself
-  [FT-1's launcher](../../experiments/ft1/README.md) generalized to many programs, units holding two CLIs, trials per
-  cell, caps per model, the wiring gate, the pause and stop rules, the oracle check and the hidden-set scoring;
-  `run_pilot.sh`'s `env -i` launcher pattern.
+- *Runner parts:* [FT-1's launcher](../../experiments/ft1/README.md) (`experiments/ft1/stage_a.py`: the ledger, the
+  pause, resume and stop rules, the launch checks, the collection, the usage-limit rules, the wiring gate, the
+  metering) and harness evolution's `experiments/harness_evolution/pilot.py` (branch `pivot/harness-evolution`: the
+  helpers for units that hold two CLIs: launch environment, binding check, Codex audit beside Claude, collection,
+  calls by CLI), imported, not copied; `run_pilot.sh`'s `env -i` launcher pattern. The cell functions (reserve,
+  prepare, run, settle, audit, price, score) are re-implemented over a per-program model table, since `pilot.py`
+  binds every Claude call to Haiku and reads its own task rule and package location.
 - *Harness and kit parts:* `experiments/compare/` (`prepare.run_arm`, `sandbox.py`, `scan.py`, `pool.py`,
   `summarize.py`, `score_functional.orc`); `experiments/seed_set/` (`units.py`, `host.hidden_check`,
   `programs/dev_check.py`, `programs/reset_clone.py`, `programs/common.orc`, `gates.py`, `selection.py`, the report
@@ -357,13 +367,17 @@ trial of a task before the next, so a pause leaves a balanced prefix and the rea
 
 | Item | Size | Where |
 | --- | --- | --- |
-| The ten programs (seven copied and re-pointed at the wide check, three adapted) and their stand-in tests | 10 files under 50 lines, about 200 test lines | `experiments/seed_select/programs/` |
+| The ten programs (the eight candidates, `direct_sonnet` and `check_repair_luna`; most copied, three adapted) and their stand-in tests | 10 files under 50 lines, about 200 test lines | `experiments/seed_select/programs/` |
 | `ws.py`, the save and restore boundary `best_of_2` needs (no reviewed boundary exists; the reason harness evolution did not run its seed 3) | about 60 lines | same |
-| The wide check: the runner writes the wide argv into each clone's `dev-check.json` | about 30 lines | the runner |
-| The runner: the frozen list, split, screen and calibration rules, the stage cells, caps and approval parsing, over `pilot.py` | about 350 lines | `experiments/seed_select/run.py` |
+| The wide check: a boundary `wide_check.py` that runs the visible node plus the existing-test nodes the runner writes into a git-excluded `wide-check.json`, through `dev_check.py`'s own placing and running (study 2's kit is not edited, so no scoring path changes); and its zero-spend oracle on every task (the reference passes, the base fails) | about 60 lines | `experiments/seed_select/programs/` and the runner |
+| The runner: the frozen list, split, screen and calibration rules, the stage cells, caps and approval parsing | about 450 lines | `experiments/seed_select/run.py` |
 | The judge adapter: this runner's units into compare pools, the judge, the clone-id join, the gates | about 200 lines | `experiments/seed_select/judge.py` |
 | The simulator over `allocation.py`'s rules | about 120 lines | `experiments/seed_select/allocation_sim.py` |
 | The read-outs: screen, calibration, search, confirmation (sign-flip, Holm, bootstrap, the Pareto table) and the FT-1 wide-check replay | about 200 lines | the runner |
+
+**Order of the build.** S0a, before S1: the programs, `ws.py`, the wide check, the runner with the stages S1 to S4,
+the screen read-out, the FT-1 replay, the stand-in rehearsal. S0b, before S5: the judge adapter, the simulator and
+the search and confirmation read-outs. Each lands on this branch with its tests.
 
 **Dependencies:** `pivot/harness-evolution` (`pilot.py`, `allocation.py`, the programs) and `pivot/plan-apply-l3`
 (the packages, the list) merged to `main` before the runtime is cut; the runtime is a detached worktree at that
@@ -373,14 +387,16 @@ commit, as FT-1's was.
 
 - **L3** shares the family and the scorer and runs Opus-planned against Opus alone after the reset. Its records are
   never pooled here; its Opus results are quoted beside the confirmation's per-task table as a ceiling reference.
-  This plan's Claude stages yield to L3's launch gate (section 8).
+  This line goes first at the reset; L3 starts after S6 or on the coordinator's word (section 8).
 - **Harness evolution's experiment 2** (eight harness programs, 12 study-2 tasks, three trials, 288 cells, waiting
   for the Claude reset) asks the same question with the same programs on tasks of which nine are in L3's list (in
   their unaudited form). Run separately, it spends about USD 180 of Haiku and Luna on the same windows and puts runs
-  of family tasks outside this split. Recommended: it does not launch separately; this plan's search answers its
-  contrasts as a by-product, and its kit becomes this plan's runner. The coordinator's decision.
-- **FT-1 stages B and C** (forks) are a separate line competing for the same Claude window; the coordinator orders
-  them.
+  of family tasks outside this split. **Folded into this plan** (coordinator's ruling 2): it does not launch; its
+  operator holds; its programs are rows 1, 2, 4, 5 and 6 here and its contrasts come out of the search as a
+  by-product. Its `pilot.py` binds one Claude model (Haiku), its own task rule and package location, so it is not
+  used unchanged: this plan's runner imports its two-CLI helpers and FT-1's ledger, pause, launch-check, collection
+  and wiring-gate functions, and re-implements the cell functions over a per-program model table (section 9).
+- **FT-1 stages B and C** (forks) wait behind this line (coordinator's ruling 6).
 - **Seed-set study 2:** its probe is closed by this plan (ledger); its 22 tasks reach this plan through L3: 15 are in
   L3's list, and 7 were screened out on FT-1's records (two of those serve as smoke tasks here). Its records are never
   pooled.
@@ -398,11 +414,12 @@ commit, as FT-1's was.
    gives the band size that would resolve each interval. If fewer than 8 held-out band tasks exist after the second
    freeze, the confirmation still runs and reports what it can, and the coordinator weighs the long-horizon family.
 2. **The stronger-arm advantage is not observed** (Sonnet ≈ Haiku). Mitigations: the outcome-blind subset; the one
-   declared top-up. Still short: no quality claim on this family; measure-free figures only; the coordinator may
-   open Opus as the stronger arm for a named tranche, or move the line to the long-horizon family.
+   declared top-up; then `claude-opus-5-5` as the stronger arm on the calibration subset only (coordinator's ruling
+   8, the reason in the ledger). Still short: no quality claim on this family; measure-free figures only; the line
+   moves to the long-horizon family.
 3. **The judge fails its gate.** Hidden tests become the primary measure, labelled; nothing else changes.
-4. **The Claude window.** L3 takes about two-thirds of the week of 12-16 and launches only below 0.20. Mitigations:
-   start after L3's launch reading; the 0.85 pause; S6 and S7 placed in the week of 12-23; balanced task blocks.
+4. **The Claude window.** This line takes the fresh window first and L3 follows; the owner's own sessions share
+   it. Mitigations: the 0.85 pause; S7 placed in the week of 12-23; balanced task blocks.
 5. **The Codex window per Luna call is unmeasured** and may be large (about 260 Luna calls in all). Mitigations: S1
    measures it from the units' own records; the 85% pause; Luna stages spread over three Codex windows (resets
    12-17 and 12-24 at 10:34 PST); balanced blocks.
@@ -419,26 +436,21 @@ commit, as FT-1's was.
 10. **Network reach and contamination:** inherited from the harness (web tools denied, the scan; the network is not
     unshared), stated in every read-out.
 11. **Unmerged dependencies:** the build starts on a branch that merges both; the runtime is cut only after.
-12. **Overlap with experiment 2 or FT-1 stage B:** double spend on the same windows and runs outside the split; the
-    coordinator's decision in section 10.
+12. **Overlap with experiment 2 or FT-1 stage B:** both held behind this line (section 10).
 
-## 12. Open decisions for the coordinator
+## 12. Decisions taken
 
-1. Fold harness evolution's experiment 2 into this plan (recommended), or run it and keep its tasks out of the
-   held-out side.
-2. Order at the Claude reset: L3 first (recommended), and the 0.85 pause for this line.
-3. Merge `pivot/harness-evolution` and `pivot/plan-apply-l3` to `main` before the build lands.
-4. Judges in sequence, Haiku first (section 6), and G1/G2 replaced by the screen.
-5. The second freeze at 2026-12-22 20:00 PST and the mining it needs.
-6. `escalate` as the one placement probe, or a pure dimension.
-7. FT-1 stages B and C: paused behind this line or run beside it.
-8. A pointer row in study 2's ledger, an `AGENTS.md` paragraph for this line, and a row in `docs/index.md`.
-9. On a failed calibration: open Opus as the stronger arm, or move to the long-horizon family.
+The coordinator's rulings of 2026-12-10 (the [ledger](#13-ledger)) settled every open decision of the first draft:
+this line first at the reset and L3 after S6; harness evolution's experiment 2 folded in; `escalate` a dimension,
+leaving eight candidates; judges in sequence and the screen in place of G1/G2; the second freeze and its mining;
+FT-1 stages B and C behind this line; the pointer rows written on this branch; Opus as the stronger arm if Sonnet
+fails the calibration, then the long-horizon family; S1, S2 and S2L approved in size; the two branches merged to
+`main` as the build needs them.
 
 ## What this plan makes harder
 
 - Seeds are tuned to small check-withheld changes in this repository and to the wide check.
-- Study 2's probe and, if folded, harness evolution's experiment 2 do not run as planned.
+- Study 2's probe and harness evolution's experiment 2 do not run as planned; L3 and FT-1's later stages wait.
 - The held-out side and the second freeze's tasks are spent on one confirmation; a later claim needs fresh tasks.
 - The runner depends on two branches' kits, which are not public interfaces.
 
@@ -458,3 +470,4 @@ A row `| <date> | STOP seed-select | ... |` stops every start.
 | 2026-12-10 | Seed-set study 2's arm-separation probe closed, superseded by this plan (for the coordinator to confirm and to mirror in study 2's ledger) | The probe's spend row (2026-12-07) is used up as it stands: one pair ran, void (2 calls, USD 1.50 priced), and no further start is made under it. Its 22 kept tasks move here through L3's freeze: 15 are in L3's list; 7 (`12ea8483f0`, `c68c574e64`, `30b990b4ca`, `47fa3b42f9`, `23c53f56f7`, `3523bab32e`, `4618696441`) were screened out by L3 on FT-1's records, and `4618696441` serves here as a smoke task outside the family. Study 2's records, ledger and roots are not read or written by this line, and nothing is pooled. |
 | 2026-12-10 | Prior allocation simulation (planning; zero spend) | Section 5's table: at K = 9 and 11 or 16 band tasks, equal paired allocation includes the truly best in its named three 0.86 to 0.96 of the time, top-two Thompson 0.82 to 0.93, top-three successive elimination 0.83 to 0.94. Equal paired allocation is the default; S5 rebuilds the simulator on the screen's outcomes and keeps it unless section 5's rule says otherwise. |
 | 2026-12-10 | No spend approved | Nothing starts before the build and its review, the stand-in rehearsal, the merges of section 9, and an approval row per stage with its caps written before its first call. No Claude call before 2026-12-16 09:00 PST. |
+| 2026-12-10 | Plan accepted with the coordinator's rulings 1 to 10 (coordinator, for the owner to reverse; applied in this revision by the implementer; zero spend) | **1** Seed selection first at the reset, L3 after: S3 to S6 take the fresh window first; L3 starts only after S6 is done or on the coordinator's word; this line's 0.85 stop applies to everything; S6 no longer slips to 12-23. **2** Harness evolution's experiment 2 folded in; its operator holds; its `pilot.py` used if it fits with little change, otherwise what fits is reused and named (section 9). **3** `escalate` is a dimension, not an arm (the owner's rule that placements are dimensions around a seed): eight candidates; the Sonnet-repair placement is a declared dimension of `check_repair`. **4** Judges in sequence, Haiku first, Sonnet only if Haiku fails; the screen replaces study 2's G1/G2. **5** The second freeze at 2026-12-22 20:00 PST and its mining (the L3 operator already mines T1/T2 candidates). **6** FT-1 stages B and C wait behind this line. **7** The pointer rows (study 2's ledger, `AGENTS.md`, `docs/index.md`) written on this branch. **8** If the Sonnet-over-Haiku calibration fails, `claude-opus-5-5` becomes the stronger arm for the calibration subset only, its reason in this ledger; the long-horizon family is the fallback after that. **9** Spend approved: S1 (at most 4 `gpt-6-luna` calls, priced ceiling USD 2), S2 (at most 45 `gpt-6-luna` calls, USD 5), and S2L if the Codex weekly meter reads 60% or less (at most 54 `gpt-6-luna` calls, USD 4); each stage's caps row is written before its first call; Codex readings only from the `codex` CLI or a call's own records, never session files; Claude stages S3 and later need the coordinator's word at the reset. **10** `pivot/seed-select` made ready to merge (S0 build, tests, stand-in rehearsal); the coordinator merges `pivot/plan-apply-l3` and `pivot/harness-evolution` as the build needs them. The prior simulation was run again at K = 8 (section 5's table); the ordering is unchanged. |
