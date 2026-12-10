@@ -1465,8 +1465,10 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   unmetered forks it did not price), `screen` (forks, their calls and cost, then the
   same forks as whole runs priced from the parent's recorded usage), `tuned`
   (the patch and how many sites changed, or that none did), `confirm` (whole
-  runs, passes, calls, cost), `result` (passes of the whole runs, and their
-  mean priced cost as a share of the parent's), and `combined` when some
+  runs, passes, calls, cost), `result` (passes of the whole runs, their
+  mean priced cost as a share of the parent's, and that the confirmation is on
+  the same task and parent that chose the settings and is not held-out
+  evidence), and `combined` when some
   whole run failed although every chosen setting passed at its own site.
   After a stop (a cap, `tune_unmetered`, `tune_interrupted`) a `stopped`
   line gives the code and how many tunable sites were not screened; when the

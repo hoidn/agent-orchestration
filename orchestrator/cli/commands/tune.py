@@ -18,9 +18,10 @@ under the parent's recipe, at the parent's path (T7); only those runs reach the 
 that passed per site and failed combined is reported as that (`combined`). `--verify CMD` must also exit 0 in a
 run's final workspace, in the run's namespace; CMD is an argument of `tune` and is written nowhere a step can read.
 
-SIGTERM and SIGHUP stop `tune` as Ctrl-C does: the fork in flight is stopped, its workspace removed, the report of what was
-done printed, and the exit is 130. Every `fork` it starts dies with it, by any signal (`PR_SET_PDEATHSIG`), and a
-fork's processes end with their `fork` (its PID namespace).
+SIGTERM and SIGHUP stop `tune` as Ctrl-C does: the fork in flight is stopped, its workspace removed, the report of
+what was done printed, and the exit is 130. Every `fork` it starts dies with it, by any signal (`PR_SET_PDEATHSIG`),
+and a fork's processes end with their `fork` (its PID namespace). Every fork hides OUT (`fork --hide`), so no step
+reads another fork or the log.
 
 Depends on the public `orchestrator fork` command (run as a subprocess) and on readers: the parent's checked program
 and journal, the snapshot index, and the attempts' `usage.json`. Writes only under OUT and the forks it makes; never
@@ -686,7 +687,8 @@ def _confirm_lines(tune: Tune, parent_cost: float) -> list[str]:
     share = sum(row["own_cost_usd"] for row in whole) / runs / parent_cost * 100 if parent_cost else None
     lines.append(f"result   {passes} of {runs} whole runs of the tuned program passed {decider}"
                  + (f" at {share:.1f}% of the parent's priced cost (USD {parent_cost:.4f})." if share is not None else ".")
-                 + ("" if passes == runs else " The patch is not confirmed."))
+                 + ("" if passes == runs else " The patch is not confirmed.")
+                 + " The confirmation is on the same task and parent that chose the settings: not held-out evidence.")
     if passes < runs:
         lines.append(f"combined {runs - passes} of {runs} whole runs failed although each chosen setting passed at "
                      "its own site: the per-site choices do not hold together")
