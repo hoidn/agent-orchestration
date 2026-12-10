@@ -67,7 +67,7 @@ REVIEWERS = {  # reviewer: CLI, model id given to it, price row, designs, estima
 TOP_TIER = ("opus", "astra", "carbon")
 CAPS = {"smoke": {"opus": 25, "astra": 25, "carbon": 25, "haiku": 20, "luna": 20},
         "part-a": {"opus": 390, "astra": 390, "carbon": 390, "haiku": 312, "luna": 312}}
-CEILING_USD = {"smoke": 20.0, "part-a": 250.0}
+CEILING_USD = {"smoke": 30.0, "part-a": 250.0}
 LIMIT_SEC = {S1: 300, S2: 900, PAIR: 1200}
 BUDGET_MULTIPLE = 4  # Claude's --max-budget-usd, and the figure of an unmetered or interrupted call
 ERROR_RUN = 3  # this many `error` calls in a row on one CLI stop its lane

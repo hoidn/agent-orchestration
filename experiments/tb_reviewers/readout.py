@@ -124,6 +124,21 @@ def level(value, levels):
     return f"at or above {reached[-1]:g}" if reached else f"below {levels[0]:g}"
 
 
+def side(found, threshold, higher_passes=True):
+    """"passes" or "fails" when the whole interval lies on one side of the threshold, else "inconclusive"."""
+    if not found["interval"]:
+        return "inconclusive"
+    low, high = found["interval"] if higher_passes else (-found["interval"][1], -found["interval"][0])
+    limit = threshold if higher_passes else -threshold
+    return "passes" if low >= limit else "fails" if high < limit else "inconclusive"
+
+
+def by_interval(*sides):
+    """The wording rule: a design fails if any criterion's interval lies wholly on the failing side, passes if every
+    criterion's lies wholly on the passing side, and is inconclusive otherwise."""
+    return "fails" if "fails" in sides else "passes" if set(sides) == {"passes"} else "inconclusive"
+
+
 def cell(mine):
     """The figures of one reviewer and design."""
     design = mine[0]["design"]
@@ -138,6 +153,7 @@ def cell(mine):
     if design == PAIR:
         out["passes"] = out["pair_accuracy"]["value"] is not None and out["pair_accuracy"]["value"] >= THRESHOLD["pair"]
         out["level"] = level(out["pair_accuracy"]["value"], ASSUMED["pair"])
+        out["by_interval"] = by_interval(side(out["pair_accuracy"], THRESHOLD["pair"]))
         return out
     out |= {"catch": rate(end_state_units(mine, "failing")), "false_alarm": rate(end_state_units(mine, "passing")),
             "catch_ok_only": rate(end_state_units(mine, "failing", True)),
@@ -147,6 +163,8 @@ def cell(mine):
     out["passes"] = catch is not None and alarm is not None and catch >= THRESHOLD["catch"] and \
         alarm <= THRESHOLD["false_alarm"]
     out["level"] = level(catch, ASSUMED["catch"])
+    out["by_interval"] = by_interval(side(out["catch"], THRESHOLD["catch"]),
+                                     side(out["false_alarm"], THRESHOLD["false_alarm"], higher_passes=False))
     return out
 
 
@@ -194,18 +212,21 @@ def markdown(found):
     lines += [f"**{found['banner']}**", ""] if found["banner"] else []
     lines += [f"Pairs completed {found['pairs_completed']} of {found['pairs_planned']} on {found['tasks_completed']} "
               f"tasks; {found['calls']} calls; priced USD {found['usd']:.4f}.", "",
-              "| reviewer/design | catch | false alarm | pair accuracy | passes | level | statuses | USD | tokens | wall s |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+              "| reviewer/design | catch | false alarm | pair accuracy | passes (point) | by interval | level | statuses | USD | "
+              "tokens | wall s |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for key, c in found["cells"].items():
         catch = rate_text(c["catch"]) if "catch" in c else "-"
         alarm = rate_text(c["false_alarm"]) if "false_alarm" in c else "-"
         statuses = ", ".join(f"{k} {v}" for k, v in c["statuses"].items())
-        lines.append(f"| {key} | {catch} | {alarm} | {rate_text(c['pair_accuracy'])} | {c['passes']} | {c['level']} | "
+        lines.append(f"| {key} | {catch} | {alarm} | {rate_text(c['pair_accuracy'])} | {c['passes']} | {c['by_interval']} | "
+                     f"{c['level']} | "
                      f"{statuses} | {c['usd']:.4f} | {c['tokens']} | {c['wall_sec']} |")
     lines += ["", "Caught by at least one top-tier reviewer: " + "; ".join(
         f"{design} {rate_text(value)}" for design, value in found["any_of_three_catch"].items()),
         f"Thresholds: catch >= {THRESHOLD['catch']} with false alarms <= {THRESHOLD['false_alarm']} (S1, S2); pair "
-        f"accuracy >= {THRESHOLD['pair']} (S2-pair). The decision uses the point estimate.", ""]
+        f"accuracy >= {THRESHOLD['pair']} (S2-pair). The decision uses the point estimate; \"by interval\" says "
+        "inconclusive when an interval includes its threshold.", ""]
     return "\n".join(lines)
 
 
