@@ -580,6 +580,52 @@ def prompt_programs(template: str, granted_lines: list[str]) -> set[str]:
     return {name for name in found if WORD.fullmatch(name)}
 
 
+# What a prompt's fills can receive. A fill whose value is a string literal, a name a `let` binds to one, or a
+# `string/concat` of such values is resolved to its text; any other fill (the job, a step's result, a loop's state)
+# is computed at run time. The card shows each resolved text and every other string literal of the program.
+
+def _dicts(value: Any, skip: str = "policy"):
+    """Every mapping inside `value`, not descending into `skip` keys (a step's model and effort literals)."""
+    if isinstance(value, dict):
+        yield value
+        for key, child in value.items():
+            if key != skip:
+                yield from _dicts(child, skip)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _dicts(child, skip)
+
+
+def _lets(closed_program: Mapping[str, Any]) -> dict[str, list[dict]]:
+    found: dict[str, list[dict]] = {}
+    for node in _dicts(closed_program):
+        if node.get("k") == "let" and isinstance(node.get("name"), str):
+            found.setdefault(node["name"], []).append(node["value"])
+    return found
+
+
+def literal_text(value: Mapping[str, Any], lets: Mapping[str, list[dict]], depth: int = 0) -> str | None:
+    """The text a value always has, when the program fixes it; None when it is computed at run time."""
+    kind = value.get("k")
+    if kind == "lit":
+        return value["v"] if isinstance(value.get("v"), str) else None
+    if kind == "name" and depth < 32 and len(lets.get(value.get("n"), ())) == 1:
+        return literal_text(lets[value["n"]][0], lets, depth + 1)
+    expr = (value.get("payload") or {}).get("expr") or {}
+    if kind == "op" and expr.get("operator") == "string/concat":
+        names = [arg.get("name") for arg in expr.get("args", ())]
+        if not all(isinstance(name, str) and name.startswith("a") and name[1:].isdigit() for name in names):
+            return None
+        parts = [literal_text(value["args"][int(name[1:])], lets, depth + 1) for name in names]
+        return None if None in parts else "".join(parts)
+    return None
+
+
+def fill_texts(node: Mapping[str, Any], lets: Mapping[str, list[dict]]) -> list[tuple[str, str | None]]:
+    """(fill name, its fixed text or None) for each fill of an agent step's prompt."""
+    return [(fill["name"], literal_text(fill["value"], lets)) for fill in node["prompt"].get("fills", ())]
+
+
 def _text_problems(text: str, granted_lines: list[str], granted: set[str]) -> list[str]:
     problems = [f"names {name}" for name in sorted(prompt_programs(text, granted_lines) - granted)]
     if hidden := hidden_chars(text):
@@ -594,11 +640,18 @@ def prompt_command_flags(closed_program: Mapping[str, Any], bindings: Bindings) 
     print: (label, node, problems)."""
     granted_lines = [" ".join(row["argv"]) for row in bindings.commands.values()]
     granted = {row["argv"][0] for row in bindings.commands.values()}
-    flags = []
+    flags, lets = [], _lets(closed_program)
     for label, node in _performs(closed_program):
-        problems = _text_problems(node["prompt"]["template"], granted_lines, granted) if is_agent_step(node) else []
+        if not is_agent_step(node):
+            continue
+        texts = [node["prompt"]["template"], *(text for _, text in fill_texts(node, lets) if text)]
+        problems = [problem for text in texts for problem in _text_problems(text, granted_lines, granted)]
         if problems:
-            flags.append((label, node, problems))
+            flags.append((label, node, list(dict.fromkeys(problems))))
+    hidden = [node for node in _dicts(closed_program) if node.get("k") == "lit" and isinstance(node.get("v"), str)
+              and hidden_chars(node["v"])]
+    if hidden:
+        flags.append(("a string literal", hidden[0], _text_problems(hidden[0]["v"], granted_lines, granted)))
     return flags
 
 
@@ -641,12 +694,29 @@ def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[st
                      f"commands run {_granted_text(bindings)}. A tripwire for an honest plan, not containment: apply "
                      "refuses this plan unless given --allow-prompt-commands")
     lines.append(f"not limited  {NOT_LIMITED}")
-    lines.append("prompts      each agent step's prompt in full; {name} is filled when the step runs")
-    for label, node in performs:
-        if is_agent_step(node):
-            lines.append(f"  {label}")
-            lines += [f"    {line}".rstrip() for line in node["prompt"]["template"].split("\n")]
+    lines += _prompt_lines(closed_program, performs)
     return [escaped(line) for line in lines]
+
+
+def _prompt_lines(closed_program: Mapping[str, Any], performs: list[tuple[str, dict]]) -> list[str]:
+    """Each agent step's prompt in full with what each fill receives, then every other string literal."""
+    lets, shown = _lets(closed_program), set()
+    lines = ["prompts      each agent step's prompt in full, then what each {name} receives"]
+    for label, node in [(label, node) for label, node in performs if is_agent_step(node)]:
+        lines.append(f"  {label}")
+        lines += [f"    {line}".rstrip() for line in node["prompt"]["template"].split("\n")]
+        for name, text in fill_texts(node, lets):
+            if text is None:
+                lines.append(f"    {{{name}}}: computed at run time (the job, or a step's result or state)")
+                continue
+            shown.add(text)
+            first, *rest = text.split("\n")
+            lines += [f"    {{{name}}} = {first}", *(f"      {line}" for line in rest)]
+    others = sorted({node["v"] for node in _dicts(closed_program) if node.get("k") == "lit"
+                     and isinstance(node.get("v"), str) and node["v"] not in shown and node["v"].strip()})
+    lines += ["other text   string literals of the program not shown above"] if others else []
+    lines += [f"    {line}" for text in others for line in text.split("\n")]
+    return lines
 
 
 def _strip_fence(source: str) -> str:

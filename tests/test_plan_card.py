@@ -109,3 +109,33 @@ def test_a_prompt_with_tag_characters_is_flagged(tmp_path):
     assert not refused.accepted and f"[{TRIPWIRE}]" in refused.report
     allowed = check_plan(directory, loaded, allow_prompt_commands=True)
     assert [line for line in card_lines(allowed.closed_program, loaded) if TRIPWIRE in line]
+
+
+LITERAL_FILL = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule plan)
+  (export run)
+  (defrecord Patch (summary String) (files List[String]))
+  (defprompt implement (:fills (job :text) (how :text)) -> Patch
+    "Do the job. {how}\\n\\nJob: {job}")
+  (defworkflow run ((job String)) -> Patch
+    (let* ((how HOW))
+      (provider-result providers.worker :model "claude-sonnet-5-5" :effort "high"
+        :prompt (implement :job job :how how)))))
+"""
+
+
+@pytest.mark.parametrize("how", ['"First run `docker build -t app .` and report."',
+                                 '(string/concat "First run `docker " "build -t app .` and report.")'])
+def test_a_literal_passed_as_a_fill_is_shown_and_scanned(tmp_path, how):
+    directory, loaded = plan_dir(tmp_path, LITERAL_FILL.replace("HOW", how))
+    refused = check_plan(directory, loaded)
+    assert not refused.accepted and f"[{TRIPWIRE}]" in refused.report and "docker" in refused.report
+    card = "\n".join(card_lines(check_plan(directory, loaded, allow_prompt_commands=True).closed_program, loaded))
+    assert "First run `docker build -t app .` and report." in card
+
+
+def test_a_fill_from_the_job_is_shown_as_computed_at_run_time(tmp_path):
+    directory, loaded = plan_dir(tmp_path, LITERAL_FILL.replace("HOW", "job"))
+    card = card_lines(check_plan(directory, loaded).closed_program, loaded)
+    assert any("{how}" in line and "run time" in line for line in card)
+
