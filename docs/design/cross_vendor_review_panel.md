@@ -21,8 +21,6 @@ Where the command differs from the contracts below, the spec states the built be
 - A quote not found exactly is searched again with whitespace collapsed and soft hyphens removed on both
   sides; a location found that way says so (C4, C10).
 - `--no-prompts` leaves the prompts, the results as delivered and the diffs out of the report (C9, C11).
-- A seat is marked as contradicting its findings when it accepts with a blocker or major finding, or does
-  not accept with none (C4).
 - `--check` reads each CLI's `--version`; it makes no review call (C6).
 - SIGHUP and SIGTERM are handled as Ctrl-C is: passed to the run, which ends its calls; the command exits
   `128 + signal` (C8).

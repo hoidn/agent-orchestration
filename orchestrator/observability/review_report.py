@@ -313,8 +313,9 @@ def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
 
 
 def contradicts(verdict: dict[str, Any]) -> bool:
-    """Whether `accept` breaks the verdict rule "accept only if no blocker or major finding remains" (C4)."""
-    return verdict["accept"] == any(finding["severity"] != "minor" for finding in verdict["findings"])
+    """Whether `accept` breaks the verdict rule "accept only if no blocker or major finding remains" (C4): an
+    accepting verdict with a blocker or major finding. Not accepting with minor findings only follows the rule."""
+    return verdict["accept"] and any(finding["severity"] != "minor" for finding in verdict["findings"])
 
 
 def severity_counts(verdict: dict[str, Any]) -> list[int]:

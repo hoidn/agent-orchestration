@@ -1001,3 +1001,12 @@ def test_resume_of_a_folder_whose_run_is_active_refuses_without_rewriting_the_re
     finally:
         (world / "kit" / "release").write_text("")
         first.communicate(timeout=120)
+
+
+def test_not_accepting_with_only_minor_findings_is_not_marked_as_a_contradiction(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "codex": verdict(False, "Minor only.", finding("minor", "", "CODEX-MINOR"))})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    assert [row for row in _rows(_report(world), "verdict") if "contradicts" in row] == []

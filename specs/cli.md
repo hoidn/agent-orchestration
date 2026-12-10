@@ -1542,7 +1542,7 @@ orchestrator review --check
   attempt <k>` (`author` for a revision; `cross` in place of the round for a cross-examination).
   At the end: the panel, the vendors absent, the subject and standard with
   size and digest, the folder, per round one line per seat (verdict, counts
-  by severity, time, and marks for a verdict that contradicts its findings or
+  by severity, time, and marks for a verdict that accepts with a blocker or major finding or
   a seat of the author's vendor) and one disagreement line, the revision
   path, the positions count, the usage total, the report path, and for an
   incomplete review the `--resume` line.

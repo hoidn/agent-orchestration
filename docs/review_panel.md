@@ -77,8 +77,8 @@ verdicts say.
 - **Verdicts.** Per round, each referee's accept or not, its findings by
   severity (`blocker`: the central claim is wrong or unsupported; `major`:
   must change before acceptance; `minor`: should change and does not block)
-  and its summary. A verdict whose `accept` contradicts its own findings is
-  marked.
+  and its summary. A verdict that accepts while holding a blocker or major
+  finding is marked as contradicting itself.
 - **Where they disagree.** Nothing is averaged and no model merges the
   verdicts. Each finding quotes the passage it is about; the report finds the
   quote in the document and groups findings whose lines overlap into one row,
