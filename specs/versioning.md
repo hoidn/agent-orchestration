@@ -2042,6 +2042,31 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   and the change found none that compiled and moved, no refusal that now crashes or changes code,
   none that builds and fails at run, and no crash that became a wrong value; the invariant scripts
   are byte-identical on both sides.
+- **A pure procedure called inside an operand of an effect.** A `defproc` without effects, or a
+  `ProcRef` parameter bound to one, called inside an operand of a call of a procedure with an
+  effect, of a workflow call or of a command's `:argv` (in `string/concat`, `+`, a record field, an
+  `and`, `or`, `if` or `cond` condition), for example
+  `(role providers.review (string/concat m (f t)) 60 (work :task t))` with `role` a generic
+  procedure over `provider-result`, stopped with `compiler_defect` (`TypeError` in
+  `_elaborate_atomic_value`): the call is inlined as a `let*` whose bindings come before the
+  operand's value, and the operand was bound before the effect only when it was itself a `let*` or
+  `match`. Such a program now builds and runs as the spelling that binds the call with `let*` first
+  (rows role-model-procref-call, -literal, -input, role-model-defproc-call, -workflow,
+  -workflow-input, role-timeout-defproc-call, procedure-model-defproc-call, procedure-task-,
+  procedure-record-argument-, workflow-call-binding-defproc-call, command-argv-defproc-call,
+  effect-procedure-argument-defproc-call, effect-procedure-int-argument-defproc-call,
+  effect-procedure-argument-let, effect-procedure-and-argument-defproc-call, -or-, -input, -in-let,
+  effect-procedure-if-condition-defproc-call). An operand is bound first only when its elaboration
+  leaves bindings before its value; one whose `let*` only renames a reference or holds a `match`
+  builds as before (row effect-procedure-record-argument-procref-rename, digest pinned). Not
+  changed: `provider-result` written with such a `:model` or `:timeout-sec` is refused as before,
+  and so is such a prompt fill (`prompt_fill_identity_unsupported`). No program that compiled
+  before changes its closed program, digest, value or log, and no refusal changes: differentials
+  of 13,460 generated role and provider programs, 2,280 programs of renames inside an effect's
+  operand, an independent reviewer's 4,000 generated and 312 rename programs, and two samples of
+  10,000 programs of the earlier corpus, built and run on the base and the change, found only
+  crashes that now give the right value (4,364, 856 and 719) and one program that crashes at
+  another site; the owner's workflows compile byte-identically on both sides.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as

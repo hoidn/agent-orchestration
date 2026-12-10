@@ -96,7 +96,12 @@ the if-called fix, which had fixed it. Rows bind-proc-rebound-name-passed and bi
 name bound again between two `bind-proc`s of one procedure, both passed on) and the row
 let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01); its fix
 (Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows; its review found the open row
-role-model-procref-call (a call inside a role's model argument), entered by the design's records task.
+role-model-procref-call (a call inside a role's model argument), entered by the design's records task; its fix
+(2026-12-10: an effect's operand whose value elaboration leaves bindings before it, such as an inlined pure
+procedure's `let*`, is bound before the call) added the rows of its spellings and of the siblings that crashed the same
+way: role-timeout-*, procedure-*-defproc-call, workflow-call-binding-*, command-argv-* and effect-procedure-*;
+its review added the `and`/`or`/`if` condition rows and effect-procedure-record-argument-procref-rename (a `let*`
+that only renames a reference leaves no binding: the program keeps its digest).
 Rows T9.1-* (finding T9.1 of the corpus rule ledger: a local capturing an effect's result in a condition or a map
 body, a `bind-proc` over an effect in an operand or a map body) were entered by the fix of the condition hoister
 (2026-12-01), Part C of the let-proc capture binders design; rows T9.5-*, E8-computed-literal (finding T9.5: a
@@ -336,7 +341,6 @@ KNOWN: dict[str, tuple] = {
     "c-mod-lib-local-input": CAPTURED_COMMAND,
     "W.arg.kmn": refused("name_unknown"),
     "W.arg.ploop": refused("name_unknown"),
-    "role-model-procref-call": crash("TypeError", f"{ELABORATE}:_elaborate_atomic_value"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
     "E12": BUILDS,
@@ -1070,6 +1074,28 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "W.arg.ploop": ("value", 3),
     "role-model-procref-call": ("models", "haiku"),
     "role-model-procref-call-bound": ("models", "haiku"),
+    "role-model-procref-call-literal": ("models", "haiku"),
+    "role-model-procref-call-input": ("models", "haiku"),
+    "role-model-defproc-call": ("models", "haiku"),
+    "role-model-defproc-call-workflow": ("models", "haiku"),
+    "role-model-defproc-call-workflow-input": ("models", "haiku"),
+    "role-timeout-defproc-call": ("models", "haiku"),
+    "procedure-model-defproc-call": ("models", "haiku"),
+    "procedure-task-defproc-call": ("models", "haiku"),
+    "procedure-record-argument-defproc-call": ("models", "haiku"),
+    "workflow-call-binding-defproc-call": ("models", "haiku"),
+    "command-argv-defproc-call": ("value", 1, "abku"),
+    "effect-procedure-argument-defproc-call": ("value", 1, "abku"),
+    "effect-procedure-argument-defproc-call-bound": ("value", 1, "abku"),
+    "effect-procedure-int-argument-defproc-call": ("value", 8, "n"),
+    "effect-procedure-argument-let": ("value", 1, "ab"),
+    "effect-procedure-and-argument-defproc-call": ("value", 1, "t"),
+    "effect-procedure-or-argument-defproc-call": ("value", 1, "t"),
+    "effect-procedure-and-argument-defproc-call-input": ("value", 1, "t"),
+    "effect-procedure-and-argument-defproc-call-in-let": ("value", 1, "t"),
+    "effect-procedure-and-argument-defproc-call-bound": ("value", 1, "t"),
+    "effect-procedure-if-condition-defproc-call": ("value", 3, "n"),
+    "effect-procedure-record-argument-procref-rename": ("value", 1, "c"),
     "effect-literal-if-condition": ("value", 1, "e"),
     "effect-literal-map-body": ("value", [3, 4], "e"),
     "effect-literal-bool": ("value", 10, "e"),
@@ -1273,6 +1299,12 @@ CHK = f"(defproc check ((n Int)) -> Bool {E('check', 'true', 'Bool')})"
 ADD = "(defproc add ((n Int) (x Int)) -> Int (+ n x))"
 ADDE = f"(defproc add ((n Int) (x Int)) -> Int {E('add', 3, 'Int')})"
 APEY = f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))"
+UP = '(defproc up ((s String)) -> String (string/concat s "ku"))'
+ST = '(defproc st ((s String)) -> Int (command-result c :argv ("python" "c.py" s "1") :returns Int))'
+STN = f"(defproc stn ((n Int)) -> Int (+ n {E('n', 1, 'Int')}))"
+SB = f"(defproc sb ((b Bool)) -> Int (if b {E('t', 1, 'Int')} {E('f', 0, 'Int')}))"
+CFG = "(defrecord Cfg (m String) (k Int))"
+SR = '(defproc sr ((c Cfg)) -> Int (command-result c :argv ("python" "c.py" c.m "1") :returns Int))'
 LITERAL_BINDER_P = "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) (apey (proc-ref g) 10))))"
 CN_V = f"(defproc cn ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('c', 0, 'Int')} (+ (f 1) v)))"
 EACH = ("(defproc each ((f ProcRef[Int -> Int]) (xs List[Int])) -> Int\n"
@@ -2817,6 +2849,35 @@ ROWS: dict[str, Row] = {
                                          PROC_REF_LOOP.replace("STATE", "f")),
     "proc-ref-parameter-loop-state-distinct": row(value(2), "() -> Int (ap (proc-ref increment) 2)", INC,
                                                   PROC_REF_LOOP.replace("STATE", "g")),
+    # The siblings of row role-model-procref-call (2026-12-10) outside a provider: a pure procedure called inside an
+    # operand of a command's `:argv` or of an effectful procedure call crashed the same way on `main`; the control
+    # binds the call with `let*` first, and the last row writes the `let*` there itself.
+    "command-argv-defproc-call": row(value(1, "abku"),
+        '() -> Int (command-result c :argv ("python" "c.py" (string/concat "a" (up "b")) "1") :returns Int)', UP),
+    "effect-procedure-argument-defproc-call": row(value(1, "abku"), '() -> Int (st (string/concat "a" (up "b")))',
+                                                   UP, ST),
+    "effect-procedure-argument-defproc-call-bound": row(value(1, "abku"),
+        '() -> Int (let* ((x (up "b"))) (st (string/concat "a" x)))', UP, ST),
+    "effect-procedure-int-argument-defproc-call": row(value(8, "n"), "() -> Int (stn (+ 1 (dbl 3)))", DBL, STN),
+    "effect-procedure-argument-let": row(value(1, "ab"), '() -> Int (st (string/concat "a" (let* ((y "b")) y)))', ST),
+    # The review of that fix (2026-12-10): the call in an `and`, `or` or `if` condition inside the operand crashed
+    # the same way on `main` (the condition's bindings come out before the operand's value); the control binds
+    # the call with `let*` first. A `let*` that only renames a reference leaves no binding: built on `main`, the
+    # operand is not bound first and the program keeps its digest (pinned below).
+    "effect-procedure-and-argument-defproc-call": row(value(1, "t"), '() -> Int (sb (and (= (up "a") "aku") true))',
+                                                       UP, SB),
+    "effect-procedure-or-argument-defproc-call": row(value(1, "t"),
+        '() -> Int (sb (or (= (up "a") "x") (= (up "b") "bku")))', UP, SB),
+    "effect-procedure-and-argument-defproc-call-input": row(value(1, "t"),
+        '((message String)) -> Int (sb (and (= (up message) "haku") true))', UP, SB, inputs=("message=ha",)),
+    "effect-procedure-and-argument-defproc-call-in-let": row(value(1, "t"),
+        '() -> Int (let* ((r (sb (and (= (up "a") "aku") true)))) r)', UP, SB),
+    "effect-procedure-and-argument-defproc-call-bound": row(value(1, "t"),
+        '() -> Int (let* ((x (up "a"))) (sb (and (= x "aku") true)))', UP, SB),
+    "effect-procedure-if-condition-defproc-call": row(value(3, "n"), "() -> Int (stn (+ 1 (if (> (dbl 2) 3) 1 2)))",
+                                                       DBL, STN),
+    "effect-procedure-record-argument-procref-rename": row(value(1, "c"),
+        '() -> Int (let* ((h (proc-ref up))) (sr (record Cfg :m (let* ((g h)) "c") :k 1)))', UP, CFG, SR),
 }
 
 
@@ -2963,6 +3024,21 @@ ROLE_PROCREF_MODEL = ROLE_HEAD + '''  (defproc up ((s String)) -> String (string
   (defproc ask ((f ProcRef[String -> String]) (m String) (t String)) -> Result
     (role providers.review (string/concat m (f t)) 60 (work :task t)))
   (defworkflow run ((message String)) -> Result (ask (proc-ref up) "ha" "i")))'''
+
+
+def role_call(run: str) -> str:
+    """RUN, the body of `run`, beside `up` ("ku" appended), `dbl`, a role caller `askd` calling `up` inside its
+    model, a plain effectful procedure `plain`, `ask2` taking a record, and a workflow `sub` taking the model."""
+    return ROLE_HEAD + f'''  (defproc up ((s String)) -> String (string/concat s "ku"))
+  (defproc dbl ((n Int)) -> Int (+ n n))
+  (defproc askd ((m String) (t String)) -> Result (role providers.review (string/concat m (up t)) 60 (work :task t)))
+  (defproc plain ((model String) (task String)) -> Result (role providers.review model 60 (work :task task)))
+  (defrecord Cfg (m String))
+  (defproc ask2 ((c Cfg)) -> Result (role providers.review c.m 60 (work :task "t")))
+  (defworkflow sub ((model String)) -> Result (role providers.review model 60 (work :task "t")))
+  (defworkflow run ((message String)) -> Result {run}))'''
+
+
 CAPTURED_PROVIDER_RESULT = '(provider-result w :prompt prompts.base :inputs (message) :model "m" :returns Result)'
 CAPTURED_ROLE_CALL = '(role w "m" 60 (work :task message))'
 
@@ -3186,6 +3262,30 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     "role-model-procref-call-bound": ProviderRow(("models", "haiku"), replace_exact(ROLE_PROCREF_MODEL,
         "(role providers.review (string/concat m (f t)) 60 (work :task t))",
         "(let* ((x (f t))) (role providers.review (string/concat m x) 60 (work :task t)))")),
+    # Fixed 2026-12-10 (the operand is bound before the call, as a `let*` is): the model literal in the procedure,
+    # or from an input; a `defproc` called there, in a procedure or a workflow; and the siblings that crashed the same
+    # way on `main`, a pure procedure called inside the timeout, an argument of a plain effectful procedure (model or
+    # task), a record field passed to one, and a workflow call's binding.
+    "role-model-procref-call-literal": ProviderRow(("models", "haiku"), replace_exact(ROLE_PROCREF_MODEL,
+        "(string/concat m (f t))", '(string/concat "ha" (f t))')),
+    "role-model-procref-call-input": ProviderRow(("models", "haiku"), replace_exact(ROLE_PROCREF_MODEL,
+        '(ask (proc-ref up) "ha" "i")', '(ask (proc-ref up) message "i")'), inputs=("--input", "message=ha")),
+    "role-model-defproc-call": ProviderRow(("models", "haiku"), role_call('(askd "ha" "i")')),
+    "role-model-defproc-call-workflow": ProviderRow(("models", "haiku"),
+        role_call('(role providers.review (string/concat "ha" (up "i")) 60 (work :task "t"))')),
+    "role-model-defproc-call-workflow-input": ProviderRow(("models", "haiku"),
+        role_call('(role providers.review (string/concat message (up "i")) 60 (work :task "t"))'),
+        inputs=("--input", "message=ha")),
+    "role-timeout-defproc-call": ProviderRow(("models", "haiku"),
+        role_call('(role providers.review "haiku" (+ 1 (dbl 30)) (work :task "t"))')),
+    "procedure-model-defproc-call": ProviderRow(("models", "haiku"),
+        role_call('(plain (string/concat "ha" (up "i")) "t")')),
+    "procedure-task-defproc-call": ProviderRow(("models", "haiku"),
+        role_call('(plain "haiku" (string/concat "t" (up "i")))')),
+    "procedure-record-argument-defproc-call": ProviderRow(("models", "haiku"),
+        role_call('(ask2 (record Cfg :m (up "hai")))')),
+    "workflow-call-binding-defproc-call": ProviderRow(("models", "haiku"),
+        role_call('(call sub :model (string/concat "ha" (up "i")))')),
     # Found by the differential of the let-proc-effect-capture-passed fix, a crash on `main` too (another
     # signature): the same local passed to a procedure that calls it in a loop's condition. Fixed by the hoister
     # leaving the captured history alone.
@@ -3403,12 +3503,26 @@ MAIN_DIGESTS = {
         "sha256:bad6f350926fd31d366b2e3019ebca805699de63a5a7bfe5fdfca019125114fd",  # main 84b9dca89
     "let-proc-local-name-two-modules-generic":
         "sha256:4f22dde13e073da7977a90c5c302aad61c77c104a9a5020bf9af3e7635c13e31",  # main 64d38ab99
+    # The controls of row role-model-procref-call, bound with `let*` first, and a `let*` that only renames a
+    # reference, written inside an effect's operand: each leaves no binding before the operand (main 059ec2bf8).
+    "role-model-procref-call-bound":
+        "sha256:cf9e34df1ea10191b4650eec4a52656f524b93966bcaabf2da1b848ecd1924e5",
+    "effect-procedure-argument-defproc-call-bound":
+        "sha256:68da7b6da955088002a33317e85965512e4533075050952a29ac3b96415bcfbd",
+    "effect-procedure-record-argument-procref-rename":
+        "sha256:d89c2680ecd17be355251a221c6e9ac55a20cd1f0ae33658e8444b754034d35d",
 }
 
 
 @pytest.mark.parametrize("row_id", sorted(MAIN_DIGESTS))
 def test_row_keeps_its_main_digest(row_id, tmp_path):
-    assert _build(tmp_path, ROWS[row_id].source).program.digest == MAIN_DIGESTS[row_id]
+    if row_id in PROVIDER_ROWS:
+        tmp_path.joinpath("workspace").mkdir()
+        request = provider_fixture._fixture(tmp_path / "workspace", PROVIDER_ROWS[row_id].source)[3]
+        program = build_closed_program_bundle(request).program
+    else:
+        program = _build(tmp_path, ROWS[row_id].source).program
+    assert program.digest == MAIN_DIGESTS[row_id]
 
 
 @pytest.mark.parametrize("row_id", sorted(A2_ROWS))
