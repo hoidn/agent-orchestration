@@ -79,6 +79,10 @@ Do not use `--bare`, bypass permissions, a full-process credential-bearing conta
 
 ## Review focus
 
+An independent review of `09dc2cb2e` on December 10 ran the pinned binary directly from the host with a synthetic account directory. Strict configuration and public schema generation passed. The ordinary candidate read/write never started because Bubblewrap could not configure its loopback interface. A second run with only the candidate directory grant produced the same error. No account was opened and no turn was dispatched. The host evidence is in `/home/ollie/seed-select-results/s0/transport-review/`, including stdout, stderr and tool digests.
+
+The public schema supplies per-thread and per-turn usage joins and account-wide meter updates. An unknown ordinary-usage state remains unknown. The model-rerouting event supplies evidence when it occurs. Its absence does not identify which model answered. FT-1 used the native rollout's turn context for Codex model and effort. The equivalence to establish is a fresh, unit-bound native turn record at that level of evidence. Token lifetime and a working ordinary candidate edit remain open. The separate hosted Agents API executor requires an environment API key, outside this study's subscription-only authorization. [OpenAI executor authentication](https://developers.openai.com/api/docs/guides/agents-api/environments/self-hosted)
+
 - A candidate or sibling unit must not gain the controller's paths, channel or credentials through a broad permission grant.
 - A model/effort echo must not silently replace the existing effective-identity evidence.
 - Interleaved unit events must not swap patches, tokens or meter receipts.
