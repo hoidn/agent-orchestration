@@ -328,7 +328,8 @@ def read_diff(revisions: str) -> bytes:
     done = subprocess.run([git, "diff", "--no-color", "--no-ext-diff", "--no-textconv", revisions or "HEAD"],
                           capture_output=True, check=False)
     if done.returncode != 0:
-        raise Refusal(f"git diff {revisions or 'HEAD'} failed: {done.stderr.decode(errors='replace').strip()}")
+        why = (done.stderr.decode(errors="replace").strip().splitlines() or [f"exit {done.returncode}"])[0]
+        raise Refusal(f"git diff {revisions or 'HEAD'} failed: {why}")     # outside a repository git adds its usage
     if not done.stdout.strip():
         raise Refusal(f"git diff {revisions or 'HEAD'} is empty: there is no change to review")
     return _utf8("the diff", done.stdout)
@@ -337,6 +338,8 @@ def read_diff(revisions: str) -> bytes:
 def read_subject(path: Path) -> tuple[str, bytes, bool]:
     """`(name under subject/, bytes, extracted from a PDF)`; refuses a missing file, a PDF without `pdftotext` and
     anything that is not UTF-8 text."""
+    if path.is_dir():
+        raise Refusal(f"{path} is a directory; give a file")
     if not path.is_file():
         raise Refusal(f"{path}: no such file")
     if path.suffix.lower() != ".pdf":

@@ -225,17 +225,6 @@ def file_facts(path: Path) -> dict[str, Any]:
     return {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def _judged_steps(steps: list[dict[str, Any]]) -> dict[tuple[int, str], dict[str, Any]]:
-    """`(round, seat name)` to the step of a seat's review call: launched in `seats/<name>` inside a loop round."""
-    found = {}
-    for step in steps:
-        workspace = (step.get("call") or {}).get("workspace") or ""
-        rounds = [int(part[6:]) for part in effect_place(step["identity"]).split(" · ") if part.startswith("round ")]
-        if workspace.startswith("seats/") and rounds:
-            found[(rounds[0], workspace[6:])] = step
-    return found
-
-
 def normalised(text: str) -> tuple[str, list[int]]:
     """`text` without soft hyphens and with each run of whitespace (line breaks included) as one space, and the
     offset in `text` of each character kept."""

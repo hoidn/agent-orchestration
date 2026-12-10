@@ -1058,3 +1058,20 @@ def test_no_prompts_leaves_the_diff_between_rounds_out(tmp_path):
     report = _report(world)
     assert ("+Line five cites [1]." in report, "-Line five cites nothing." in report) == (False, False)
     assert "Revised after round 1." not in report
+
+
+def test_a_directory_given_as_the_subject_is_named_as_one(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    (world / "drafts").mkdir()
+
+    done = _review(world, "drafts")
+
+    assert (done.returncode, "is a directory" in done.stderr) == (2, True)
+
+
+def test_diff_outside_a_repository_prints_one_line(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+
+    done = _review_in(world, world, "--diff")
+
+    assert (done.returncode, len(done.stderr.strip().splitlines())) == (2, 1), done.stderr
