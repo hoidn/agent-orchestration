@@ -152,9 +152,10 @@ Path(os.environ['ORCHESTRATOR_OUTPUT_BUNDLE_PATH']).write_text(json.dumps({'sche
         executor = ProviderExecutor(tmp_path, ProviderRegistry(), provider_observation_enabled=False)
         attempt = prepare_reached(authority, tmp_path, files, reached, executor=executor)
         assert executor.workspace == tmp_path
-        # The one absolute spelling is the result file's, which a call launched outside the root is shown absolute.
-        result_file = str(tmp_path / authority.run_root.relative_to(tmp_path) / attempt.result_path)
-        assert str(tmp_path) not in attempt.resolved.prompt.replace(result_file, "")
+        assert str(tmp_path) not in attempt.resolved.digested_prompt
+        absolute = str(authority.run_root / attempt.result_path)     # what the CLI is sent, and the bundle variable
+        assert attempt.resolved.prompt.replace(absolute, os.path.relpath(absolute, tmp_path)) == \
+            attempt.resolved.digested_prompt
         inactive = runtime.effect_inputs._resolve_effect_input(authority, reached[0], reached[1], reached[2],
             tmp_path, reached[4], None, None, None, attempt.result_path, owner=reached[3])[0]
         assert inactive.input_parts['prompt'] != attempt.resolved.input_parts['prompt']

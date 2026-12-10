@@ -1513,11 +1513,11 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   record the new rendering `file/2-absolute`, which no step selected before; every other call keeps its
   rendering, and no closed program, digest or effect identity of compiling source moves.
 
-- **The result path of a call launched elsewhere.** A fresh attempt of a provider call or agent turn launched
-  outside the workspace root (`:workspace`) renders its `- path:` line absolute and records the rendering
-  `file/2-absolute` ([providers](providers.md#agy-fork)); before, it rendered `file/2` with a workspace-relative
-  path, which `agy` resolved against its launch directory. Its prompt bytes and input digest change; its effect
-  identity does not, and a committed step replays with the rendering it recorded, so recorded runs resume.
+- **The result path a provider is sent.** The prompt sent to a provider call or agent turn launched outside the
+  workspace root (`:workspace`), and its attempt's `prompt.txt`, carry the result file's absolute path on the
+  output contract's `- path:` line (before: the workspace-relative path, which `agy` resolved against its launch
+  directory). The digested and journaled prompt keeps the
+  workspace-relative line, so `input_parts`, input digests, effect identities and recorded runs are unchanged.
 
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value

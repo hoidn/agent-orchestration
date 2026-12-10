@@ -1,8 +1,8 @@
 """Public CLI witnesses for the 2.37 parallel item cwd protocol."""
 
+import hashlib
 import json
 from pathlib import Path
-import re
 import sys
 from tempfile import TemporaryDirectory
 
@@ -385,7 +385,7 @@ item = Path.cwd().name
 relative = f"artifacts/work/{item}.json"
 (root / relative).write_text('{"items":[]}')
 Path("provider-location.json").write_text(json.dumps({"cwd": str(Path.cwd()),
-    "root": str(root), "prompt": prompt}))
+    "root": str(root), "prompt": prompt, "bundle": os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]}))
 Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps({
     "schema_version": "ReviewFindings.v1", "items_path": relative}))
 ''')
@@ -394,6 +394,10 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps({
     (workspace / "beta").mkdir()
     (workspace / "artifacts" / "work").mkdir(parents=True)
     return fixture
+
+
+def read_memo_rows(run_root):
+    return [json.loads(line) for line in (run_root / "memo.jsonl").read_text().splitlines()]
 
 
 def _assert_provider_run(workspace, fixture):
@@ -410,8 +414,12 @@ def _assert_provider_run(workspace, fixture):
         location = json.loads((workspace / item / "provider-location.json").read_text())
         assert location["cwd"] == str(workspace / item)
         assert location["root"] == str(workspace)
-        # The one absolute spelling is the result file's, which a call launched outside the root is shown absolute.
-        assert str(workspace) not in re.sub(r"\S+/effects/[0-9a-f]+/attempt-\d+/result\.json", "", location["prompt"])
+        # Sent with its result path absolute (the bundle variable's value); digested with it workspace-relative.
+        digested = location["prompt"].replace(location["bundle"], str(Path(location["bundle"]).relative_to(workspace)))
+        (started,) = [row for row in read_memo_rows(run_root) if row["record"] == "started"
+                      and run_root / row["result_path"] == Path(location["bundle"])]
+        assert "sha256:" + hashlib.sha256(digested.encode()).hexdigest() == started["input_parts"]["prompt"]
+        assert str(workspace) not in digested
         assert (workspace / "artifacts" / "work" / f"{item}.json").is_file()
         assert not (workspace / item / "artifacts" / "work" / f"{item}.json").exists()
 

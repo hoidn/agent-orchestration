@@ -477,12 +477,15 @@ external-tool document; a provider has `declaration` (the digest of the
 checked node without source positions; a value written before that rule is
 accepted on replay or recovery only when it equals the earlier,
 position-bearing digest of the same node), `values`, `policy`,
-`params`, `prompt`, `dependency_rows`, `delivery` (the canonical digest of
+`params`, `prompt` (the SHA-256 of the prompt whose output contract's `- path:` line is the attempt's
+`result.json` relative to the workspace, R3; for a call launched outside the workspace root, `:workspace`, the
+prompt sent, which `prompt.txt` holds, carries that file's absolute path on the line instead, and putting back
+the relative form gives the digested bytes; for every other call `prompt.txt` is the digested prompt), `dependency_rows`,
+`delivery` (the canonical digest of
 the name of the output-contract rendering the attempt used, `legacy`,
 `file/1`, `file/2` or `file/2-absolute`; new ordinary file-transport attempts select `file/2`, a new
-attempt of an agy `:fork-session` call or of a provider call or agent turn launched outside the
-workspace root (`:workspace`) selects `file/2-absolute` (the `file/2` text with the result file's
-absolute path on its `- path:` line, [providers](providers.md#agy-fork)),
+attempt of an agy `:fork-session` call selects `file/2-absolute` (the `file/2` text with the result
+file's absolute path on its `- path:` line, [providers](providers.md#agy-fork)),
 and OMP selects `legacy`; absent in rows written before the part existed, which replay reads
 as `legacy`; replay recomputes a committed provider effect's parts with the
 rendering its `delivery` names, and an unknown digest is
@@ -510,7 +513,7 @@ class and outcome: a committed command leaves `result.json`, `stdout.txt`,
 document; a failed command at least `stdout.txt` and `stderr.txt`, plus
 `inputs.json` (written before launch) and any `result.json` the command
 wrote; a provider
-`prompt.txt` first, then `result.json` when the provider wrote one (kept when
+`prompt.txt` first (the prompt as sent, see `prompt` above), then `result.json` when the provider wrote one (kept when
 invalid, and kept as written when unpaired surrogate escapes in it were replaced
 before validation, which `result-repair.json` then counts:
 [providers](providers.md#result-repair)), `stdout.txt` and `stderr.txt`; a run reference `result.json` only,

@@ -48,14 +48,12 @@ from . import interactive_turns, operator_messages
 from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
-from .prompts import assemble_provider_prompt_with_cut, is_two_turn, provider_expected_outputs
+from .prompts import assemble_provider_prompt_with_cut, delivered_cut, is_two_turn, provider_expected_outputs
 
 
 logger = logging.getLogger(__name__)
-# `file/2-absolute` is the `file/2` text with the result file's absolute path on its `- path:` line: the rendering of a
-# call launched outside the workspace root (`:workspace`), whose CLI may resolve a relative path against its own
-# working directory (`agy` did, review panel L1), and of an agy fork call (fork design D9), since the fork's model takes
-# the source's workspace as its place. The path is the one `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` holds.
+# `file/2-absolute` is the `file/2` text with the result file's absolute path on its `- path:` line: an agy fork call's
+# rendering (fork design D9), since the fork's model takes the source's workspace as its place.
 AGY_FORK_DELIVERY_NAME = "file/2-absolute"
 DELIVERY_SELECTORS = {"legacy": "legacy", "file/1": "file", "file/2": "file/2", AGY_FORK_DELIVERY_NAME: "file/2"}
 FILE_DELIVERY_NAME = "file/2"  # the current file rendering for new ordinary provider rows
@@ -73,11 +71,12 @@ class ProviderPerformerError(RuntimeError):
 
 @dataclass(frozen=True)
 class ResolvedProviderInput:
-    prompt: str
+    prompt: str     # as delivered: the result path absolute (`delivered_cut`)
     policy: Mapping[str, Any]
     input_parts: Mapping[str, str]
     expected_outputs: list[dict[str, Any]]
     canonical_cut: CanonicalPromptCut | None = None     # `prompt` as task and contract slices (phased, two-turn)
+    digested_prompt: str | None = None      # as digested in `input_parts["prompt"]`: the result path as given (R3)
 
 
 @dataclass(frozen=True)
@@ -197,10 +196,14 @@ def provider_dependency_rows(node, values):
 def resolve_provider_input(node, operands, *, workspace, reader, result_path, delivery_name, logical_workspace=False):
     """Capture a reached provider's request and all content-bound input parts.
 
-    `delivery_name` (`legacy`, `file/1`, `file/2` or `file/2-absolute`) selects the contract rendering and is
+    `delivery_name` (`legacy`, `file/1` or `file/2`) selects the contract rendering and is
     recorded as the `delivery` part; None replays a row committed before the
-    part existed: it renders `legacy` and records no part. `result_path` is workspace-relative; `file/2-absolute`
-    shows it joined to the workspace.
+    part existed: it renders `legacy` and records no part.
+
+    `input_parts["prompt"]` digests the rendering whose result path line is `result_path` as given (R3, workspace
+    relative). For a call launched outside the workspace root (`logical_workspace`), the prompt delivered, and written
+    to `prompt.txt`, carries that path joined to the workspace on that one line (`delivered_cut`), so no CLI resolves
+    it against its own working directory; every other call is sent the digested rendering.
     """
     reads = resolve_provider_io(node, operands, workspace=workspace, reader=reader)
     values = [value.json_value() for value in operands]
@@ -213,8 +216,7 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
     _check_timeout(policy, dict(zip(node["policy"], operands[len(operands) - policy_count:], strict=True)))
     cut = assemble_provider_prompt_with_cut(
         node, operands, source_text=reads.source_text,
-        dependency_snapshot=reads.dependency_snapshot, logical_workspace=logical_workspace,
-        result_path=str(Path(workspace) / result_path) if delivery_name == AGY_FORK_DELIVERY_NAME else result_path,
+        dependency_snapshot=reads.dependency_snapshot, result_path=result_path, logical_workspace=logical_workspace,
         delivery=DELIVERY_SELECTORS["legacy" if delivery_name is None else delivery_name],
     )
     prompt = cut.canonical_composed.decode("utf-8")
@@ -243,7 +245,11 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
             raise ValueError("phased providers require file/1 rendering in a physical workspace")
         parts["phased_protocol"] = canonical_sha256("provider_phased_protocol_frame.v1")
         parts["phased_cut"] = canonical_sha256(asdict(cut.projection))
-    return ResolvedProviderInput(prompt, policy, parts, provider_expected_outputs(fills, fill_values), cut)
+    if not logical_workspace:
+        return ResolvedProviderInput(prompt, policy, parts, provider_expected_outputs(fills, fill_values), cut, prompt)
+    sent = delivered_cut(cut, result_path, os.path.normpath(os.path.join(workspace, result_path)))
+    return ResolvedProviderInput(sent.canonical_composed.decode("utf-8"), policy, parts,
+                                 provider_expected_outputs(fills, fill_values), sent, prompt)
 
 
 class ProviderTimeoutNonpositive(ProviderPerformerError):

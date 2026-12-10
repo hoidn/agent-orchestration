@@ -73,6 +73,7 @@ those a killed run left under any workspace (a command's workspace-relative loca
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -394,6 +395,20 @@ class Kit:
     def attempt_dir(self, name: str) -> Path:
         """The attempt directory of the latest launch of `name` (the directory of its result locator)."""
         return Path((self.control / f"attempt-{name}").read_text()).parent
+
+    def sent_as_digested(self, name: str) -> bytes:
+        """The prompt `name`'s latest attempt was sent (`prompt.txt`), with its absolute result path put back in the
+        workspace-relative form the run digested; checked against the `prompt` input part of that attempt's
+        `started` row, so the delivered prompt differs from the digested one in that path alone."""
+        attempt = self.attempt_dir(name)
+        absolute = str(attempt / "result.json")
+        digested = (attempt / "prompt.txt").read_bytes().replace(
+            absolute.encode(), os.path.relpath(absolute, self.ws).encode())
+        (run,) = (self.ws / ".orchestrate" / "runs").iterdir()
+        (started,) = [row for row in map(json.loads, (run / "memo.jsonl").read_text().splitlines())
+                      if row["record"] == "started" and run / row["result_path"] == attempt / "result.json"]
+        assert "sha256:" + hashlib.sha256(digested).hexdigest() == started["input_parts"]["prompt"]
+        return digested
 
     def launches(self, name: str) -> int:
         """How many times `name` was launched (the lines of `kit/argvs-<name>.jsonl`)."""

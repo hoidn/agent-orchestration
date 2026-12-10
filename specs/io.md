@@ -565,10 +565,13 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block
     and the output contract; the contract's `- path:` line is the attempt's
-    `result.json` relative to the workspace (R3), or its absolute path for a
-    call launched outside the workspace root (`file/2-absolute`,
-    [Providers](providers.md#agy-fork)), and the prompt is written
-    to `prompt.txt` before launch.
+    `result.json` relative to the workspace (R3) in the prompt the run digests
+    and journals (`input_parts["prompt"]`). The prompt sent to a call launched
+    outside the workspace root (`:workspace`) carries on that one line the
+    file's absolute path, the value of `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, so no
+    CLI resolves it against its own working directory; every other call is sent
+    the digested prompt. The prompt sent is written to `prompt.txt` before
+    launch ([State](state.md#memo-records)).
   - Environment: `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
     [Providers](providers.md) gives this route, and
     `ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY` as `sha256:` of the identity's

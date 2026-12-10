@@ -408,7 +408,7 @@ def prepare_effect(
         commit, baseline, attempt_directory, result_path, owner=owner, workspace_files=workspace_files, launch_cwd=launch_cwd,
         confined=confined,
         snapshot=snapshot,
-        fresh_delivery=_fresh_delivery(provider_executor, node, launch_cwd),
+        fresh_delivery=_fresh_delivery(provider_executor, node),
     )
     if confined is not None and commit is None:  # D5 attempt snapshot of named clone files (P1, Q3, Q5)
         parts = {**parts, **confined.clone_input_parts(node, launch_cwd, operands)}
@@ -455,15 +455,11 @@ def prepare_effect(
         phased_deadline=phased_deadline, chat=chat, interactive=interactive)
 
 
-def _fresh_delivery(executor, node, launch_cwd) -> str | None:
-    """The rendering a fresh attempt uses: `file/2-absolute`, the result path absolute, for a provider call launched
-    outside the workspace root (a CLI may resolve a relative path against its working directory, as `agy` did) and
-    for an agy fork call (fork design D9: the fork's model takes the source's workspace as its place); None, the
-    current default, for every other call. An OMP call keeps `legacy`: it writes no result file."""
-    if node["class"] != "provider" or node["provider"].startswith("omp"):
-        return None
-    if launch_cwd is not None or ("fork_session" in node["policy"] and executor is not None
-                                  and forks_in_tui(executor.registry.get(node["provider"]))):
+def _fresh_delivery(executor, node) -> str | None:
+    """The rendering a fresh attempt of an agy fork call uses, `file/2-absolute` (fork design D9: the fork's model
+    takes the source's workspace as its place); None, the current default, for every other call."""
+    if (node["class"] == "provider" and "fork_session" in node["policy"] and executor is not None
+            and forks_in_tui(executor.registry.get(node["provider"]))):
         return AGY_FORK_DELIVERY_NAME
     return None
 

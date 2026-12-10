@@ -180,11 +180,26 @@ def _output_contract_prompt(
     task = prompt.encode("utf-8")
     suffix = "".join(insertion for _kind, insertion in
         PromptComposer._output_contract_insertions(prompt, contributions)).encode("utf-8")
+    return _cut(task, suffix)
+
+
+def _cut(task: bytes, suffix: bytes) -> CanonicalPromptCut:
     canonical = task + suffix
     return CanonicalPromptCut(task, suffix, canonical, CompositionProjection(
         canonical_composed=_prompt_byte_projection(canonical),
         task_slice=_prompt_byte_projection(task),
         materialization_slice=_prompt_byte_projection(suffix)))
+
+
+def delivered_cut(cut: CanonicalPromptCut, result_path: str, absolute: str) -> CanonicalPromptCut:
+    """The rendering a CLI is sent: `cut`, the digested one, with its output contract's one `- path: <result_path>`
+    line carrying `absolute` instead, the value `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` holds, so that no CLI resolves the
+    result path itself (`agy` resolved a workspace-relative one against its own working directory). `cut` unchanged
+    when it has no such line, or the path is absolute already."""
+    old, new = f"- path: {result_path}\n".encode("utf-8"), f"- path: {absolute}\n".encode("utf-8")
+    if old == new or cut.materialization_slice.count(old) != 1 or old in cut.task_slice:
+        return cut
+    return _cut(cut.task_slice, cut.materialization_slice.replace(old, new))
 
 
 def assemble_provider_prompt(
