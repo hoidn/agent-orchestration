@@ -3,7 +3,9 @@
 **Status: current guide; not yet run against real agents.** So far the
 command has run only with stand-in referees: no vendor's real CLI has been
 seated, so how long a review takes, what it costs and how a CLI that is not
-logged in behaves have not been measured.
+logged in behaves have not been measured. In the current version the Gemini
+seat does not deliver: in the first live check `agy` wrote its verdict under
+the seat's own directory, where the run does not look, and the seat failed.
 
 `orchestrator review` seats agents from different
 vendors (Claude, Codex, Gemini through `agy`) as referees of one document or
