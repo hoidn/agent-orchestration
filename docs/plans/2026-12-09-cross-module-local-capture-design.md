@@ -92,7 +92,7 @@ nothing is committed to `orchestrator/`.
 
 | Tree | What it is | Script |
 | --- | --- | --- |
-| `main` | `4b524528d`; `4b3d304a4`, to which the design is rebased, has the same `orchestrator/` | - |
+| `main` | `4b524528d`; `4b3d304a4` has the same `orchestrator/`. The branch is rebased onto `5e942c1e2`, whose `orchestrator/workflow_lisp/` differs only in diagnostic messages, the no-workflow refusal and the `frozen` manifest key (a row without it keeps its digest); not re-measured | - |
 | `F` | Option B's part B: a copied body loses the capture rows whose value is a renamed parameter | `apply_F.py` (`F.diff`) |
 | `Fi`, `Fg`, `Fgi` | `F` with the `if` clause, the rule-2 clause, both | `apply_Fi.py`, `apply_Fg.py` |
 | `B1` | `Fgi` with B-T narrowed to a kept owner's own parameter: the first form (rule 2), set aside after review | `apply_T2.py` (`B1.diff`) |
