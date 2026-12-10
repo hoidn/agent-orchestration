@@ -274,6 +274,9 @@ def _literal_count(value: Mapping[str, Any], at: Mapping[str, Any] | None) -> in
         raise PlanRuleError("plan_bound_not_literal", _span(value) if "@" in value else _span(at),
                             "a loop or `list/map-effect` bound must be an integer literal: the person approves the "
                             "largest number of steps, so it cannot depend on a result")
+    if count < 1:
+        raise PlanRuleError("plan_bound_below_one", _span(value) if "@" in value else _span(at),
+                            f"a loop or `list/map-effect` bound must be at least 1, not {count}")
     return count
 
 
@@ -350,8 +353,9 @@ VALUE_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
 def bound(closed_program: Mapping[str, Any], weight: Callable[[dict], int]) -> int:
     """The largest total weight of the effect steps one unresumed evaluation of the program can start.
 
-    `weight` maps a `perform` node to its weight. Raises PlanRuleError `plan_bound_not_literal` on a loop or map whose
-    bound is not an integer literal, and `plan_effect_unsupported` on a node kind it does not know.
+    `weight` maps a `perform` node to 0 or 1. Raises PlanRuleError `plan_bound_not_literal` on a loop or map whose
+    bound is not an integer literal, `plan_bound_below_one` on one below 1 (so every term of the sum is non-negative),
+    and `plan_effect_unsupported` on a node kind it does not know.
     """
     return _Bound(weight, closed_program.get("definitions", {})).ast(closed_program["body"])
 

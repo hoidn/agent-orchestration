@@ -112,6 +112,7 @@ RULE_CASES = {
         '(command-result tests :argv ("python" "-P" "-m" "orchestrator.planning" "exec" "--" "python" "-c" '
         '"print(\'1 passed\')" "-x") :returns CheckRun)'),
     "plan_too_many_steps": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max 20"),
+    "plan_bound_below_one": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1"),
 }
 
 
@@ -149,3 +150,12 @@ def _kinds_branched_on(function) -> set[str]:
 def test_the_bound_knows_every_node_kind_the_walker_knows():
     assert _kinds_branched_on("_ast_nodes") <= set(AST_BOUND)
     assert (_kinds_branched_on("_value_nodes") | _kinds_branched_on("_value_children")) <= set(VALUE_BOUND)
+
+
+def test_a_negative_loop_bound_cannot_hide_steps_from_the_limit(tmp_path):
+    """Thirteen agent steps under `:max -1` beside the demo's seven would bound at fewer than the limit."""
+    hidden = "\n".join(f"               (h{i} (provider-result providers.worker :model \"claude-sonnet-5-5\" "
+                       f":effort \"high\" :prompt (implement :job job)))" for i in range(13))
+    source = demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1").replace(
+        "(tests (command-result tests :returns CheckRun))", "(tests (command-result tests :returns CheckRun))\n" + hidden)
+    assert refusal_code(tmp_path, source) == "plan_bound_below_one"
