@@ -22,6 +22,7 @@ import difflib
 import hashlib
 import html
 import json
+import math
 import shlex
 from pathlib import Path
 from typing import Any
@@ -172,11 +173,13 @@ def tokens(usage: dict[str, Any] | None) -> str:
 
 
 def cost_text(usage: dict[str, Any] | None) -> str:
-    """`USD 3.87`, `USD 0.0133` below a dollar, `at least USD …` for a partial figure, `unknown` when no attempt
-    was priced."""
+    """`USD 3.87`, `USD 0.0133` below a dollar, two significant digits below a hundredth of a cent (`USD 0.000021`),
+    `at least USD …` for a partial figure, `unknown` when no attempt was priced."""
     if not usage or usage.get("cost_usd") is None:
         return "unknown"
-    figure = f"USD {usage['cost_usd']:.2f}" if usage["cost_usd"] >= 1 else f"USD {usage['cost_usd']:.4f}"
+    cost = usage["cost_usd"]
+    figure = f"USD {cost:.2f}" if cost >= 1 else f"USD {cost:.4f}" if cost >= 0.0001 or cost == 0 else (
+        f"USD {cost:.{1 - math.floor(math.log10(cost))}f}")
     return f"at least {figure}" if usage.get("partial") else figure
 
 

@@ -1335,7 +1335,7 @@ def test_an_empty_link_or_image_in_a_referees_text_gives_no_link_or_image(tmp_pa
 
 
 @pytest.mark.parametrize(("cost", "text"), [(0.0133, "at least USD 0.0133"), (0.5, "at least USD 0.5000"),
-                                            (3.871, "at least USD 3.87")])
+                                            (3.871, "at least USD 3.87"), (0.0000209, "at least USD 0.000021")])
 def test_a_priced_cost_below_a_dollar_shows_four_decimals(cost, text):
     from orchestrator.observability.review_report import cost_text
 
