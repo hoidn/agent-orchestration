@@ -383,6 +383,19 @@ the search and confirmation read-outs. Each lands on this branch with its tests.
 (the packages, the list) merged to `main` before the runtime is cut; the runtime is a detached worktree at that
 commit, as FT-1's was.
 
+### Using the offline readouts
+
+Run `python -m experiments.seed_select.judge prepare-calibration` to prepare the blind first and retest pools. Use `join-pool` on each set of returned ratings, then `evaluate-calibration` for the staged judge decision. Each command's `--help` lists its input paths. The gate binds the frozen family and its ledger prefix. Once the gate selects Sonnet, pass `--judge claude-sonnet-5-5 --gate G --family F` to `prepare-pool` for the search or confirmation.
+
+For a judged stage, combine its joined pools and give the combined receipt to the readout. `J` is the selected judge, `F` is the frozen family, `L` is the study ledger and `S` is the stage schedule.
+
+```sh
+python -m experiments.seed_select.judge aggregate-ratings --joins joined-*.json --judge "$J" --ledger "$L" --family "$F" --out ratings.json
+python -m experiments.seed_select.selection_readout --family "$F" --schedule "$S" --ledger "$L" --gate "$G" --ratings ratings.json --out result.json
+```
+
+Under the qualified hidden-test fallback, omit `--ratings`. Omitting `--gate` produces a measure-free report. Rehearsals carry their execution mode through these receipts.
+
 ## 10. Relation to other lines
 
 - **L3** shares the family and the scorer and runs Opus-planned against Opus alone after the reset. Its records are
@@ -486,3 +499,4 @@ A row `| <date> | STOP seed-select | ... |` stops every start.
 | 2026-12-10 | S0b search allocation rehearsal, zero experiment calls | On `cdbf096c4` the S5 CLI used the canonical FT-1 receipt (eight direct Haiku observations, six passes) and an explicitly synthetic S4 screen with two search-band tasks. Each of the three declared effect scenarios used 400 repetitions and 40 fresh simulated tasks per repetition. Two invocations with seed 20261210 returned byte-identical JSON. Report: `/home/ollie/seed-select-results/s0/allocation-rehearsal/structural-committed.json`. The kit reserves the empirical allocation choice until the real family and S4 screen exist. |
 | 2026-12-10 | S0 family cutoff tooling independently verified | On `7238626f8`, both freeze commands read the locally published L3 list and its package/oracle evidence at the scheduled second. The second manifest binds the first and admits only new published IDs as held-out. A dated empty delta is valid. Fifty-eight runner tests passed. A read-only historical check at 11:40 PST recovered `b71875f68f6d` and all 31 matching package digests. Neither study freeze was performed. |
 | 2026-12-10 | S0 end-to-end S3 rehearsal, zero experiment spend | In the first synthetic rehearsal eight programs settled; preparation refused the Sonnet reference because the command omits the default Claude model. The stopped ledger remained closed on re-entry. On `1f023e394534` the record and environment still have to match the expected model. A fresh S1 and S3 rehearsal passed all nine S3 units, including Sonnet, with 14 Haiku, 1 Sonnet and 3 Luna stand-in calls. Re-entry left all nine settlements and the entire readout unchanged. [S3 rehearsal receipt on this machine](/home/ollie/seed-select-results/s0/s3-rehearsal-02/verification-summary.json). |
+| 2026-12-10 | S0b independent review of the offline calibration gate | On `d277b0029`, the public offline commands exercised Haiku alone, failed Haiku followed by Sonnet on the same calibration batches, and canonical aggregation of multiple tasks and batches. Known false-qualification cases were rejected, including incomplete original coverage, a forbidden-model observation, early top-up success, rerated original scores, and a top-up with no ratings. Sixteen focused judge tests passed. These are apparatus checks using synthetic receipts. |
