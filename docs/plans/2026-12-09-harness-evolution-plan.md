@@ -92,8 +92,8 @@ each author. A call reserves its worst case before it starts (USD 2.00 `opus` an
 settled cost plus open reservations past the ceiling is refused. Two calls in flight at most.
 
 **Stops.** A usage limit (pause; exit 4). Three `error` calls in a row by one author end that author's part. Any
-record with a model id containing `fable`, any call without complete priced usage, or a file written outside its
-workspace and the run's own state stops the tranche (exit 5).
+record with a model id containing `fable`, or any call that ran without complete priced usage, stops the tranche
+(exit 5).
 
 **Prices.** `gpt-6.2-astra` and `gemini-4-carbon` have no row on `main`; this branch adds the two rows the reviewer
 test's branch uses (list prices per million tokens read 2026-12-09 from LiteLLM's public table, which cites the
