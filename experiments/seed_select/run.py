@@ -1022,8 +1022,7 @@ def band_wide_check(screen_rows, settled):
 
 def readout(ledger, stage, tasks):
     entries = rows(ledger)
-    mode = next((row.get("mode", "unrecorded") for row in entries
-                 if row["event"] == "seed_identity" and row["stage"] == stage), "unrecorded")
+    pin = next((row for row in entries if row["event"] == "seed_identity" and row["stage"] == stage), {})
     mine = stage_entries(entries, stage)
     settled, started = observed_settlements(mine), events(mine, "start")
     found = []
@@ -1036,7 +1035,9 @@ def readout(ledger, stage, tasks):
         own = [c for c in found if c["cell"].split("/")[2] == program and c["status"] == "observed"]
         programs[program] = {"passed": sum(c["passed"] is True for c in own), "observed": len(own),
                              "usd_per_unit": round(sum(c["usd"] for c in own) / len(own), 4) if own else None}
-    out = {"stage": stage, "mode": mode, "cells": found, "programs": programs, "usd_committed": round(committed_usd(mine), 4),
+    out = {"stage": stage, "mode": pin.get("mode", "unrecorded"), "runtime": pin.get("runtime"),
+           "family_identity": pin.get("family"), "wide_identity": pin.get("wide"), "cells": found, "programs": programs,
+           "usd_committed": round(committed_usd(mine), 4),
            "codex_weekly_used": codex_used(entries), "closed": closed(entries),
            "held": [row["cell"] for row in mine if row["event"] == "held"],
            "note": "Hidden-set passes and measure-free figures; no program is ranked here. Void cells are listed "

@@ -289,6 +289,11 @@ def test_rehearsal_evidence_is_labelled_and_cannot_seed_a_live_stage(tmp_path):
     kit.pin_run(ctx, "s1")
     report = kit.readout(ctx.ledger, "s1", [kit.SMOKE])
     assert report["mode"] == "rehearsal" and "synthetic" in kit.markdown(report).lower()
+    ctx.family_identity = "family-digest"
+    kit.pin_run(ctx, "s2")
+    receipt = kit.readout(ctx.ledger, "s2", [])
+    assert (receipt["runtime"], receipt["family_identity"], receipt["wide_identity"]) == (
+        "runtime", "family-digest", "wide")
     ctx.mode = "live"
     with pytest.raises(SystemExit, match="mode"):
         kit.pin_run(ctx, "s2")
