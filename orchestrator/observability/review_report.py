@@ -172,10 +172,11 @@ def tokens(usage: dict[str, Any] | None) -> str:
 
 
 def cost_text(usage: dict[str, Any] | None) -> str:
-    """`USD 0.001234`, `at least USD …` for a partial figure, `unknown` when no attempt was priced."""
+    """`USD 3.87`, `USD 0.0133` below a dollar, `at least USD …` for a partial figure, `unknown` when no attempt
+    was priced."""
     if not usage or usage.get("cost_usd") is None:
         return "unknown"
-    figure = f"USD {usage['cost_usd']:.2f}" if usage["cost_usd"] >= 0.01 else f"USD {usage['cost_usd']:.6f}"
+    figure = f"USD {usage['cost_usd']:.2f}" if usage["cost_usd"] >= 1 else f"USD {usage['cost_usd']:.4f}"
     return f"at least {figure}" if usage.get("partial") else figure
 
 

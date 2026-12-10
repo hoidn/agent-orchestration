@@ -71,7 +71,7 @@ round 1  claude   not accept   0 blocker  1 major  1 minor    0.2s
 round 1  codex    accept       0 blocker  0 major  1 minor    0.1s
 round 1  gemini   not accept   1 blocker  0 major  1 minor    0.3s
          split: 2 of 3 do not accept; 2 passages, 1 raised by more than one seat; 1 about the whole document; 1 quote not found
-usage    44 tokens   priced at least USD 0.000209   (2 calls unknown)
+usage    44 tokens   priced at least USD 0.0002   (2 calls unknown)
 report   note.review/report.html
 ```
 
