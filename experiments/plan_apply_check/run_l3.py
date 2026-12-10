@@ -1,11 +1,12 @@
 """L3 of docs/plans/2026-12-09-agent-plan-and-apply-plan.md: plan and apply on FT-1 stage A's eight check-withheld
-tasks, scored by each package's hidden set. Three arms: the plan written by `claude-opus-5-5` high, or by
-`claude-haiku-5-5` high (the labelled comparison arm), both applied with worker `claude-sonnet-5-5` high and reviewer
-`gpt-6-luna` high through the same bindings, written before planning; and `claude-opus-5-5` high alone (`direct`):
-one agent session given the task statement only (l3_direct/direct.orc), no plan, in the same kind of workspace. The
-terms are frozen in the plan's ledger.
+tasks, scored by each package's hidden set. Two arms: the plan written by `claude-opus-5-5` high, applied with
+worker `claude-sonnet-5-5` high and reviewer `gpt-6-luna` high through bindings written before planning; and
+`claude-opus-5-5` high alone (`direct`): one agent session given the task statement only (l3_direct/direct.orc), no
+plan, in the same kind of workspace. The tasks are l3/tasks.json's, the first the smoke; a package copied and
+audited under l3/tasks (l3_tasks.py) is read there, any other from FT-1's runtime. The terms are in the plan's
+ledger.
 
-  PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke triple, then the other 21 runs
+  PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke pair, then every other task
   python run_l3.py rehearsal RECORDS CLAUDE CODEX [ARM]               one task and arm (opus by default), stand-in
                                                                        CLIs, no provider call
   python run_l3.py readout RECORDS                                     the read-out from the run records
@@ -45,10 +46,10 @@ FT1_ARMS = ("pipeline", "sonnet", "haiku", "luna")
 STATE = Path.home() / ".local/state/plan-apply-check"
 PYTHON = "/home/ollie/miniconda3/bin/python"
 CODEX = Path.home() / ".local/codex-0.171.0/bin/codex"
-SMOKE = "30b990b4ca-withheld"
-ARMS = {"opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5", "direct": "claude-opus-5-5"}
+TASK_LIST, COPIES = KIT / "l3" / "tasks.json", KIT / "l3" / "tasks"
+ARMS = {"opus": "claude-opus-5-5", "direct": "claude-opus-5-5"}
 DIRECT = KIT / "l3_direct" / "direct.orc"
-PLANNER_CALL_USD = {"claude-opus-5-5": 2.0, "claude-haiku-5-5": 0.5}
+PLANNER_CALL_USD = {"claude-opus-5-5": 2.0}
 WORKER, REVIEWER = "claude-sonnet-5-5", "gpt-6-luna"
 WORKER_CALL_USD, RUN_USD, PLAN_USD = 2.0, 3.0, 3.0
 DIRECT_CALL_USD, DIRECT_USD = 2.0, 8.0  # a direct session's claimed price and its reserved worst case
@@ -80,12 +81,12 @@ def bindings(planner: str) -> dict:
 
 
 def tasks() -> list[str]:
-    selected = json.loads((FT1_RT / "experiments/ft1/oracle.json").read_text())["selected"]
-    return [SMOKE] + [task for task in selected if task != SMOKE]
+    """The check's tasks in launch order, the smoke first (l3/tasks.json, written after the oracle check)."""
+    return json.loads(TASK_LIST.read_text())["tasks"]
 
 
 def package(task: str) -> Path:
-    return FT1_RT / "experiments/seed_set/tasks" / task
+    return COPIES / task if (COPIES / task).is_dir() else FT1_RT / "experiments/seed_set/tasks" / task
 
 
 def job(task: str) -> str:
@@ -544,8 +545,7 @@ def readout(records: Path, stage_a: Path = FT1_READOUT) -> str:
                      f"{r.get('passed')} | {r.get('hidden_failing', '-')} | {r.get('usd_total')} | {r.get('why') or ''} "
                      f"| {len(r.get('scan_hits', []))} | {len(r.get('tool_paths_outside', []))} |")
     lines += ["", *stage_a_lines(results, stage_a)]
-    lines += ["", *paired_lines(results, "opus", "direct", "Opus-planned against Opus alone"),
-              *paired_lines(results, "haiku", "direct", "Haiku-planned (the labelled comparison) against Opus alone")]
+    lines += ["", *paired_lines(results, "opus", "direct", "Opus-planned against Opus alone")]
     incidents = [r for r in results if r.get("incident")]
     lines += ["", "Incidents (left out of the pass counts above):", ""]
     lines += [f"- {r['task']} {r['arm']}: {r['incident']}; " + "; ".join(r.get("scan_hits", [])[:5]) for r in incidents]
@@ -627,12 +627,12 @@ def main(argv: list[str]) -> int:
     if mode == "rehearsal":
         clis = {"claude": argv[2], "codex": argv[3]}
         REHEARSAL_ENV.update({name: os.environ[name] for name in ("AGENT_SHIM_PLAN", "CLAUDE_CONFIG_DIR", "CODEX_HOME")})
-        results = stage(records, clis, True, [SMOKE], (argv[4] if len(argv) > 4 else "opus",))
+        results = stage(records, clis, True, tasks()[:1], (argv[4] if len(argv) > 4 else "opus",))
     else:
         if os.environ.get("PLAN_APPLY_SPEND_AUTHORIZED") != "yes":
             raise SystemExit("set PLAN_APPLY_SPEND_AUTHORIZED=yes once the ledger row is written")
         clis = live_clis()
-        results = stage(records, clis, False, [SMOKE])
+        results = stage(records, clis, False, tasks()[:1])
         if faults := smoke_ok(results):
             print("smoke stopped the check:", faults, file=sys.stderr)
             print(readout(records))

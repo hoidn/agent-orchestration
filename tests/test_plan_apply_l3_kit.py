@@ -16,12 +16,13 @@ def test_a_run_with_a_scan_hit_is_an_incident_outside_the_pass_counts(tmp_path):
     record(tmp_path, "opus", 1, passed=True, usd_total=1.0)
     record(tmp_path, "opus", 2, passed=None, incident="scan hits: 1", scan_hits=["tool call names seed_set/tasks"],
            scored_passed=True, usd_total=1.0)
-    record(tmp_path, "haiku", 1, passed=False, why="run failed", usd_total=0.5)
+    record(tmp_path, "direct", 1, passed=False, why="run failed", usd_total=0.5)
 
     text = run_l3.readout(tmp_path)
 
     assert "| opus | claude-opus-5-5 | 1 of 1 |" in text
-    assert "| haiku | claude-haiku-5-5 | 0 of 1 |" in text
+    assert "| direct | claude-opus-5-5 alone | 0 of 1 |" in text
+    assert "haiku" not in text.split("By task")[0]
     incidents = text.split("Incidents")[1]
     assert "t2" in incidents and "opus" in incidents and "seed_set/tasks" in incidents
     assert "detected by scanning, not prevented" in text
@@ -31,7 +32,6 @@ def test_the_read_out_pairs_the_opus_plan_with_opus_alone_by_task(tmp_path):
     for order, (planned, alone) in enumerate([(True, False), (True, False), (True, True), (False, False)], start=1):
         record(tmp_path, "opus", order, passed=planned, usd_total=2.0)
         record(tmp_path, "direct", order, passed=alone, usd_total=1.0)
-    record(tmp_path, "haiku", 1, passed=False, usd_total=0.5)
 
     text = run_l3.readout(tmp_path)
 
@@ -65,7 +65,7 @@ def test_the_read_out_quotes_stage_a_by_task_beside_the_arms_never_pooled(tmp_pa
     text = run_l3.readout(records, stage_a)
 
     row = next(line for line in text.splitlines() if line.startswith("| t1 |"))
-    assert row.split("|")[2:9] == [" pass ", " - ", " fail ", " pass ", " pass ", " fail ", " fail "]
+    assert row.split("|")[2:8] == [" pass ", " fail ", " pass ", " pass ", " fail ", " fail "]
     assert "not pooled" in text
     assert "| opus | claude-opus-5-5 | 1 of 1 |" in text
 
@@ -93,3 +93,14 @@ def test_stage_a_counts_as_stopped_on_a_stop_or_when_every_started_cell_settled(
     assert not run_l3.ft1_stopped()
     events(ledger, "start", "stop")
     assert run_l3.ft1_stopped()
+
+
+def test_the_task_list_comes_from_its_file_and_copies_shadow_study_2s_packages(tmp_path, monkeypatch):
+    listed = tmp_path / "tasks.json"
+    listed.write_text(json.dumps({"tasks": ["b-withheld", "a-withheld"]}))
+    (tmp_path / "copies" / "a-withheld").mkdir(parents=True)
+    monkeypatch.setattr(run_l3, "TASK_LIST", listed)
+    monkeypatch.setattr(run_l3, "COPIES", tmp_path / "copies")
+    assert run_l3.tasks() == ["b-withheld", "a-withheld"]
+    assert run_l3.package("a-withheld") == tmp_path / "copies" / "a-withheld"
+    assert run_l3.package("b-withheld") == run_l3.FT1_RT / "experiments/seed_set/tasks" / "b-withheld"
