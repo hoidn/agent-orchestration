@@ -108,7 +108,7 @@ def plan_workflow(args: Namespace) -> int:
         print(f"could not plan: no accepted draft in {plan_dir}", file=sys.stderr)
         return 1
     planning.write_manifests(bindings, plan_dir)
-    result = planning.check_plan(plan_dir, bindings)
+    result = planning.check_plan(plan_dir, bindings, allow_prompt_commands=True)
     if not result.accepted:
         print(f"could not plan: the last draft is refused: {result.report}", file=sys.stderr)
         return 1
@@ -146,7 +146,7 @@ def apply_workflow(args: Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     copy = _approved_copy(plan_dir)
-    result = planning.check_plan(copy, bindings)
+    result = planning.check_plan(copy, bindings, allow_prompt_commands=args.allow_prompt_commands)
     refusal = (f"the plan is refused: {result.report}" if not result.accepted else
                f"approved {args.approve}, the plan is now {result.program_digest}"
                if args.approve != result.program_digest else None)

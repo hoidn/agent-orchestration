@@ -123,6 +123,24 @@ def test_a_planner_that_never_succeeds_is_called_five_times(tmp_path):
     assert len((tmp_path / "bin" / ".claude.calls").read_text()) == 5
 
 
+def test_apply_refuses_a_flagged_plan_unless_the_person_allows_its_prompt_commands(tmp_path):
+    flagged = demo_plan().replace("Report what you changed.", "Run `docker build -t app .` first. Report what you changed.")
+    assert flagged != demo_plan()
+    env = setup(tmp_path, {"claude": [draft(flagged), {"result": {"summary": "fixed pages()", "files": ["pager.py"]}}],
+                           "codex": [{"result": {"accept": True, "findings": []}}]})
+
+    planned = cli(tmp_path, env, "plan", JOB)
+
+    assert planned.returncode == 0, planned.stderr
+    assert "[plan_prompt_command_ungranted]" in planned.stdout and "docker" in planned.stdout
+    apply_line = planned.stdout.strip().splitlines()[-1].strip().split()[1:]
+    refused = cli(tmp_path, env, *apply_line)
+    assert refused.returncode == 2 and "[plan_prompt_command_ungranted]" in refused.stderr
+    assert runs(tmp_path) == runs(tmp_path)[:1]
+    allowed = cli(tmp_path, env, *apply_line, "--allow-prompt-commands")
+    assert allowed.returncode == 0, allowed.stderr
+
+
 COMMAND_PLAN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule plan)
   (export run)
@@ -154,8 +172,8 @@ def test_apply_runs_the_bytes_it_checked_when_the_plan_changes_after_the_check(t
     other = COMMAND_PLAN.replace("(defworkflow run", "; changed after the check\n  (defworkflow run")
     real_check = planning.check_plan
 
-    def check_then_change(directory, loaded):
-        result = real_check(directory, loaded)
+    def check_then_change(directory, loaded, **options):
+        result = real_check(directory, loaded, **options)
         (plan / "plan.orc").write_text(other, encoding="utf-8")
         return result
 

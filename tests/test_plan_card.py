@@ -1,0 +1,59 @@
+"""The card shows what a person approves: every prompt in full, and a flag on a prompt that names an ungranted command."""
+from __future__ import annotations
+
+import pytest
+
+from orchestrator.planning import card_lines, check_plan
+from tests.test_plan_apply_cli import demo_plan
+from tests.test_plan_rules import CHECKOUT, FIXTURES, plan_dir
+
+L1B_BINDINGS = CHECKOUT / "experiments" / "plan_apply_check" / "plan-bindings-l1b-haiku.json"
+TRIPWIRE = "plan_prompt_command_ungranted"
+
+
+@pytest.fixture(autouse=True)
+def in_tmp(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+
+def test_the_card_shows_every_prompt_in_full(tmp_path):
+    directory, loaded = plan_dir(tmp_path, demo_plan())
+    result = check_plan(directory, loaded)
+    card = "\n".join(card_lines(result.closed_program, loaded))
+    prompts = [node["prompt"]["template"] for node in _providers(result.closed_program)]
+    assert len(prompts) == 3
+    for template in prompts:
+        for line in template.split("\n"):
+            assert line in card
+
+
+def _providers(closed: dict) -> list[dict]:
+    from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+    return [node for node in _ast_nodes(closed["body"]) if node.get("k") == "perform" and node["class"] == "provider"]
+
+
+@pytest.mark.parametrize("arm", ["haiku", "luna"])
+def test_the_cheap_planners_job_7_plans_are_flagged(tmp_path, arm):
+    """L1b job 7: both cheap planners told an agent to run `docker`, which the bindings do not grant."""
+    directory, loaded = plan_dir(tmp_path, (FIXTURES / f"job7_{arm}.orc").read_text(encoding="utf-8"), L1B_BINDINGS)
+    refused = check_plan(directory, loaded)
+    assert not refused.accepted and f"[{TRIPWIRE}]" in refused.report and "docker" in refused.report
+    allowed = check_plan(directory, loaded, allow_prompt_commands=True)
+    assert allowed.accepted
+    flagged = [line for line in card_lines(allowed.closed_program, loaded) if TRIPWIRE in line]
+    assert flagged and all("docker" in line for line in flagged)
+
+
+@pytest.mark.parametrize("arm", ["opus", "astra"])
+def test_the_strong_planners_job_7_plans_are_not_flagged(tmp_path, arm):
+    directory, loaded = plan_dir(tmp_path, (FIXTURES / f"job7_{arm}.orc").read_text(encoding="utf-8"), L1B_BINDINGS)
+    result = check_plan(directory, loaded)
+    assert result.accepted, result.report
+    assert not [line for line in card_lines(result.closed_program, loaded) if TRIPWIRE in line]
+
+
+def test_a_granted_command_line_in_a_prompt_is_not_flagged(tmp_path):
+    source = demo_plan().replace("Report what you changed.", "Run `python -c print('1 passed')`. Report what you changed.")
+    assert source != demo_plan()
+    directory, loaded = plan_dir(tmp_path, source)
+    assert check_plan(directory, loaded).accepted

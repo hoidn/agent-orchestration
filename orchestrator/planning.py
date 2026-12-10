@@ -150,9 +150,10 @@ def _render_report(diagnostic: LispFrontendDiagnostic, source: str) -> str:
     return "\n".join(lines)
 
 
-def check_plan(plan_dir: Path | str, bindings: Bindings) -> CheckResult:
+def check_plan(plan_dir: Path | str, bindings: Bindings, *, allow_prompt_commands: bool = False) -> CheckResult:
     """Compile `plan.orc` with the plan directory's two manifests passed explicitly and entry `plan::run`, then apply
-    the plan rules to the closed program with `bindings`, the person's file read before planning.
+    the plan rules to the closed program with `bindings`, the person's file read before planning, and the prompt
+    tripwire (`prompt_command_flags`) unless `allow_prompt_commands`.
 
     Nothing of the plan runs. A refusal's report is its first diagnostic as `line:column: [code] message` and notes.
     """
@@ -170,6 +171,8 @@ def check_plan(plan_dir: Path | str, bindings: Bindings) -> CheckResult:
         return CheckResult(False, f"1:1: [plan_unreadable] {exc}", None, None)
     closed = json.loads(Path(result.artifact_path).read_text(encoding="utf-8"))
     refusals = plan_rule_refusals(closed, bindings)
+    if not refusals and not allow_prompt_commands:
+        refusals = [_tripwire_refusal(flag) for flag in prompt_command_flags(closed, bindings)[:1]]
     if refusals:
         return CheckResult(False, refusals[0].report(), None, None)
     return CheckResult(True, "", result.program.digest, closed)
@@ -467,6 +470,48 @@ def _performs(closed_program: Mapping[str, Any]) -> list[tuple[str, dict]]:
             for workflow, site in closed_program["sites"]]
 
 
+# The prompt tripwire. A command line in a prompt is a backticked span of two or more words, a line that starts with
+# `$ `, or a word, an optional second word and then an option (`-x`, `--xx`); its program is its first word. The
+# granted command lines are removed from the prompt first. It catches a plan that honestly tells an agent to run an
+# ungranted program; it is not containment: an agent step is unconfined and can run anything whatever its prompt says.
+TRIPWIRE = "plan_prompt_command_ungranted"
+BACKTICKED = re.compile(r"`([^`\n]+)`")
+LINE_LEADING = re.compile(r"^[ \t]*\$[ \t]+(\S+)", re.M)
+BEFORE_OPTION = re.compile(r"(?<![\w./-])([a-z][\w+-]*)\s+(?:[a-z][\w.-]*\s+)?--?[a-z][\w-]*")
+WORD = re.compile(r"[A-Za-z][\w+-]*")
+
+
+def prompt_programs(template: str, granted_lines: list[str]) -> set[str]:
+    """The programs of the command lines `template` names, after removing each granted command line from it."""
+    for line in granted_lines:
+        template = template.replace(line, " ")
+    found = {span.split()[0] for span in BACKTICKED.findall(template) if len(span.split()) > 1}
+    found |= set(LINE_LEADING.findall(template)) | set(BEFORE_OPTION.findall(template))
+    return {name for name in found if WORD.fullmatch(name)}
+
+
+def prompt_command_flags(closed_program: Mapping[str, Any], bindings: Bindings) -> list[tuple[str, dict, list[str]]]:
+    """Each agent step whose prompt names a program no granted command row runs: (label, node, programs)."""
+    granted_lines = [" ".join(row["argv"]) for row in bindings.commands.values()]
+    granted = {row["argv"][0] for row in bindings.commands.values()}
+    flags = []
+    for label, node in _performs(closed_program):
+        names = sorted(prompt_programs(node["prompt"]["template"], granted_lines) - granted) if is_agent_step(node) else []
+        if names:
+            flags.append((label, node, names))
+    return flags
+
+
+def _granted_text(bindings: Bindings) -> str:
+    return ", ".join(sorted({row["argv"][0] for row in bindings.commands.values()})) or "nothing"
+
+
+def _tripwire_refusal(flag: tuple[str, dict, list[str]]) -> Refusal:
+    label, node, names = flag
+    return Refusal(TRIPWIRE, _span(node), f"the prompt of `{label}` names {', '.join(names)}, which no granted command "
+                   "runs; apply runs this plan only with --allow-prompt-commands")
+
+
 NOT_LIMITED = ("what an agent step reads, writes or runs, in this directory or outside it (the planner too: it ran "
                "unconfined); how long a step takes; its tokens (apply --max-cost-usd stops between steps); a resume "
                "starts an unfinished step again")
@@ -474,7 +519,8 @@ NOT_LIMITED = ("what an agent step reads, writes or runs, in this directory or o
 
 def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[str]:
     """The card of an accepted plan: one row per effect site with the most times one run can start it, then the
-    agent-step bound per model against the person's limit, the commands, and what the plan does not limit."""
+    agent-step bound per model against the person's limit, the commands, the tripwire's flags, what the plan does not
+    limit, and every agent step's prompt in full."""
     performs = _performs(closed_program)
     lines = [f"at most  {'step':<28} who or what"]
     for label, node in performs:
@@ -490,7 +536,16 @@ def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[st
                  f"(limit {bindings.max_agent_steps}){': ' + per_model if per_model else ''}")
     lines.append(f"commands     at most {bound(closed_program, is_command_step)} in one run"
                  f"{': ' + '; '.join(commands) if commands else ''}")
+    for label, _, names in prompt_command_flags(closed_program, bindings):
+        lines.append(f"flagged      [{TRIPWIRE}] the prompt of `{label}` names {', '.join(names)}; the granted "
+                     f"commands run {_granted_text(bindings)}. A tripwire for an honest plan, not containment: apply "
+                     "refuses this plan unless given --allow-prompt-commands")
     lines.append(f"not limited  {NOT_LIMITED}")
+    lines.append("prompts      each agent step's prompt in full; {name} is filled when the step runs")
+    for label, node in performs:
+        if is_agent_step(node):
+            lines.append(f"  {label}")
+            lines += [f"    {line}".rstrip() for line in node["prompt"]["template"].split("\n")]
     return lines
 
 
@@ -514,7 +569,7 @@ def recorded_bindings(plan_dir: Path | str) -> Bindings:
 def _check_entry(plan_dir: Path, inputs_path: Path) -> int:
     document = json.loads(inputs_path.read_text(encoding="utf-8"))
     (plan_dir / "plan.orc").write_text(_strip_fence(document["source"]), encoding="utf-8")
-    result = check_plan(plan_dir, recorded_bindings(plan_dir))
+    result = check_plan(plan_dir, recorded_bindings(plan_dir), allow_prompt_commands=True)
     _write_result({"accepted": result.accepted, "report": result.report})
     return 0
 

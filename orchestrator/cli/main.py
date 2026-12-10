@@ -364,6 +364,8 @@ def create_parser() -> argparse.ArgumentParser:
     apply_parser.add_argument('plan_dir', type=str, metavar='DIR', help='The plan directory `plan` printed')
     apply_parser.add_argument('--approve', type=str, required=True, metavar='DIGEST',
                               help='The digest `plan` printed; any other plan is refused')
+    apply_parser.add_argument('--allow-prompt-commands', action='store_true',
+                              help='Run a plan whose card flags a prompt naming a command the bindings do not grant')
     _add_spend_cap(apply_parser)
     _add_chat(apply_parser)
     apply_parser.add_argument('--quiet', action='store_true', help='Suppress non-error output')
