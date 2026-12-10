@@ -1425,6 +1425,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   confirmation run (`tag` `whole`): `site`, `setting` (`control`, the
   candidate, or `tuned`), the fork or confirmation directory, `exit`,
   `check`, `check_reached`, `verify` (null without `--verify`), `pass`, `own_calls`,
+  `metered` (every provider attempt has complete priced usage),
   `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd`; a
   confirmation row also has `run_id` and `run_root`. A fork's workspace is
   deleted once its row is written; its run root and `fork.json` are kept.
@@ -1459,7 +1460,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   line per site that is not tunable, a table led by `site` with one row per
   setting tried (pass count, own calls, own priced cost, mean run-equivalent
   cost, the change against the parent's cost or `check failed` or
-  `unstable`, and `chosen`), `screen` (forks, their calls and cost, then the
+  `unstable`, and `chosen`; a row with an unmetered fork shows `-` for both
+  costs and `unmetered` in place of the change, and `screen` counts the
+  unmetered forks it did not price), `screen` (forks, their calls and cost, then the
   same forks as whole runs priced from the parent's recorded usage), `tuned`
   (the patch and how many sites changed, or that none did), `confirm` (whole
   runs, passes, calls, cost), `result` (passes of the whole runs, and their

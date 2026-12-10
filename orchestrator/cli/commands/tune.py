@@ -391,7 +391,7 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     passed, reached, verified = answers(tune, into, relative, record["binds"], record["snapshot"]["journal_bytes"])
     row = {"tag": "inherited", "site": site.key, "setting": setting, "fork": str(into), "exit": status,
            "check": passed, "check_reached": reached, "verify": verified, "pass": passed and verified is not False,
-           "own_calls": own["calls"],
+           "own_calls": own["calls"], "metered": _metered(own),
            "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": site.calls_before + own["calls"],
            "run_equivalent_usd": site.cost_before + (own["cost_usd"] or 0.0)}
     _append(tune, row)
@@ -434,8 +434,13 @@ def strip_workspace(into: Path, relative: Path) -> None:
     kept.rename(into / "workspace" / relative)
 
 
+def _metered(own: dict) -> bool:
+    """Every provider attempt of the run has complete priced usage."""
+    return not (own["unknown_attempts"] or own["partial"])
+
+
 def _require_metered(own: dict, into: Path) -> None:
-    if own["unknown_attempts"] or own["partial"]:
+    if not _metered(own):
         raise TuneStop("tune_unmetered", f"an attempt of {into} has no complete priced usage")
 
 
@@ -553,8 +558,9 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
     passed, reached, verified = answers(tune, into, run_root.relative_to(into / "workspace"), binds)
     row = {"tag": "whole", "site": None, "setting": "tuned", "confirm": str(into), "run_id": run_root.name,
            "run_root": str(run_root), "exit": status, "check": passed, "check_reached": reached, "verify": verified,
-           "pass": passed and verified is not False, "own_calls": own["calls"], "own_cost_usd": own["cost_usd"] or 0.0,
-           "run_equivalent_calls": own["calls"], "run_equivalent_usd": own["cost_usd"] or 0.0}
+           "pass": passed and verified is not False, "own_calls": own["calls"], "metered": _metered(own),
+           "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": own["calls"],
+           "run_equivalent_usd": own["cost_usd"] or 0.0}
     _append(tune, row)
     _require_metered(own, into)
     return row
@@ -630,18 +636,22 @@ def _site_lines(tune: Tune, site: Site, parent_cost: float) -> list[str]:
                    else "check failed" if passes < len(tried)
                    else "passes, not cheaper" if setting != "control" and equivalent >= control
                    else f"{(equivalent / parent_cost - 1) * 100:.1f}%" if parent_cost else "unpriced")
+        own, equivalent_usd = f"{sum(row['own_cost_usd'] for row in tried):.4f}", f"{equivalent:.4f}"
+        if not all(row["metered"] for row in tried):
+            own, equivalent_usd, against = "-", "-", "unmetered"
         label = "control" if setting == "control" else f"{setting['provider']} {setting['model']} {setting['effort']}"
         lines.append(f"{site.key if index == 0 else '':<28}  {label:<40}  {passes}/{len(tried):<2}  "
-                     f"{sum(row['own_calls'] for row in tried):>5}  {sum(row['own_cost_usd'] for row in tried):>7.4f}"
-                     f"  {equivalent:>14.4f}  {against:>14}"
+                     f"{sum(row['own_calls'] for row in tried):>5}  {own:>7}  {equivalent_usd:>14}  {against:>14}"
                      f"{'  chosen' if setting == chosen and site.key in tune.screened else ''}")
     return lines
 
 
 def _screen_lines(tune: Tune) -> list[str]:
     forks = [row for row in tune.rows if row["tag"] == "inherited"]
+    unmetered = sum(not row["metered"] for row in forks)
     return [f"screen   {len(forks)} forks, {sum(row['own_calls'] for row in forks)} provider calls, "
-            f"USD {sum(row['own_cost_usd'] for row in forks):.4f} priced",
+            f"USD {sum(row['own_cost_usd'] for row in forks):.4f} priced"
+            + (f", {unmetered} forks unmetered and not priced" if unmetered else ""),
             f"         the same {len(forks)} as whole runs, from the parent's recorded usage: "
             f"{sum(row['run_equivalent_calls'] for row in forks)} calls, "
             f"USD {sum(row['run_equivalent_usd'] for row in forks):.4f}"]

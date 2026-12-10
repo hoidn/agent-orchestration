@@ -291,8 +291,12 @@ def test_an_attempt_without_priced_usage_stops_the_tune(tmp_path):
                  'elif tool == "claude" and "stream-json" in argv:')
     result = _tune(kit, run_id, tmp_path, [HAIKU])
     rows = _log(tmp_path)
+    unmetered = [line for line in result.stdout.splitlines() if HAIKU["model"] in line and "  " in line.strip()]
     assert (result.returncode, "[tune_unmetered]" in result.stderr, [row["setting"] for row in rows],
-            len(_lines(result, "stopped"))) == (1, True, ["control", HAIKU], 1), result.stderr
+            len(_lines(result, "stopped")), [row["metered"] for row in rows]) == (
+        1, True, ["control", HAIKU], 1, [True, False]), result.stderr
+    # the unmetered row shows its pass count and calls, and no priced figure or percentage
+    assert [FIGURE.findall(line) for line in unmetered] == [["1/1", "1"]], result.stdout
 
 
 def test_repeats_run_every_setting_k_times_through_the_command(tmp_path):
