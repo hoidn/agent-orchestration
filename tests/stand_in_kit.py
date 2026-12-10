@@ -6,7 +6,9 @@ installed as `claude`, `codex` and `agy`). Item `i` of the map runs in `ws/revie
 the serial call runs in `ws` and is named `serial`. `Kit.plan({name: mode})` selects each call's behavior; the plan
 file is read at every launch, so a test can change it before `resume`. Modes:
 
-- `ok` (default): write `reviews/<name>.md` and the result bundle naming it, exit 0;
+- `ok` (default): write `reviews/<name>.md` and the result bundle naming it, exit 0; installed as `agy`, the
+  bundle goes where the prompt's `- path:` line says, a relative path resolved against the launch directory, as
+  `agy` 1.5.27 did in the review panel's first live check (the others use `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`);
 - `fail`: print to stderr and exit 3;
 - `fail_escaped`: start a child in a session of its own, with no standard streams, that keeps the result locator
   (it waits for `Kit.release(name)`, at most 60 s), then fail as `fail`;
@@ -71,6 +73,7 @@ those a killed run left under any workspace (a command's workspace-relative loca
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -110,8 +113,21 @@ WORKFLOW = '''\
 '''
 
 CONVERSE = r'''
-import queue, threading, uuid
+import queue, re, threading, uuid
 CLI = Path(sys.argv[0]).name
+def strings(value):
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for item in items for text in strings(item)]
+def result_locator(texts):
+    """`agy` writes its result where its prompt's `- path:` line says, a relative path resolved against its own
+    working directory (agy 1.5.27, review panel L1); the others use ORCHESTRATOR_OUTPUT_BUNDLE_PATH."""
+    named = [path for text in texts for path in re.findall(r"^- path: (.+)$", text, re.M)]
+    if CLI != "agy" or not named:
+        return Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"])
+    (Path.cwd() / named[-1]).parent.mkdir(parents=True, exist_ok=True)
+    return Path.cwd() / named[-1]
 def resumed(flag, default):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
 SID = resumed("--resume", "00000000-0000-4000-8000-00000000c0de")
@@ -184,8 +200,9 @@ def converse():
     else:
         emit({"type": "system", "subtype": "init", "session_id": SID, "uuid": str(uuid.uuid4())})
     (kit / f"started-{name}").write_text(str(os.getpid()))
-    turns, raw = 0, lines.get()
+    turns, raw, texts = 0, lines.get(), []
     while raw is not None:
+        texts.extend(strings(json.loads(raw)) if raw.strip().startswith(b"{") else [])
         if mode == "converse_exit_early":
             os._exit(3)         # the reader thread still holds stdin
         if mode == "converse_garbled":
@@ -219,7 +236,7 @@ def converse():
               "parent_tool_use_id": None, "session_id": SID, "uuid": str(uuid.uuid4())})
     report = Path("reviews") / f"{name}.md"
     (root / report).write_text(f"{name} done\n")
-    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(str(report)))
+    result_locator(texts).write_text(json.dumps(str(report)))
     sys.exit(0)
 '''
 
@@ -378,6 +395,20 @@ class Kit:
     def attempt_dir(self, name: str) -> Path:
         """The attempt directory of the latest launch of `name` (the directory of its result locator)."""
         return Path((self.control / f"attempt-{name}").read_text()).parent
+
+    def sent_as_digested(self, name: str) -> bytes:
+        """The prompt `name`'s latest attempt was sent (`prompt.txt`), with its absolute result path put back in the
+        workspace-relative form the run digested; checked against the `prompt` input part of that attempt's
+        `started` row, so the delivered prompt differs from the digested one in that path alone."""
+        attempt = self.attempt_dir(name)
+        absolute = str(attempt / "result.json")
+        digested = (attempt / "prompt.txt").read_bytes().replace(
+            absolute.encode(), os.path.relpath(absolute, self.ws).encode())
+        (run,) = (self.ws / ".orchestrate" / "runs").iterdir()
+        (started,) = [row for row in map(json.loads, (run / "memo.jsonl").read_text().splitlines())
+                      if row["record"] == "started" and run / row["result_path"] == attempt / "result.json"]
+        assert "sha256:" + hashlib.sha256(digested).hexdigest() == started["input_parts"]["prompt"]
+        return digested
 
     def launches(self, name: str) -> int:
         """How many times `name` was launched (the lines of `kit/argvs-<name>.jsonl`)."""

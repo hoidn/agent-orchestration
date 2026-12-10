@@ -195,7 +195,12 @@ schema notation, not authored workflow files.
     lexically normalized path of its attempt's `result.json`
     (`<run root>/effects/<identity digest>/attempt-N/result.json`), so the
     value names that file whatever directory the provider writes from. The
-    prompt's `- path:` line is workspace-relative; the memo `result_path`
+    prompt's `- path:` line is workspace-relative in the prompt the run digests
+    and journals; for a call launched outside the workspace root (`:workspace`)
+    the prompt sent (and `prompt.txt`) carries that same absolute path on the
+    line, so no CLI resolves it against its working directory (`agy` 1.5.27
+    resolved a relative one against a `:workspace` launch directory in the
+    review panel's first live check); the memo `result_path`
     (run-root-relative) and the committed result locator
     `<result_root>/<result_path>` are unchanged
     ([State](state.md#memo-records)); commands, and every target through
