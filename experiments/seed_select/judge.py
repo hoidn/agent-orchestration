@@ -206,9 +206,11 @@ def _screen_slots(task_id):
 
 def _write_score_inputs(out, mapping, task_root, judges=(HAIKU,), *, pool_kind="first", include_retest=False):
     records = Path(out) / "records"
-    batches = [{"clones": [str((Path(out) / "clones" / cid).resolve())
-                           for cid in random.SystemRandom().sample(ids, len(ids))]}
-               for ids in mapping["batches"]]
+    existing = sorted(records.glob(f"score-inputs-*-{pool_kind}.json"))
+    batches = load(existing[0])["batches"] if existing else [
+        {"clones": [str((Path(out) / "clones" / cid).resolve())
+                    for cid in random.SystemRandom().sample(ids, len(ids))]}
+        for ids in mapping["batches"]]
     criterion_sha = mapping["criterion_sha256"]
     for judge in judges:
         short = _short_judge(judge)
@@ -221,7 +223,7 @@ def _write_score_inputs(out, mapping, task_root, judges=(HAIKU,), *, pool_kind="
 
 
 def prepare_task_pool(*, work, ledger, task_id, task_root, out, pool_kind, slots, anchor_hidden,
-                      judges=(HAIKU,), include_retest=False, family_identity=None):
+                      judges=(HAIKU,), include_retest=False, family_identity=None, qualification=None):
     """Build a blind per-task pool from exact slot ids in the stage ledger, without judge/provider preparation."""
     work, ledger, task_root, out = map(Path, (work, ledger, task_root, out))
     work, ledger, task_root, out = work.resolve(), ledger.resolve(), task_root.resolve(), out.resolve()
@@ -245,6 +247,13 @@ def prepare_task_pool(*, work, ledger, task_id, task_root, out, pool_kind, slots
     (records_dir / "patches").mkdir(parents=True, exist_ok=True)
     entries = stage_a.rows(ledger)
     provenance = _identity(entries, slots)
+    if qualification:
+        qualified = load_gate(qualification["gate_file"], family_path=qualification["family_file"], ledger_path=ledger)
+        if not qualified.get("qualified") or qualified.get("primary") != "judge" \
+                or judges != (qualified.get("selected_judge"),) \
+                or qualified.get("source_mode") != provenance["source_mode"] \
+                or qualified.get("family_identity") != provenance["family_identity"]:
+            raise SystemExit("search/confirmation pool does not match its qualified judge, family, or source mode")
     if family_identity and provenance["family_identity"] and family_identity != provenance["family_identity"]:
         raise SystemExit("ledger family identity differs from the requested frozen family")
     family_identity = family_identity or provenance["family_identity"]
@@ -271,6 +280,8 @@ def prepare_task_pool(*, work, ledger, task_id, task_root, out, pool_kind, slots
         if any(unit.get(field) != refs[field] for field in refs):
             raise SystemExit(f"{item['slot']}: candidate runtime or seeded baseline differs within the task pool")
     actual_runtime = runtime_commit(Path(refs["runtime"]))
+    if qualification and qualified["ratings"].get("runtime_identity") != actual_runtime:
+        raise SystemExit("pool runtime differs from the qualified calibration runtime")
     identity_runtime = provenance.get("runtime_identity")
     if identity_runtime and not actual_runtime.startswith(identity_runtime):
         raise SystemExit(f"pool runtime {actual_runtime} differs from ledger identity {identity_runtime}")
@@ -336,6 +347,9 @@ def prepare_task_pool(*, work, ledger, task_id, task_root, out, pool_kind, slots
                "source_mode": provenance["source_mode"], "family_identity": family_identity,
                "ledger_prefix_bytes": len(source), "ledger_sha256": _sha_bytes(source),
                "anchor_hidden": anchor_hidden, "judge_models_prepared": list(judges)}
+    if qualification:
+        mapping["qualification"] = qualification | {"gate_sha256": sha256_file(qualification["gate_file"]),
+                                                      "ledger_file": str(ledger)}
     _write(records_dir / "mapping.json", mapping)
     arms = {program: {"source": f"experiments/seed_select/programs/{program}.orc",
                       "entry": f"{program}::run"} for _, program, _ in parsed}
@@ -400,25 +414,23 @@ def prepare_topup_pools(*, work, ledger, family_path, out):
     family = load(family_path)
     gate = load_gate(out / "gate.json", family_path=family_path, ledger_path=ledger)
     model = gate.get("selected_judge")
-    if not model or gate.get("qualified") or not gate.get("topup_slots"):
+    pending = gate.get("topup_slots") or gate.get("topup_pending")
+    if not model or gate.get("qualified") or not pending:
         raise SystemExit("a selected judge and pending calibration top-up are required")
     entries = stage_a.rows(ledger)
     settlements = seed_run.observed_settlements(entries)
     prepared = []
-    for slot in gate["topup_slots"]:
+    for slot in pending:
         attempts = [row for row in entries if row.get("event") == "start" and row.get("cell") == slot]
         if len(attempts) != 1:
             raise SystemExit(f"{slot}: expected exactly one stage attempt for the declared top-up")
         if slot not in settlements or settlements[slot].get("status") != "observed":
             raise SystemExit(f"{slot}: top-up must have an observed stage settlement before offline judging")
         task = slot.split("/")[1]
-        task_root = seed_run.package(task)
-        oracle = seed_run.oracle_entry(task)
-        nodes = seed_run.hidden_nodes(task)
-        failures = set(oracle.get("expected_base_failing", []))
-        if not nodes or not failures or not failures <= set(nodes):
-            raise SystemExit(f"{task}: oracle record does not bind base failures to its hidden node list")
-        anchor_hidden = {"base": (len(nodes) - len(failures)) / len(nodes), "reference": 1}
+        # Reuse the exact package and oracle-control fractions admitted in the canonical first pool.
+        # Looking up a current package here would silently replace the frozen source at top-up time.
+        original = load(out / task / "records" / "mapping.json")
+        task_root, anchor_hidden = Path(original["task"]), original["anchor_hidden"]
         slots = [*_screen_slots(task), f"s4/{task}/direct_sonnet/0", slot]
         prepared.append(prepare_task_pool(work=work, ledger=ledger, task_id=task, task_root=task_root,
                                           out=out / "topup" / task, pool_kind="topup", slots=slots,
@@ -441,7 +453,14 @@ def join_pool(*, out, task_id, pool_kind, judge, ratings_path):
     input_path = records_dir / f"score-inputs-{short}-{pool_kind}.json"
     if not input_path.is_file():
         raise SystemExit(f"{input_path}: these inputs were not staged for the judge and pool kind")
-    if judge == SONNET:
+    qualification = mapping.get("qualification")
+    if qualification:
+        if sha256_file(qualification["gate_file"]) != qualification.get("gate_sha256"):
+            raise SystemExit("pool qualification gate changed")
+        selected = load(qualification["gate_file"]).get("selected_judge")
+        if selected != judge:
+            raise SystemExit("pool ratings do not use the qualified selected judge")
+    elif judge == SONNET:
         gate_root = out.parent.parent if pool_kind == "topup" else out.parent
         gate_path = gate_root / "gate.json"
         if pool_kind == "topup":
@@ -457,15 +476,7 @@ def join_pool(*, out, task_id, pool_kind, judge, ratings_path):
     inputs, ratings = load(input_path), load(ratings_path)
     if ratings.get("judge") != judge or ratings.get("batches") != inputs["batches"]:
         raise SystemExit("rating evidence is bound to another judge or different clone batches")
-    usage = ratings.get("usage")
-    if usage is None:
-        if mapping["source_mode"] == "live":
-            raise SystemExit("live judge ratings need their calls, tokens and priced USD receipt")
-        usage = {"calls": 0, "tokens": 0, "usd": 0}
-    if (not isinstance(usage, dict) or any(type(usage.get(key)) is not int and type(usage.get(key)) is not float
-                                           for key in ("calls", "tokens", "usd"))
-            or any(not math.isfinite(float(usage[key])) or usage[key] < 0 for key in ("calls", "tokens", "usd"))):
-        raise SystemExit("judge usage receipt must contain nonnegative calls, tokens and priced USD")
+    usage = _rating_usage(ratings, mapping["source_mode"])
     expected = blinding.judged_patches(out, mapping)
     supplied = ratings.get("judged_patches")
     if supplied != expected:
@@ -473,18 +484,33 @@ def join_pool(*, out, task_id, pool_kind, judge, ratings_path):
     joined = summarize.join(str(ratings_path), ratings["batches"], ratings["value"], mapping["batches"],
                             criteria=("quality",))
     records, pool_row, patch_shas = _records_from_join(mapping, out, task_id, pool_kind, judge, joined, supplied)
-    usage = {"calls": usage["calls"], "tokens": usage["tokens"], "usd": usage["usd"], "complete": True}
     result = {"schema": SCHEMA_RATINGS, "task": task_id, "pool": pool_kind, "judge": judge,
               "source_mode": mapping["source_mode"], "family_identity": mapping["family_identity"],
+              "runtime_identity": mapping["runtime_commit"],
               "ledger_prefix_bytes": mapping["ledger_prefix_bytes"], "ledger_sha256": mapping["ledger_sha256"],
               "mapping_file": str(mapping_path), "mapping_sha256": sha256_file(mapping_path),
               "ratings_file": str(ratings_path), "ratings_sha256": sha256_file(ratings_path),
               "input_file": str(input_path), "input_sha256": sha256_file(input_path),
               "records": records, "pool_record": pool_row, "patch_sha256": patch_shas,
-              "judged_patches": {judge: supplied},
-              "judge_usage": usage}
+              "judged_patches": {judge: supplied}, "judge_usage": usage}
     _write(records_dir / f"joined-{short}-{pool_kind}.json", result)
     return result
+
+
+def _rating_usage(ratings, source_mode):
+    """Raw rating receipts are the accounting source; derived joined totals are never authoritative."""
+    usage = ratings.get("usage")
+    if usage is None:
+        if source_mode == "live":
+            raise SystemExit("live judge ratings need their calls, tokens and priced USD receipt")
+        usage = {"calls": 0, "tokens": 0, "usd": 0}
+    if (not isinstance(usage, dict) or any(type(usage.get(key)) is not int and type(usage.get(key)) is not float
+                                           for key in ("calls", "tokens", "usd"))
+            or any(not math.isfinite(float(usage[key])) or usage[key] < 0 for key in ("calls", "tokens", "usd"))):
+        raise SystemExit("judge usage receipt must contain nonnegative calls, tokens and priced USD")
+    if any(type(usage[key]) is not int for key in ("calls", "tokens")):
+        raise SystemExit("judge usage calls and tokens must be whole counts")
+    return {key: usage[key] for key in ("calls", "tokens", "usd")} | {"complete": True}
 
 
 def _records_from_join(mapping, pool_dir, task_id, pool_kind, judge, joined, judged_patches):
@@ -523,6 +549,17 @@ def _canonical_join(path, value=None):
     if mapping.get("schema") != SCHEMA_POOL or ratings.get("judge") != value.get("judge") \
             or ratings.get("batches") != inputs.get("batches"):
         raise SystemExit(f"{path}: source rating and pool identities differ")
+    bindings = {"task": mapping.get("task_id"), "source_mode": mapping.get("source_mode"),
+                "family_identity": mapping.get("family_identity"), "runtime_identity": mapping.get("runtime_commit"),
+                "ledger_prefix_bytes": mapping.get("ledger_prefix_bytes"),
+                "ledger_sha256": mapping.get("ledger_sha256")}
+    if any(value.get(key) != expected for key, expected in bindings.items()) \
+            or inputs.get("judge_model") != value.get("judge") \
+            or value.get("pool") not in (mapping.get("pool"), "retest"):
+        raise SystemExit(f"{path}: joined source identity differs from its pool mapping")
+    usage = _rating_usage(ratings, mapping["source_mode"])
+    if value.get("judge_usage") != usage:
+        raise SystemExit(f"{path}: joined usage differs from the underlying raw rating receipt")
     pool_dir = mapping_path.parent.parent
     expected = blinding.judged_patches(pool_dir, mapping)
     if ratings.get("judged_patches") != expected or value.get("judged_patches") != {value["judge"]: expected}:
@@ -536,7 +573,7 @@ def _canonical_join(path, value=None):
             or patch_shas != value.get("patch_sha256"):
         raise SystemExit(f"{path}: joined rows differ from compare.summarize's clone-id join")
     return value | {"records": records, "pool_record": pool_row, "patch_sha256": patch_shas,
-                    "mapping": mapping, "input": inputs, "raw_ratings": ratings}
+                    "judge_usage": usage, "mapping": mapping, "input": inputs, "raw_ratings": ratings}
 
 
 def load_ratings(path):
@@ -555,6 +592,7 @@ def load_ratings(path):
             return value
         raise SystemExit(f"{path}: aggregate ratings lack canonical source pool receipts")
     joined_sources = {}
+    source_rows = []
     for source in sources:
         source_path = Path(source["path"])
         if not source_path.is_file() or sha256_file(source_path) != source.get("sha256"):
@@ -563,26 +601,100 @@ def load_ratings(path):
         key = (joined["judge"], joined["pool"], joined["task"])
         if key in joined_sources:
             raise SystemExit(f"{path}: duplicate source pool receipt {key}")
+        if any(source.get(field) != joined[field] for field in ("judge", "pool", "task")):
+            raise SystemExit(f"{path}: source receipt index differs from its canonical join")
         joined_sources[key] = joined
-    for judge, group in value.get("judges", {}).items():
-        group_sources = [joined_sources[(judge, row["pool"], row["task"])] for row in group.get("source_pools", [])]
-        records = [record for source in group_sources for record in source["records"]]
-        pools = [source["pool_record"] for source in group_sources]
-        if _jsonable(records) != _jsonable(group.get("records")) or _jsonable(pools) != _jsonable(group.get("pools")):
-            raise SystemExit(f"{path}: judge group {judge} differs from its canonical pool joins")
-    if value.get("selected_judge"):
-        group = value.get("judges", {}).get(value["selected_judge"])
-        if not group or _jsonable(group.get("records")) != _jsonable(value.get("records")):
-            raise SystemExit(f"{path}: primary ratings differ from the selected judge's canonical joins")
-    for row in value.get("records", []):
-        if row.get("role") not in ("candidate", "base", "reference"):
-            raise SystemExit(f"{path}: invalid ratings row role")
-        if row.get("status") == "rated" and row.get("clone") and row.get("scores"):
-            for model, score in row["scores"].items():
-                if type(score) is not int or not 0 <= score <= 8 \
-                        or row.get("judged", {}).get(model) != row.get("patch"):
-                    raise SystemExit(f"{path}: rating is not canonically bound to its patch")
-    return value | {"canonical_sources": joined_sources}
+        source_rows.append((source, joined))
+    rebuilt = _aggregate_joined(source_rows, value.get("selected_judge"))
+    fields = ("judges", "records", "pools", "judge_usage", "source_mode", "family_identity", "runtime_identity")
+    if any(_jsonable(value.get(field)) != _jsonable(rebuilt[field]) for field in fields):
+        raise SystemExit(f"{path}: aggregate rows, usage or source identities differ from canonical pool joins")
+    result = value | rebuilt | {"canonical_sources": joined_sources}
+    if value.get("ledger_file"):
+        _validate_aggregate_lineage(result)
+    return result
+
+
+def _usage_total(usages):
+    usages = list(usages)
+    return {key: sum(part[key] for part in usages) for key in ("calls", "tokens", "usd")} | {
+        "complete": bool(usages) and all(part["complete"] for part in usages)}
+
+
+def _aggregate_joined(source_rows, selected_judge=None):
+    identities = {(joined["source_mode"], joined["family_identity"], joined["runtime_identity"])
+                  for _, joined in source_rows}
+    if len(identities) != 1:
+        raise SystemExit("aggregate pools cross different family, runtime, or source-mode identities")
+    mode, family_id, runtime_id = identities.pop()
+    groups = {}
+    for source, joined in source_rows:
+        group = groups.setdefault(joined["judge"], {"records": [], "pools": [], "source_pools": [], "usages": []})
+        group["records"].extend(joined["records"])
+        group["pools"].append(joined["pool_record"])
+        group["source_pools"].append(source)
+        group["usages"].append(joined["judge_usage"])
+    for group in groups.values():
+        group["judge_usage"] = _usage_total(group.pop("usages"))
+    if selected_judge is not None and selected_judge not in groups:
+        raise SystemExit("selected judge has no canonical source pool joins")
+    primary_groups = [groups[selected_judge]] if selected_judge else list(groups.values())
+    return {"schema": SCHEMA_RATINGS, "source_mode": mode, "family_identity": family_id,
+            "runtime_identity": runtime_id, "judges": groups, "selected_judge": selected_judge,
+            "records": [row for group in primary_groups for row in group["records"]],
+            "pools": [row for group in primary_groups for row in group["pools"]],
+            "source_pools": [source for source, _ in source_rows],
+            "judge_usage": _usage_total(joined["judge_usage"] for _, joined in source_rows)}
+
+
+def _aggregate_paths(paths, selected_judge=None):
+    source_rows, seen = [], set()
+    for path in paths:
+        path = Path(path).resolve()
+        joined = _canonical_join(path)
+        key = (joined["judge"], joined["pool"], joined["task"])
+        if key in seen:
+            raise SystemExit(f"duplicate canonical pool join {key}")
+        seen.add(key)
+        source = {"judge": joined["judge"], "pool": joined["pool"], "task": joined["task"],
+                  "path": str(path), "sha256": sha256_file(path)}
+        source_rows.append((source, joined))
+    return _aggregate_joined(source_rows, selected_judge)
+
+
+def _bind_aggregate_lineage(ratings, ledger, family_path):
+    ledger, family_path = Path(ledger).resolve(), Path(family_path).resolve()
+    raw = ledger.read_bytes()
+    return ratings | {"ledger_file": str(ledger), "ledger_prefix_bytes": len(raw),
+                      "ledger_sha256": _sha_bytes(raw), "family_file": str(family_path),
+                      "family_sha256": sha256_file(family_path)}
+
+
+def _validate_aggregate_lineage(ratings):
+    ledger_path, family_path = Path(ratings["ledger_file"]), Path(ratings["family_file"])
+    if not family_path.is_file() or sha256_file(family_path) != ratings.get("family_sha256"):
+        raise SystemExit("aggregate frozen family artifact changed")
+    family, raw = load(family_path), ledger_path.read_bytes()
+    size = ratings.get("ledger_prefix_bytes")
+    if type(size) is not int or size < 0 or size > len(raw) or _sha_bytes(raw[:size]) != ratings.get("ledger_sha256"):
+        raise SystemExit("aggregate ledger prefix changed")
+    entries = [json.loads(line) for line in raw[:size].splitlines() if line.strip()]
+    mode, family_id, runtime = _mode_from_entries(entries)
+    if family.get("identity") != seed_run.family_identity(family) or family_id != family.get("identity") \
+            or ratings.get("family_identity") != family_id or ratings.get("source_mode") != mode \
+            or not runtime or not ratings.get("runtime_identity", "").startswith(runtime):
+        raise SystemExit("aggregate family, runtime or source mode differs from stage receipts")
+    _validate_rating_lineage(ratings, entries, raw[:size], family)
+
+
+def aggregate_ratings(*, joins, judge, ledger, family_path, out):
+    """Produce canonical multi-task, multi-batch S6/S7 ratings without launching any provider."""
+    ratings = _bind_aggregate_lineage(_aggregate_paths(joins, judge), ledger, family_path)
+    ratings["primary"] = "judge"
+    _write(out, ratings)
+    # Every produced artifact passes the same canonical loader used by the selection readout.
+    load_ratings(out)
+    return ratings
 
 
 def _validate_rating_lineage(ratings, prefix_entries, ledger_prefix, family):
@@ -592,6 +704,17 @@ def _validate_rating_lineage(ratings, prefix_entries, ledger_prefix, family):
         raise SystemExit("gate ratings have no canonical source pool joins")
     for key, joined in sources.items():
         mapping = joined["mapping"]
+        qualification = mapping.get("qualification")
+        if qualification:
+            if sha256_file(qualification["gate_file"]) != qualification.get("gate_sha256"):
+                raise SystemExit(f"source pool {key}: qualification gate changed")
+            gate = load_gate(qualification["gate_file"], family_path=qualification["family_file"],
+                             ledger_path=qualification["ledger_file"])
+            if not gate.get("qualified") or gate.get("selected_judge") != joined["judge"] \
+                    or gate.get("family_identity") != family.get("identity") \
+                    or gate.get("source_mode") != mapping.get("source_mode") \
+                    or gate["ratings"].get("runtime_identity") != mapping.get("runtime_commit"):
+                raise SystemExit(f"source pool {key}: judge or source identity differs from qualification")
         size = mapping.get("ledger_prefix_bytes")
         if type(size) is not int or size < 0 or size > len(ledger_prefix) \
                 or _sha_bytes(ledger_prefix[:size]) != mapping.get("ledger_sha256"):
@@ -607,6 +730,11 @@ def _validate_rating_lineage(ratings, prefix_entries, ledger_prefix, family):
         work = mapping.get("work_root")
         if not work:
             raise SystemExit(f"source pool {key}: mapping omits its bounded source work root")
+        candidates = {cid for cid, row in mapping.get("clones", {}).items() if row.get("arm") != "anchor"}
+        if candidates != set(mapping.get("slots_by_clone", {})) \
+                or candidates != set(mapping.get("source_records", {})) \
+                or set(mapping.get("slots", [])) != set(mapping.get("slot_bindings", {})):
+            raise SystemExit(f"source pool {key}: candidate clones lack complete settled-slot bindings")
         for slot, binding in mapping.get("slot_bindings", {}).items():
             item = _settled_slot(work, map_entries, slot)
             if binding.get("status") != item["status"]:
@@ -625,29 +753,12 @@ def _validate_rating_lineage(ratings, prefix_entries, ledger_prefix, family):
             source_digest = sha256_file(patch) if patch.is_file() else None
             clone = mapping.get("clones", {}).get(cid, {})
             if source_digest is None or mapping.get("source_patch_sha256", {}).get(cid) != source_digest \
-                    or clone.get("patch_sha256") != source_digest or clone.get("run") != slot:
+                    or clone.get("patch_sha256") != source_digest or clone.get("run") != slot \
+                    or clone.get("arm") != item["program"] or clone.get("hidden") != int(item["facts"]["passed"]):
                 raise SystemExit(f"source pool {key}: clone {cid} differs from its settled source patch digest")
             runtime_path = Path(item["unit"].get("runtime", ""))
             if not runtime_path.is_dir() or runtime_commit(runtime_path) != mapping.get("runtime_commit"):
                 raise SystemExit(f"source pool {key}: clone {cid} runtime differs from its settled run")
-
-
-def _aggregate_pools(out, tasks, pool_kind, judge):
-    records, pools, usages, sources = [], [], [], []
-    short = _short_judge(judge)
-    for task in tasks:
-        path = Path(out) / task / "records" / f"joined-{short}-{pool_kind}.json"
-        if not path.is_file():
-            raise SystemExit(f"{path}: missing joined {judge} pool")
-        result = load_ratings(path)
-        records.extend(result["records"])
-        pools.append(result["pool_record"])
-        usages.append(result["judge_usage"])
-        sources.append({"judge": judge, "task": task, "pool": pool_kind, "path": str(path.resolve()),
-                        "sha256": sha256_file(path)})
-    usage = {key: sum(row[key] for row in usages) for key in ("calls", "tokens", "usd")}
-    usage["complete"] = all(row["complete"] for row in usages)
-    return records, pools, usage, sources
 
 
 def _gate_for(records, pools, judge, tasks, retest_tasks):
@@ -690,23 +801,31 @@ def _fallback_table(ledger_entries, tasks):
 
 def _paired_interval(records, judge, tasks, *, include_topup=False):
     by_task = {}
+    seen = set()
     for row in records:
         if row.get("task") not in tasks or row.get("role") != "candidate" \
                 or row.get("status") not in ("rated", "failed"):
             continue
-        is_topup_slot = row.get("run") == f"s5/{row.get('task')}/direct_sonnet/1"
-        if row.get("pool") != "first" and not (include_topup and is_topup_slot):
+        task, slot = row["task"], row.get("run")
+        original = {f"s4/{task}/direct_haiku/0": HAIKU, f"s4/{task}/direct_haiku/1": HAIKU,
+                    f"s4/{task}/direct_sonnet/0": SONNET}
+        is_topup = include_topup and row.get("pool") == "topup" and slot == f"s5/{task}/direct_sonnet/1"
+        expected_model = SONNET if is_topup else original.get(slot) if row.get("pool") == "first" else None
+        if not expected_model:
             continue
-        if row.get("model") in (HAIKU, SONNET):
-            score = gates.score(row, judge)
-            if score is not None:
-                by_task.setdefault(row["task"], {HAIKU: [], SONNET: []})[row["model"]].append(score)
+        if slot in seen or row.get("model") != expected_model:
+            raise SystemExit(f"calibration contrast has a duplicate slot or incorrect model: {slot}")
+        seen.add(slot)
+        score = gates.score(row, judge)
+        if score is not None:
+            by_task.setdefault(task, {HAIKU: [], SONNET: []})[expected_model].append(score)
     differences = [Fraction(sum(values[SONNET]), len(values[SONNET])) -
                    Fraction(sum(values[HAIKU]), len(values[HAIKU]))
                    for task, values in by_task.items() if values[SONNET] and values[HAIKU]]
     if not differences:
-        return {"tasks": 0, "interval90": None, "unit": "functional judge score points"}
-    return {"tasks": len(differences), "interval90": list(seed_selection.bootstrap(differences)),
+        return {"gap": None, "tasks": 0, "interval90": None, "unit": "functional judge score points"}
+    return {"gap": gates.mean(differences), "tasks": len(differences),
+            "interval90": list(seed_selection.bootstrap(differences)),
             "unit": "functional judge score points"}
 
 
@@ -732,6 +851,17 @@ def _require_calibration_slots(records, tasks, judge):
         actual = [row.get("run") for row in rows]
         if len(actual) != 4 or set(actual) != slots:
             raise SystemExit(f"{judge}/{task}: calibration first pool must bind exactly the four frozen screen slots")
+        for row in rows:
+            program = row["run"].split("/")[2]
+            if row.get("arm") != program or row.get("model") != _model(program):
+                raise SystemExit(f"{judge}/{task}: calibration slot arm or model differs from its frozen program")
+    for task in {row.get("task") for row in records if row.get("pool") == "topup"}:
+        rows = [row for row in records if row.get("task") == task and row.get("pool") == "topup"
+                and row.get("role") == "candidate"]
+        actual = [row.get("run") for row in rows]
+        slots = expected.get(task, set()) | {f"s5/{task}/direct_sonnet/1"}
+        if task not in tasks or len(actual) != 5 or set(actual) != slots:
+            raise SystemExit(f"{judge}/{task}: top-up must bind the original four slots and the single new Sonnet slot")
 
 
 def _ledger_policy_hits(entries, tasks):
@@ -752,6 +882,9 @@ def _topup_settlement_state(entries, tasks, rated_slots=None):
     rated_slots = rated_slots or set()
     completed = set()
     for slot in _topup_slots(tasks):
+        starts = sum(row.get("event") == "start" and row.get("cell") == slot for row in entries)
+        if starts > 1 or slot in settlements and starts != 1:
+            raise SystemExit(f"{slot}: a calibration top-up permits exactly one start")
         row = settlements.get(slot)
         if row and row.get("status") == "observed" and type(row.get("passed")) is bool:
             if not require_ratings or slot in rated_slots:
@@ -766,7 +899,7 @@ def _gate_decision(ratings, ledger_entries, family):
     tasks = list(family.get("calibration", []))
     all_tasks = list(family.get("tasks", []))
     retest_tasks = list(ratings.get("retest_tasks", tasks[:10]))
-    if len(tasks) != 20 or len(set(tasks)) != 20 or len(retest_tasks) != 10 or not set(retest_tasks) <= set(tasks):
+    if len(tasks) != 20 or len(set(tasks)) != 20 or retest_tasks != tasks[:10]:
         raise SystemExit("ratings do not bind the frozen 20-task calibration subset and its ten retest tasks")
     screen = seed_run.screen(ledger_entries, all_tasks)
     in_band = [task for task in all_tasks if str(screen[task]["band"]).startswith("in band")]
@@ -804,17 +937,19 @@ def _gate_decision(ratings, ledger_entries, family):
 
     if selected is None:
         fallback, coverage = _fallback_table(ledger_entries, tasks)
-        gap = fallback.get("sonnet_minus_haiku")
+        interval = _fallback_interval(ledger_entries, tasks)
+        gap = interval["gap"]
+        fallback = fallback | {"sonnet_minus_haiku": gap, "gap_ok": gap is not None and gap >= FALLBACK_G3_GAP}
         g3 = {"gap": gap, "threshold": FALLBACK_G3_GAP,
               "passed": gap is not None and gap >= FALLBACK_G3_GAP,
               "measure": "hidden-test pass-rate percentage points",
-              "interval90": _fallback_interval(ledger_entries, tasks)}
+              **interval}
         policy = _ledger_policy_hits(ledger_entries, tasks)
         g4 = {"coverage": coverage, "policy_hits": policy,
               "passed": coverage["fraction"] is not None and coverage["fraction"] >= G4_COVERAGE and not policy}
-        gap_value = float(gap) if gap is not None else None
         wants_topup = gap is not None and 0 <= gap < FALLBACK_G3_GAP
-        attempted = any(slot in stage_a.events(ledger_entries, "start") for slot in _topup_slots(tasks))
+        attempted = any(row.get("event") in ("start", "settle") and row.get("cell") in _topup_slots(tasks)
+                        for row in ledger_entries)
         topup = _unattempted_topups(ledger_entries, tasks) if (wants_topup or attempted) else []
         topup_complete, pending_topup = _topup_settlement_state(ledger_entries, tasks) if attempted else (True, [])
         qualified = bool(g3["passed"] and g4["passed"] and not topup and topup_complete)
@@ -836,26 +971,24 @@ def _gate_decision(ratings, ledger_entries, family):
     # observations. Only the unique S5 Sonnet slot enters the stronger-arm estimate.
     topup_records = [row for row in records if row.get("pool") == "topup"
                      and row.get("run") == f"s5/{row.get('task')}/direct_sonnet/1"]
-    topup_as_first = [row | {"pool": "first"} for row in topup_records]
-    task_result = gates.task_gates(initial, [row for row in pools if row.get("pool") == "first"], selected, tasks)
-    combined_g3 = gates.task_gates(initial + topup_as_first,
-                                   [row for row in pools if row.get("pool") in ("first", "topup")], selected, tasks)
-    g3 = combined_g3["gates"]["G3"]
-    g4 = task_result["gates"]["G4"]
     rated_count = sum(row.get("status") == "rated" and row.get("scores", {}).get(selected) is not None
                       for row in initial if row.get("role") == "candidate")
     g4_fraction = Fraction(rated_count, 80)
-    policy_hits = g4.get("policy_hits", []) + _ledger_policy_hits(ledger_entries, tasks)
-    exclusions = g4.get("judge_exclusions", {})
-    g4 = dict(g4) | {"rated_fraction": g4_fraction, "scheduled_runs": 80, "policy_hits": policy_hits,
-                     "passed": g4_fraction >= G4_COVERAGE and not policy_hits
-                     and max(exclusions.values(), default=0) <= gates.G4_EXCLUSIONS}
+    policy_hits = gates.policy_hits(records, pools) + _ledger_policy_hits(ledger_entries, tasks)
+    exclusions = {model: sum(model in pool["excluded_judges"] for pool in pools) for model in JUDGES}
+    g4 = {"rated_fraction": g4_fraction, "scheduled_runs": 80, "policy_hits": policy_hits,
+          "judge_exclusions": exclusions,
+          "passed": g4_fraction >= G4_COVERAGE and not policy_hits
+          and max(exclusions.values(), default=0) <= gates.G4_EXCLUSIONS}
     interval = _paired_interval(records, selected, tasks, include_topup=True)
-    g3 = dict(g3) | {"threshold": G3_GAP, "measure": "functional judge score points", **interval}
+    gap = interval["gap"]
+    g3 = {"threshold": G3_GAP, "measure": "functional judge score points", **interval,
+          "passed": gap is not None and gap >= G3_GAP}
     g4 = dict(g4) | {"coverage_threshold": G4_COVERAGE}
     gap = g3.get("gap")
     wants_topup = gap is not None and 0 <= gap < G3_GAP
-    attempted = any(slot in stage_a.events(ledger_entries, "start") for slot in _topup_slots(tasks))
+    attempted = any(row.get("event") in ("start", "settle") and row.get("cell") in _topup_slots(tasks)
+                    for row in ledger_entries)
     topup = _unattempted_topups(ledger_entries, tasks) if (wants_topup or attempted) else []
     rated_topups = {row["run"] for row in topup_records if row.get("status") in ("rated", "failed")}
     topup_complete, pending_topup = _topup_settlement_state(ledger_entries, tasks, rated_topups) if attempted else (True, [])
@@ -893,7 +1026,8 @@ def _fallback_interval(entries, tasks):
              settled[cell].get("status") == "observed" and type(settled[cell].get("passed")) is bool]
         if h and s:
             differences.append(100 * (Fraction(sum(s), len(s)) - Fraction(sum(h), len(h))))
-    return {"tasks": len(differences), "interval90": list(seed_selection.bootstrap(differences)) if differences else None,
+    return {"gap": gates.mean(differences) if differences else None,
+            "tasks": len(differences), "interval90": list(seed_selection.bootstrap(differences)) if differences else None,
             "unit": "hidden-test pass-rate percentage points"}
 
 
@@ -902,63 +1036,42 @@ def evaluate_calibration(*, out, ledger, family_path, tasks, retest_tasks=None):
     out, ledger, family_path = map(Path, (out, ledger, family_path))
     out, ledger, family_path = out.resolve(), ledger.resolve(), family_path.resolve()
     family = load(family_path)
-    tasks = list(family.get("calibration", []))
+    tasks = list(tasks)
     retest_tasks = list(retest_tasks if retest_tasks is not None else tasks[:10])
     if tasks != list(family.get("calibration", [])) or len(tasks) != 20 or len(set(tasks)) != 20:
         raise SystemExit("calibration evaluation must use the frozen 20-task subset")
-    if len(retest_tasks) != 10 or not set(retest_tasks) <= set(tasks):
+    if retest_tasks != tasks[:10]:
         raise SystemExit("calibration retest must use ten frozen calibration tasks")
     entries = stage_a.rows(ledger)
     mode, family_id, _ = _mode_from_entries(entries)
     if family_id != family.get("identity") or family_id != seed_run.family_identity(family):
         raise SystemExit("judge gate family identity differs from the frozen family and stage receipts")
-    groups, all_sources, all_usage = {}, [], []
+    paths = []
     for model in JUDGES:
-        # The staged spare judge is not read or required until Haiku has a complete canonical gate.
         if model == SONNET and not (out / tasks[0] / "records" / "joined-sonnet-first.json").is_file():
             continue
-        first = _aggregate_pools(out, tasks, "first", model)
-        retest = _aggregate_pools(out, retest_tasks, "retest", model)
-        records = first[0] + retest[0]
-        pools = first[1] + retest[1]
-        usages = (first[2], retest[2])
-        usage = {key: sum(part[key] for part in usages) for key in ("calls", "tokens", "usd")}
-        usage["complete"] = all(part["complete"] for part in usages)
-        sources = first[3] + retest[3]
-        topup_paths = [out / "topup" / task / "records" / f"joined-{_short_judge(model)}-topup.json"
-                       for task in tasks]
-        for task, path in zip(tasks, topup_paths):
-            if path.is_file():
-                joined = load_ratings(path)
-                records.extend(joined["records"])
-                pools.append(joined["pool_record"])
-                usage["calls"] += joined["judge_usage"]["calls"]
-                usage["tokens"] += joined["judge_usage"]["tokens"]
-                usage["usd"] += joined["judge_usage"]["usd"]
-                sources.append({"judge": model, "task": task, "pool": "topup", "path": str(path.resolve()),
-                                "sha256": sha256_file(path)})
-        groups[model] = {"records": records, "pools": pools, "source_pools": sources, "judge_usage": usage}
-        all_sources.extend(sources)
-        all_usage.append(usage)
-    usage = {key: sum(part[key] for part in all_usage) for key in ("calls", "tokens", "usd")}
-    usage["complete"] = all(part["complete"] for part in all_usage) if all_usage else False
-    ratings = {"schema": SCHEMA_RATINGS, "source_mode": mode, "family_identity": family_id,
-               "primary": None, "selected_judge": None, "judges": groups, "source_pools": all_sources,
-               "retest_tasks": retest_tasks, "judge_usage": usage}
+        short = _short_judge(model)
+        paths.extend(out / task / "records" / f"joined-{short}-first.json" for task in tasks)
+        paths.extend(out / task / "records" / f"joined-{short}-retest.json" for task in retest_tasks)
+        paths.extend(path for task in tasks
+                     if (path := out / "topup" / task / "records" / f"joined-{short}-topup.json").is_file())
+    ratings = _bind_aggregate_lineage(_aggregate_paths(paths), ledger, family_path)
+    ratings.update({"primary": None, "retest_tasks": retest_tasks})
     ratings_path = out / "ratings.json"
     _write(ratings_path, ratings)
     derived = _gate_decision(ratings, entries, family)
     ratings["primary"] = derived["primary"]
     ratings["selected_judge"] = derived["selected_judge"]
     if derived["selected_judge"]:
-        primary_group = groups[derived["selected_judge"]]
+        primary_group = ratings["judges"][derived["selected_judge"]]
         ratings["records"] = primary_group["records"]
         ratings["pools"] = primary_group["pools"]
     else:
-        ratings["records"] = [record for group in groups.values() for record in group["records"]]
-        ratings["pools"] = [pool for group in groups.values() for pool in group["pools"]]
-    # Write updated primary metadata; load_ratings checks it against canonical judge group joins.
+        ratings["records"] = [record for group in ratings["judges"].values() for record in group["records"]]
+        ratings["pools"] = [pool for group in ratings["judges"].values() for pool in group["pools"]]
+    # Validate every source against actual settled slots before admitting a gate decision.
     _write(ratings_path, ratings)
+    load_ratings(ratings_path)
     gate = {"schema": SCHEMA_GATE, "family_identity": family_id, "source_mode": mode} | derived
     _bind_and_write_gate(gate, out, ledger, family_path, ratings_path)
     return gate
@@ -1044,12 +1157,21 @@ def parser():
     prepare.add_argument("--slots", nargs="+", required=True)
     prepare.add_argument("--base-hidden", type=float, required=True)
     prepare.add_argument("--retest", action="store_true")
+    prepare.add_argument("--judge", choices=JUDGES, default=HAIKU)
+    prepare.add_argument("--gate", type=Path, help="qualified gate selecting the S6/S7 judge")
+    prepare.add_argument("--family", type=Path, help="frozen family bound by --gate")
     join = commands.add_parser("join-pool", help="offline canonical clone-id rating join")
     join.add_argument("--out", type=Path, required=True)
     join.add_argument("--task", required=True)
     join.add_argument("--pool", dest="pool_kind", required=True)
     join.add_argument("--judge", choices=JUDGES, required=True)
     join.add_argument("--ratings", type=Path, required=True)
+    aggregate = commands.add_parser("aggregate-ratings", help="canonical S6/S7 multi-task rating receipt")
+    aggregate.add_argument("--joins", nargs="+", type=Path, required=True)
+    aggregate.add_argument("--judge", choices=JUDGES, required=True)
+    aggregate.add_argument("--ledger", type=Path, required=True)
+    aggregate.add_argument("--family", type=Path, required=True)
+    aggregate.add_argument("--out", type=Path, required=True)
     calibration = commands.add_parser("prepare-calibration", help="offline blind pools for the frozen S5 subset")
     calibration.add_argument("--work", type=Path, required=True)
     calibration.add_argument("--ledger", type=Path, required=True)
@@ -1072,11 +1194,23 @@ def parser():
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.command == "aggregate-ratings":
+        result = aggregate_ratings(joins=args.joins, judge=args.judge, ledger=args.ledger,
+                                   family_path=args.family, out=args.out)
+        print(json.dumps({"judge": args.judge, "records": len(result["records"]),
+                          "judge_usage": result["judge_usage"]}, indent=2))
+        return 0
     if args.command == "prepare-pool":
+        if args.gate and not args.family:
+            raise SystemExit("--gate requires --family")
+        if args.judge == SONNET and not args.gate:
+            raise SystemExit("prepare-pool Sonnet inputs require a qualified --gate and --family")
+        qualification = {"gate_file": str(args.gate.resolve()), "family_file": str(args.family.resolve())} \
+            if args.gate else None
         mapping = prepare_task_pool(work=args.work, ledger=args.ledger, task_id=args.task, task_root=args.task_root,
                                     out=args.out, pool_kind=args.pool_kind, slots=args.slots,
                                     anchor_hidden={"base": args.base_hidden, "reference": 1},
-                                    include_retest=args.retest)
+                                    include_retest=args.retest, judges=(args.judge,), qualification=qualification)
         print(json.dumps({"task": args.task, "pool": args.pool_kind, "batches": len(mapping["batches"]),
                           "clones": len(mapping["clones"]), "source_mode": mapping["source_mode"]}, indent=2))
         return 0
