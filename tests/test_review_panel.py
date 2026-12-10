@@ -1075,3 +1075,29 @@ def test_diff_outside_a_repository_prints_one_line(tmp_path):
     done = _review_in(world, world, "--diff")
 
     assert (done.returncode, len(done.stderr.strip().splitlines())) == (2, 1), done.stderr
+
+
+def _stances(report: str) -> dict[str, str]:
+    """Each seat's stance in the first round's verdict rows of the report."""
+    rows = _rows(report.split("<h3>Round 2")[0], "verdict")
+    return {re.search(r"<td>(\w+)</td>", row)[1]: re.findall(r"<td>([^<]*)</td>", row)[2].strip() for row in rows}
+
+
+def test_each_seats_stance_reads_as_its_verdict_in_the_report_and_the_terminal(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    assert _stances(_report(world)) == {"claude": "not accept", "codex": "accept", "gemini": "not accept"}
+    terminal = {line.split()[2]: line.split()[3] for line in done.stdout.splitlines() if line.startswith("round 1 ")}
+    assert terminal == {"claude": "not", "codex": "accept", "gemini": "not"}
+
+
+def test_a_round_nobody_accepts_says_none_accepts(tmp_path):
+    world = _world(tmp_path, NEVER)
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    assert ("none accepts after 1 round" in _report(world), "none accepts" in done.stdout) == (True, True)
