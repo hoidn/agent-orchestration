@@ -741,7 +741,8 @@ attempt directories started before them, and no `state.json`. It carries the
 parent's run id; the fork then appends to its own copy only, under the ordinary
 records (`rebased` for a changed setting, none of its own for `--rerun`).
 `FORK_DIR/fork.json` and `tune`'s `OUT/tune.jsonl` are evidence beside run roots,
-read by no runtime path.
+read by no runtime path (`resume` and `invalidate` test only whether a
+`fork.json` lies beside the working directory, to refuse a fork's workspace).
 
 Commands, resume precedence, the diagnostic table and invalidation are in
 [CLI](cli.md#evaluated-execution-target-235); command and provider requests,

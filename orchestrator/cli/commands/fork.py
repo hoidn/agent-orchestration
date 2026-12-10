@@ -13,7 +13,9 @@ Inside that namespace the edited program must differ from the parent's at SITE o
 (`rebase.compute_plan`) must cut at the snapshot's effect and keep exactly the commits before it; plain
 `resume --accept-changes=TOKEN` then continues the fork (rule C10 unchanged). `--rerun` changes no setting: plain
 `resume` continues the truncated journal under the parent's program from the site (F9).
-`FORK_DIR/fork.json` records the fork (F6); `own_usage` reads a fork's own attempts and their priced usage (F7).
+`FORK_DIR/fork.json` records the fork (F6): it is the copy's lineage record under boundary invariant 1 (the source
+run, the cut and the digest of the journal bytes before it, the changed settings, the fork's program). `own_usage`
+reads a fork's own attempts and their priced usage (F7).
 `--continue FORK_DIR` resumes a fork in its namespace (F8); `--no-run` stops once the fork is made.
 
 Reads the parent's run root, journal, provider manifest and source, and the snapshot index; never writes the
@@ -135,6 +137,8 @@ def prepare(args, workspace: Path) -> Prepared:
     if not (run_root / "run.json").is_file():
         raise ForkRefusal("fork_run_not_found", f"{run_root} holds no run (fork reads the working directory's "
                           ".orchestrate/runs only; a run under --state-dir cannot be forked)")
+    if is_fork_workspace(workspace):
+        raise ForkRefusal("fork_parent_edited", f"{workspace} is a fork's workspace: a fork of a fork is refused")
     outside = git_outside(workspace)
     if outside is not None:
         raise ForkRefusal("fork_git_outside_workspace", f"the workspace's git repository {outside} lies outside it, "
@@ -320,7 +324,8 @@ def make(prepared: Prepared, into: Path) -> dict:
                          "program_digest": prepared.program_digest, "journal_bytes": len(prepared.journal),
                          "journal_sha256": hashlib.sha256(prepared.journal).hexdigest()},
               "snapshot": {"root": str(root),
-                           **{key: prepared.row[key] for key in ("seq", "identity", "journal_bytes")}},
+                           **{key: prepared.row[key] for key in ("seq", "identity", "journal_bytes",
+                                                                 "journal_sha256")}},
               "site": prepared.site,
               "changes": [{"setting": edit.setting, "before": edit.before, "after": edit.after}
                           for edit in prepared.edits],
@@ -439,10 +444,15 @@ def continue_fork(into: Path) -> int:
     return status
 
 
+def is_fork_workspace(workspace: Path) -> bool:
+    """`workspace` is a fork's workspace copy on the host: FORK_DIR/workspace, beside its `fork.json`."""
+    return workspace.name == "workspace" and (workspace.parent / "fork.json").is_file()
+
+
 def refuse_fork_workspace(workspace: Path) -> None:
-    """Refuse `resume` or `invalidate` run on the host in a fork's workspace copy (FORK_DIR/workspace, beside its
-    `fork.json`): its steps would run outside the fork's namespace, at the copy's path instead of the parent's."""
-    if workspace.name == "workspace" and (workspace.parent / "fork.json").is_file():
+    """Refuse `resume` or `invalidate` run on the host in a fork's workspace copy: its steps would run outside the
+    fork's namespace, at the copy's path instead of the parent's."""
+    if is_fork_workspace(workspace):
         from orchestrator.cli.progress import launcher
 
         raise ForkRefusal("fork_workspace_outside_namespace", f"{workspace} is a fork's workspace; continue the fork "

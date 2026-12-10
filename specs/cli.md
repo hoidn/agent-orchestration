@@ -1323,9 +1323,13 @@ decide, and runs the combined choice whole. The governing design is
 [Run fork and tune](../docs/design/run_fork_and_tune.md) (contracts S1 to S5,
 F1 to F9, T1 to T9); this section states what is built. Availability:
 prototype, implemented and tested on stand-in agents only; no real provider
-CLI has run a fork. The parser accepts `fork` and `tune`, and the command list
-of `orchestrator --help` does not name them while it is undecided whether
-`tune` ships inside the package ([design §13](../docs/design/run_fork_and_tune.md#13-decisions-for-the-coordinator)).
+CLI has run a fork. The parser accepts `fork` and `tune` and
+`orchestrator --help` prints a line for each; its usage line does not name
+them while they are a prototype ([design §13](../docs/design/run_fork_and_tune.md#13-decisions-for-the-coordinator)).
+A fork is a continuation of a copy in the sense of
+[program-search boundary invariant 1](../docs/design/workflow_lisp_program_search_boundaries.md#1-immutable-generation-boundaries);
+the design's [conformance table](../docs/design/run_fork_and_tune.md#15-conformance-with-the-program-search-boundaries)
+checks these commands against it.
 Linux with `bwrap` (bubblewrap) only. Owners:
 `orchestrator/workflow/evaluated/snapshots.py`,
 `orchestrator/cli/commands/{fork,tune}.py`, `orchestrator/cli/main.py`.
@@ -1396,13 +1400,17 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   own program must have nothing to accept over the cut journal (no kept
   step's input changed), and plain `resume` continues it from SITE. `FORK_DIR/fork.json` records: `parent`
   (`workspace`, `run_id`, `program_digest`, `journal_bytes`,
-  `journal_sha256`), `snapshot` (`root`, the snapshot directory; `seq`,
-  `identity`, `journal_bytes`), `site`,
+  `journal_sha256`: the whole journal when the fork was made), `snapshot`
+  (`root`, the snapshot directory; `seq`, `identity`, `journal_bytes` and
+  `journal_sha256`: the cut and the digest of the parent's journal bytes
+  before it, which forks of one prefix share), `site`,
   `hidden` (the snapshot directory and each `--hide DIR`), `changes`
   (`setting`, `before`, `after`; empty for `--rerun`), the fork's
   `program_digest`, the plan `token` (null for `--rerun`) and `binds` (each
   edited outside source's copy and original path; with `--rerun`, SITE's
-  source outside the workspace at its own path). The runtime never reads it. The
+  source outside the workspace at its own path). It is the fork's lineage
+  record and `FORK_DIR` is what identifies the fork, which carries its parent's
+  run id. The runtime never reads it. The
   fork then runs `resume RUN_ID --accept-changes=TOKEN --no-chat` (`--rerun`:
   `resume RUN_ID --no-chat`) in the namespace; continuations always launch
   calls with their input closed, whatever the parent used, which changes no
@@ -1449,8 +1457,10 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   lies at or after the snapshot's `journal_bytes` in `fork.json`;
   `orchestrator.cli.commands.fork.own_usage(FORK_DIR)` returns their count
   (`calls`) and their summed usage and priced cost, as `report` prices
-  ([providers](providers.md#metered-templates-and-usage)). Fork evidence is
-  `inherited`: its journal holds results produced under another program.
+  ([providers](providers.md#metered-templates-and-usage)). A fork is an
+  `inherited` execution: its journal holds results its parent committed (with
+  `--rerun`, under the same program). No line that reports a program as
+  confirmed counts one.
 - `tune`, preparation. The parent must have completed with the check passing
   (and `--verify`, run in a copy of the parent's workspace, exiting 0), else
   `tune_parent_not_passing` (exit `2`). The check is found by type, not by
@@ -1500,7 +1510,11 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   new runs: each from a copy of the run's first snapshot in `OUT/confirm-<i>/`,
   under the parent's recipe (source, roots, manifests, inputs), with
   `--no-chat`, in the namespace at the parent's path. Confirmation workspaces
-  are kept. When no site changed, nothing is patched or confirmed.
+  are kept. When no site changed, nothing is patched or confirmed. The patch
+  is confirmed when `--confirm N` whole runs, at least one, were made, every
+  one passed, and their mean priced cost is below the parent's: the settings
+  are chosen on forks, for passing and for costing less, and both are
+  confirmed on whole runs only.
 - `tune`, `--verify CMD`. CMD is split as a shell splits words and run
   without a shell, in a run's final workspace inside its namespace; a run
   passes only when the check passes and CMD exits 0, and both answers are
@@ -1542,7 +1556,8 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   table at ordinary rates, as `report` prices; a missing or incomplete usage
   stops the tune instead of counting as zero. Exit `0` once the report is
   printed, or `1` when a patch was written and not confirmed (a whole run of
-  the patched program failed, `--confirm 0`, or a stop before the whole runs
+  the patched program failed, the whole runs' mean priced cost is not below
+  the parent's, `--confirm 0`, or a stop before the whole runs
   were made): the `tuned` line, the `result` line when there is one, and
   `[tune_not_confirmed]` on stderr say the patch is not confirmed; a patch that
   was not confirmed is never reported as a result.
@@ -1557,7 +1572,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `fork_run_not_found` | `fork`: the working directory's `.orchestrate/runs` holds no run RUN_ID (a mistyped id, or a run under `--state-dir`) | 2 | Nothing |
 | `fork_git_outside_workspace` | `fork`: `git rev-parse --absolute-git-dir --git-common-dir`, run in the workspace with the environment the steps get, names a directory outside the workspace (a worktree, a workspace inside a clone, `GIT_DIR`, a `.git` linked elsewhere); no git or no repository is no refusal; `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
 | `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start; or, while the run root is copied under that lock, the journal changed after the fork was prepared | 2 | Nothing |
-| `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included) | 2 | Nothing |
+| `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included), or the working directory is a fork's workspace copy (a directory named `workspace` with a `fork.json` beside it; a `--rerun` fork's journal holds neither record) | 2 | Nothing |
 | `fork_site_unknown`, `fork_site_not_provider`, `fork_site_not_reached` | `fork`: SITE is not a site key, not a provider site, or the parent started no effect of it | 2 | Nothing |
 | `fork_setting_value_invalid` | `fork`: a `--model` or `--effort` value is not printable ASCII | 2 | Nothing |
 | `fork_setting_not_literal`, `fork_provider_unbound` | `fork`: a named setting is not a string literal at the call form, or the call form is not `provider-result`; `--provider` names a role the manifest does not bind | 2 | Nothing |
@@ -1577,7 +1592,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_site_refused` | `tune`: a fork of the preflight was refused (exit 2, before any step runs), or a fork of the screen was refused (exit 1) | 2 or 1 | Preflight: OUT holds an empty log. Screen: rows so far kept |
 | `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed, with its `stopped` line |
 | `tune_unmetered` | `tune`, before any fork: a parent attempt without complete priced usage, or a candidate model the price table does not price | 2 | Nothing |
-| `tune_not_confirmed` | `tune`: a patch was written and not confirmed: a whole run of the patched program failed, `--confirm 0`, or a stop before `--confirm` whole runs were made | 1 | Nothing more: the report is printed and `tuned.patch` kept, not confirmed |
+| `tune_not_confirmed` | `tune`: a patch was written and not confirmed: a whole run of the patched program failed, the whole runs' mean priced cost is not below the parent's, `--confirm 0`, or a stop before `--confirm` whole runs were made | 1 | Nothing more: the report is printed and `tuned.patch` kept, not confirmed |
 | `tune_interrupted` | `tune`, on SIGTERM, SIGHUP or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
 
 ### Workflow Lisp REPL (targets 2.35–2.40)

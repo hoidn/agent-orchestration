@@ -429,8 +429,9 @@ user, network, environment and credentials as the host. A step can still write, 
 fork's workspace, anything the user can: the home directory and the agent CLI's
 own files there (sessions, per-directory memory), `/tmp`, `OUT` of a `tune`
 (its log included), other forks' directories, and
-the parent's workspace through any path other than its own (a symbolic link to
-it, or another mount of it). A step can also rename an ancestor directory of the
+the parent's files by a route that is not a path into its workspace (another
+mount of the directory, or a hard link kept elsewhere to one of its files; a
+symbolic link to the workspace's path resolves into the fork). A step can also rename an ancestor directory of the
 snapshot directory or of the parent's workspace: a hidden or bound path shadows
 only its own mount point, so the rename moves the whole tree on the host, the
 parent's run, its snapshots and other forks with it. Only the parent

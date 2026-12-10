@@ -587,6 +587,31 @@ def test_a_patch_that_was_not_confirmed_does_not_exit_0(tmp_path, limit):
         result.stdout[-600:], result.stderr[-300:])
 
 
+# ---- the patch is confirmed on whole runs for both halves of the choice, passing and cheaper ---------------------
+
+# The cheap coder spends far more after a plan the cheap planner marked: cheaper at each site alone, dearer together.
+DEAR_TOGETHER = '''tokens_in, tokens_out = TOKENS.get(model, (1000, 200))
+if role == "change" and model == "claude-haiku-5-5" and (root / "plan.md").read_text() == "cheap\\n":
+    tokens_in, tokens_out = 10_000_000, 2_000_000'''
+
+
+def test_a_tuned_program_that_costs_more_whole_than_the_parent_is_not_confirmed(tmp_path):
+    """Each chosen setting is cheaper at its own site, on forks (inherited rows); the whole run of all of them
+    passes the check and costs more than the parent, so the patch is not confirmed (boundary invariant 1: no
+    selecting read-out rests on inherited rows)."""
+    from orchestrator.cli.commands.tune import decide
+
+    kit, run_id = _parent(tmp_path, flaws={"claude-haiku-5-5": {"plan": "mark"}})
+    kit.stand_in("tokens_in, tokens_out = TOKENS.get(model, (1000, 200))", DEAR_TOGETHER)
+    result = _tune(kit, run_id, tmp_path, [HAIKU])
+    rows = _log(tmp_path)
+    parent_cost = sum(row["own_cost_usd"] for row in _forks(rows, SITE.format("plan")) if row["setting"] == "control")
+    assert ([decide(rows, SITE.format(name), 1)[0] for name in ("plan", "change", "docs")],
+            [(row["pass"], row["own_cost_usd"] > parent_cost > 0) for row in _whole(rows)], result.returncode,
+            "[tune_not_confirmed]" in result.stderr) == (["chosen"] * 3, [(True, True)], 1, True), (
+        result.stdout[-600:], result.stderr[-300:])
+
+
 def test_sighup_stops_tune_as_sigterm_does(tmp_path):
     status, stdout, stderr, left = _stopped_tune(tmp_path, signal.SIGHUP)
     assert (status, "[tune_interrupted]" in stderr, left, [line.split(None, 1)[:1] for line in stdout.splitlines()][:1]

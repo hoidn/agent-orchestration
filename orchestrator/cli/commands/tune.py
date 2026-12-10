@@ -15,8 +15,10 @@ those rows and the parent's usage. A fork's workspace is deleted once its row is
 
 The combined choice is written as `OUT/tuned.patch` and run whole `--confirm` times from the parent's first snapshot,
 under the parent's recipe, at the parent's path (T7); only those runs reach the report's `result` line, and a choice
-that passed per site and failed combined is reported as that (`combined`). `--verify CMD` must also exit 0 in a
-run's final workspace, in the run's namespace; CMD is an argument of `tune` and is written nowhere a step can read.
+that passed per site and failed combined is reported as that (`combined`). The patch is confirmed when every one of
+those whole runs passes and their mean priced cost is below the parent's: forks choose, whole runs confirm.
+`--verify CMD` must also exit 0 in a run's final workspace, in the run's namespace; CMD is an argument of `tune` and
+is written nowhere a step can read.
 
 SIGTERM and SIGHUP stop `tune` as Ctrl-C does: the fork in flight is stopped, its workspace removed, the report of
 what was done printed, and the exit is 130. Every `fork` it starts dies with it, by any signal (`PR_SET_PDEATHSIG`),
@@ -134,20 +136,25 @@ def tune_command(args) -> int:
 
 
 def _is_confirmed(tune: Tune) -> bool:
-    """`--confirm` whole runs of the patched program, at least one, ran and every one passed."""
+    """`--confirm` whole runs of the patched program, at least one, ran, every one passed, and their mean priced
+    cost is below the parent's. The settings were chosen on forks (`inherited` rows), for passing and for costing
+    less; both are confirmed here on `whole` rows only (boundary invariant 1)."""
     whole = [row for row in tune.rows if row["tag"] == "whole"]
-    return 0 < len(whole) == tune.args.confirm and all(row["pass"] for row in whole)
+    return (0 < len(whole) == tune.args.confirm and all(row["pass"] for row in whole)
+            and _mean_cost(whole) < (tune.parent["cost_usd"] or 0.0))
 
 
 def _confirmed(tune: Tune) -> int:
-    """1, said on stderr, when a patch was written and not confirmed (a whole run failed, or fewer than `--confirm`
-    ran: `--confirm 0`, a stop); a patch that was not confirmed is never reported as a result (the coordinator's
-    ruling). 0 otherwise, a tune that changed no site included."""
+    """1, said on stderr, when a patch was written and not confirmed (a whole run failed, the whole runs did not
+    cost less than the parent, or fewer than `--confirm` ran: `--confirm 0`, a stop); a patch that was not confirmed
+    is never reported as a result (the coordinator's ruling). 0 otherwise, a tune that changed no site included."""
     if not (tune.out / "tuned.patch").exists() or _is_confirmed(tune):
         return 0
     whole = [row for row in tune.rows if row["tag"] == "whole"]
+    cost = (f"; mean priced cost USD {_mean_cost(whole):.4f} against the parent's USD "
+            f"{tune.parent['cost_usd'] or 0.0:.4f}") if whole else ""
     print(f"[tune_not_confirmed] {tune.out / 'tuned.patch'} is not confirmed: {sum(row['pass'] for row in whole)} "
-          f"of {len(whole)} whole runs passed, {tune.args.confirm} asked", file=sys.stderr)
+          f"of {len(whole)} whole runs passed, {tune.args.confirm} asked{cost}", file=sys.stderr)
     return 1
 
 
@@ -687,7 +694,7 @@ def _confirm_lines(tune: Tune, parent_cost: float) -> list[str]:
     share = sum(row["own_cost_usd"] for row in whole) / runs / parent_cost * 100 if parent_cost else None
     lines.append(f"result   {passes} of {runs} whole runs of the tuned program passed {decider}"
                  + (f" at {share:.1f}% of the parent's priced cost (USD {parent_cost:.4f})." if share is not None else ".")
-                 + ("" if passes == runs else " The patch is not confirmed.")
+                 + ("" if _is_confirmed(tune) else " The patch is not confirmed.")
                  + " The confirmation is on the same task and parent that chose the settings: not held-out evidence.")
     if passes < runs:
         lines.append(f"combined {runs - passes} of {runs} whole runs failed although each chosen setting passed at "

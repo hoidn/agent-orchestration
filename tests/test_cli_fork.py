@@ -193,6 +193,29 @@ def test_no_run_records_the_fork_and_continue_runs_it(tmp_path):
         continued.stderr
 
 
+def test_the_forks_record_digests_the_journal_prefix_it_inherited(tmp_path):
+    """Forks of one run at one cut share a prefix; the record holds the cut and the digest of the bytes before it
+    (boundary invariant 1, the lineage record)."""
+    kit, snapshots, run_id = _parent(tmp_path)
+    made = _fork(kit, run_id, tmp_path, "--rerun", "--no-run")
+    snapshot = json.loads((tmp_path / "fork" / "fork.json").read_text())["snapshot"]
+    inherited = _journal_bytes(tmp_path / "fork" / "workspace")
+    assert (made.returncode, 0 < len(inherited) < len(_journal_bytes(kit.ws)), snapshot["journal_bytes"],
+            snapshot.get("journal_sha256")) == (0, True, len(inherited), hashlib.sha256(inherited).hexdigest()), \
+        made.stderr
+
+
+def test_a_fork_made_in_a_forks_workspace_is_refused(tmp_path):
+    """A `--rerun` fork's journal holds no `rebased` record, so only its place says that it is a fork: a fork made
+    there would run at the first fork's path, not at the parent's."""
+    kit, snapshots, run_id = _parent(tmp_path)
+    assert _fork(kit, run_id, tmp_path, "--rerun").returncode == 0
+    second = kit.orc("fork", run_id, "--at", CHANGE, "--rerun", "--no-run", "--snapshots", str(snapshots), "--into",
+                     str(tmp_path / "fork2"), cwd=tmp_path / "fork" / "workspace")
+    assert (second.returncode, "[fork_parent_edited]" in second.stderr, (tmp_path / "fork2").exists()) == (
+        2, True, False), second.stderr[-400:]
+
+
 def _journal_bytes(workspace: Path) -> bytes:
     (memo,) = workspace.glob(".orchestrate/runs/*/memo.jsonl")
     return memo.read_bytes()

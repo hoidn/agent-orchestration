@@ -558,8 +558,8 @@ answers it in a copy of the workspace as it was before that step, at the
 parent's path, so the check gives the answer a fresh run of the edited program
 gives. `orchestrator tune` asks it at every provider step for a list of
 candidate settings and runs the combined choice whole. Both are a prototype,
-tested on stand-in agents only, Linux with `bwrap` only, and not listed in
-`orchestrator --help`; the contract is
+tested on stand-in agents only, Linux with `bwrap` only, and not named in
+the usage line of `orchestrator --help`; the contract is
 [CLI, "Run fork and tune"](../specs/cli.md#run-fork-and-tune-prototype) and the
 design is [Run fork and tune](design/run_fork_and_tune.md).
 
@@ -684,7 +684,10 @@ from the first snapshot under new run ids: only those runs are a result. Forks
 are screening evidence, one sample each on one shared prefix. When choices
 that passed at their own steps fail together, a `combined` line says so,
 `result` counts the failure, and `tune` exits 1: the patch is not confirmed,
-as it is with `--confirm 0` or a stop before the whole runs. The `result` line
+as it is when the whole runs pass and do not cost less than the parent on
+average, with `--confirm 0`, or after a stop before the whole runs. The
+settings are chosen on forks; that the choice passes and is cheaper is
+confirmed on whole runs only. The `result` line
 also says the confirmation ran on the same task and parent that chose the
 settings, so it is not held-out evidence.
 After a stop (a cap, unmetered usage, Ctrl-C) a `stopped` line says how many
