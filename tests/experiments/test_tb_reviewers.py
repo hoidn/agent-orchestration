@@ -645,3 +645,12 @@ def test_the_smoke_readout_carries_the_not_a_result_banner():
     found = readout.readout(hand_records({}), PAIRS, "part-a", not_a_result=True)
     assert found["banner"] == readout.BANNER and readout.BANNER in readout.markdown(found)
 
+
+# --- the frozen sample ---------------------------------------------------------------------------------------------------
+
+def test_the_committed_frozen_sample_holds_its_rule_and_digests():
+    frozen = load(KIT / "frozen.json")
+    states = frozen["end_states"]
+    complete = all(set(states[p[m]["trial"]]["digest"]) == {"S1", "S2"} and "S2-pair" in p["digest"]
+                   for p in frozen["pairs"] + frozen["smoke"] for m in ("passing", "failing"))
+    assert (frozen["seed"], frozen["counts"]["pairs"], complete) == (sample.SEED, len(frozen["pairs"]), True)
