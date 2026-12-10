@@ -13,6 +13,6 @@ examples.
 | L1b | `run_l1b.sh`, `jobs_l1b.json`, `plan-bindings-l1b-{haiku,luna}.json`, `readout_l1b.py` | the same on sixteen frozen jobs, two cheap planners |
 | L1c | `run_l1c.sh`, `plan-bindings-l1c-{opus,astra}.json`, `readout_compare.py` | the same jobs with two strong planners, compared structurally |
 | L2 | `run_l2.sh`, `plan-bindings-l2.json`, `l2_project/` | one model-written plan planned and applied |
-| L3 | `run_l3.py` | plan and apply on FT-1 stage A's eight check-withheld tasks, scored by the hidden sets |
+| L3 | `run_l3.py`, `l3_direct/` | plan and apply (Opus or Haiku planner) and Opus alone (`l3_direct/direct.orc`) on FT-1 stage A's eight check-withheld tasks, scored by the hidden sets |
 
 Tests of the plan layer use stand-ins only (`tests/test_plan_*.py`); no kit is run by the suite.

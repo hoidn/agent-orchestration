@@ -1,9 +1,11 @@
 """L3 of docs/plans/2026-12-09-agent-plan-and-apply-plan.md: plan and apply on FT-1 stage A's eight check-withheld
-tasks, scored by each package's hidden set. Two arms: the plan written by `claude-opus-5-5` high, or by
-`claude-haiku-5-5` high (the labelled comparison arm); both applied with worker `claude-sonnet-5-5` high and reviewer
-`gpt-6-luna` high through the same bindings, written before planning. The terms are frozen in the plan's ledger.
+tasks, scored by each package's hidden set. Three arms: the plan written by `claude-opus-5-5` high, or by
+`claude-haiku-5-5` high (the labelled comparison arm), both applied with worker `claude-sonnet-5-5` high and reviewer
+`gpt-6-luna` high through the same bindings, written before planning; and `claude-opus-5-5` high alone (`direct`):
+one agent session given the task statement only (l3_direct/direct.orc), no plan, in the same kind of workspace. The
+terms are frozen in the plan's ledger.
 
-  PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke pair, then the other 14 runs
+  PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke triple, then the other 21 runs
   python run_l3.py rehearsal RECORDS                                   one task, stand-in CLIs, no provider call
   python run_l3.py readout RECORDS                                     the read-out from the run records
 
@@ -13,7 +15,8 @@ runtime under test is this checkout (`orchestrator plan` and `apply`, `python -P
 named by its arm and order (never the task id, which is the fix commit's prefix and a scan pattern): the task's base
 tree with its seed committed, `dev_check.py` and the bindings git-excluded; the withheld test is staged outside it;
 the hidden set never enters it. Every provider process starts from `env -i` through bin/claude and bin/codex, which
-claim launch slots (planning: one ledger capped at 32; each applied run: its own ledger capped at 12) and drop
+claim launch slots (planning: one ledger capped at 32; each applied run: its own ledger capped at 12; each direct
+session: its own ledger capped at 1) and drop
 PYTHONPATH and SEED_SET_WITHHELD before the CLI starts.
 """
 
@@ -40,11 +43,13 @@ STATE = Path.home() / ".local/state/plan-apply-check"
 PYTHON = "/home/ollie/miniconda3/bin/python"
 CODEX = Path.home() / ".local/codex-0.171.0/bin/codex"
 SMOKE = "30b990b4ca-withheld"
-ARMS = {"opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"}
+ARMS = {"opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5", "direct": "claude-opus-5-5"}
+DIRECT = KIT / "l3_direct" / "direct.orc"
 PLANNER_CALL_USD = {"claude-opus-5-5": 2.0, "claude-haiku-5-5": 0.5}
 WORKER, REVIEWER = "claude-sonnet-5-5", "gpt-6-luna"
 WORKER_CALL_USD, RUN_USD, PLAN_USD = 2.0, 3.0, 3.0
-PLANNING_CAP, STEPS_PER_RUN, CEILING_USD = 32, 12, 70.0
+DIRECT_CALL_USD, DIRECT_USD = 2.0, 8.0  # a direct session's claimed price and its reserved worst case
+PLANNING_CAP, STEPS_PER_RUN, DIRECT_SESSIONS, CEILING_USD = 32, 12, 1, 100.0
 PLAN_SEC, APPLY_SEC = 3600, 3 * 3600
 CHECK = ("import sys, dev_check; r = dev_check.check(); print(r['excerpt']); "
          "sys.exit(0 if r['passed'] else 1)")
@@ -132,7 +137,8 @@ def build_workspace(task: str, root: Path, planner: str) -> tuple[Path, str]:
                  "print(build_candidate(Path('.').resolve(), sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])))",
                  base, str(package(task) / "seed"), str(ws)).strip()
     shutil.copyfile(FT1_RT / "experiments/seed_set/programs/dev_check.py", ws / "dev_check.py")
-    (ws / "plan-bindings.json").write_text(json.dumps(bindings(planner), indent=2) + "\n")
+    if planner:  # the direct arm gets no bindings file
+        (ws / "plan-bindings.json").write_text(json.dumps(bindings(planner), indent=2) + "\n")
     with (ws / ".git/info/exclude").open("a") as exclude:
         exclude.write("/dev_check.py\n/plan-bindings.json\n/.orchestrate/\n")
     shutil.copytree(package(task) / "withheld", root / "withheld")
@@ -377,13 +383,16 @@ def one_run(arm: str, task: str, records_root: Path, clis: dict, rehearsal: bool
     records.mkdir(parents=True)
     mark = root / ".mark"
     mark.touch()
-    ws, seeded = build_workspace(task, root, ARMS[arm])
+    ws, seeded = build_workspace(task, root, None if arm == "direct" else ARMS[arm])
     bin_dir = wrappers(root)
     facts = {"arm": arm, "planner": ARMS[arm], "order": order, "task": task, "seeded": seeded,
              "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:
-        facts |= plan_phase(arm, task, root, ws, bin_dir, clis, records)
-        if facts["digest"]:
+        if arm == "direct":
+            facts |= direct_phase(task, root, ws, bin_dir, clis, records)
+        else:
+            facts |= plan_phase(arm, task, root, ws, bin_dir, clis, records)
+        if facts.get("digest"):
             facts |= apply_phase(arm, task, root, ws, bin_dir, clis, records, facts)
     except Refused as error:
         facts["refused"] = str(error)
@@ -412,10 +421,29 @@ def score(task: str, ws: Path, seeded: str, root: Path, facts: dict) -> dict:
     return _score(task, ws, seeded, root, facts)
 
 
+def direct_phase(task: str, root: Path, ws: Path, bin_dir: Path, clis: dict, records: Path) -> dict:
+    """One `claude-opus-5-5` high session given the task statement only; its facts use the apply phase's keys, so
+    the caps, the usage-limit test and the read-out treat it like an applied run."""
+    reserve(records.parent, "direct", DIRECT_USD + DIRECT_CALL_USD, f"direct {task}")
+    ledger = STATE / f"{prefix()}-apply-direct-{tasks().index(task) + 1}"
+    env = environment(bin_dir, ARMS["direct"], ledger, DIRECT_SESSIONS, DIRECT_CALL_USD, "l3-direct",
+                      clis["claude"], clis["codex"], root / "withheld")
+    done = launch([PYTHON, "-P", "-m", "orchestrator", "run", str(DIRECT), "--entry-workflow", "direct::run",
+                   "--provider-externs-file", str(DIRECT.parent / "providers.json"), "--input", f"task={job(task)}",
+                   "--input", f"model={ARMS['direct']}", "--input", "effort=high", *cap(DIRECT_USD)],
+                  ws, env, records / "apply", APPLY_SEC)
+    found = {"apply_exit": done["exit"], "apply_wall_sec": done["wall_sec"], "resumed": False,
+             "applied_launches": launches(ledger)}
+    if not runs(ws):
+        return found | {"apply_refused": True}
+    return found | {"run_outcome": outcome(runs(ws)[0]), **{f"apply_{k}": v for k, v in priced(runs(ws)[0]).items()}}
+
+
 def _score(task: str, ws: Path, seeded: str, root: Path, facts: dict) -> dict:
     if facts.get("run_outcome") != "completed":
+        planned = facts.get("arm") == "direct" or facts.get("digest")
         reason = ("declined" if facts.get("declined") else "refused apply" if facts.get("apply_refused") else
-                  "not planned" if not facts.get("digest") else f"run {facts.get('run_outcome')}")
+                  "not planned" if not planned else f"run {facts.get('run_outcome')}")
         return {"passed": False, "why": facts.get("refused") or reason}
     patch = final_patch(ws, seeded, root)
     hidden = hidden_check(task, patch)
@@ -495,6 +523,7 @@ def readout(records: Path) -> str:
         passed = sum(r.get("passed") is True for r in mine)
         low, high = clopper_pearson(passed, len(mine)) if mine else (None, None)
         wall = sum(r.get("plan_wall_sec", 0) + r.get("apply_wall_sec", 0) + r.get("resume_wall_sec", 0) for r in mine)
+        planner = f"{planner} alone" if arm == "direct" else planner
         lines.append(f"| {arm} | {planner} | {passed} of {len(mine)} | {low} to {high} | "
                      f"{sum(r.get('usd_total', 0) for r in mine):.4f} | {sum(r.get('plan_usd', 0) for r in mine):.4f} | "
                      f"{sum(r.get('apply_usd', 0) for r in mine):.4f} | {wall:.0f} |")
@@ -506,6 +535,8 @@ def readout(records: Path) -> str:
                      f"{r.get('apply_exit', '-')} | {r.get('resumed', '-')} | {r.get('run_outcome', '-')} | "
                      f"{r.get('passed')} | {r.get('hidden_failing', '-')} | {r.get('usd_total')} | {r.get('why') or ''} "
                      f"| {len(r.get('scan_hits', []))} | {len(r.get('tool_paths_outside', []))} |")
+    lines += ["", *paired_lines(results, "opus", "direct", "Opus-planned against Opus alone"),
+              *paired_lines(results, "haiku", "direct", "Haiku-planned (the labelled comparison) against Opus alone")]
     incidents = [r for r in results if r.get("incident")]
     lines += ["", "Incidents (left out of the pass counts above):", ""]
     lines += [f"- {r['task']} {r['arm']}: {r['incident']}; " + "; ".join(r.get("scan_hits", [])[:5]) for r in incidents]
@@ -513,6 +544,30 @@ def readout(records: Path) -> str:
     lines += ["", "Leakage of the hidden sets or the fixed code was detected by scanning, not prevented: the planners "
               "and agents ran unconfined, and the main checkout that holds both was readable."]
     return "\n".join(lines) + "\n"
+
+
+def paired_lines(results: list[dict], planned: str, alone: str, title: str) -> list[str]:
+    """Pass counts and priced cost of two arms on the tasks both ran without an incident, and the exact interval of
+    the difference in pass rate: Clopper-Pearson on the discordant pairs, scaled by their share of the tasks."""
+    by_task = {}
+    for r in results:
+        if r["arm"] in (planned, alone) and not r.get("incident") and "passed" in r:
+            by_task.setdefault(r["task"], {})[r["arm"]] = r
+    pairs = [arms for arms in by_task.values() if len(arms) == 2]
+    only_planned = sum(a[planned]["passed"] is True and a[alone]["passed"] is not True for a in pairs)
+    only_alone = sum(a[alone]["passed"] is True and a[planned]["passed"] is not True for a in pairs)
+    discordant, n = only_planned + only_alone, len(pairs)
+    if discordant:
+        low, high = clopper_pearson(only_planned, discordant)
+        low, high = round((2 * low - 1) * discordant / n, 3), round((2 * high - 1) * discordant / n, 3)
+    else:
+        low = high = 0.0
+    verdict = "inconclusive (the interval includes zero)" if low <= 0 <= high else "the interval excludes zero"
+    cost = [sum(a[arm].get("usd_total", 0) for a in pairs) for arm in (planned, alone)]
+    return [f"{title}: {n} tasks, {sum(a[planned]['passed'] is True for a in pairs)} and "
+            f"{sum(a[alone]['passed'] is True for a in pairs)} passed, {only_planned} only planned, {only_alone} only "
+            f"alone; difference in pass rate 95% exact paired interval {low} to {high}, {verdict}; priced "
+            f"USD {cost[0]:.4f} against USD {cost[1]:.4f}.", ""]
 
 
 def live_clis() -> dict:
