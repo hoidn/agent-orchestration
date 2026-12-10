@@ -1,0 +1,221 @@
+# Harness Evolution: Plan And Ledger
+
+**Role:** plan of the harness-evolution track. It owns what is approved, the frozen design of each approved
+experiment, the caps and the [ledger](#7-ledger). The [design](../design/harness_evolution.md) owns the question, the
+literature, the operators, the stage 0 results and the later stages; `AGENTS.md` owns the calibration, model,
+credential and spend rules; the kit is `experiments/harness_evolution/` (its
+[README](../../experiments/harness_evolution/README.md)). Commands here are for this machine and are not copyable
+examples.
+
+**Status:** two experiments approved by the coordinating session on 2026-12-09 (section 1). Nothing spends except
+through the two launchers, each of which refuses without its approval row in the ledger below.
+
+## 1. What is approved, and the rulings it rests on
+
+The coordinating session's message of 2026-12-09 ("Design accepted as the track's working design; rulings and
+go-ahead for its first two paid experiments"), under `AGENTS.md`, "Spend and experiments", "Who writes a workflow"
+and "Stronger models for the benchmark line":
+
+| | Approved | Priced cap |
+| --- | --- | --- |
+| Experiment 1, proposer smoke | 150 calls: 90 by the strong authors `claude-opus-5-5`, `gpt-6.2-astra` and Gemini 4 Carbon at declared effort, 60 by the cheap breadth arm; compile outcomes and distinctness only; the first five calls of each author alone, read, then the rest | USD 80 |
+| Experiment 2, variance and effect pilot | 8 programs × 12 oracle-checked repository-edit tasks × 3 trials, workers `claude-haiku-5-5` and `gpt-6-luna`, after the oracle check passes for those 12 on this machine; a wiring check of one program on one task first | USD 180 |
+
+Not approved here: experiment 3 of the design (the reviewer search), which waits for the reviewer test on
+`pivot/tb-p1`; every later stage.
+
+**Ruling 1 (qualification).** FT-1's oracle rule qualifies a family for search: each task's reference passes its
+hidden set and the untouched base fails it, checked on this machine. Fitness is the verifier and priced cost; no
+model judges anything.
+
+**Ruling 2 (forks).** No fork in experiments 1 and 2: every candidate is a whole new registered run through public
+`run`. Whether a search may continue a copy of a run is being settled separately as an explicit amendment to boundary
+invariant 1. The loop keeps reuse behind a switch and reports costs without it.
+
+**Binding on every live call.** Subscription logins only. The launchers start everything under `env -i` with a short
+allowlist, so that no key of the calling shell reaches any process; the names of the variables of each launch are
+recorded, never values, and a variable whose name holds KEY, TOKEN, SECRET or PASSWORD refuses the launch.
+`codex login status` must report a ChatGPT login. No model id containing `fable` is launched, and the read-outs fail
+if a record holds one. `agy usage` is read and recorded before the first and after the last Gemini call. Nothing
+answers a CLI's trust or login dialog: such a call is an `error`. Each run has a fresh scratch workspace holding
+nothing of the owner's. Live runs are started in tmux. At a usage limit every start pauses and the stop is reported;
+a call a limit cut is recorded as `cut` and is not run again inside the tranche. An isolation incident or a call
+without complete metering stops the tranche.
+
+## 2. Experiment 1: proposer smoke
+
+**Question.** How often does a strong model's proposed harness program compile; how many proposals are distinct
+programs, from each other and from the 116 mechanical mutants of the seeds; what kinds of edit do the strong authors
+make that the operators cannot; what does an admitted proposal cost; and what does a cheap author lose on each count?
+
+**No task is run and no quality is claimed.** Compile outcomes, program digests and priced cost are measure-free
+figures, so no family is qualified for this experiment.
+
+| Author | CLI | Model id | Effort | Calls |
+| --- | --- | --- | --- | --- |
+| `opus` | Claude Code | `claude-opus-5-5` | high | 30 |
+| `astra` | Codex | `gpt-6.2-astra` | high | 30 |
+| `carbon` | Antigravity CLI | `gemini-4-carbon` | high | 30 |
+| `haiku` (breadth arm) | Claude Code | `claude-haiku-5-5` | medium | 30 |
+| `luna` (breadth arm) | Codex | `gpt-6-luna` | medium | 30 |
+
+**One proposal** is one run of `experiments/harness_evolution/proposer/mutator.orc` (a one-step typed program)
+through public `orchestrator run`, in a fresh scratch workspace that holds four things, the same for every author:
+the parent program, the other two seeds as examples of the language, a note of what the stage style and the language
+allow, and three failed stand-in runs of the parent with their typed step results and check output. The author
+writes its changed program to a file and returns that path with one sentence of rationale. Each author makes 10
+proposals for each of the three seeds, in a fixed interleaved order; proposal k of a seed is shown the k-th set of
+three failed runs. The author is not told to compile and is given no compile command; the read-out says whether it
+ran one anyway.
+
+**Counting; none is retried.**
+
+| Status | What it is |
+| --- | --- |
+| `ok` | the run ended with a program file: then `compiles` (with its digest), or `refused` with the compiler's codes |
+| `invalid` | the run ended without a valid typed result or without the file |
+| `timeout` | past the call's 900 s limit or the run's wall-clock guard |
+| `cut` | a usage limit cut it: every start pauses |
+| `error` | any other failure, a trust or login dialog included |
+
+**Read-out, frozen.** Per author: calls by status; the compiled share of all calls with a Wilson interval; refusals
+by code; distinct digests; proposals equal to their parent; proposals inside the mechanical neighbourhood (the three
+seeds and their 116 one-edit mutants); novel proposals (compiled, outside that neighbourhood) and how many of those
+are distinct, within the author and across authors; per novel proposal the features the operators cannot produce
+(new prompts, records or commands; forms the seeds do not use; a changed prompt body; a model outside the workers'
+table); priced cost per call, per compiled proposal and per distinct novel proposal; wall time. The strong author
+with the lowest priced cost per distinct novel compiled proposal proposes in the stage 1 search.
+
+**Caps.** 30 calls an author; priced ceiling USD 80 for the experiment, USD 20 of it for the first five calls of
+each author. A call reserves its worst case before it starts (USD 2.00 `opus` and `astra`, 1.50 `carbon`, 0.30
+`haiku` and `luna`) and the run carries the runtime's `--max-cost-usd` at that figure; a start that would take
+settled cost plus open reservations past the ceiling is refused. Two calls in flight at most.
+
+**Stops.** A usage limit (pause; exit 4). Three `error` calls in a row by one author end that author's part. Any
+record with a model id containing `fable`, any call without complete priced usage, or a file written outside its
+workspace and the run's own state stops the tranche (exit 5).
+
+**Prices.** `gpt-6.2-astra` and `gemini-4-carbon` have no row on `main`; this branch adds the two rows the reviewer
+test's branch uses (list prices per million tokens read 2026-12-09 from LiteLLM's public table, which cites the
+vendors' pages): `gpt-6.2-astra` input 8, output 40, cached input 0.4, cache write 10, and above 272,000 input tokens
+16, 60, 0.8, 20; `gemini-4-carbon` input 4, output 20, cached input 0.2, cache write taken as the input rate.
+
+**How it starts.** `HEVO_SPEND_AUTHORIZED=yes experiments/harness_evolution/proposer/run_proposer.sh RUNTIME WORK
+--scope <first5|rest>`, in tmux, from the runtime's own copy. `RUNTIME` is a frozen worktree of this branch outside
+the main checkout; `WORK` is a scratch root outside every repository. The run's ledger is
+`~/.local/state/hevo-e1/ledger.jsonl`.
+
+## 3. Experiment 2: variance and effect pilot
+
+**Question.** What are the trial and task variances of the repository-edit family at the cheap worker tier, and does
+any single structural edit move the pass rate by an amount a race of affordable length can see?
+
+**Tasks and the rule that chose them.** Seed-set study 2's check-withheld packages of its `ladder` set that no draw
+of that study names (`draw` empty) and that are not rejected: one of tier T4, eleven of T2, eleven of T1. Order within
+a tier: `sha256("harness-evolution-pilot-2026-12-09|<fix commit>")`. The tasks are the T4 package, the first six of
+T2 and the first five of T1 that pass the oracle check; a package that fails is replaced by the next of its tier.
+
+**Kept apart from FT-1 stage A and from study 2.** FT-1 runs study 2's `probe` draw (tier T3 and T4 packages) from
+`/home/ollie/ft1-rt`; study 2's own tranches use its `probe`, `calibration` and `smoke` draws. No task here is in any
+of them. This experiment has its own frozen runtime, its own work root, its own ledger
+(`~/.local/state/hevo-e2/ledger.jsonl`) and its own read-out; no record of one is read, pooled or recomputed by the
+other. It shares two things with FT-1 and says so: the subscription logins, and so their usage limits, and this
+machine. It therefore runs two units at a time, and pauses on any limit.
+
+**Oracle check (qualifies each task; no spend).** FT-1's, by its own function (`ft1.stage_a.oracle_task`): twice,
+the reference fix passes every hidden node and the untouched base fails exactly the nodes study 2's anchor record
+lists. The record is `experiments/harness_evolution/pilot_oracle.json`, with the scoring path it was measured on; the
+launcher refuses when the path or a package has changed.
+
+**Programs** (`experiments/harness_evolution/pilot_programs/`; every call at effort medium with a 2,400 s limit):
+
+| Program | Structure | Calls at most: Haiku, Luna |
+| --- | --- | --- |
+| `single` | one Haiku agent (seed 1) | 1, 0 |
+| `single_luna` | the same on `gpt-6-luna` | 0, 1 |
+| `check_repair` | `single`, then up to two rounds of the visible check and a repair | 3, 0 |
+| `check_repair_luna` | the same with both calls on `gpt-6-luna` | 0, 3 |
+| `plan_check_repair` | plan, change, check and repair (seed 2) | 4, 0 |
+| `review_luna` | `single`, a `gpt-6-luna` reviewer, one Haiku revision when it objects | 2, 1 |
+| `retry` | up to three fresh Haiku attempts, the tree reset before each, stopping at the first that passes the visible check | 3, 0 |
+| `takeover` | `retry` with the second attempt by `gpt-6-luna` | 2, 1 |
+
+Seed 3 of the kit (two candidates kept and restored in one tree) is not run: it needs a command that saves and
+restores a git tree, which no reviewed boundary of the comparison harness provides; `retry` and `takeover` use the
+harness's own `reset-clone`. The Sonnet program of the design's pilot is dropped: the approval names Haiku and Luna
+as the workers.
+
+**Cells.** 8 programs × 12 tasks × 3 trials = 288, one unit each, named `<task>/<program>/<trial>`. The wiring check
+is `review_luna` on the task with the fewest hidden nodes, trial 0: it runs both CLIs in one unit. Then every other
+cell, trial by trial, task by task, program by program, so that a stop leaves a balanced prefix. No cell runs twice.
+
+**Scoring.** FT-1's: a run passes when every node of the package's hidden set passes on the run's final patch,
+applied to a fresh clone behind the no-provider guard; a run without a final patch fails. The visible check only
+routes the program.
+
+**Isolation.** FT-1's unit runner (`compare.prepare.run_arm`): a clone at the task's base commit alone, the withheld
+test outside the clone and the sandbox, the agents in the Bubblewrap sandbox with positive mounts only, a private home
+with a copy of the login of each CLI the program names (removed when the unit ends), web tools denied, the unit's
+call cap and its exact model lists in the shims (`claude-haiku-5-5` for Claude Code, `gpt-6-luna` for Codex, either
+list empty when the program does not name that CLI), the runtime's `--max-cost-usd` at the unit's worst case, and the
+unit's process tree killed at its wall-clock limit. The session audit of each CLI must find only the bound model.
+
+**Read-out, frozen before the first call.** Per program: pass count and rate with a Wilson interval, calls, tokens,
+priced cost and wall time per unit, cut and void cells. Variances: the within-cell trial variance of one program
+(unbiased, from three trials) and, for each contrast below, the trial variance of one paired task-trial and the
+variance of the difference across tasks, estimated as `power.py` does. Contrasts, each a paired difference in pass
+rate over the 12 tasks with a 95% interval from resampling tasks: `check_repair` − `single`; `check_repair_luna` −
+`single_luna`; `plan_check_repair` − `check_repair`; `review_luna` − `single`; `retry` − `single`; `takeover` −
+`retry`; `single_luna` − `single`. For each contrast, the number of paired task-trials a race needs to detect the
+measured difference with 80% power at the gate's level, and the stage 1 search repriced at that length.
+
+**What it can and cannot say.** 36 paired task-trials a contrast resolve about 18 points on these 12 tasks. The
+experiment states no harness as better than another beyond what an interval above supports, and nothing about tasks
+outside the 12.
+
+**Caps.** Calls: 540 `claude-haiku-5-5`, 216 `gpt-6-luna` (every cell at its most; the wiring cell is one of the 288);
+priced ceiling USD 180, USD 2 of it for the wiring check. A call reserves USD 0.50 (FT-1's worst case for both
+models).
+
+**Stops.** As FT-1's: a usage limit, paid extra usage or a Codex credit balance pauses every start (exit 4); a
+session audit that finds another model, more calls than reserved, or an isolation breach stops the stage (exit 5); a
+wiring cell that is not an observation with complete metering stops it.
+
+**How it starts.** `HEVO_SPEND_AUTHORIZED=yes experiments/harness_evolution/run_pilot.sh RUNTIME WORK`, in tmux, from
+the runtime's own copy, after `python -m experiments.harness_evolution.pilot oracle --runtime RUNTIME` has written
+the oracle record and it is committed.
+
+## 4. Later stages
+
+The design's section 6 and 13, repriced after experiment 2's read-out. Each needs its own approval row here.
+
+## 5. What this plan makes harder
+
+- Two experiments share logins with FT-1 stage A; a limit reached by one pauses the others, and whose calls reached
+  it cannot be told.
+- The proposer smoke runs each CLI on the owner's login on this host, so the owner's user-level settings of that CLI
+  are loaded with it; what an author sees beyond its workspace is not fenced, only recorded.
+- The pilot's programs are those the harness's reviewed commands allow, not the kit's three seeds.
+- Price rows for two models are added on this branch and on the reviewer test's; the two must agree when merged.
+
+## 6. Records
+
+Run records and read-outs are untracked: live trees and unit records under the scratch work root, read-outs and
+ledger copies under `.tmp/pitch-2026-12-09/harness-evolution/results/` of the main checkout.
+
+## 7. Ledger
+
+Row forms, which the launchers parse (a row whose first cell is a date). The plan's authoritative copy is the main
+checkout's once this branch is merged, and this branch's worktree (`.worktrees/px-hevo`) until then.
+
+```
+| YYYY-MM-DD | APPROVE hevo-e1 scope=<first5|rest> runtime=<commit, 9 or more hex> caps=<the kit's caps text> | <whose words> |
+| YYYY-MM-DD | APPROVE hevo-e2 scope=<wiring|pilot> runtime=<commit, 9 or more hex> caps=<the kit's caps text> | <whose words> |
+```
+
+A row `| <date> | STOP hevo-e1 | … |` or `| <date> | STOP hevo-e2 | … |` stops every start of that experiment.
+
+| Date | Entry | Detail |
+| --- | --- | --- |
+| 2026-12-09 | Design accepted as the track's working design; experiments 1 and 2 approved with the caps of section 1; rulings 1 and 2 | The coordinating session's message of 2026-12-09, under `AGENTS.md` "Spend and experiments", "Who writes a workflow", "Stronger models for the benchmark line" |
+| 2026-12-09 | Zero-spend kit moved under version control on `pivot/harness-evolution`: design, plan, kit, 76 tests on stand-in agents | Nothing spent |

@@ -1,0 +1,19 @@
+(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule single_luna)
+  (export run)
+
+  ;; Pilot program: `single` with its one call moved to the Codex role and `gpt-6-luna` (`setting`).
+
+  (defrecord Change (summary String) (detail String))
+  (defunion Outcome (DONE (summary String)) (BLOCKED (reason String)))
+
+  (defprompt implement (:fills (task :text) (repo :text) (notes :text)) -> Change
+    "Work in the git repository at {repo} and nowhere else. Implement this change there:\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `detail`, what you changed and why.")
+
+  (defworkflow run ((task String) (repo String)) -> Outcome
+    (let* ((draft (provider-result providers.codex :prompt (implement :task task :repo repo :notes "")
+                    :model "gpt-6-luna" :effort "medium" :timeout-sec 2400)))
+      (variant Outcome DONE :summary draft.summary)))
+)

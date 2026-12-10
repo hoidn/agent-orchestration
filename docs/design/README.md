@@ -68,6 +68,7 @@ Read the one for a feature when you use it.
 | [orc_effectiveness_comparison_harness.md](orc_effectiveness_comparison_harness.md) | Comparing `.orc` workflows with single agent calls | Implemented apparatus |
 | [orc_structural_search_driver.md](orc_structural_search_driver.md) | The structural search driver | Partial apparatus, offline |
 | [orc_structural_search_cumulative_campaigns.md](orc_structural_search_cumulative_campaigns.md) | Cumulative multi-generation search campaigns | Partial, offline |
+| [harness_evolution.md](harness_evolution.md) | Harness specialisation by program evolution: question, literature, operators, fitness and power, stages; stage 0 results on public data | Designed; zero-spend kit built and tested on stand-in agents; paid experiments owned by its plan |
 | [orc_reuse_introspection_search_experiment.md](orc_reuse_introspection_search_experiment.md) | Reuse and introspection research axes | Research design; follow-on unselected |
 
 ## Proposals And Designs Not Yet Landed
