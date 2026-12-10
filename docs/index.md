@@ -51,6 +51,7 @@ use the capability matrix to determine what is implemented and qualified.
 | Choose review/revision/search patterns | [Workflow design lessons](orc_workflow_design_lessons.md) and [comparison harness](../experiments/compare/README.md) | Separate executable recipes, task calibration and measured quality; historical results do not establish general utility |
 | Work with provider prompts | [Prompt catalog](../prompts/README.md), [providers](../specs/providers.md) and [dependencies](../specs/dependencies.md) | Manual reuse, typed imports and executable consumers have distinct prerequisites |
 | Verify a change | [Testing guide](../tests/README.md), [acceptance](../specs/acceptance/index.md) and [verification manifest](workflow_lisp_g6_verification_gate.json) | Use current selectors and scoped evidence |
+| Review a document with several vendors' agents | [Review panel guide](review_panel.md), [design](design/cross_vendor_review_panel.md), [CLI contract](../specs/cli.md#review-panel-orchestrator-review) and [plan](plans/2026-12-09-cross-vendor-review-panel-plan.md) | Implemented with stand-in referees, not accepted for outside use; not yet run against real agents |
 | Maintain documentation | [Documentation conventions](documentation_conventions.md) | Current contracts, active plans, evidence preservation and historical scope |
 
 ## Clarifications ⚠️
@@ -172,6 +173,7 @@ reusing instructions. Plans can contain active obligations as well as history.
 | <a id="workflow-monitoring"></a>[Workflow Monitoring](workflow_monitoring.md) | Guide or reference; prerequisites and limits at destination |
 | <a id="workflow-drafting-guide"></a>[Workflow Drafting Guide](workflow_drafting_guide.md) | Historical YAML interpretation; current authoring uses the Lisp or Python guide |
 | <a id="workflow-lisp-drafting-guide"></a>[Workflow Lisp Drafting Guide](lisp_workflow_drafting_guide.md) | Guide or reference; prerequisites and limits at destination |
+| [Review Panel](review_panel.md) | Current guide for `orchestrator review`; implemented with stand-in referees and not yet run against real agents |
 | [Typed Python Workflows](python_workflow_drafting_guide.md) | Current guide; provider-free build/check/run recipe, the parallel map and the frontend's limits |
 | <a id="workflow-lisp-library-reference"></a>[Workflow Lisp Library Reference](lisp_library_reference.md) | Guide or reference; prerequisites and limits at destination |
 | <a id="work-definition-model"></a>[Work Definition Model](work_definition_model.md) | Guide or reference; prerequisites and limits at destination |

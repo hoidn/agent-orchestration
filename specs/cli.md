@@ -327,7 +327,7 @@ followed by `-m orchestrator` when the module was invoked (see
 [the terminal lines](#evaluated-execution-target-235)). The spelling
 `orchestrate` elsewhere in this contract names the same program. `--help`
 lists the public commands (`run`, `py`, `compile`, `repl`, `resume`,
-`invalidate`, `input`, `message`, `report`, `dashboard`, `monitor`). The retired and
+`invalidate`, `input`, `message`, `report`, `review`, `dashboard`, `monitor`). The retired and
 maintainer commands (`prompt`, `explain`,
 `workflow-lisp-route-readiness`, `provider-materialization-submit`,
 `provider-isolation-environment-manifest`) and the flags evaluated execution
@@ -348,6 +348,9 @@ orchestrator resume <run_id>
 
 # Render status report for latest run
 orchestrator report --format md
+
+# Referee one document with a panel of agents from different vendors (see Review panel)
+orchestrator review paper.md
 
 # Serve local dashboard for one or more explicit workspaces
 orchestrator dashboard --workspace "$(pwd)" --host 127.0.0.1 --port 8765
@@ -1826,6 +1829,173 @@ Reused `name_unknown`, `resume_program_changed`, `resume_request_missing`,
 codes and the appropriate rendering above; session errors continue, startup
 errors exit `2`, with no inspection evidence writes. A public `:run` failure retains ordinary run
 behavior and any evidence that public execution legitimately wrote.
+
+### Review panel (`orchestrator review`)
+
+An application on the runtime: one command seats agents from different
+vendors' CLIs as referees of one document or one change, runs a packaged
+program in a folder it prepares, and writes one HTML report. The
+[guide](../docs/review_panel.md) shows its use; the
+[design](../docs/design/cross_vendor_review_panel.md) owns the contracts.
+
+```text
+orchestrator review SUBJECT [--standard NAME|FILE] [--seat NAME=VENDOR:MODEL[:EFFORT]]...
+                            [--rounds R] [--author VENDOR:MODEL[:EFFORT]] [--cross-examine]
+                            [--single-vendor] [--out DIR] [--no-prompts] [--max-cost-usd USD]
+orchestrator review --diff [RANGE] [the same options]
+orchestrator review - [the same options]
+orchestrator review --resume DIR [--no-prompts] [--max-cost-usd USD]
+orchestrator review --check
+```
+
+- Subject. `SUBJECT` is a UTF-8 text file (Markdown, plain text, LaTeX
+  source, source code), copied unchanged to `DIR/subject/`. `-` reads it
+  from standard input as `subject/stdin.txt`. `--diff [RANGE]` takes the
+  output of `git diff --no-color --no-ext-diff --no-textconv RANGE` (default
+  `HEAD`: the working tree against `HEAD`) as `subject/change.diff`; an empty
+  diff, and a RANGE that starts with `-` (git would read it as an option), are
+  refused. A `.pdf` is converted once with `pdftotext -layout` (poppler) to
+  `subject/<stem>.txt`, and the report says the subject was reviewed as
+  extracted text; without `pdftotext` on `PATH` the command refuses and names
+  it. Any other input that is not UTF-8 (a Word file, slides) is refused with
+  the line "export it to text or PDF". A subject with no text (an empty
+  file, a PDF without a text layer) is refused, naming it. Subject plus standard above 200,000
+  bytes is refused with both sizes and the limit. An author's revision is
+  not checked before its round runs; a round whose subject plus standard is
+  above the limit is named in the report's header ("cut short") and in the
+  terminal, and the review counts as incomplete (exit `1`), since the runtime
+  gave its referees a cut copy.
+- Standard. `--standard FILE` is any UTF-8 file, copied to `DIR/standard/`
+  and given whole to every review call. `--standard NAME` selects a packaged
+  standard: `paper`, `change` or `memo`; a file of that name in the current
+  directory is taken first. The default is `paper`, and `change` with
+  `--diff`.
+- Seats. A seat is `(name, vendor, model, effort)`, vendor `claude`, `codex`
+  or `gemini`, whose CLI is `claude`, `codex` or `agy`. The default panel is
+  one seat per vendor whose CLI is on `PATH`, from the packaged table
+  (`orchestrator/review_assets/seats.json`); a vendor whose CLI is absent is
+  left out and named in the terminal and the report. `--seat` (repeatable, at
+  most five, effort `high` when omitted) replaces the table, and a named seat
+  whose CLI is absent is refused. The default seats are each vendor's
+  strongest model at effort `high` (`claude-opus-5-5`, `gpt-6.2-astra`,
+  `gemini-4-neon`), the costliest choice per call; `--seat` seats cheaper
+  ones. Fewer than two distinct vendors is refused
+  unless `--single-vendor` is given; the panel then runs and the terminal and
+  the report say "single-vendor panel: every referee is from one vendor".
+  Presence is not login: a CLI that is installed and not logged in fails its
+  seat.
+- Rounds. `--rounds R`, 1 to 4 (default 1). From 2 on, after a round in which
+  not every seat accepts, the author (`--author`, default the first seat's
+  vendor, model and effort) writes a revision as a new file under
+  `subject/` and returns replies; the next round reviews the revision with the
+  replies. The loop ends when every seat accepts or after round R, always on
+  a review; review launches never exceed `R × seats + (R − 1)`. The file the
+  user gave is never written; the terminal prints the last revision's path.
+- Cross-examination. `--cross-examine` gives each seat, after the last round,
+  every verdict of that round and records its position (`uphold`, `dispute`,
+  `no_view`, with a reason) on the other seats' findings: one more launch per
+  seat. A seat's position on its own finding is not shown.
+- Folder. `DIR` (default `./<subject stem>.review`; `change.review` for
+  `--diff`, `stdin.review` for `-`) holds `subject/`, `standard/`,
+  `seats/<name>/` (each seat's launch directory), `review_panel.orc`,
+  `providers.json`, `inputs.json`, `review.json` (the input the user gave,
+  whether it was extracted from a PDF, the vendors left out, whether prompts
+  are kept in the report), `run.log` (the output of each `run` and `resume`
+  the command started, after a `$ orchestrator ...` line), the run under
+  `.orchestrate/runs/<run id>/` and `report.html`. It is an ordinary
+  workspace: `run`, `resume`, `report` and `dashboard --workspace DIR` read
+  it. A `DIR` that exists is refused with the `--resume` line; nothing in it
+  is overwritten.
+- Run and recovery. The command runs `orchestrator run review_panel.orc` in
+  `DIR` as a child process in its own process group, and passes
+  `--max-cost-usd` to it unchanged. A seat fails when its CLI exits non-zero,
+  times out (1,800 s a call) or delivers a verdict outside the type; the other
+  seats finish and commit. The command then runs `orchestrator resume` once,
+  which launches only the failed calls. If a seat still fails, the report is
+  written from what is committed and marked incomplete with the seat, its
+  error code and the last lines of its CLI's error output. The report's
+  "failed" row and the terminal name every failed call (`round N SEAT`,
+  `author after round N`, `cross SEAT`) with its error code; when no call
+  failed and the run did not finish, they say `interrupted (SIGNAL)` after a
+  signal, else the error the run recorded, never a line of the run's output. `--resume DIR`
+  resumes the folder's run once (no committed call is launched again) and
+  rewrites the report; on a finished review it launches nothing. With
+  `--resume`, `--no-prompts` leaves the prompts out from then on (it is
+  recorded in the folder and a later resume without it does not put them
+  back) and `--max-cost-usd` caps the resumed run; any other option or a
+  SUBJECT is refused with exit `2`, naming it, since the folder fixes them. Ctrl-C
+  (SIGINT), a closed terminal or dropped session (SIGHUP) and SIGTERM reach
+  only the command, which passes the same signal to the run; the run ends its
+  calls, the command writes the report of what was delivered, prints the
+  `--resume` line and exits `128 + signal` (`130`, `129`, `143`); it does not
+  retry after a signal. Only the first signal is passed on; later ones change
+  nothing. A signal before the folder is prepared (while the subject is read
+  or checked) ends the command with `128 + signal` and no folder; from then on
+  the command finishes preparing the folder and writing the report whatever
+  signal comes. A folder whose run never started, or stopped before its
+  `run.json`, is run by `--resume DIR`. When the command ends any other way (an error such
+  as a closed standard output, or, on Linux, SIGKILL through the parent-death
+  signal it sets on the run), the run is sent SIGTERM and ends its calls; no
+  report is written then, and `--resume DIR` continues the review.
+- Spend cap. `--max-cost-usd USD` is refused before any launch when the
+  packaged price table does not price a seat's model (or the author's, with
+  more than one round), naming each such model. The table prices neither
+  default Codex model nor default Gemini model, so the cap is refused for the
+  default panel and can be used only with seats of priced models; otherwise it is the run's
+  [spend cap](#evaluated-execution-target-235), passed to `run` and to each
+  `resume` the command starts.
+- Terminal. While the run goes, one line per call as it starts, delivers or
+  fails: `round <n>  <seat>  started|delivered|failed  [<time>|<code>]
+  attempt <k>` (`author` for a revision; `cross` in place of the round for a cross-examination).
+  At the end: the panel, the vendors absent, the subject and standard with
+  size and digest, the folder, per round one line per seat (verdict, counts
+  by severity, time, and marks for a verdict that accepts with a blocker or major finding or
+  a seat of the author's vendor) and one disagreement line, the revision
+  path, the positions count, the usage total, the report path, and for an
+  incomplete review the `--resume` line.
+- Report. `DIR/report.html` is one file rendered from the read model
+  (`report_snapshot`) and the folder's files; nothing routes on it. Sections:
+  the header (subject, standard, date, panel, author, vendors absent, the
+  single-vendor, incomplete and left-out lines, the outcome); the verdicts by
+  round; where they disagree (acceptance line over the delivered verdicts,
+  which says how many seats delivered when one gave no verdict; findings
+  grouped by overlapping line ranges, a finding's lines found by exact search
+  of its quote in that round's subject, else after collapsing whitespace and
+  removing soft hyphens on both sides, at the first occurrence, the finding
+  saying when it was placed after normalising or occurs more than once; a
+  quote that normalises to nothing is not found; findings about the whole
+  document; quotes not found; per seat, the passages it alone raised, or "no
+  verdict");
+  the positions, under each finding of the last round; what changed between
+  rounds (the author's replies and a unified diff); usage and cost (per call:
+  model served, attempts, tokens, priced USD or `unknown`; the total; the
+  price table's date); the record (per launch: seat, round, attempt, model
+  asked and served, the digests of the files it was given, its result digest
+  or error code, and in a collapsed block the prompt as sent and the result
+  as delivered; the folder's name, the run id and the program's digest); the limits.
+  It has no `<script`, `<link`, `<iframe` or `src=` and no `href=`, and its
+  `<head>` starts with a content security policy that allows inline style
+  only. Every text from a referee, the author, the subject or the standard is
+  escaped; Markdown in a referee's text is rendered with raw HTML off, no math,
+  and links and images shown as their source text. `--no-prompts` leaves out the
+  prompts as sent, the results as delivered, the diffs between rounds and the
+  error output of failed calls, and the report says so; what stays can still
+  hold text of the subject: the referees' quotes (of any length), summaries,
+  claims and reasons, the author's replies, the positions and file names. The
+  report names the folder by its name, never by an absolute path.
+- `--check` prints, per vendor, whether its CLI is on `PATH` and the first
+  line of its `--version` (or why that could not be read), and makes no
+  review call.
+- Exit status: `0` when every seat delivered a verdict in every round that
+  ran, whatever the verdicts say; `1` when the review is incomplete; `2` when
+  the command refuses before any launch (the subject, the standard, the seats,
+  the author, `--rounds`, an unpriced model under `--max-cost-usd`, an
+  existing folder, a bad option), and when the engine refuses before reaching
+  the run (it printed no `run` or `start` line; for example
+  `workspace_run_already_active` when another command drives the folder's
+  run): the command prints the engine's error line and leaves the report as
+  it was; `128 + signal` after SIGINT, SIGHUP or
+  SIGTERM (`130`, `129`, `143`).
 
 ### Extended CLI Options
 
