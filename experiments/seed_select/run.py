@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from experiments.compare import prepare
+from experiments.compare import pool as pooling, prepare, scan as contamination
 from experiments.compare.repos import build_candidate, dump, git, load, main_checkout, runtime_commit
 from experiments.ft1 import stage_a
 from experiments.ft1.stage_a import Refused, closed, committed_usd, events, record, rows
@@ -72,6 +72,7 @@ SPLIT_SEED, CALIBRATION_SEED, CALIBRATION_SIZE = "seed-select-2026-12-10", "seed
 PER_CALL_USD = {H: 0.50, L: 0.50, S: 1.50}  # the worst case a call reserves (FT-1's)
 CEILING_USD = {"s1": 2.0, "s2": 5.0, "s2l": 4.0, "s3": 8.0, "s4": 25.0}
 STAGES = tuple(CEILING_USD)
+TERMINAL = {"observed", "incident", "cut", "interrupted", "excluded"}
 WIRING_STAGES = ("s1", "s3")  # every cell an observation with complete metering, or the line stops
 S3_PROGRAMS = (*CANDIDATES, "direct_sonnet")
 FREEZE_AT = datetime(2026, 12, 16, 4, tzinfo=timezone.utc).timestamp()  # 12-15 20:00 PST
@@ -116,6 +117,10 @@ def hidden_nodes(task):
 
 
 def family():
+    return frozen_family()["tasks"]
+
+
+def frozen_family():
     if not FAMILY.is_file():
         raise SystemExit(f"no {FAMILY.name}: the family is frozen by `freeze` at 2026-12-15 20:00 PST")
     frozen = load(FAMILY)
@@ -124,7 +129,7 @@ def family():
     for task in frozen["tasks"]:
         if frozen["packages"].get(task) != build_tasks.package_hash(package(task)):
             raise SystemExit(f"{task}: the frozen package changed")
-    return frozen["tasks"]
+    return frozen
 
 
 def family_identity(frozen):
@@ -145,9 +150,14 @@ def freeze():
         raise SystemExit("the freeze needs a nonempty, unique task list")
     for task in tasks:
         oracle_entry(task)
+    tiers = {task: row_of(task)["tier"] for task in tasks}
     frozen = {"frozen_at": time.time(), "source": str(listed.relative_to(CHECKOUT)),
               "sha256": hashlib.sha256(source).hexdigest(), "tasks": tasks,
-              "packages": {task: build_tasks.package_hash(package(task)) for task in tasks}}
+              "packages": {task: build_tasks.package_hash(package(task)) for task in tasks},
+              "tiers": tiers, "tier_groups": [["T1", "T2"], ["T3", "T4"]],
+              "split_seed": SPLIT_SEED, "calibration_seed": CALIBRATION_SEED,
+              "sides": split_from_tiers(tasks, tiers),
+              "calibration": sorted(tasks, key=lambda t: rank(CALIBRATION_SEED, t))[:CALIBRATION_SIZE]}
     frozen["identity"] = family_identity(frozen)
     # Publish a fully written file without overwriting a concurrent freeze.
     with tempfile.NamedTemporaryFile(mode="w", dir=FAMILY.parent, delete=False) as out:
@@ -168,11 +178,16 @@ def rank(seed, task):
 
 
 def split(tasks):
+    frozen = frozen_family()
+    return {task: frozen["sides"][task] for task in tasks}
+
+
+def split_from_tiers(tasks, tiers):
     """{task: "search" | "held-out"}: per tier group (T1 and T2, T3 and T4) in sha256('<SPLIT_SEED>|<id>') order,
     position i goes to the search side when i mod 5 is 1 or 3 (the plan's section 3)."""
     sides = {}
     for group in (("T1", "T2"), ("T3", "T4")):
-        mine = sorted((t for t in tasks if row_of(t)["tier"] in group), key=lambda t: rank(SPLIT_SEED, t))
+        mine = sorted((t for t in tasks if tiers[t] in group), key=lambda t: rank(SPLIT_SEED, t))
         sides |= {t: "search" if i % 5 in (1, 3) else "held-out" for i, t in enumerate(mine)}
     if missing := sorted(set(tasks) - set(sides)):
         raise SystemExit(f"{missing}: of no tier group")
@@ -180,7 +195,7 @@ def split(tasks):
 
 
 def calibration(tasks):
-    return sorted(tasks, key=lambda t: rank(CALIBRATION_SEED, t))[:CALIBRATION_SIZE]
+    return [task for task in frozen_family()["calibration"] if task in tasks]
 
 
 # --- the wide check -----------------------------------------------------------------------------------------------
@@ -340,28 +355,77 @@ def stage_tasks(stage):
     return [SMOKE] if stage in WIRING_STAGES else family()
 
 
+def observed_settlements(entries):
+    """Read current scan verdicts without repeating settled cells or rewriting the ledger."""
+    found = events(entries, "settle")
+    for cell, row in found.items():
+        if row.get("status") == "observed" and (why := scan_disposition(row)):
+            pending = why.startswith("pending:")
+            found[cell] = row | {"status": "scan pending" if pending else "excluded", "passed": None, "why": why}
+    return found
+
+
+def scan_disposition(row):
+    if not row.get("records"):
+        return "pending: scan records unavailable" if row.get("scan_hits") else None
+    records = Path(row["records"])
+    if not (records / "record.json").is_file():
+        return "pending: scan records unavailable"
+    unit = load(records / "record.json")
+    if "scan" not in unit:
+        return "pending: the collected run has no scan"
+    scan = unit["scan"]
+    if not row.get("policy") and (row.get("sessions") or {}).get("codex", 0) > 0:
+        scan = scan | {"hits": [hit for hit in scan["hits"] if not (
+            hit["pattern"] == contamination.FORBIDDEN_MODEL and hit["text"] == f"model: {L}")]}
+    try:
+        return pooling.exclusion(scan, unit["calls"], f"prepare.py scan --run {records}")
+    except SystemExit as error:
+        return f"pending: {error}"
+
+
 def screen(entries, tasks):
     """{task: {"runs": [luna, haiku, haiku] passes (None: not settled or void), "sonnet": pass or None, "band"}}: the
     plan's frozen difficulty rule over the S2 and S4 cells."""
-    settled = events(entries, "settle")
+    settled = observed_settlements(entries)
+    started = events(entries, "start")
+
+    def status(cell):
+        return settled.get(cell, {}).get("status", "in flight" if cell in started else "not run")
 
     def passed(cell):
         row = settled.get(cell)
         return row["passed"] if row and row["status"] == "observed" else None
     found = {}
     for task in tasks:
-        runs = [passed(f"s2/{task}/direct_luna/0")] + [passed(f"s4/{task}/direct_haiku/{k}") for k in (0, 1)]
-        sonnet, valid = passed(f"s4/{task}/direct_sonnet/0"), [r for r in runs if r is not None]
-        if len(valid) < 3:
-            band = "in band (a void or unfinished screen run; extremes require all three)"
-        elif all(valid):
-            band = "too easy"
-        elif any(valid):
-            band = "in band"
-        else:
-            band = {True: "in band", False: "too hard", None: "pending: its Sonnet run"}[sonnet]
-        found[task] = {"runs": runs, "sonnet": sonnet, "band": band}
+        names = [f"s2/{task}/direct_luna/0", *[f"s4/{task}/direct_haiku/{k}" for k in (0, 1)]]
+        runs = [passed(name) for name in names]
+        statuses = [status(name) for name in names]
+        terminal = all(state in TERMINAL for state in statuses)
+        sonnet_status = status(f"s4/{task}/direct_sonnet/0")
+        sonnet = passed(f"s4/{task}/direct_sonnet/0")
+        found[task] = {"runs": runs, "sonnet": sonnet, "band": screen_band(runs, statuses, sonnet, sonnet_status),
+                       "run_statuses": statuses, "sonnet_status": sonnet_status,
+                       "screen_terminal": terminal and (runs != [False, False, False] or sonnet_status in TERMINAL)}
     return found
+
+
+def screen_band(runs, statuses, sonnet, sonnet_status):
+    if "scan pending" in statuses:
+        return "pending: scan adjudication"
+    if not all(state in TERMINAL for state in statuses):
+        return "pending: unfinished screen"
+    if None in runs:
+        return "in band (a void screen run; extremes require all three)"
+    if all(runs):
+        return "too easy"
+    if any(runs) or sonnet is True:
+        return "in band"
+    if sonnet is False:
+        return "too hard"
+    if sonnet_status == "scan pending":
+        return "pending: scan adjudication"
+    return "unresolved: void Sonnet run" if sonnet_status in TERMINAL else "pending: its Sonnet run"
 
 
 def all_fail_cells(entries, tasks):
@@ -493,8 +557,21 @@ def meter_used(entries, provider):
 
 
 def record_claude_window(records):
-    return max((float(value) for path in Path(records).glob("calls/*/stdout.txt")
-                for value in pilot.WINDOW.findall(path.read_text(errors="replace"))), default=0.0)
+    return max((value for path in Path(records).glob("calls/*/stdout.txt")
+                for line in path.read_text(errors="replace").splitlines()
+                for value in claude_seven_day(units.json_object(line))), default=0.0)
+
+
+def claude_seven_day(event):
+    """Weekly utilization only, from a structured Claude rate-limit event."""
+    if event.get("type") != "rate_limit_event":
+        return []
+    info = event.get("rate_limit_info") or {}
+    windows = (info.get("unifiedWindows") or {}).get("seven_day") or {}
+    values = [windows.get("utilization")]
+    if info.get("rateLimitType") == "seven_day":
+        values.append(info.get("utilization"))
+    return [value for value in values if type(value) in (float, int) and math.isfinite(value) and 0 <= value <= 1]
 
 
 def claude_used(entries):
@@ -514,11 +591,14 @@ def meter_reset(ledger, readings):
     entries = rows(ledger)
     if events(entries, "start").keys() - events(entries, "settle").keys():
         raise SystemExit("a weekly reset cannot be recorded while a unit is in flight")
-    for provider, value in readings.items():
-        _reset_meter(ledger, entries, provider, value)
+    if not isinstance(readings, dict) or not readings:
+        raise SystemExit("--after-limit weekly reset needs a nonempty JSON object")
+    resets = [_reset_meter(entries, provider, value) for provider, value in readings.items()]
+    for reset in resets:
+        record(ledger, "meter_reset", **reset)
 
 
-def _reset_meter(ledger, entries, provider, value):
+def _reset_meter(entries, provider, value):
     anchors_at = {"claude": datetime(2026, 12, 16, 17, tzinfo=timezone.utc).timestamp(),
                   "codex": datetime(2026, 12, 17, 18, 34, tzinfo=timezone.utc).timestamp()}
     ceiling = {"codex": CODEX_STOP, "claude": CLAUDE_STOP}.get(provider)
@@ -529,7 +609,18 @@ def _reset_meter(ledger, entries, provider, value):
     measured = [row["time"] for row in entries if row.get(f"{provider}_weekly_used") is not None]
     if not measured or max(measured) >= period:
         raise SystemExit(f"{provider}: cannot reset the high-water mark within the same weekly period")
-    record(ledger, "meter_reset", provider=provider, period=period, **{f"{provider}_weekly_used": value})
+    return {"provider": provider, "period": period, f"{provider}_weekly_used": value}
+
+
+def opened(ctx, after_limit):
+    """Validate a weekly reset before answering a real pause; held-only reserve rows need no usage pause."""
+    if after_limit and after_limit.lstrip().startswith("{"):
+        stage_a.recover(ctx.ledger)
+        meter_reset(ctx.ledger, json.loads(after_limit))
+        reading = after_limit if (closed(rows(ctx.ledger)) or "").startswith("paused") else None
+        stage_a.opened(ctx, reading)
+    else:
+        stage_a.opened(ctx, after_limit)
 
 
 # --- one cell -----------------------------------------------------------------------------------------------------
@@ -834,9 +925,11 @@ def todo(ctx, stage, wanted):
 
 def wiring_gate(ctx, stage):
     """Every planned smoke cell must be an observed, completely metered settlement."""
-    settled = events(stage_entries(rows(ctx.ledger), stage), "settle")
+    settled = observed_settlements(stage_entries(rows(ctx.ledger), stage))
     required = [cell_name(stage, cell) for cell in cells(stage, [SMOKE])]
     if any(name not in settled for name in required):
+        return False
+    if any(settled[name]["status"] == "scan pending" for name in required):
         return False
     if faults := [name for name in required if smoke_fault(settled[name])]:
         record(ctx.ledger, "stop", reason=f"the {stage} wiring check failed: {faults}")
@@ -853,13 +946,13 @@ def require_prior(ledger, stage, tasks):
     dependencies = {"s1": (), "s2": ("s1",), "s2l": ("s1", "s2"),
                     "s3": ("s1",), "s4": ("s1", "s2", "s3")}
     entries = rows(ledger)
-    settled = events(entries, "settle")
+    settled = observed_settlements(entries)
     for previous in dependencies[stage]:
         prior_tasks = [SMOKE] if previous in WIRING_STAGES else tasks
         expected = cells(previous, prior_tasks, entries)
         if any((row := settled.get(cell_name(previous, cell))) is None
                or (smoke_fault(row) if previous in WIRING_STAGES else row["status"] not in
-                   ("observed", "incident", "cut", "interrupted")) for cell in expected):
+                   ("observed", "incident", "cut", "interrupted", "excluded")) for cell in expected):
             raise SystemExit(f"{stage} requires the complete {previous} stage with a passing smoke gate")
 
 
@@ -879,9 +972,7 @@ def run(runtime, work, plan, mode, stage, wide_record, after_limit=None, only=()
     stop or a refusal."""
     ctx = context(runtime, work, plan, mode, stage, wide_record)
     with stage_a.exclusive(ctx.state):
-        stage_a.opened(ctx, after_limit)
-        if after_limit and after_limit.lstrip().startswith("{"):
-            meter_reset(ctx.ledger, json.loads(after_limit))
+        opened(ctx, after_limit)
         require_prior(ctx.ledger, stage, ctx.tasks)
         pin_run(ctx, stage)
         if stage == "s2l" and not ((used := codex_used(rows(ctx.ledger))) is not None and used <= S2L_CODEX_AT_MOST):
@@ -892,8 +983,9 @@ def run(runtime, work, plan, mode, stage, wide_record, after_limit=None, only=()
     for line in refusals:
         print(f"refused: {line}", file=sys.stderr)
     why = closed(rows(ctx.ledger)) or ""
-    settled = events(rows(ctx.ledger), "settle")
-    incomplete = any(cell_name(stage, cell) not in settled for cell in cells(stage, ctx.tasks, rows(ctx.ledger)))
+    settled = observed_settlements(rows(ctx.ledger))
+    incomplete = any(cell_name(stage, cell) not in settled or settled[cell_name(stage, cell)]["status"] == "scan pending"
+                     for cell in cells(stage, ctx.tasks, rows(ctx.ledger)))
     return 4 if why.startswith("paused") else 5 if refusals or why or incomplete else 0
 
 
@@ -917,7 +1009,7 @@ CELL_KEYS = ("status", "passed", "calls_by_cli", "tokens", "usd", "wall_sec", "v
 def readout(ledger, stage, tasks):
     entries = rows(ledger)
     mine = stage_entries(entries, stage)
-    settled, started = events(mine, "settle"), events(mine, "start")
+    settled, started = observed_settlements(mine), events(mine, "start")
     found = []
     for cell in cells(stage, tasks, entries):
         name = cell_name(stage, cell)

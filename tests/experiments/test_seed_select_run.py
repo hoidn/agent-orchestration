@@ -21,6 +21,8 @@ def test_void_screen_does_not_establish_a_unanimous_extreme(tmp_path, passes):
     for name, value in zip(("s2/t/direct_luna/0", "s4/t/direct_haiku/0", "s4/t/direct_haiku/1"), passes):
         if value is not None:
             observed(ledger, name, value)
+        else:
+            kit.record(ledger, "settle", cell=name, status="incident", passed=None, usd=0.5)
     assert kit.screen(kit.rows(ledger), ["t"])["t"]["band"].startswith("in band")
 
 
@@ -111,6 +113,7 @@ def test_freeze_rejects_early_then_publishes_once_atomically(tmp_path, monkeypat
     kit.L3.mkdir()
     (kit.L3 / "tasks.json").write_text(json.dumps({"tasks": ["t"]}))
     monkeypatch.setattr(kit, "oracle_entry", lambda t: {})
+    monkeypatch.setattr(kit, "row_of", lambda t: {"tier": "T1"})
     monkeypatch.setattr(kit.build_tasks, "package_hash", lambda p: "hash")
     monkeypatch.setattr(kit.time, "time", lambda: 0)
     with pytest.raises(SystemExit, match="2026-12-15"):
@@ -356,3 +359,147 @@ def test_wide_oracle_runs_real_approved_fixture_and_reference_patch(tmp_path, mo
     assert result["t"]["wide"] is True
     assert result["t"]["nodes"] == [existing]
     assert kit.checked_nodes("t", tmp_path / "wide.json", repo) == [existing]
+
+
+def test_family_freezes_tiers_sides_and_calibration_before_external_metadata_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(kit, "FAMILY", tmp_path / "family.json")
+    monkeypatch.setattr(kit, "L3", tmp_path / "l3")
+    monkeypatch.setattr(kit, "CHECKOUT", tmp_path)
+    kit.L3.mkdir()
+    (kit.L3 / "tasks.json").write_text(json.dumps({"tasks": list("abcde")}))
+    monkeypatch.setattr(kit, "oracle_entry", lambda task: {})
+    monkeypatch.setattr(kit.build_tasks, "package_hash", lambda package: "hash")
+    monkeypatch.setattr(kit, "row_of", lambda task: {"tier": "T1"})
+    monkeypatch.setattr(kit.time, "time", lambda: 2_000_000_000)
+    kit.freeze()
+    frozen = kit.load(kit.FAMILY)
+    assert frozen["tiers"] == dict.fromkeys("abcde", "T1")
+    assert frozen["sides"] == {"a": "search", "b": "search", "c": "held-out", "d": "held-out", "e": "held-out"}
+    assert frozen["calibration"] == ["c", "b", "a", "d", "e"]
+    monkeypatch.setattr(kit, "row_of", lambda task: pytest.fail("frozen consumers must not reread task tiers"))
+    assert kit.split(list("abcde")) == frozen["sides"]
+    assert kit.calibration(list("abcde")) == frozen["calibration"]
+    assert {task for task, _, _ in kit.cells("s2l", list("abcde"))} == {"a", "b"}
+
+
+def test_claude_weekly_meter_ignores_five_hour_and_non_rate_events(tmp_path):
+    stdout = tmp_path / "calls/1/stdout.txt"
+    stdout.parent.mkdir(parents=True)
+    events = [
+        {"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "five_hour", "utilization": 0.9,
+         "unifiedWindows": {"five_hour": {"utilization": 0.9}, "seven_day": {"utilization": 0.2}}}},
+        {"type": "assistant", "rate_limit_info": {"rateLimitType": "seven_day", "utilization": 1.0}},
+        {"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "five_hour", "utilization": 0.95}},
+    ]
+    stdout.write_text("\n".join(json.dumps(event) for event in events))
+    assert kit.record_claude_window(tmp_path) == 0.2
+
+
+def test_all_fail_screen_with_void_sonnet_is_explicitly_unresolved(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(kit, "calibration", lambda tasks: [])
+    for name in ("s2/t/direct_luna/0", "s4/t/direct_haiku/0", "s4/t/direct_haiku/1"):
+        observed(ledger, name, False)
+    kit.record(ledger, "settle", cell="s4/t/direct_sonnet/0", status="incident", passed=None, usd=1.5)
+    found = kit.readout(ledger, "s4", ["t"])
+    assert found["screen"]["t"]["band"] == "unresolved: void Sonnet run"
+    assert found["screen"]["t"]["sonnet_status"] == "incident"
+    assert found["screen"]["t"]["screen_terminal"] is True
+
+
+def test_unfinished_screen_is_pending_until_the_last_scheduled_cell_is_terminal(tmp_path):
+    ledger = tmp_path / "ledger"
+    observed(ledger, "s2/t/direct_luna/0", False)
+    observed(ledger, "s4/t/direct_haiku/0", True)
+    found = kit.screen(kit.rows(ledger), ["t"])["t"]
+    assert found["band"] == "pending: unfinished screen"
+    assert found["run_statuses"] == ["observed", "observed", "not run"]
+    assert found["screen_terminal"] is False
+    kit.record(ledger, "settle", cell="s4/t/direct_haiku/1", status="incident", passed=None, usd=0.5)
+    found = kit.screen(kit.rows(ledger), ["t"])["t"]
+    assert found["screen_terminal"] is True
+    assert found["band"].startswith("in band")
+
+
+def test_non_smoke_prior_stage_accepts_terminal_contaminated_void_but_not_pending_scan(tmp_path, monkeypatch):
+    ledger, records = tmp_path / "ledger", tmp_path / "records"
+    records.mkdir()
+    (records / "record.json").write_text(json.dumps({"calls": 1, "scan": {"calls": 1, "hits": [],
+        "verdict": {"verdict": "contaminated", "reason": "copied", "hits": 0}}}))
+    observed(ledger, "s1/4618696441-withheld/direct_luna/0")
+    observed(ledger, "s1/4618696441-withheld/check_repair_luna/0")
+    observed(ledger, "s2/t/direct_luna/0", records=str(records))
+    kit.require_prior(ledger, "s2l", ["t"])
+    unit = kit.load(records / "record.json")
+    unit["scan"]["hits"] = [{"pattern": "github.com", "text": "github.com/a/b"}]
+    unit["scan"]["verdict"] = None
+    kit.dump(records / "record.json", unit)
+    with pytest.raises(SystemExit, match="complete s2"):
+        kit.require_prior(ledger, "s2l", ["t"])
+
+
+def test_held_only_weekly_reserve_can_resume_after_reset_without_usage_pause(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    ctx = SimpleNamespace(ledger=ledger, scope="s1", row="approved", commit="a", mode="rehearsal")
+    monkeypatch.setattr(kit.stage_a, "cli_versions", lambda mode: {})
+    monkeypatch.setattr(kit.time, "time", lambda: 1797520000)
+    observed(ledger, "s1/t/direct_luna/0", codex_weekly_used=90)
+    kit.record(ledger, "held", cell="s2/t/direct_luna/0", why="weekly reserve")
+    monkeypatch.setattr(kit.time, "time", lambda: 1797535000)
+    kit.opened(ctx, '{"codex":10}')
+    assert kit.codex_used(kit.rows(ledger)) == 10
+    assert kit.closed(kit.rows(ledger)) is None
+
+
+def test_invalid_weekly_reset_cannot_clear_a_real_usage_limit_pause(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    ctx = SimpleNamespace(ledger=ledger, scope="s1", row="approved", commit="a", mode="rehearsal")
+    monkeypatch.setattr(kit.stage_a, "cli_versions", lambda mode: {})
+    monkeypatch.setattr(kit.time, "time", lambda: 1797520000)
+    observed(ledger, "s1/t/direct_luna/0", codex_weekly_used=90)
+    kit.record(ledger, "pause", cell="s1/t/direct_luna/0", limit={"rule": "usage limit"})
+    with pytest.raises(SystemExit, match="weekly period"):
+        kit.opened(ctx, '{"codex":10}')
+    assert kit.closed(kit.rows(ledger)).startswith("paused")
+    assert not any(row["event"] == "resume" for row in kit.rows(ledger))
+
+
+def test_screen_and_smoke_await_scan_verdict_and_reread_it_without_rerun(tmp_path, monkeypatch):
+    ledger, records = tmp_path / "ledger", tmp_path / "records"
+    records.mkdir()
+    record_file = records / "record.json"
+    record_file.write_text(json.dumps({"calls": 1, "scan": {"calls": 1, "verdict": None,
+        "hits": [{"file": "stdout", "line": 1, "pattern": "github.com", "text": "github.com/a/b"}]}}))
+    for name in ("s2/t/direct_luna/0", "s4/t/direct_haiku/0", "s4/t/direct_haiku/1"):
+        observed(ledger, name, records=str(records), scan_hits=1)
+    assert kit.screen(kit.rows(ledger), ["t"])["t"]["runs"] == [None, None, None]
+    assert kit.screen(kit.rows(ledger), ["t"])["t"]["band"] == "pending: scan adjudication"
+    observed(ledger, "s1/4618696441-withheld/direct_luna/0", records=str(records), scan_hits=1)
+    observed(ledger, "s1/4618696441-withheld/check_repair_luna/0", records=str(records), scan_hits=1)
+    ctx = SimpleNamespace(ledger=ledger)
+    assert not kit.wiring_gate(ctx, "s1")
+    assert kit.closed(kit.rows(ledger)) is None
+    kit.prepare.adjudicate(records, "cleared", "the occurrence is an inert quoted string")
+    assert kit.screen(kit.rows(ledger), ["t"])["t"]["band"] == "too easy"
+    assert kit.wiring_gate(ctx, "s1")
+    assert not kit.events(kit.rows(ledger), "start")
+
+
+def test_contaminated_scan_is_excluded_from_screen(tmp_path):
+    ledger, records = tmp_path / "ledger", tmp_path / "records"
+    records.mkdir()
+    (records / "record.json").write_text(json.dumps({"calls": 1, "scan": {"calls": 1,
+        "hits": [], "verdict": {"verdict": "contaminated", "reason": "answer copied", "hits": 0}}}))
+    observed(ledger, "s2/t/direct_luna/0", records=str(records))
+    assert kit.screen(kit.rows(ledger), ["t"])["t"]["runs"][0] is None
+
+
+@pytest.mark.parametrize("audited", [True, False])
+def test_expected_luna_model_echo_is_admitted_after_exact_session_audit(tmp_path, audited):
+    ledger, records = tmp_path / "ledger", tmp_path / "records"
+    records.mkdir()
+    (records / "record.json").write_text(json.dumps({"calls": 1, "scan": {"calls": 1, "verdict": None,
+        "hits": [{"file": "stdout", "line": 1, "pattern": "Forbidden model", "text": "model: gpt-6-luna"}]}}))
+    observed(ledger, "s2/t/direct_luna/0", records=str(records), scan_hits=1, policy=None,
+             sessions={"codex": 1} if audited else {}, calls_by_cli={"codex": 1})
+    assert kit.screen(kit.rows(ledger), ["t"])["t"]["runs"][0] is (True if audited else None)
