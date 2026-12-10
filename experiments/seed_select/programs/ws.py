@@ -1,6 +1,6 @@
 """ws command boundary: keep attempts apart in one clone.
 
-  python ws.py save NAME      the tree's change against HEAD (tracked and untracked files, ignored ones left out)
+  python ws.py save NAME      the tree's change against the compare seed (tracked and untracked files, ignored ones left out)
                               written to .git/ws/NAME.patch; the tree is not touched
   python ws.py restore NAME   the tree reset to the harness's "compare seed" commit (reset_clone.py's rule), then
                               .git/ws/NAME.patch applied
@@ -28,6 +28,13 @@ def patch_path(name):
     return Path(git("rev-parse", "--git-dir").decode().strip()) / "ws" / f"{name}.patch"
 
 
+def compare_seed():
+    seed = git("log", "-1", "--format=%H", "--grep=^compare seed$", "HEAD").decode().strip()
+    if not seed:
+        raise SystemExit("ws: no 'compare seed' commit")
+    return seed
+
+
 def save(name):
     path = patch_path(name)
     path.parent.mkdir(exist_ok=True)
@@ -35,15 +42,14 @@ def save(name):
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(box) / "index")}
         git("read-tree", "HEAD", env=env)
         git("add", "-A", env=env)
-        path.write_bytes(git("diff", "--cached", "--binary", "HEAD", env=env))
+        path.write_bytes(git("diff", "--cached", "--binary", compare_seed(), env=env))
 
 
 def restore(name):
     path = patch_path(name)
-    seed = git("log", "-1", "--format=%H", "--grep=^compare seed$", "HEAD").decode().strip()
-    if not seed or not path.is_file():
-        raise SystemExit(f"ws: no 'compare seed' commit or no saved patch {path}")
-    git("reset", "-q", "--hard", seed)
+    if not path.is_file():
+        raise SystemExit(f"ws: no saved patch {path}")
+    git("reset", "-q", "--hard", compare_seed())
     git("clean", "-q", "-fd")
     if path.stat().st_size:
         git("apply", "--binary", str(path))

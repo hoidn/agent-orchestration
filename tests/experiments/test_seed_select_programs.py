@@ -227,6 +227,22 @@ def test_best_of_2_keeps_the_attempt_the_check_or_the_selector_picks(world, a, b
     assert ([c["cli"] for c in made], made[1]["solution"], final_solution(world)) == (calls, None, kept)
 
 
+def test_saved_attempt_restores_both_committed_and_uncommitted_work(world):
+    repo = world / "repo"
+    solution = repo / "solution.txt"
+    solution.write_text("committed")
+    git(repo, "add", "solution.txt")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first attempt")
+    note = repo / "note.txt"
+    note.write_text("uncommitted")
+    env = {**os.environ, "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(world / "bundle")}
+    subprocess.run([sys.executable, "ws.py", "save", "first"], check=True, cwd=repo, env=env)
+    solution.write_text("second attempt")
+    subprocess.run([sys.executable, "ws.py", "restore", "first"], check=True, cwd=repo, env=env)
+    assert solution.read_text() == "committed"
+    assert note.read_text() == "uncommitted"
+
+
 def test_test_first_writes_tests_then_implements_with_their_command(world):
     value, made = run(world, "test_first", [TESTS, change("ok", summary="implemented")])
     assert (value["summary"], ["TEST-COMMAND-9d2b" in c["prompt"] for c in made]) == ("implemented", [False, True])
