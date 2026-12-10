@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": {"type": "string", "enum": ["pass", "fail"]},
+    "failed_requirement": {"type": "string"},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+  },
+  "required": ["verdict", "failed_requirement", "confidence"],
+  "additionalProperties": false
+}
