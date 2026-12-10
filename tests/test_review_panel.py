@@ -3,7 +3,8 @@
 Every test drives the public command line in a temporary world. One stand-in script is installed as `claude`, `codex`
 and `agy` on a closed `PATH`, so no provider is reached. The stand-in answers by the directory it runs in
 (`seats/<name>` is that seat) and by `kit/plan.json`: a seat's entry is a verdict, or a list of steps used one per
-launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself), `hang`, or
+launch of that seat (the last repeats); a step is a verdict or `die` (exit 7 after a line with markup on its error
+stream), `kill` (SIGKILL itself), `hang`, or
 `wait` (until `kit/release` exists, then the verdict `<seat>:after`).
 `--version` alone prints a version line and is not recorded.
 A cross-examination (its prompt's output contract names `no_view`) returns `plan["positions"][seat]`.
@@ -80,6 +81,7 @@ if "no_view" in prompt:      # a cross-examination: the output contract names th
 steps = plan.get(f"{seat}@{rounds}", plan.get(seat))
 step = steps[min(launch, len(steps) - 1)] if isinstance(steps, list) else steps
 if step == "die":
+    sys.stderr.write("stand-in: <b>not logged in</b>\n")
     sys.exit(7)
 if step == "kill":
     os.kill(os.getpid(), signal.SIGKILL)
@@ -112,7 +114,7 @@ DISAGREEING = {
     "codex": verdict(True, "Fit to submit.", finding("minor", "", "CODEX-NO-DATA-STATEMENT <b>bold</b> & co")),
     "gemini": verdict(False, "See [the guide](https://example.org/guide) and ![x](https://example.org/x.png).",
                       finding("blocker", "Line three claims x = 2.", "GEMINI-UNDEFINED x"),
-                      finding("minor", "this text is not in the document", "GEMINI-INVENTED passage")),
+                      finding("minor", "this <i>text</i> is not in the document", "GEMINI-INVENTED passage")),
 }
 
 
@@ -171,6 +173,7 @@ def test_three_scripted_reviewers_give_one_self_contained_report(tmp_path):
     assert [row for row in _rows(report, "passage") if "CLAUDE-ASSERTED" in row and "GEMINI-UNDEFINED" in row]
     assert [row for row in _rows(report, "not-found") if "GEMINI-INVENTED" in row]
     assert not [row for row in _rows(report, "passage") if "GEMINI-INVENTED" in row]
+    assert ("this &lt;i&gt;text&lt;/i&gt; is not" in report, "<i>text</i>" in report) == (True, False)
     for forbidden in ("<script", "<link", "<iframe", "src="):
         assert forbidden not in report
     assert all(target.startswith("#") for target in re.findall(r'href="([^"]*)"', report))
@@ -380,6 +383,7 @@ def test_dead_reviewer_is_retried_once_then_the_report_is_marked_incomplete(tmp_
     report = _report(world)
     (failed,) = _rows(report, "failed")
     assert (">gemini<" in failed, "provider_exit_nonzero" in failed) == (True, True)
+    assert ("&lt;b&gt;not logged in&lt;/b&gt;" in failed, "<b>not logged in" in report) == (True, False)
     assert "incomplete" in report
     assert "CLAUDE-ASSERTED value" in report and "Fit to submit." in report
 
@@ -583,13 +587,14 @@ def test_second_round_is_given_the_authors_replies(tmp_path):
 
 
 def test_report_shows_the_diff_and_marks_the_authors_vendor_seat(tmp_path):
-    world = _world(tmp_path, NEVER)
+    world = _world(tmp_path, {**NEVER, "replies": "Fixed <i>REPLIED</i>."})
 
     done = _review(world, "note.md", "--rounds", "2", "--author", "claude:claude-haiku-5-5:low")
 
     assert done.returncode == 0, done.stderr
     report = _report(world)
     assert ("-Line five cites nothing." in report, "+Line five cites [1]." in report) == (True, True)
+    assert ("&lt;i&gt;REPLIED&lt;/i&gt;" in report, "<i>REPLIED</i>" in report) == (True, False)
     round_two = report.split("<h3>Round 2")[1].split("</table>")[0]
     marked = [row for row in _rows(round_two, "verdict") if "author" in row]
     assert (len(marked), ">claude<" in marked[0]) == (1, True)
@@ -708,7 +713,7 @@ def test_review_runs_from_an_installed_wheel(tmp_path):
     assert installed.stdout.startswith(str(venv))
 
 
-POSITIONS = {"codex": [{"seat": "claude", "finding": 1, "stance": "dispute", "why": "CODEX-DISPUTES the claim"}],
+POSITIONS = {"codex": [{"seat": "claude", "finding": 1, "stance": "dispute", "why": "CODEX-DISPUTES <i>the</i> claim"}],
              "gemini": [{"seat": "claude", "finding": 1, "stance": "uphold", "why": "GEMINI-UPHOLDS the claim"}],
              "claude": [{"seat": "claude", "finding": 1, "stance": "uphold", "why": "CLAUDE-OWN-POSITION"}]}
 
@@ -722,6 +727,7 @@ def test_cross_examination_adds_one_launch_per_seat_and_shows_positions(tmp_path
     assert sorted(row["seat"] for row in _launches(world)) == sorted([*SEATS, *SEATS])
     (row,) = [row for row in _rows(_report(world), "passage") if "CLAUDE-ASSERTED" in row]
     assert ("CODEX-DISPUTES" in row, "GEMINI-UPHOLDS" in row) == (True, True)
+    assert ("CODEX-DISPUTES &lt;i&gt;the&lt;/i&gt;" in row, "<i>the</i>" in row) == (True, False)
 
 
 def test_a_seats_position_on_its_own_finding_is_not_shown(tmp_path):
@@ -1041,3 +1047,14 @@ def test_a_quote_that_occurs_twice_is_placed_at_its_first_occurrence_and_says_so
     assert done.returncode == 0, done.stderr
     (row,) = [row for row in _rows(_report(world), "passage") if "CODEX-TWICE" in row]
     assert ("lines 3–3" in row, "occurs 2 times" in row) == (True, True)
+
+
+def test_no_prompts_leaves_the_diff_between_rounds_out(tmp_path):
+    world = _world(tmp_path, NEVER)
+
+    done = _review(world, "note.md", "--rounds", "2", "--no-prompts")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert ("+Line five cites [1]." in report, "-Line five cites nothing." in report) == (False, False)
+    assert "Revised after round 1." not in report
