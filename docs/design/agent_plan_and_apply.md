@@ -183,7 +183,7 @@ assigns may be cheaper ([`AGENTS.md`](../../AGENTS.md), "Who writes a workflow")
 A role is a template, a model and an effort; two roles may not share all three. A command is a
 complete command line. The tool turns the file into the two manifests the compiler already reads:
 `providers.json` (`providers.<role>` to its template) and `commands.json`, where each command's
-fixed command is `python -m orchestrator.planning exec -- <argv>`. That wrapper runs the command and
+fixed command is `python -P -m orchestrator.planning exec -- <argv>` (`-P`, so a workspace with its own `orchestrator/` package does not shadow the runtime). That wrapper runs the command and
 returns `{"passed": <exit status is 0>, "exit_code": <int>, "tail": <last 20 output lines>}`, so a
 failing test suite is a value the plan routes on, not a failed run ([F13](#what-is-true-today)).
 
@@ -470,7 +470,7 @@ invalid result stops the run in the same way, because the runtime does not retry
 
 Shipped as package data and run by `plan` with the bindings' `planner` entry bound to
 `providers.planner` and one command row, `plan-check`, whose fixed command is
-`python -m orchestrator.planning check <plan dir>`. This text compiled and ran in the probe
+`python -P -m orchestrator.planning check --plan-dir=<plan dir>`. This text compiled and ran in the probe
 ([F6](#what-is-true-today)), with a scratch script in place of the check module.
 
 ```lisp

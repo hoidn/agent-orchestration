@@ -109,7 +109,7 @@ RULE_CASES = {
     "plan_role_unknown": demo_plan().replace('"claude-sonnet-5-5"', '"claude-opus-4-6"', 1),
     "plan_command_arguments": demo_plan().replace(
         "(command-result tests :returns CheckRun)",
-        '(command-result tests :argv ("python" "-m" "orchestrator.planning" "exec" "--" "python" "-c" '
+        '(command-result tests :argv ("python" "-P" "-m" "orchestrator.planning" "exec" "--" "python" "-c" '
         '"print(\'1 passed\')" "-x") :returns CheckRun)'),
     "plan_too_many_steps": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max 20"),
 }

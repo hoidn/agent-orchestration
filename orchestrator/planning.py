@@ -4,7 +4,7 @@ Design: docs/design/agent_plan_and_apply.md. The person's bindings file is the o
 command lines; `write_manifests` turns it into the two manifests every compile of a plan reads explicitly. Checking a
 plan compiles it and reads the closed program; it never runs a step of it.
 
-Also the module entry of two command rows (`python -m orchestrator.planning ...`):
+Also the module entry of two command rows (`python -P -m orchestrator.planning ...`):
 - `check --plan-dir=DIR INPUTS_JSON`: the planner workflow's check step; writes `plan.orc` from the draft's `source`,
   checks it and writes `{"accepted", "report"}` to ORCHESTRATOR_OUTPUT_BUNDLE_PATH. The directory is one
   `--plan-dir=` token because the runtime hashes every command token that names an existing workspace path as the
@@ -35,7 +35,9 @@ from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, Lis
 BINDINGS_SCHEMA = "orchestrator-plan-bindings.v1"
 PLAN_SCHEMA = "orchestrator-plan.v1"
 ENTRY = "plan::run"
-EXEC_PREFIX = ("python", "-m", "orchestrator.planning", "exec", "--")
+# `-P`: the workspace is not put on sys.path, so a workspace holding its own `orchestrator/` (a checkout of this
+# repository) does not shadow the runtime's module.
+EXEC_PREFIX = ("python", "-P", "-m", "orchestrator.planning", "exec", "--")
 PLAN_DIR_FLAG = "--plan-dir="
 TAIL_LINES = 20
 REFERENCE_PLACEHOLDER = "(The tool writes this section"
@@ -590,7 +592,7 @@ def main(argv: list[str]) -> int:
         return _check_entry(Path(argv[1][len(PLAN_DIR_FLAG):]), Path(argv[2]))
     if len(argv) >= 3 and argv[:2] == ["exec", "--"]:
         return _exec_entry(argv[2:])
-    sys.stderr.write("usage: python -m orchestrator.planning check --plan-dir=DIR INPUTS_JSON | exec -- ARGV...\n")
+    sys.stderr.write("usage: python -P -m orchestrator.planning check --plan-dir=DIR INPUTS_JSON | exec -- ARGV...\n")
     return 2
 
 
