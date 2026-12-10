@@ -39,8 +39,11 @@ recorded, never values, and a variable whose name holds KEY, TOKEN, SECRET or PA
 if a record holds one. `agy usage` is read and recorded before the first and after the last Gemini call. Nothing
 answers a CLI's trust or login dialog: such a call is an `error`. Each run has a fresh scratch workspace holding
 nothing of the owner's. Live runs are started in tmux. At a usage limit every start pauses and the stop is reported;
-a call a limit cut is recorded as `cut` and is not run again inside the tranche. An isolation incident or a call
-without complete metering stops the tranche.
+a call a limit cut is recorded as `cut` and is not run again inside the tranche. An isolation incident stops the
+tranche, and so does incomplete metering, read as follows (the track lead's reading of the coordinating session's
+rule, recorded here for it to reverse): a call that ended normally without complete usage means the metering is
+broken and stops the tranche; a call that was killed at its time limit, failed, or was cut has no usage for a known
+reason, is counted at its worst-case reservation, never lower, and stops nothing.
 
 ## 2. Experiment 1: proposer smoke
 
@@ -92,11 +95,11 @@ each author. A call reserves its worst case before it starts (USD 2.00 `opus` an
 id has no price row of its own: its reservation, its 900 s limit and the wall-clock guard bound it); a start that would take
 settled cost plus open reservations past the ceiling is refused. Two calls in flight at most.
 
-**Stops.** A usage limit (pause; exit 4). Three `error` calls in a row by one author end that author's part. The
+**Stops.** A usage limit (pause; exit 4). Three calls in a row by one author that give no result (`error` or `timeout`) end that author's part. The
 Gemini quota is read with `agy usage` before the first `carbon` call, before every fifth and after the last; below
 15% remaining on either of its two meters no `carbon` call starts (at zero the CLI draws paid credits). Any
-record with a model id containing `fable`, or any call that ran without complete priced usage, stops the tranche
-(exit 5).
+record with a model id containing `fable`, or a call that ended normally without complete priced usage, stops the
+tranche (exit 5).
 
 **Prices.** `gpt-6.2-astra` and `gemini-4-carbon` have no row on `main`; this branch adds the two rows the reviewer
 test's branch uses (list prices per million tokens read 2026-12-09 from LiteLLM's public table, which cites the
@@ -113,10 +116,15 @@ the main checkout; `WORK` is a scratch root outside every repository. The run's 
 **Question.** What are the trial and task variances of the repository-edit family at the cheap worker tier, and does
 any single structural edit move the pass rate by an amount a race of affordable length can see?
 
-**Tasks and the rule that chose them.** Seed-set study 2's check-withheld packages of its `ladder` set that no draw
-of that study names (`draw` empty) and that are not rejected: one of tier T4, eleven of T2, eleven of T1. Order within
-a tier: `sha256("harness-evolution-pilot-2026-12-09|<fix commit>")`. The tasks are the T4 package, the first six of
-T2 and the first five of T1 that pass the oracle check; a package that fails is replaced by the next of its tier.
+**Tasks and the rule that chose them.** Seed-set study 2's check-withheld packages of its `ladder` and `drawn` sets
+that no draw of that study names (`draw` empty), that are not rejected, and whose anchor record FT-1's oracle check
+can read (measured on the package as it is now, its base failures the head of the hidden list): two of tier T3, ten of T2, eleven of T1. Order within a tier:
+`sha256("harness-evolution-pilot-2026-12-09|<fix commit>")`. The tasks are the first two of T3, the first six of T2
+and the first four of T1 that pass the oracle check; a package that fails is replaced by the next of its tier.
+(Amended before any call: the rule first took the one undrawn T4 package and five of T1. That package's anchor record
+is of an earlier package version, so FT-1's oracle check refuses it, as it refuses the record of one T2 package (`9f46516eae`)
+whose base failures are not the head of the hidden list; this track does not rewrite study 2's records. The two
+undrawn T3 packages with a readable record take the harder end instead.)
 
 **Kept apart from FT-1 stage A and from study 2.** FT-1 runs study 2's `probe` draw (tier T3 and T4 packages) from
 `/home/ollie/ft1-rt`; study 2's own tranches use its `probe`, `calibration` and `smoke` draws. No task here is in any
@@ -130,7 +138,8 @@ the reference fix passes every hidden node and the untouched base fails exactly 
 lists. The record is `experiments/harness_evolution/pilot_oracle.json`, with the scoring path it was measured on; the
 launcher refuses when the path or a package has changed.
 
-**Programs** (`experiments/harness_evolution/pilot_programs/`; every call at effort medium with a 2,400 s limit):
+**Programs** (`experiments/harness_evolution/pilot_programs/`; every call at effort medium with a 2,400 s limit,
+1,200 s for a plan or a review call):
 
 | Program | Structure | Calls at most: Haiku, Luna |
 | --- | --- | --- |
@@ -165,24 +174,28 @@ unit's process tree killed at its wall-clock limit. The session audit of each CL
 
 **Read-out, frozen before the first call.** Per program: pass count and rate with a Wilson interval, calls, tokens,
 priced cost and wall time per unit, cut and void cells. Variances: the within-cell trial variance of one program
-(unbiased, from three trials) and, for each contrast below, the trial variance of one paired task-trial and the
+(unbiased, from three trials), the variance of its pass rate across tasks (the variance of the task rates less their
+trial noise) and, for each contrast below, the trial variance of one paired task-trial and the
 variance of the difference across tasks, estimated as `power.py` does. Contrasts, each a paired difference in pass
 rate over the 12 tasks with a 95% interval from resampling tasks: `check_repair` − `single`; `check_repair_luna` −
 `single_luna`; `plan_check_repair` − `check_repair`; `review_luna` − `single`; `retry` − `single`; `takeover` −
 `retry`; `single_luna` − `single`. For each contrast, the number of paired task-trials a race needs to detect the
 measured difference with 80% power at the gate's level, and the stage 1 search repriced at that length.
 
-**What it can and cannot say.** 36 paired task-trials a contrast resolve about 18 points on these 12 tasks. The
+**What it can and cannot say.** 36 paired task-trials a contrast resolve about 18 points on these 12 tasks (5%
+one-sided, 80% power; 21 two-sided), if the trial variance is near the public Terminal-Bench figure of 0.2. The
 experiment states no harness as better than another beyond what an interval above supports, and nothing about tasks
-outside the 12.
+outside the 12. A contrast whose interval includes zero is reported as unresolved, with the effect sizes it excludes
+and the trials that would resolve it; it is never reported as no effect (owner, 2026-12-09: "that sounds like
+insufficient statistics not a null result").
 
 **Caps.** Calls: 540 `claude-haiku-5-5`, 216 `gpt-6-luna` (every cell at its most; the wiring cell is one of the 288);
 priced ceiling USD 180, USD 2 of it for the wiring check. A call reserves USD 0.50 (FT-1's worst case for both
 models).
 
 **Stops.** As FT-1's: a usage limit, paid extra usage or a Codex credit balance pauses every start (exit 4); a
-session audit that finds another model, more calls than reserved, or an isolation breach stops the stage (exit 5); a
-wiring cell that is not an observation with complete metering stops it.
+session audit that finds another model, more calls than reserved, an isolation breach, or a completed run with a call
+that has no usage stops the stage (exit 5); a wiring cell that is not an observation with complete metering stops it.
 
 **How it starts.** `HEVO_SPEND_AUTHORIZED=yes experiments/harness_evolution/run_pilot.sh RUNTIME WORK`, in tmux, from
 the runtime's own copy, after `python -m experiments.harness_evolution.pilot oracle --runtime RUNTIME` has written
@@ -222,3 +235,8 @@ A row `| <date> | STOP hevo-e1 | … |` or `| <date> | STOP hevo-e2 | … |` sto
 | --- | --- | --- |
 | 2026-12-09 | Design accepted as the track's working design; experiments 1 and 2 approved with the caps of section 1; rulings 1 and 2 | The coordinating session's message of 2026-12-09, under `AGENTS.md` "Spend and experiments", "Who writes a workflow", "Stronger models for the benchmark line" |
 | 2026-12-09 | Zero-spend kit moved under version control on `pivot/harness-evolution`: design, plan, kit, 76 tests on stand-in agents | Nothing spent |
+| 2026-12-09 | Both launchers built (impl_code, two Opus 5.5 implementers; stand-ins only) and read by the track lead: `proposer/` and `pilot.py` with `run_pilot.sh`; a rehearsal of each on stand-in CLIs | Nothing spent. 72 tests in the two new modules pass, with the kit's 76 and 5 on the power table's reading rule. Departure from the first design: experiment 1 runs on the host through the built-in metered provider templates under `env -i` (the comparison harness runs neither Opus nor `agy`); experiment 2 runs in the comparison harness's sandboxed units as FT-1 does. The seed with saved candidates is not in the pilot (no reviewed tree save and restore inside a unit); `retry` and `takeover` take its place |
+| 2026-12-09 | Rules fixed before any call (track lead): (1) the pilot's tasks come from study 2's undrawn `ladder` and `drawn` packages whose anchor record FT-1's oracle check can read, 2 of T3, 6 of T2, 4 of T1 (section 3 says why the first rule's T4 package and one T2 package are out); (2) incomplete metering stops a tranche when a call ended normally without usage, and a killed, failed or cut call counts at its reservation and stops nothing (section 1); (3) three calls in a row without a result, errors or timeouts, end an author's part in experiment 1; (4) a contrast whose interval includes zero is reported as unresolved, never as no effect | For the coordinating session to reverse |
+| 2026-12-09 | Owner's correction on how stage 0 was reported ("that sounds like insufficient statistics not a null result") applied to the design | Comparisons whose intervals include zero are now reported as inconclusive with their standard error and smallest detectable effect (design, section 10.6; `stage0_power.py`): against the leader +2.3 points, detectable only from 6.7; the family specialisation contrast +0.8 with a standard error of 2.5 over tasks (the 0.6 reported first was over splits), detectable only from 7.1. Nothing spent |
+| 2026-12-09 | Preflight readings under `env -i`, no model call | `codex login status` (0.171.0 at `~/.local/codex-0.171.0/bin`): a ChatGPT login. `agy usage` at 17:40 PST: Gemini weekly 36%, five-hour 92%; at 18:36 PST: weekly 34%, five-hour 96% (another session is using Gemini). CLIs: `claude` 2.1.339, `agy` 1.5.27. The calling shell holds `GEMINI_API_KEY` and `CLAUDE_CODE_MESSAGING_TOKEN` (names only); neither is on the launchers' allowlist |
+| 2026-12-09 | Oracle check of the pilot's tasks on this machine (`pilot oracle`, FT-1's `oracle_task`; no model call) | All 12 of the rule's first tasks pass, none replaced: twice each, the reference fix passes every hidden node and the untouched base fails exactly the recorded nodes. Record: `experiments/harness_evolution/pilot_oracle.json`. Tasks: T3 `02a0067be4`, `4da856acda`; T2 `3442aef203`, `0877dcf095`, `d3f83ef4c4`, `53e7ea6a0d`, `c48d8fcc06`, `7d719eed79`; T1 `e1b500dcb9`, `4a287cbdb5`, `f7822614a6`, `f57104af2a`. None is in FT-1's order or in a draw of study 2 (`pilot.kept_apart` refuses one that is) |
