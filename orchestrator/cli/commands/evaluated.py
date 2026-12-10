@@ -12,6 +12,7 @@ from argparse import Namespace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS
 from orchestrator.cli.progress import TerminalReporter, say
 from orchestrator.state import StateManager
 from orchestrator.run_lock import workspace_run_lock, reserved_run_writer_lock, ReservedRunRootError, run_root_matches_fd
@@ -292,13 +293,14 @@ def chat_flags(flag) -> tuple[bool, bool]:
     return flag is not False, flag is True
 
 
-def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False) -> int:
+def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = DEFAULT_DELAY_MS) -> int:
     """Rebuild and compare before loading the stored program, pins or memo.
 
     `terminal_lines` (the command line sets it) prints progress, recovery lines and the result;
-    `max_cost_usd` is this invocation's spend cap, `chat` its open-input launch and `interactive` its request for
-    interactive task turns (`chat_flags`), none stored. `accept_changes` is the bare flag (True) or a plan
-    token (`--accept-changes=TOKEN`): the plan it names is accepted before anything is evaluated (C10).
+    `max_cost_usd` is this invocation's spend cap, `max_retries` and `retry_delay_ms` its retry policy (retry.py),
+    `chat` its open-input launch and `interactive` its request for interactive task turns (`chat_flags`), none
+    stored. `accept_changes` is the bare flag (True) or a plan token (`--accept-changes=TOKEN`): the plan it names
+    is accepted before anything is evaluated (C10).
     """
     reporter = TerminalReporter(run_root.name, run_root, workspace=workspace, quiet=quiet, state_dir=state_dir,
                                 enabled=terminal_lines)
@@ -313,8 +315,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
         exit_code, _ = _execute_reported(
             reporter, execute_pure_resume, authority, inputs, stored_program=authority.program,
             plan_for=lambda exc: _divergence_plan(exc, planned, inputs, workspace, provider_io),
-            spend_cap_usd=max_cost_usd, run_id=run_root.name, workspace=workspace, provider_io=provider_io, stream_output=stream_output,
-            chat=chat, interactive=interactive)
+            spend_cap_usd=max_cost_usd, retry_policy=(max_retries, retry_delay_ms), run_id=run_root.name,
+            workspace=workspace, provider_io=provider_io, stream_output=stream_output, chat=chat, interactive=interactive)
         return exit_code
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
@@ -424,7 +426,9 @@ def run_evaluated_workflow(
                 chat, interactive = chat_flags(getattr(args, "chat", False))
                 exit_code, value = _execute_reported(
                     reporter, execute_pure_run, authority, bound_inputs,
-                    spend_cap_usd=getattr(args, "max_cost_usd", None), run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
+                    spend_cap_usd=getattr(args, "max_cost_usd", None),
+                    retry_policy=retry_policy(getattr(args, "max_retries", None), getattr(args, "retry_delay", None)),
+                    run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
     except FrozenBaselineRefused as exc:
@@ -572,10 +576,17 @@ def _run_outputs(exit_code, value):
     return dict(value) if isinstance(value, Mapping) else {"__result__": value}
 
 
+def retry_policy(max_retries: int | None, retry_delay: int | None) -> tuple[int, int]:
+    """(max retries, delay in ms) of the parsed `--max-retries` and `--retry-delay`; None (a library caller that sets
+    neither) is no retry and the default delay."""
+    return max_retries or 0, DEFAULT_DELAY_MS if retry_delay is None else retry_delay
+
+
 def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *, stored_program=None,
-                      spend_cap_usd=None, plan_for=None, **kwargs):
+                      spend_cap_usd=None, retry_policy=(0, DEFAULT_DELAY_MS), plan_for=None, **kwargs):
     """Run `execute` with the reporter as memo observer and error sink; Ctrl-C also prints the resume line.
-    `plan_for(exc)` gives the plan printed with a refusal (resume only)."""
+    `retry_policy` is (`max_retries`, `retry_delay_ms`); `plan_for(exc)` gives the plan printed with a refusal
+    (resume only)."""
     def on_error(exc: Exception) -> None:
         reporter.error(exc, header=authority.header, stored_program=stored_program, snapshot=_memo_or_none(authority),
                        plan=None if plan_for is None else plan_for(exc))
@@ -583,7 +594,8 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
     try:
         cut_off = None if spend_cap_usd is None else _pending_at_start(authority)
         exit_code, value = execute(replace(authority, observer=reporter.record, spend_cap_usd=spend_cap_usd,
-                                           cut_off_attempts=cut_off), inputs, on_error=on_error, **kwargs)
+                                           cut_off_attempts=cut_off, max_retries=retry_policy[0],
+                                           retry_delay_ms=retry_policy[1]), inputs, on_error=on_error, **kwargs)
     except KeyboardInterrupt:
         reporter.run_failed()
         reporter.ended("interrupted")

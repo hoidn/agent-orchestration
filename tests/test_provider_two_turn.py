@@ -672,3 +672,14 @@ def test_launch_workspace_keeps_the_result_locator_out_of_the_task_launch(tmp_pa
                         variable in contract["prompt"], task["prompt"] + contract["prompt"] == prompt))
     assert sorted(checked, key=str) == sorted([(False, False, True, True, True)] * 2
                                               + [COMPOSED_IN_WORKSPACE_SHA256] * 2, key=str)
+
+
+@pytest.mark.parametrize(("result", "code"), [("invalid", "provider_result_invalid"), ("none", "provider_result_missing")])
+def test_a_two_turn_call_whose_result_is_still_wrong_after_the_correction_is_not_retried(tmp_path, result, code):
+    """A two-turn call's contract failure is raised inside its attempt's launches, where the retry decision sees it;
+    only the code set keeps it from a blind retry (run retry RT4, RT13)."""
+    root = workspace(tmp_path / "w", TWO_TURN, "claude_unrestricted_workspace")
+
+    done = run(root, "--max-retries", "2", "--retry-delay", "0", plan=[{}, {"result": result}, {"result": result}])
+
+    assert (done.returncode, len(requests(root)), failed_codes(root)) == (1, 3, [code]), done.stderr

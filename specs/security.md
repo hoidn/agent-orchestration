@@ -437,3 +437,48 @@ no-replace installation. Existing bundles must match exact expected
 files/bytes; divergent or symlinked destinations refuse. Keep generated source
 and its diagnostic map while runs reference them. Resume uses recorded generated
 source/manifests and never imports original Python or rereads authoring templates.
+
+## Review Panel (`orchestrator review`)
+
+- A seat is a directory and a prompt, not a confinement. Each referee's CLI
+  is launched in `seats/<name>/` of the review folder through the built-in
+  templates `claude_unrestricted_workspace`, `codex` and `agy`, which pass
+  their CLI's permission bypass. A referee can read and write anything the
+  user can, the folder included: the subject, the standard, run records and
+  another seat's committed result. The report shows what each seat was sent;
+  it cannot show that a seat read nothing else.
+- The subject is trusted input. Text written by someone else can carry
+  instructions to referees that can run commands. The command is for the
+  user's own documents and changes; it has no mode for untrusted input.
+- `--diff RANGE` runs the user's `git diff` in the current repository, with
+  RANGE as one argument (one that starts with `-` is refused) and with
+  `--no-ext-diff` and `--no-textconv`. Git itself may still run programs the
+  repository configures, such as `core.fsmonitor` and a `filter.<name>.clean`
+  driver, so a diff of a repository the user does not trust runs that
+  repository's code.
+- The subject and the standard go, whole, to every vendor seated, and to the
+  author's vendor when there is more than one round. The command adds no
+  other recipient: it calls no service of its own and reads no key; each CLI
+  uses its own login.
+- `report.html` embeds, by default, every prompt as sent (which holds the
+  subject and the standard), every result as delivered and the diffs between
+  rounds: sending the report sends the document. `--no-prompts` leaves those
+  out, and the error output of failed calls (a CLI's error output can quote
+  what it read). What stays can still hold text of the subject: the
+  referees' quotes (of any length), summaries, claims and reasons, the
+  author's replies, the positions and file names. The report names the folder
+  by its name, never by an absolute path.
+- The report runs nothing and loads nothing: it has no script, stylesheet
+  link, frame or image, and no link that leaves the page. Every text from a
+  referee, the author, the subject or the standard is HTML-escaped; Markdown
+  in a referee's text is rendered with raw HTML off, no math, and links and
+  images shown as their source text. The page's first `<head>` element is a
+  content security policy (`default-src 'none'; style-src 'unsafe-inline'; form-action 'none';
+  base-uri 'none'`).
+- The dashboard's Markdown preview draws `$...$` math as MathML only when the
+  converter's output is MathML and nothing else (allow-listed elements and
+  attributes with plain values, no comment, CDATA or processing instruction);
+  any other formula is shown as its escaped source, so a formula cannot put
+  markup or a link into the page.
+- `run.log` in the folder holds the output of each `run` and `resume` the
+  command started, including the last lines of a failed call's error stream.

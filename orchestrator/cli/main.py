@@ -5,14 +5,14 @@ import math
 import sys
 from typing import Optional
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS, MAX_DELAY_MS, MAX_RETRIES
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
-PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "dashboard",
-                   "monitor")
+PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "review",
+                   "dashboard", "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
-HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--max-retries",
-                    "--retry-delay", "--step-summaries", "--summary-", "--live-agent-", "--backup-state",
-                    "--repair", "--force-restart", "--stream-output")
+HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--step-summaries",
+                    "--summary-", "--live-agent-", "--backup-state", "--repair", "--force-restart", "--stream-output")
 
 
 def _hide_flags(parser: argparse.ArgumentParser, prefixes: tuple[str, ...]) -> None:
@@ -39,6 +39,38 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
         type=usd,
         metavar='USD',
         help='Stop before a provider call once the priced usage of the run reaches USD (metered templates only)'
+    )
+
+
+def bounded_count(limit: int):
+    """The parser type of an integer from 0 to `limit` (`--max-retries`, `--retry-delay`)."""
+    def count(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            number = -1
+        if not 0 <= number <= limit:
+            raise argparse.ArgumentTypeError(f"must be an integer from 0 to {limit}")
+        return number
+    return count
+
+
+def _add_retry(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--max-retries',
+        type=bounded_count(MAX_RETRIES),
+        default=0,
+        metavar='N',
+        help='Try a provider call whose process exited non-zero or timed out again, up to N more times, as its next '
+             'attempt; 0 turns retry off'
+    )
+    parser.add_argument(
+        '--retry-delay',
+        type=bounded_count(MAX_DELAY_MS),
+        default=DEFAULT_DELAY_MS,
+        metavar='MS',
+        help='Milliseconds to wait before the first retry of a call, at most a day; each later wait doubles, up to '
+             'ten minutes'
     )
 
 
@@ -224,16 +256,7 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         default='stop',
         help='Error handling strategy'
     )
-    parser.add_argument(
-        '--max-retries',
-        type=int,
-        help='Maximum retry attempts'
-    )
-    parser.add_argument(
-        '--retry-delay',
-        type=int,
-        help='Retry delay in milliseconds'
-    )
+    _add_retry(parser)
     parser.add_argument(
         '--quiet',
         action='store_true',
@@ -557,16 +580,7 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         help='Canonical absolute runtime root matching the persisted run binding'
     )
-    resume_parser.add_argument(
-        '--max-retries',
-        type=int,
-        help='Maximum retry attempts'
-    )
-    resume_parser.add_argument(
-        '--retry-delay',
-        type=int,
-        help='Retry delay in milliseconds'
-    )
+    _add_retry(resume_parser)
     resume_parser.add_argument(
         '--summary-mode',
         choices=['async', 'sync'],
@@ -702,6 +716,40 @@ def create_parser() -> argparse.ArgumentParser:
         help='Price table JSON used instead of the packaged one'
     )
 
+    review_parser = subparsers.add_parser(
+        'review', help='Referee one document with a panel of agents from different vendors; writes an HTML report')
+    review_parser.add_argument('subject', metavar='SUBJECT', nargs='?', help='The document to review: UTF-8 text, '
+                               'a PDF (converted once with pdftotext), or - to read it from standard input')
+    review_parser.add_argument('--diff', nargs='?', const='', metavar='RANGE',
+                               help='Review the output of git diff RANGE instead of a file (default: the working tree '
+                                    'against HEAD)')
+    review_parser.add_argument('--standard', metavar='NAME|FILE', help='What the referees judge against: a UTF-8 '
+                               'Markdown file, or paper, change or memo (default: paper, or change with --diff)')
+    review_parser.add_argument('--seat', action='append', metavar='NAME=VENDOR:MODEL[:EFFORT]',
+                               help='A referee (repeatable, at most 5; VENDOR claude, codex or gemini); replaces the '
+                                    'default panel of one seat per vendor whose CLI is on PATH, which seats each '
+                                    "vendor's strongest model at effort high, the costliest choice per call")
+    review_parser.add_argument('--rounds', type=int, default=1, metavar='R',
+                               help='Rounds of review, 1 to 4 (default 1); from 2 on an author revises the document '
+                                    'as a new file between rounds, until every seat accepts')
+    review_parser.add_argument('--author', metavar='VENDOR:MODEL[:EFFORT]',
+                               help='Who writes the revisions (default: the first seat\'s vendor and model)')
+    review_parser.add_argument('--cross-examine', action='store_true',
+                               help='After the last round, give each seat every verdict and record its position '
+                                    '(uphold, dispute, no_view) on the other seats\' findings: one more call per seat')
+    review_parser.add_argument('--single-vendor', action='store_true',
+                               help='Run a panel whose referees are all from one vendor')
+    review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
+    review_parser.add_argument('--no-prompts', action='store_true',
+                               help="Leave the prompts as sent, the results as delivered, the diffs between rounds "
+                                    "and failed calls' error output out of the report; what the referees and the "
+                                    "author wrote stays and can quote the document at any length")
+    _add_spend_cap(review_parser)
+    review_parser.add_argument('--resume', metavar='DIR', help='Continue the review in DIR (no committed call is '
+                               'launched again) and rewrite its report; takes only --no-prompts and --max-cost-usd')
+    review_parser.add_argument('--check', action='store_true',
+                               help='Print, per vendor, whether its CLI is on PATH and its version; review nothing')
+
     dashboard_parser = subparsers.add_parser('dashboard', help='Serve local workflow dashboard')
     dashboard_parser.add_argument(
         '--workspace',
@@ -823,11 +871,6 @@ def _main(args: Optional[list]) -> int:
         if not getattr(parsed_args, "quiet", False):
             say(f"using {used} beside {parsed_args.workflow}")
     parsed_args.terminal_lines = True  # library entry points (the SDK) leave it unset and print nothing
-    ignored = [flag for flag, name in (("--max-retries", "max_retries"), ("--retry-delay", "retry_delay"))
-               if getattr(parsed_args, name, None) is not None]
-    if ignored:
-        say(f"{' and '.join(ignored)} {'has' if len(ignored) == 1 else 'have'} no effect: "
-            "a failed step is not retried by itself; resume runs it again")
     if parsed_args.command in {"run", "resume", "py", "plan", "apply"}:
         track_stdout()
 
@@ -880,6 +923,9 @@ def _main(args: Optional[list]) -> int:
             output=parsed_args.output,
             price_table=parsed_args.price_table,
         )
+    elif parsed_args.command == 'review':
+        from orchestrator.cli.commands.review import review_command
+        return review_command(parsed_args)
     elif parsed_args.command == 'dashboard':
         from orchestrator.cli.commands import dashboard_workflow
         return dashboard_workflow(

@@ -8,6 +8,12 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 
 - `ok` (default): write `reviews/<name>.md` and the result bundle naming it, exit 0;
 - `fail`: print to stderr and exit 3;
+- `fail_escaped`: start a child in a session of its own, with no standard streams, that keeps the result locator
+  (it waits for `Kit.release(name)`, at most 60 s), then fail as `fail`;
+- `fail_locked`: remove every permission from its attempt directory, then fail as `fail` (a test restores the mode);
+- `fail_first:<k>`: each of the call's first `k` launches behaves as `fail` (with open input, as
+  `converse_exit_early`), later ones as `ok` (the launch number is
+  the line count of `kit/argvs-<name>.jsonl`; `Kit.launches(name)` reads it);
 - `missing`: write a result bundle naming `reviews/<name>-missing.md`, which it does not create, and exit 0;
 - `block`: wait until `Kit.release(name)`, then succeed;
 - `lines`: print two stdout lines, then block as above;
@@ -27,7 +33,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   one `result` for all of them), `converse_ignore_later` (answers the first line only), `converse_garbled` (prints
   an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
   of input), `converse_no_uuids` (its `result` lines carry no `user_message_uuids`), `converse_after_eof` (prints a line every 0.25 s for 2 s after end of input, then exits 0),
-  `converse_exit_early` (exits 3 at its first input line, before any `result`).
+  `converse_exit_early` (exits 3 at its first input line, before any `result`), `converse_block_fail` (as
+  `converse_block`, then exits 3 when released, before any `result`).
   Installed as `agy`, `converse` follows `agy`'s stream input as gate G2 captured it
   (`tests/fixtures/providers/agy_stream_input/`): an `init` line, then each input line runs a turn of its own (a
   `user_input` step, the reply as an `agent_response` step with its usage, a `result` whose `num_turns` and usage are
@@ -185,7 +192,7 @@ def converse():
             print("not json", flush=True)
         batch = [json.loads(raw)]
         turns += 1
-        blocking = mode in ("converse_block", "converse_block_self")
+        blocking = mode in ("converse_block", "converse_block_self", "converse_block_fail")
         if CLI == "agy" and blocking and turns == 2:    # the queued line's own turn waits for the second release
             wait_release(3600, release2)
         if blocking and turns == 1:     # Claude: the lines written meanwhile join this turn
@@ -196,6 +203,8 @@ def converse():
                     lines.put(None)
                     break
                 batch.append(json.loads(more))
+            if mode == "converse_block_fail":   # the turn the operator wrote into ends in a failure
+                os._exit(3)
         if not (mode == "converse_garbled" or (mode == "converse_ignore_later" and turns > 1)):
             answer(batch, turns)
         if CLI == "agy" and mode == "converse_block_self" and turns == 1:
@@ -258,6 +267,10 @@ if AGY and sys.argv[1:] == ["--version"]:
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
 with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
     argvs.write(json.dumps(sys.argv[1:]) + "\n")
+if mode.startswith("fail_first:"):     # the first k launches of the call fail, later ones succeed
+    launch = len((kit / f"argvs-{name}.jsonl").read_text().splitlines())
+    failing = "converse_exit_early" if "--input-format" in sys.argv else "fail"     # open input: exit at its prompt
+    mode = failing if launch <= int(mode.split(":", 1)[1]) else "ok"
 with (kit / f"envs-{name}.jsonl").open("a") as envs:     # the `AGY_` names each launch's environment holds
     envs.write(json.dumps(sorted(key for key in os.environ if key.startswith("AGY_"))) + "\n")
 TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
@@ -297,7 +310,14 @@ if mode in {"descendant", "stubborn"}:
 (kit / f"started-{name}").write_text(str(os.getpid()))      # after the descendant exists
 if mode == "interrupt":     # an in-process caller's Ctrl-C: SIGINT to the process that runs the orchestrator
     os.kill(os.getppid(), signal.SIGINT)
-if mode == "fail":
+if mode == "fail_escaped":     # a child in a session of its own keeps the result locator; the leader exits 3
+    subprocess.Popen([sys.executable, "-c", "import sys, time\nfrom pathlib import Path\n"
+        "deadline = time.monotonic() + 60\n"
+        "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if mode == "fail_locked":       # the agent took every permission from its attempt directory, then its CLI failed
+    os.chmod(Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent, 0)
+if mode in {"fail", "fail_escaped", "fail_locked"}:
     print(f"{name}: stand-in failure", file=sys.stderr, flush=True)
     sys.exit(3)
 if mode == "lines":
@@ -358,6 +378,11 @@ class Kit:
     def attempt_dir(self, name: str) -> Path:
         """The attempt directory of the latest launch of `name` (the directory of its result locator)."""
         return Path((self.control / f"attempt-{name}").read_text()).parent
+
+    def launches(self, name: str) -> int:
+        """How many times `name` was launched (the lines of `kit/argvs-<name>.jsonl`)."""
+        argvs = self.control / f"argvs-{name}.jsonl"
+        return len(argvs.read_text().splitlines()) if argvs.exists() else 0
 
     def forget_starts(self) -> None:
         for marker in self.control.glob("started-*"):

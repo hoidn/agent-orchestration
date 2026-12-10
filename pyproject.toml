@@ -39,6 +39,7 @@ exclude = ["orchestrator.demo", "orchestrator.demo.*"]
 "orchestrator.workflow_lisp" = ["stdlib_modules/**/*.orc"]
 "orchestrator.planning_assets" = ["*.orc", "*.md"]
 "orchestrator.omp_assets" = ["confs/**/*.yml", "confs/**/*.md"]
+"orchestrator.review_assets" = ["review_panel.orc", "seats.json", "standards/*.md"]
 
 [tool.pytest.ini_options]
 markers = [
