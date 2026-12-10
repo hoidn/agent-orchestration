@@ -539,9 +539,11 @@ def test_a_passing_candidate_that_costs_more_than_the_control_is_not_chosen(tmp_
                  'tokens_in, tokens_out = (100000, 20000) if effort == "max" else TOKENS.get(model, (1000, 200))')
     result = _tune(kit, run_id, tmp_path, [dear], "--confirm", "0")
     rows = _log(tmp_path)
-    labelled = [line for line in result.stdout.splitlines() if "passes, not cheaper" in line]
+    dearer = [min(row["run_equivalent_usd"] for row in _forks(rows, SITE.format(name)) if row["setting"] == dear)
+              > max(row["run_equivalent_usd"] for row in _forks(rows, SITE.format(name)) if row["setting"] == "control")
+              for name in ("plan", "change", "docs")]
     assert ({row["pass"] for row in rows}, [decide(rows, SITE.format(name), 1) for name in ("plan", "change", "docs")],
-            len(labelled), result.returncode) == ({True}, [("kept", None)] * 3, 3, 0), result.stdout
+            dearer, result.returncode) == ({True}, [("kept", None)] * 3, [True] * 3, 0), result.stdout
 
 
 # ---- a step in a tune fork cannot read another fork or write the log (second review, finding 1) -------------------
