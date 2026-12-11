@@ -181,6 +181,21 @@ def test_preflight_binds_the_digest_before_invoking_the_binary(tmp_path, monkeyp
     assert report["failure"] == "binary digest does not match the reviewed Codex 0.171.0 pin"
 
 
+def test_launch_errors_remove_private_temporary_paths(tmp_path, monkeypatch):
+    root = tmp_path / "private-temp-root"
+
+    def fail_run(*args, **kwargs):
+        raise OSError(f"cannot launch from {root}")
+
+    monkeypatch.setattr(host_preflight.subprocess, "run", fail_run)
+    result = host_preflight._run_check(
+        ["/opt/codex"], cwd=root, env={}, root=root
+    )
+
+    assert result["launch_error"] == "OSError: cannot launch from <private-temp>"
+    assert str(root) not in json.dumps(result)
+
+
 def test_cli_refuses_to_overwrite_an_existing_receipt(tmp_path, monkeypatch):
     out = tmp_path / "already-there.json"
     out.write_text("keep", encoding="utf-8")

@@ -105,7 +105,7 @@ def _run_check(argv: list[str], *, cwd: Path, env: dict[str, str], root: Path) -
             "stderr": _text(exc.stderr, root),
         }
     except OSError as exc:
-        return {"exit_code": None, "launch_error": f"{type(exc).__name__}: {exc}"}
+        return {"exit_code": None, "launch_error": _text(f"{type(exc).__name__}: {exc}", root)}
     return {
         "exit_code": completed.returncode,
         "timed_out": False,
@@ -181,9 +181,11 @@ def run_preflight(binary_path: str | Path) -> dict[str, Any]:
         report["failure"] = "binary digest does not match the reviewed Codex 0.171.0 pin"
         return report
 
+    private_root: Path | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="seed-select-host-preflight-") as temp_root:
             root = Path(temp_root).resolve()
+            private_root = root
             candidate = root / "candidate"
             scratch = root / "scratch"
             output_dir = root / "output"
@@ -275,7 +277,10 @@ def run_preflight(binary_path: str | Path) -> dict[str, Any]:
             report["status"] = "passed"
             return report
     except (OSError, RuntimeError) as exc:
-        report["failure"] = f"preflight setup failed: {type(exc).__name__}: {exc}"
+        detail = f"{type(exc).__name__}: {exc}"
+        if private_root is not None:
+            detail = _text(detail, private_root)
+        report["failure"] = f"preflight setup failed: {detail}"
         return report
 
 
