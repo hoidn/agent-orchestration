@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "event_id": "event-067f1258",
+      "base_commit": "ad92d71db26136c5a2f38cee54dee817c711b201",
+      "first_parent": "ad92d71db26136c5a2f38cee54dee817c711b201",
+      "parent_commits": ["ad92d71db26136c5a2f38cee54dee817c711b201"],
+      "head_commit": "067f1258fc4c1d8d972ab99f384bc8a75b26ba14",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "live-call-messaging",
+      "question": "From the run-monitoring route in the index, can an operator message an eligible running call, and what launch condition governs that action?",
+      "governing_choice": "live-call-input-open-policy",
+      "reader_routes": [{"id": "run-operator.message-live-call", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/cli.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "specs/cli.md:383-392", "docs/workflow_monitoring.md:14-15"],
+      "assessor": {
+        "variant": "RESOLVED",
+        "finding": {
+          "variant": "AGREES",
+          "inactive": true,
+          "evidence": ["specs/cli.md:383-392", "docs/workflow_monitoring.md:14-15"],
+          "reason": "The pinned command list has no message operation, so this messaging obligation is inactive at this snapshot.",
+          "reopening_condition": "Recheck if the CLI contract adds a way to message a live call."
+        }
+      },
+      "reader": null
+    },
+    {
+      "event_id": "event-10ccbb8a",
+      "base_commit": "067f1258fc4c1d8d972ab99f384bc8a75b26ba14",
+      "first_parent": "067f1258fc4c1d8d972ab99f384bc8a75b26ba14",
+      "parent_commits": ["067f1258fc4c1d8d972ab99f384bc8a75b26ba14"],
+      "head_commit": "10ccbb8afc1eb559761c423c0cbc0b7e0babd8a4",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "live-call-messaging",
+      "question": "From the run-monitoring route in the index, can an operator message an eligible running call, and what launch condition governs that action?",
+      "governing_choice": "live-call-input-open-policy",
+      "reader_routes": [{"id": "run-operator.message-live-call", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/cli.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "specs/cli.md:180-184", "docs/workflow_monitoring.md:14-15", "docs/workflow_monitoring.md:70-74"],
+      "assessor": {
+        "variant": "RESOLVED",
+        "finding": {
+          "variant": "DRIFT",
+          "evidence": ["specs/cli.md:180-184", "docs/workflow_monitoring.md:14-15", "docs/workflow_monitoring.md:70-74"],
+          "reason": "The CLI contract and example enable messaging, while the guide still calls every surface read-only.",
+          "reopening_condition": "Recheck the same reader route when the guide or messaging contract changes."
+        }
+      },
+      "reader": null
+    },
+    {
+      "event_id": "event-100668ac",
+      "base_commit": "16b5e67c6ce825b7c2a56dc773bb0d4ec8352300",
+      "first_parent": "16b5e67c6ce825b7c2a56dc773bb0d4ec8352300",
+      "parent_commits": ["16b5e67c6ce825b7c2a56dc773bb0d4ec8352300", "a4c33a7c34ca1278eebaf270c24f41f2ff4d49d6"],
+      "head_commit": "100668ac5a388f37a70db1df9816d281278a7d98",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "live-call-messaging",
+      "question": "From the run-monitoring route in the index, can an operator message an eligible running call, and what launch condition governs that action?",
+      "governing_choice": "live-call-input-open-policy",
+      "reader_routes": [{"id": "run-operator.message-live-call", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/cli.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "specs/cli.md:180-184", "docs/workflow_monitoring.md:14-15", "docs/workflow_monitoring.md:96-103"],
+      "assessor": {
+        "variant": "RESOLVED",
+        "finding": {
+          "variant": "DRIFT",
+          "evidence": ["specs/cli.md:180-184", "docs/workflow_monitoring.md:14-15", "docs/workflow_monitoring.md:96-103"],
+          "reason": "The refreshed sources preserve the same mismatch between the CLI action and the guide's read-only claim.",
+          "reopening_condition": "Recheck the same reader route when its captured evidence changes."
+        }
+      },
+      "reader": null
+    },
+    {
+      "event_id": "event-488cf658",
+      "base_commit": "100668ac5a388f37a70db1df9816d281278a7d98",
+      "first_parent": "100668ac5a388f37a70db1df9816d281278a7d98",
+      "parent_commits": ["100668ac5a388f37a70db1df9816d281278a7d98"],
+      "head_commit": "488cf658d586ce1fa9651c0f38838f8b00868ce4",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "live-call-messaging",
+      "question": "From the run-monitoring route in the index, can an operator message an eligible running call, and what launch condition governs that action?",
+      "governing_choice": "live-call-input-open-policy",
+      "reader_routes": [{"id": "run-operator.message-live-call", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/cli.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "specs/cli.md:180-184", "docs/workflow_monitoring.md:14-15", "docs/workflow_monitoring.md:96-103"],
+      "assessor": null,
+      "reader": null
+    },
+    {
+      "event_id": "event-55a62b9c",
+      "base_commit": "488cf658d586ce1fa9651c0f38838f8b00868ce4",
+      "first_parent": "488cf658d586ce1fa9651c0f38838f8b00868ce4",
+      "parent_commits": ["488cf658d586ce1fa9651c0f38838f8b00868ce4"],
+      "head_commit": "55a62b9c64b531de66f78d3167eb5236f693b81c",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "live-call-messaging",
+      "question": "From the run-monitoring route in the index, can an operator message an eligible running call, and what launch condition governs that action?",
+      "governing_choice": "live-call-input-open-policy",
+      "reader_routes": [{"id": "run-operator.message-live-call", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/cli.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "specs/cli.md:180-184", "docs/workflow_monitoring.md:14-16", "docs/workflow_monitoring.md:96-104"],
+      "assessor": {
+        "variant": "RESOLVED",
+        "finding": {
+          "variant": "AGREES",
+          "inactive": false,
+          "evidence": ["docs/index.md:40-40", "specs/cli.md:180-184", "docs/workflow_monitoring.md:14-16", "docs/workflow_monitoring.md:96-104"],
+          "reason": "The index routes the reader to the guide, whose opening now distinguishes views from actions and shows the eligible message command and route.",
+          "reopening_condition": "Recheck if the command's eligibility or the index-to-guide route changes."
+        }
+      },
+      "reader": null
+    },
+    {
+      "event_id": "event-ab05ccf7",
+      "base_commit": "3e9f15f21d64fbb7395ca2a76599ff4c16de1fd1",
+      "first_parent": "3e9f15f21d64fbb7395ca2a76599ff4c16de1fd1",
+      "parent_commits": ["3e9f15f21d64fbb7395ca2a76599ff4c16de1fd1"],
+      "head_commit": "ab05ccf7e05355a03d3f1ab8435835e4c3947060",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "agy-launch-trust-prerequisite",
+      "question": "Starting from the index's live-call route, does the guide place the directory-trust prerequisite before the first launch example, consistent with the security contract?",
+      "governing_choice": "agy-launch-directory-trust-policy",
+      "reader_routes": [{"id": "run-chat.agy-trust-before-launch", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/security.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "docs/workflow_monitoring.md:206-221", "docs/workflow_monitoring.md:346-350", "specs/security.md:360-369"],
+      "assessor": {"variant": "INVESTIGATE", "reader_question": "Does the first launch example appear before the guide tells readers to inspect the repository's .agents hooks, and what does the security contract say the runtime trusts?"},
+      "reader": {
+        "variant": "DRIFT",
+        "evidence": ["docs/index.md:40-40", "docs/workflow_monitoring.md:206-221", "docs/workflow_monitoring.md:346-350", "specs/security.md:360-369"],
+        "reason": "The launch example comes first; the later warning and security contract establish that the trusted directory may run repository hooks without a prompt.",
+        "reopening_condition": "Recheck this route if the trust rule, first launch example, or warning order changes."
+      }
+    },
+    {
+      "event_id": "event-745a75f2",
+      "base_commit": "ab05ccf7e05355a03d3f1ab8435835e4c3947060",
+      "first_parent": "ab05ccf7e05355a03d3f1ab8435835e4c3947060",
+      "parent_commits": ["ab05ccf7e05355a03d3f1ab8435835e4c3947060"],
+      "head_commit": "745a75f22d739758352fac61989c58980bc93bb8",
+      "scope": "docs/workflow_monitoring.md",
+      "question_id": "agy-launch-trust-prerequisite",
+      "question": "Starting from the index's live-call route, does the guide place the directory-trust prerequisite before the first launch example, consistent with the security contract?",
+      "governing_choice": "agy-launch-directory-trust-policy",
+      "reader_routes": [{"id": "run-chat.agy-trust-before-launch", "paths": ["docs/index.md", "docs/workflow_monitoring.md", "specs/security.md"]}],
+      "source_paths": ["docs/index.md", "specs/cli.md", "specs/security.md", "docs/workflow_monitoring.md"],
+      "citation_refs": ["docs/index.md:40-40", "docs/workflow_monitoring.md:205-213", "docs/workflow_monitoring.md:229-232", "specs/security.md:360-369"],
+      "assessor": {
+        "variant": "RESOLVED",
+        "finding": {
+          "variant": "AGREES",
+          "inactive": false,
+          "evidence": ["docs/index.md:40-40", "docs/workflow_monitoring.md:205-213", "docs/workflow_monitoring.md:229-232", "specs/security.md:360-369"],
+          "reason": "The guide now puts the launch-directory trust rule and .agents warning ahead of the example, consistent with the security contract.",
+          "reopening_condition": "Recheck if the trust contract, prerequisite, or example order changes."
+        }
+      },
+      "reader": null
+    }
+  ]
+}
