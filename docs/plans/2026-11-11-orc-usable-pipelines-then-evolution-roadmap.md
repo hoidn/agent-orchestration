@@ -12,16 +12,17 @@ page is not a source of copyable examples.
 pipeline, and find a small number of simple workflows that work well on a
 calibrated task set, as seeds for a search over workflow programs.
 
-**Research direction for review, 11 December 2026.** [Which decisions should an
+**Research direction approved by the owner on 11 December 2026.** [Which decisions should an
 ORC workflow make?](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
-proposes choosing seeds by the job they do. A workflow earns adoption by
+sets the criteria for choosing seeds. A workflow earns adoption by
 moving the quality–cost frontier on a real task or by completing a recurring
 batch that currently needs a person. Measure human review and compute separately.
 
-1. Make the first seed decide **when this repository needs a consistency
-   pass**. Trace a changed promise to the reader action it affects. Skip a
-   covered change, investigate an uncertainty and group related gaps for
-   one correction. Keep unresolved questions until their evidence changes.
+1. Start with the [consistency decision replay](2026-12-11-consistency-decisions-plan.md).
+   Decide **when this repository needs a consistency pass**. Trace a
+   changed promise to the reader action it affects. Skip a covered change,
+   investigate an uncertainty and group related gaps for one correction.
+   Keep unresolved questions until their evidence changes.
 2. Compare that decision with a simple rule and a capable agent using the
    same skill. Audit skipped work. Count material misses, needless passes,
    operator time and cost across the whole incoming stream.
@@ -30,18 +31,18 @@ batch that currently needs a person. Measure human review and compute separately
    need repeating and which claims need review? Start from saved evidence.
    Return to coding search when a real failure or cost opportunity suggests a policy.
 
-This proposal would defer the eight-arm study from S2 onward. The selected
-scope below and the [seed selection ledger](2026-12-10-seed-selection-plan.md#13-ledger)
-remain in force pending adoption. No experiment starts or changes under this note.
+The [seed selection ledger](2026-12-10-seed-selection-plan.md#13-ledger)
+defers S2 through S7, including S2L. Keep the S1 host proof only if a
+selected comparison needs it. The initial replay uses saved evidence and
+stand-ins. It needs no live provider or host proof.
 
-**Research scope (owner, 2026-11-11, after selection):** the research work is
-scaled down to that second aim. Calibration of the task set and of the judge
-comes first; every later research or practical use depends on it. The
-sections below are written to this scope. The larger benchmark and
-measurement designs that revision 2 carried are kept in the
+**Scope.** The December decision updates [decision 8](#owner-decisions).
+Calibrate each task family and its evaluator before a paid quality comparison.
+The larger benchmark and measurement designs that revision 2 carried remain
+outside this scope. See the
 [review record](../reports/2026-11-11-roadmap-review/experiment-design.md) and
 the [Thread M plan](2026-11-11-roadmap-thread-m-zero-spend-measurement-plan.md)
-as not selected.
+for the original proposals.
 
 **Basis:** the project audit of 2026-11-11 (code read and provider-free probes
 at `bb63b03b`), the
@@ -125,9 +126,8 @@ From the reviewers' memory of the literature; verify before citing.
 Phase 0 ─ Phase 1 ─┬─ Consumer thread (continuous, selects Phase 3 and 4 items)
                    ├─ Phase 2 ─ Phase 3 ─ Phase 4
                    └─ Lane D (background, time-boxed)
-Phase 5 (seed set) and Phase 5b (long-horizon task family and staged seed)
-run beside the phases; each of their paid tranches and Phase 6 open only by
-owner budget decision.
+Phase 5 starts with the consistency decision replay. The coding screen is deferred.
+Phase 5b keeps its own gates. Experiment ledgers govern paid work, including Phase 6.
 ```
 
 Phase 3 and each Phase 4 item enter only with a named friction item from the
@@ -201,7 +201,7 @@ full designs.
   by hand or by agent subagents, named at selection (decision 3). Written as
   an ordinary workflow on today's system; progressive execution is used only
   if the consumer needs it.
-- **Proposed paper use.** If the next campaign involves changed results,
+- **Research use if applicable.** If the next campaign involves changed results,
   identify which comparisons still hold and the smallest set of results
   that need recomputing. Reconcile dependent manuscript claims and
   hand-written legends with the generated outputs. Compare human review
@@ -726,8 +726,12 @@ every removed test is listed with the code it covered".
 
 ### Phase 5: Seed set (calibration, then seed selection)
 
-The [December seed selection plan](2026-12-10-seed-selection-plan.md) owns the
-current study. The [first calibration](2026-11-11-seed-set-calibration-plan.md)
+**Selected first.** The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
+tests the workflow's control flow on recorded changes. A replay with
+stand-ins cannot establish effectiveness.
+
+**Deferred coding study.** The [December seed selection plan](2026-12-10-seed-selection-plan.md)
+retains the original comparison. The [first calibration](2026-11-11-seed-set-calibration-plan.md)
 stopped at its gates and [study 2](2026-11-30-seed-set-study-2-plan.md) closed
 after one void pair. Their ledgers retain the original evidence.
 
@@ -740,14 +744,12 @@ after one void pair. Their ledgers retain the original evidence.
   completion of at least 95%, fewer than 50 lines and no dominating confirmation
   arm. Report each cost tradeoff explicitly. A more expensive finalist can
   qualify without dominating direct Haiku.
-- **Current dependency.** The first live stage needs a compatible
+- **If resumed.** The first live stage needs a compatible
   [host worker](2026-12-10-seed-selection-host-transport-plan.md) and its accounting
   evidence. The [development pilot](2026-12-10-seed-improvement-pilot.md)
   has its own tasks and results.
 
-**Proposed direction for the next design cycle.** [Which decisions should an ORC
-workflow make?](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
-recommends deferring S2 through S7. Compare ORC with a capable agent
+**After replay.** Compare ORC with a capable agent
 deciding when to invoke the consistency skill. The [comparison](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it)
 counts correct work completed without intervention, misses, unnecessary
 edits, operator time and priced compute. For a later coding comparison, use
@@ -829,7 +831,7 @@ staging.
 ### Phase 6: Program evolution
 
 The [research design review](../superpowers/specs/2026-12-11-orc-research-direction-design.md#what-to-carry-forward)
-proposes measuring how often alternative programs produce different useful
+calls for measuring how often alternative programs produce different useful
 outcomes before spending on a selector. The [harness evolution plan](2026-12-09-harness-evolution-plan.md)
 owns its separate proposer and simulation evidence.
 
@@ -971,6 +973,7 @@ the owner can amend any of them.
 | 21 | A Chat tab on the run page | 2026-11-29: the owner asked "could we have a 'chat' tab where if the provider / agent is active we drop into chat/tui and are able to message the agent?", then "draft design / plan for levels 1-3; then dispatch". A line outside the phases; it displaces no phase. Level 1 (the tab, one reason and the commands to copy) is built and on `main`; level 2's command-line half is built and on `main` (`run --chat` and `orchestrator message`, for Claude's `claude_unrestricted_workspace` and for `agy`, plain and in the task turn of a two-turn call), and its form on the tab is not; level 3 was decided by the owner on 2026-11-30 ("could we have a link that takes you to an inbrowser tmux session", then, after a prototype, "terminal prototype go"): a link on the tab to a terminal in the browser (`ttyd` and tmux, under `dashboard --terminal`) for an ended call's continued conversation; it is built and on `main` (tranche T6). Since 2026-12-02 the same link also opens the pane of a live interactive task turn, to type into it ([interactive plan](2026-11-30-interactive-provider-calls-plan.md), tranche T2; the owner's check in a browser is not recorded); a headless live call has no TUI, and a phased pane keeps level 1's attach command. [Design](../design/dashboard_chat.md), [plan](2026-11-29-dashboard-chat-plan.md). Spend so far: one scripted check of two `claude-haiku-5-5` calls (USD 0.00855 priced), approved by the coordinator under decision 12; every other live check is gated in the plan and unapproved |
 | 22 | Interactive mode for the paper workflows | 2026-11-30: the owner asked "what happened to using interactive mode+two turns(one just for output) with these workflows?", then "build the prerequisites for migrating these workflows to using interactive mode" (the `discuss`, `referee` and `converge` workflows of the paper repository). A line outside the phases; it displaces no phase. Designed and planned the same day, documents only; reviewed twice (ready after changes) and revised by the coordinator's rulings: under `run --chat` a `:delivery :two-turn` call runs its task turn in the CLI's own TUI in a private tmux server a person can attach to, and the contract is two-turn's headless resume of the same session; Claude Code first, then Codex, then `agy`; the last tranche lists the edits to the three workflows. Built and on `main` for Claude (tranche T1; its live check L1-Claude passed on 2026-11-30), with the browser link to a live pane (T2, 2026-12-02). The Codex client is built and on `main` (T3, 2026-12-02), its live check L1-Codex run in two stages with no terminal answer. The `agy` client is built and on `main` (T5, merged 2026-12-03), its live check L3 run by hand and then through the built turn with no terminal answer. On 2026-12-03 the owner chose to pass the session-only trust always (option (b)), and the coordinator, on the owner's word, that an attached read-write client holds the start grace; both are built: an `agy` call's launch directory is trusted for the TUI's session only (the fork step's too), and a read-write client holds the start grace for all three CLIs; the session trust's live check (L3 stage D, `agy` 1.5.23) passed, the hold is covered by stand-ins only, and both are on `main`. Of T6, `--chat` was added to the paper repository's five launch scripts and committed there on 2026-12-03, outside this repository; the edits to the workflows' calls are not made. A further Codex live call on 2026-12-03 verified typing in a held call and the result locator in the agent's commands. The plan's ledger holds the decisions and the live checks. [Design](../design/provider_interactive_calls.md), [plan](2026-11-30-interactive-provider-calls-plan.md) |
 | 23 | Which model a subagent runs on | 2026-11-30: the owner said "use more opus subagents from now on", then, shown that the session had launched 64 Opus and 12 Fable subagents (every Fable one for design or planning), "increase the ratio of opus to fable subagents that you use". The coordinator's reading, stated to the owner and not contradicted: a Claude coordinator runs every subagent on Opus, design (effort xhigh) and planning (high) included; Fable only when the owner asks for it by name; more of the coordinator's hands-on work goes to Opus subagents. 2026-12-02: the owner said "flable for design and planning" and, asked whether that was standing, "standing rule and change agents.md": design (effort xhigh) and planning (high) subagents run on Fable again; implementation and review stay on Opus. 2026-12-09: the owner said "use fable for subagents that need better performance": a subagent of any role may run on Fable when the work needs it, and the roles above stay the default. The rule is in [`AGENTS.md`](../../AGENTS.md), Subagent policy; experiment models are a separate rule |
+| 24 | Research priority | 2026-12-11, owner approved the [research direction](../superpowers/specs/2026-12-11-orc-research-direction-design.md). Start with when to invoke a consistency pass, then test which PtychoPINN results remain usable. Defer the eight-arm coding study from S2 onward. This updates decision 8 and preserves decision 3's consumer exit test. |
 
 ## Process rules
 
@@ -1051,10 +1054,10 @@ After them come the [parked work](#parked-work), the
   replacement rule are not selected.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
-- Phase 5, updated 2026-12-11. [Seed selection](2026-12-10-seed-selection-plan.md)
-  supersedes the closed study 2 probe. The offline kit is built. Its first
-  live stage awaits host qualification. The [design review](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
-  proposes testing when a consistency pass is needed before S2 through S7.
+- Phase 5, updated 2026-12-11. The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
+  is next. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
+  retains its offline kit. S2 through S7 are deferred. No S1 run is needed
+  for the replay.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
 - Phase 5b, MLE-bench (steps 10 to 12; decision 17): [plan](2026-11-15-mle-bench-family-plan.md), accepted for its Tasks 1 to 9. On `main`: Tasks 1 to 9 and 10a, that is the fixture and the task wrapper, the verifier path, the withholding check, the configuration as data, the wrapper around the launcher, the readout, the fixture on containers (images named `mle-bench.invalid/<name>@<store digest>`, which Harbor's teardown keeps), the independent review, the zero-spend rehearsal on containers (reviewed ready, merged 2026-11-29, `0d8f8477`) and the download script (`a819e351`). The 16 GB revision (the RTX 5080 with 16 GB as the GPU class; Task 11 needs PyTorch 2.7 or later; rulings R-a to R-i) merged the same day; the whole suite on the merge: 25,442 passed, 4 known failures (ledger row of 2026-11-29, `31f1d908`). Tasks 10 to 16 wait for the owner's actions 1 to 9 ([open owner decisions](#open-owner-decisions)); how the account name is searched for was ruled on 2026-11-30 (R-j: by `fetch.sh` itself, a change built and reviewed with Task 10). Nothing is spent and nothing paid is approved.
 - Experiment models, the third tier: [plan](2026-11-23-gpt-6-luna-third-tier-plan.md). T1 to T8 are on `main` (2026-11-25, `de952c1f`): the price row, the model guard and the scan, Codex 0.171.0 pinned, the Codex unit and its login check, the model-to-CLI map and the `luna_smoke` tranche, all run offline with a stand-in `codex`. No `gpt-6-luna` call has been made. The Luna smoke is not among the second seed-set study's tranches, and that study's kit refuses it, so it needs a decision of its own (the Luna plan predates the stop). T9 (Luna in the mutation model set) waits for a search launcher.

@@ -1,6 +1,7 @@
 # Which decisions should an ORC workflow make?
 
-**Proposed research direction, 11 December 2026.** For the people choosing and writing the next workflows.
+**Research direction approved by the owner on 11 December 2026.** Begin with the
+[consistency decision replay](../../plans/2026-12-11-consistency-decisions-plan.md).
 The [roadmap](../../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md) owns priorities.
 The [registered comparison](../../plans/2026-12-10-seed-selection-plan.md) owns its arms, task split, approvals and decision rules.
 The examples below are design sketches. For runnable programs use the [catalog](../../../workflows/README.md)
@@ -180,7 +181,7 @@ A downstream consumer is the batch of hand-written legends and claims. Rendering
 
 ## Which experiments to defer
 
-**Proposed change to the next window.** Prioritize the decision to invoke the skill over screening eight coding workflows. If adopted, defer S2, optional S2L and S3–S7. Keep the S1 host proof where required for a selected comparison. Preserve the registered arms, task inventories and split for reproducibility. Resume that study only for its original structural question. Until adoption, the [existing stage ledger](../../plans/2026-12-10-seed-selection-plan.md#13-ledger) governs starts and priority.
+**Decision.** Prioritize the decision to invoke the skill over screening eight coding workflows. Defer S2, optional S2L and S3–S7. Keep the S1 host proof only where required for a selected comparison. Preserve the registered arms, task inventories and split for reproducibility. Resume that study only for its original structural question under its [stage ledger](../../plans/2026-12-10-seed-selection-plan.md#13-ledger).
 
 The tradeoff is slower exploration of coding strategies. Reopen coding work on a real maintenance queue when there is a plausible frontier move. The cheap-first route could reduce the cost of strong performance. A targeted compatibility check could raise quality on patches every ordinary worker misses. The two require different samples and controls.
 

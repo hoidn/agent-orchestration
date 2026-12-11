@@ -1,9 +1,18 @@
 # Seed Selection: A Few Simple Workflows That Measurably Do Well
 
-**Status: accepted with the coordinator's rulings of 2026-12-10 (the [ledger](#13-ledger)); S1, S2 and S2L approved in size, nothing spent yet.** The project's main line from 2026-12-10 (the owner's words
-of that day: "successful seed selection is the most important unless you can farm better ideas, which until now
-you've failed aat"). Every stage spends only after its approval row in the [ledger](#13-ledger). This page owns the
-line's task split, candidates, allocation rule, confirmation rule, caps and ledger. `AGENTS.md` ("Experiment rules")
+**Deferred by the owner’s 11 December 2026 [research decision](../superpowers/specs/2026-12-11-orc-research-direction-design.md#which-experiments-to-defer).**
+The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
+takes priority. S2 through S7, including S2L and S7a, are deferred.
+Retain S1 only if a selected comparison needs the host proof. The replay
+does not. The registered tasks, arms, split and caps remain unchanged.
+See the [ledger](#13-ledger) before considering any start.
+
+On 10 December the coordinator accepted this design and approved the
+sizes of S1, S2 and S2L. Each stage still requires a runtime-specific
+approval row before spending.
+
+This page owns the task split, candidates, allocation rule, confirmation
+rule, caps and ledger. `AGENTS.md` ("Experiment rules")
 owns the calibration, model, credential and spend rules; the
 [structural search driver](../design/orc_structural_search_driver.md#objective-selection-and-local-observations) owns
 the dominance definition; the [first seed-set study](2026-11-11-seed-set-calibration-plan.md) owns the goal note
@@ -300,6 +309,10 @@ handed on, labelled unconfirmed. Either outcome is a decision, not a stop.
 
 ## 8. Stages, caps and timeline
 
+**Original schedule, superseded on 11 December.** The dates and capacity
+estimates below preserve the registered design. No stage starts from a
+calendar date. The latest [ledger entry](#13-ledger) governs priority.
+
 Nominal sizes: N = 45, b = 0.5, M = 10. Priced USD are metered tokens times the frozen price table, not bills.
 Central figures use FT-1's per-run costs (Haiku 0.04, Luna 0.03, Sonnet 0.42; extra Haiku calls 0.03, a Luna review
 0.02, a Sonnet repair 0.30) and study 1's judge costs (Haiku 0.025 and Sonnet 0.18 a batch). Every call reserves
@@ -325,11 +338,11 @@ and S1 measures it.
 **Totals, central:** about USD 69 priced (USD 63 Claude, about 80 points of Claude window across two weeks; USD 6
 Luna, about 260 Luna calls). Ceilings sum to about USD 200 and are reservation bounds, not forecasts.
 
-**What can start before the 2026-12-16 reset:** S0 entirely; S1; S2 after the first freeze; S2L if the Codex meter
+**Original allowance before the 2026-12-16 reset:** S0 entirely; S1; S2 after the first freeze; S2L if the Codex meter
 allows; continued mining for the second freeze; the wide-check replay and the prior simulation (done, section 5).
 Nothing calls Claude before 09:00 PST on 2026-12-16.
 
-**Claude window, week of 12-16 (coordinator's ruling 1: seed selection first).** S3 to S6 take the fresh window
+**Original Claude window allocation for the week of 12-16 (superseded).** S3 to S6 take the fresh window
 first: about 35 points central (about 55 if the Sonnet judge and the calibration top-up both run), so S6 ends about
 12-20 without waiting for the 12-23 reset. L3 starts only after S6 is done, or on the coordinator's word; its gate
 (launch below 0.20) then needs the coordinator's ruling, since this line will have used the window first. S7 runs
@@ -418,7 +431,7 @@ python -m experiments.seed_select.schedule --stage s7 --family "$F" --gate "$G" 
 
 - **L3** shares the family and the scorer and runs Opus-planned against Opus alone after the reset. Its records are
   never pooled here; its Opus results are quoted beside the confirmation's per-task table as a ceiling reference.
-  This line goes first at the reset; L3 starts after S6 or on the coordinator's word (section 8).
+  The original ordering in section 8 is superseded. L3 keeps its [separate launch decision](2026-12-09-agent-plan-and-apply-plan.md#ledger).
 - **Harness evolution's experiment 2** (eight harness programs, 12 study-2 tasks, three trials, 288 cells, waiting
   for the Claude reset) asks the same question with the same programs on tasks of which nine are in L3's list (in
   their unaudited form). Run separately, it spends about USD 180 of Haiku and Luna on the same windows and puts runs
@@ -526,3 +539,4 @@ A row `| <date> | STOP seed-select | ... |` stops every start.
 | 2026-12-10 | Five additional pre-freeze wide controls | On `ef68f5654`, the two resume/YAML cases, command bytecode evidence, run-reference typing and Unicode diagnostic rendering all passed on the reference (540 test cases). Only the designated visible test or its parameterizations failed on each base. The combined receipt accepts 22 of the 31 published task IDs plus the external smoke task. It binds the two original measurements and passed the runner’s per-task validation on all 23 entries (1,524 passing reference cases, 1,036 existing selectors). No family freeze, provider calls or spend. [Combined receipt on this machine](/home/ollie/seed-select-results/s0/wide-pre-freeze-23-ef68f5654.json). |
 | 2026-12-10 | Portable S1 host check reproduced the native failure | On `e7a256e59`, Codex matched the pinned digest and strict startup reported 0.171.0. The native sandbox exited 101 before copying the synthetic candidate file. It reported a denied loopback operation and a path-type error while inspecting the synthetic result mount. S1 still needs a compatible host and the outstanding login-lifetime and per-turn accounting evidence. Independent review accepted the offline check. All 25 focused tests passed. The 10% sample passed with seed 160144 (2,921 passed, 104 skipped). Zero study provider calls and USD 0. [Portable host receipt on this machine](/home/ollie/seed-select-results/s0/transport-review/portable-e7a256e59.json). |
 | 2026-12-10 | Corrected the terminal outcomes of the two repair placements and test-first before live runs | At `4b3bace0a`, the programs check the final repair and return its actual visible result. The call limits, candidate structures and independent hidden scoring are unchanged. Five of six new scripted public-CLI cases caught the old reporting errors. All six pass after the correction. At `7f27aeca1`, 137 focused runner/program tests passed; the 10% sample passed on seed 729039 (2,922 passed, 104 skipped). Two additional development prototypes and their separate paired pilot are tracked in the [seed improvement plan](2026-12-10-seed-improvement-pilot.md). Zero study calls or priced spend. |
+| 2026-12-11 | Defer S2 through S7, including S2L and S7a | The owner approved the [research direction](../superpowers/specs/2026-12-11-orc-research-direction-design.md). It supersedes ruling 1 on priority at the reset. Keep S1 only for a selected comparison requiring the host proof. The [first replay](2026-12-11-consistency-decisions-plan.md) needs none. Preserve the study design and dated inventories. No stage launch, release of another line or transfer of budget follows from this decision. No experiment model used, 0 provider calls, USD 0. |
