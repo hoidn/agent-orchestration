@@ -16,3 +16,7 @@ Exercise both prototypes through the public orchestrator using ordinary local fi
 Prioritize diagnostic first for the next independent development comparison against direct Haiku, alongside fresh fallback only where a direct Sonnet reference and budget are available. Use ordinary development tasks disjoint from FT-1 and from the search and confirmation families. Bind tasks and scoring before any attempts, pair fresh calls under the same tools and limits, and report solved tasks, regressions, completions, per-task priced cost and wall time. The pilot’s decision is whether either change merits prospective selection study entry. The existing study’s calibration and confirmation govern any seed-quality claim.
 
 This offline work uses zero provider calls. A live comparison needs its own task list, checked oracle, evidence and spend row under the repository’s usual rules.
+
+## Last repair in the registered programs
+
+A read-through of the existing programs found that a successful last repair is reported as blocked by both placements of `check_repair`, while `test_first` reports success even when its last repair leaves the visible check red. Before any live seed run, make all three check their final repair and return its observed status. Verify green and red finals at the three-call limit through the public CLI. This changes the terminal report and adds at most one deterministic check. The final patch still needs independent scoring.
