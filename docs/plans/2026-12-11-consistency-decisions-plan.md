@@ -135,6 +135,13 @@ Freeze family qualification, natural model/effort difficulty comparison, separat
 
 Compare a file-change rule, one capable agent with the same skill and history, ORC with retained evidence, and a native script given the same decision rules and recovery opportunities. Measure the full incoming workload and the cost of deciding to skip. Blindly audit skipped and deferred groups and independently enumerate obligations on whole sampled ranges. Report sampling fractions, missed material changes, unnecessary passes, time to detection, incomplete work, active human minutes and model-aware priced compute including retries. Do not infer superiority from replay branch agreement.
 
+For the [model behavior ledger](2026-12-11-model-behavior-ledger.md), retain
+the development reader's incremental catches and false alarms on the same
+questions, plus evidence of which verification steps the worker completed.
+Keep the assessor's original recommendation separate from any view the
+reader actually saw. Scripted replay answers and sealed evaluation cases
+cannot supply observations for a workflow author.
+
 For a later human-use trial, observe normal operator practice first, then run the qualified policy on consecutive fresh ranges. Add the consistency skill only on justified correction groups in isolated checkouts, one writer for overlapping edits, independent reader checks for concrete uncertainty, and real example/selector verification. Preserve conflicts, rejected patches and pending work. Leave merging to the operator. Compare the extra reader separately with the ordinary skill and remove it if it adds no value.
 
 Adopt only when the operator uses the outputs and either the measured quality–cost frontier improves or a defined recurring human step disappears at fixed acceptance quality. Include setup, maintenance, exception handling and final review in human cost. If the simple agent or script matches the result, attribute no benefit to ORC. The PtychoPINN reuse-decision transfer and research-status decisions remain separate follow-on plans, with their own evidence and authority.

@@ -835,6 +835,18 @@ calls for measuring how often alternative programs produce different useful
 outcomes before spending on a selector. The [harness evolution plan](2026-12-09-harness-evolution-plan.md)
 owns its separate proposer and simulation evidence.
 
+Keep [model behavior observations](2026-12-11-model-behavior-ledger.md)
+when existing work reveals a useful difference between roles or evidence
+sources. The [proposal](../design/model_behavior.md) describes how an author
+or mutator could use those observations to suggest edits. Test any benefit
+on whole programs against equally funded proposals without that information.
+This leaves the consistency replay first and the selection criteria unchanged.
+
+When workers repeat the same discovery, test [sharing preliminary research](../design/shared_research_context.md)
+as a program change. Compare a typed brief and native forks with independent
+work. Include the cost of the shared history and errors that all workers
+inherit. Keep an independent path for testing the shared premise.
+
 The owner chose the form below on 2026-11-11 (decision 7). The alternative,
 closing the question as answered in the literature for cheap-fitness regimes,
 was not taken. No spend is authorized.

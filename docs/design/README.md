@@ -77,6 +77,8 @@ Read the one for a feature when you use it.
 
 | Document | What it proposes | Status |
 | --- | --- | --- |
+| [shared_research_context.md](shared_research_context.md) | One investigation shared through a typed brief or parallel forks of an existing native session | Proposed pattern with stand-in examples. Publishing a new session reference within one workflow is open |
+| [model_behavior.md](model_behavior.md) | Observing how models challenge, verify and choose research directions to inform workflow authoring and evolution | Proposal. [Behavior ledger](../plans/2026-12-11-model-behavior-ledger.md) records initial observations |
 | [workflow_lisp_checked_program_evaluation.md](workflow_lisp_checked_program_evaluation.md) | Generated source checked and evaluated through the existing compiler | Proposed; parked 2026-11-11 |
 | [workflow_lisp_progressive_execution.md](workflow_lisp_progressive_execution.md) | Agreed goal, task refinement, replanning | Draft; not implemented |
 | [workflow_lisp_typed_program_gates.md](workflow_lisp_typed_program_gates.md) | Typed compiler verdicts and child-run adapters | C2 dropped, C1 and C3 parked |
