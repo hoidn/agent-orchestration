@@ -1,0 +1,4 @@
+{
+  "providers.assessor": "claude_plain",
+  "providers.reader": "codex_plain"
+}

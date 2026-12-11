@@ -2,6 +2,8 @@
 
 > **For agentic workers** Use `superpowers:subagent-driven-development` to implement this plan task by task. Delegate bounded Python implementation and tests to Luna 6 xhigh, workflow authoring to Astra 6 xhigh, and independent code and plan review to Sol 6.1 high. The coordinator owns integration and final verification. Steps use checkboxes for tracking.
 
+**Status** The [read-only replay](../../experiments/consistency_decisions/README.md) is implemented. The [verification ledger](#spend-and-verification-ledger) records what it established.
+
 **Goal** Build a working, provider-free replay of the decision whether a consistency pass is warranted, using pinned repository evidence and retained unresolved questions.
 
 **Architecture** A small experiment prepares historical evidence, runs one conditional Workflow Lisp program per reader question, and retains its typed dispositions. Python handles Git, evidence validation and durable files. ORC owns conditional investigation and action selection, while scripted providers supply explicitly exposed judgments.
@@ -45,7 +47,9 @@ The tradeoff is that discovering new questions and reconciling their identities 
 | File | Responsibility |
 | --- | --- |
 | `experiments/consistency_decisions/cases.json` | Pinned development events, stable question identities, source paths and explicitly exposed scripted answers |
-| `experiments/consistency_decisions/replay.py` | Evidence preparation, validated state persistence, stand-in installation and public CLI replay |
+| `experiments/consistency_decisions/replay.py` | Pinned Git evidence, CLI, recovery checks and reports |
+| `experiments/consistency_decisions/state.py` | Receipt validation, reuse, grouping and atomic persistence |
+| `experiments/consistency_decisions/visits.py` | Per-event workspaces, scripted provider installation and public CLI visits |
 | `experiments/consistency_decisions/decision.orc` | Conditional assessment, optional independent reader and typed disposition |
 | `experiments/consistency_decisions/commands.json` | Existing command-boundary declarations for the experiment adapter |
 | `experiments/consistency_decisions/providers.json` | Assessor and reader bindings, reached only through installed stand-ins in this slice |
@@ -85,11 +89,11 @@ Durable state is a single validated JSON document written by atomic replacement 
 
 **Interfaces** `prepare_case(repo: Path, case: dict, out: Path) -> dict` validates full commits and paths and writes an input packet with receipts. Its result names the packet and records `READY`, `INCOMPLETE` or `RECONSTRUCTION_REQUIRED`. Candidate packets contain no expected result, scripted answer or later snapshot. The development manifest remains controller-side.
 
-- [ ] Add `test_preparation_uses_pinned_objects`, `test_preparation_excludes_later_answers` and `test_missing_evidence_is_incomplete`. Assert actual blob identities and bytes, no later correction in the earlier packet, unchanged source worktree and no clean result on missing objects or paths.
-- [ ] Run `pytest --collect-only -q tests/experiments/test_consistency_decisions.py`, then `pytest -q tests/experiments/test_consistency_decisions.py`. Confirm the new behavior fails before implementation.
-- [ ] Implement evidence preparation with read-only Git subprocess argument arrays. Reject escaping paths and output roots inside the inspected repository. Missing history produces an actionable receipt, without fetching or mutating the checkout.
-- [ ] Add and pass `test_nonancestor_range_requires_reconstruction` and `test_dirty_worktree_does_not_change_pinned_evidence`. Use a tiny local Git repository for adverse history and path cases, while retaining a real-repository assertion for all seven pinned trees.
-- [ ] Rerun the module and have an independent reviewer inspect packet separation and Git identity checks. Commit the bounded task only after integration approval, preserving unrelated working changes.
+- [x] Add `test_preparation_uses_pinned_objects`, `test_preparation_excludes_later_answers` and `test_missing_evidence_is_incomplete`. Assert actual blob identities and bytes, no later correction in the earlier packet, unchanged source worktree and no clean result on missing objects or paths.
+- [x] Run `pytest --collect-only -q tests/experiments/test_consistency_decisions.py`, then `pytest -q tests/experiments/test_consistency_decisions.py`. Confirm the new behavior fails before implementation.
+- [x] Implement evidence preparation with read-only Git subprocess argument arrays. Reject escaping paths and output roots inside the inspected repository. Missing history produces an actionable receipt, without fetching or mutating the checkout.
+- [x] Add and pass `test_nonancestor_range_requires_reconstruction` and `test_dirty_worktree_does_not_change_pinned_evidence`. Use a tiny local Git repository for adverse history and path cases, while retaining a real-repository assertion for all seven pinned trees.
+- [x] Rerun the module and have an independent reviewer inspect packet separation and Git identity checks. Commit the bounded task only after integration approval, preserving unrelated working changes.
 
 ## Task 2 — Make intervention conditional and durable
 
@@ -97,7 +101,7 @@ Durable state is a single validated JSON document written by atomic replacement 
 
 **Interfaces** Export `consistency_decisions::run` with one prepared `packet` path and one `state` path. Return a typed disposition containing `question_id`, action, evidence, reason and reopening condition. `load_question(packet: Path, state: Path) -> dict` validates inputs and exposes reuse and follow-up facts. `save_disposition(state: Path, event: dict, disposition: dict) -> dict` validates and atomically records the selected outcome without choosing a semantic action. Make this write idempotent by `event_id`. On a retry after replacement but before memo commit, return the same receipt for identical inputs without duplicating a recommendation. Reject conflicting content.
 
-- [ ] Add `test_conditional_reader_runs_only_for_uncertainty`, `test_duplicate_preserves_open_question` and `test_corrective_edit_closes_without_another_pass`. Assert exact assessor and reader invocation counts, typed terminal actions and one retained identity across the messaging sequence. In chronological order, give the assessor `AGREES`, `DRIFT`, `DRIFT`, no call and `AGREES` for messaging. For trust give it `INVESTIGATE` then `AGREES`, with a reader returning `DRIFT` on the first event. Include the original route check in each closing assessment.
+- [x] Add `test_conditional_reader_runs_only_for_uncertainty`, `test_duplicate_preserves_open_question` and `test_corrective_edit_closes_without_another_pass`. Assert exact assessor and reader invocation counts, typed terminal actions and one retained identity across the messaging sequence. In chronological order, give the assessor `AGREES`, `DRIFT`, `DRIFT`, no call and `AGREES` for messaging. For trust give it `INVESTIGATE` then `AGREES`, with a reader returning `DRIFT` on the first event. Include the original route check in each closing assessment.
 
   ```python
   assert messaging.assessor_calls == [1, 1, 1, 0, 1]
@@ -107,11 +111,11 @@ Durable state is a single validated JSON document written by atomic replacement 
   assert trust.new_correction_groups == [1, 0]
   ```
 
-- [ ] Run the new selectors and confirm failure. Author the ORC program with an early reused/waiting branch, an assessment call for changed evidence, and a reader call only for `INVESTIGATE`. Match the resulting finding to the disposition and persist it through the adapter. Keep conditional control in ORC.
-- [ ] Add `test_trust_order_cases_are_distinct`, `test_conflict_and_unchecked_stay_open`, `test_rejected_correction_is_not_reissued` and `test_shared_cause_groups_recommendations`. Supply explicit scripted semantic findings with real citations. Assert two separate questions on the same document cannot clear each other, and overlapping ready items produce one correction group.
-- [ ] Add `test_followup_resolution_reopens_without_original_file_change`, `test_changed_example_invalidates_receipt` and `test_revert_can_discharge_question`. Use labeled synthetic event/state controls where history does not supply the necessary transition. They test state mechanics only. A follow-up closing or losing its owner must cause reevaluation rather than indefinite waiting.
-- [ ] Add `test_unsupported_agreement_is_incomplete` and `test_scoped_run_preserves_unrelated_pending`. Assert missing receipts never clear work and untouched state entries survive byte-for-byte.
-- [ ] Compile through the public CLI and require diagnostic status `accepted`. Run the module with stand-ins on a closed path. Have an independent reviewer check ORC control, adapter boundaries and expected call counts before committing this task.
+- [x] Run the new selectors and confirm failure. Author the ORC program with an early reused/waiting branch, an assessment call for changed evidence, and a reader call only for `INVESTIGATE`. Match the resulting finding to the disposition and persist it through the adapter. Keep conditional control in ORC.
+- [x] Add `test_trust_order_cases_are_distinct`, `test_conflict_and_unchecked_stay_open`, `test_rejected_correction_is_not_reissued` and `test_shared_cause_groups_recommendations`. Supply explicit scripted semantic findings with real citations. Assert two separate questions on the same document cannot clear each other, and overlapping ready items produce one correction group.
+- [x] Add `test_followup_resolution_reopens_without_original_file_change`, `test_changed_example_invalidates_receipt` and `test_revert_can_discharge_question`. Use labeled synthetic event/state controls where history does not supply the necessary transition. They test state mechanics only. A follow-up closing or losing its owner must cause reevaluation rather than indefinite waiting.
+- [x] Add `test_unsupported_agreement_is_incomplete` and `test_scoped_run_preserves_unrelated_pending`. Assert missing receipts never clear work and untouched state entries survive byte-for-byte.
+- [x] Compile through the public CLI and require diagnostic status `accepted`. Run the module with stand-ins on a closed path. Have an independent reviewer check ORC control, adapter boundaries and expected call counts before committing this task.
 
 ## Task 3 — Deliver a repeatable read-only replay
 
@@ -119,13 +123,13 @@ Durable state is a single validated JSON document written by atomic replacement 
 
 **Interfaces** Provide `python -m experiments.consistency_decisions.replay --repo . --output /tmp/consistency-decisions-replay`. Require an empty output directory on a fresh run. An explicit `--resume` resumes a recorded incomplete run with the same manifest and source identities. The command installs local scripted providers and launches ordinary orchestrator run/resume processes in an output workspace. It writes `report.json`, `report.md` and `state.json` alongside retained runtime evidence.
 
-- [ ] Add `test_public_replay_all_development_cases` and `test_replay_resume_preserves_completed_visits`. Assert public CLI terminal values, expected conditional calls, preserved pending state and no repeat of visits committed in the run memo after a deliberately interrupted stand-in. A visit interrupted before commitment can run again. Add `test_retry_after_state_replace_is_idempotent` to interrupt after state replacement and verify one saved event and one correction group after recovery. Runtime failure retains the run ID and does not manufacture a successful disposition.
-- [ ] Implement the replay entry point using the existing stand-in pattern. Keep scripted answers outside prompt packets and record every stand-in invocation. Retain skipped, inactive, waiting and incomplete cases in the report rather than reporting only recommended passes.
-- [ ] Document the command and outputs. Each decision row links to evidence and names its action, scope, outstanding dependency and reopening condition. Label judgments `scripted development control`, provider calls `0 real`, and correction output `recommendation only`. Routine no-action rows need no notification.
-- [ ] Run `pytest --collect-only -q tests/experiments/test_consistency_decisions.py` and `pytest -q tests/experiments/test_consistency_decisions.py`. Then run the README replay command against the real pinned history as the orchestrator smoke and end-to-end usage check. Confirm the inspected checkout has no new modifications attributable to replay.
-- [ ] Run `python scripts/check_doc_links.py experiments/consistency_decisions/README.md docs/plans/2026-12-11-consistency-decisions-plan.md` and require `ok`.
+- [x] Add `test_public_replay_all_development_cases` and `test_replay_resume_preserves_completed_visits`. Assert public CLI terminal values, expected conditional calls, preserved pending state and no repeat of visits committed in the run memo after a deliberately interrupted stand-in. A visit interrupted before commitment can run again. Add `test_retry_after_state_replace_is_idempotent` to interrupt after state replacement and verify one saved event and one correction group after recovery. Runtime failure retains the run ID and does not manufacture a successful disposition.
+- [x] Implement the replay entry point using the existing stand-in pattern. Keep scripted answers outside prompt packets and record every stand-in invocation. Retain skipped, inactive, waiting and incomplete cases in the report rather than reporting only recommended passes.
+- [x] Document the command and outputs. Each decision row links to evidence and names its action, scope, outstanding dependency and reopening condition. Label judgments `scripted development control`, provider calls `0 real`, and correction output `recommendation only`. Routine no-action rows need no notification.
+- [x] Run `pytest --collect-only -q tests/experiments/test_consistency_decisions.py` and `pytest -q tests/experiments/test_consistency_decisions.py`. Then run the README replay command against the real pinned history as the orchestrator smoke and end-to-end usage check. Confirm the inspected checkout has no new modifications attributable to replay.
+- [x] Run `python scripts/check_doc_links.py experiments/consistency_decisions/README.md docs/plans/2026-12-11-consistency-decisions-plan.md` and require `ok`.
 - [ ] Use the tmux skill for `pytest -q -n 16 --dist=worksteal --sample 10`. Preserve a failing seed and fix relevant failures without weakening checks. Run `pytest -q -n 16 --dist=worksteal` once when this finished line of work is merged, as required by `AGENTS.md`.
-- [ ] Obtain independent whole-change review. The coordinator inspects the final diff, fresh verification and remaining limits, records them below, and commits only this task's files. No launch with a live provider or claim of measured utility belongs to completion.
+- [x] Obtain independent whole-change review. The coordinator inspects the final diff, fresh verification and remaining limits, records them below, and commits only this task's files. No launch with a live provider or claim of measured utility belongs to completion.
 
 ## Moving from replay to fresh evaluation and human use
 
@@ -151,7 +155,22 @@ Adopt only when the operator uses the outputs and either the measured quality–
 | Stage | Models and effort | Provider cap | Actual provider spend | Evidence |
 | --- | --- | --- | --- | --- |
 | Plan preparation | No experiment model calls | 0 calls, $0 priced tokens | 0 calls, $0 | Seven Git commits resolved, including the policy change's parent. Both historical guide changes inspected. |
-| Implementation and replay | Scripted stand-ins only | 0 calls, $0 priced tokens | Not started | Record compile, narrow, smoke, sample and final-suite results here during execution |
+| Implementation and replay | Scripted stand-ins only | 0 calls, $0 priced tokens | 0 calls, $0 | CLI compile accepted with zero diagnostics. All 47 tests collected and passed. The README command completed seven events on the pinned history. |
 | Fresh evaluation and human use | Unselected, requires a separate frozen plan | No tranche opened | 0 calls, $0 | No calibration, candidate run, judge call, edit or training launched by this plan |
 
-Development-agent work is not an experimental trial and supplies no scientific outcome. No implementation or replay was run while writing this plan.
+### Replay evidence
+
+The command in the [guide](../../experiments/consistency_decisions/README.md) ran against the real Git objects on 11 December 2026. Each terminal value matched its event in durable state. All seven packets and run records were reachable from the report. The inspected checkout had the same status and diff before and after replay.
+
+| Scope | Assessor visits | Reader visits | New correction groups |
+| --- | --- | --- | --- |
+| Messaging | 1, 1, 1, 0, 1 | 0, 0, 0, 0, 0 | 0, 1, 0, 0, 0 |
+| Trust order | 1, 1 | 1, 0 | 1, 0 |
+
+Both groups closed on their own corrective revisions. Reuse at `488cf658d` covers only the messaging question. No claim is made about intervening commits or the policy change. Recovery tests interrupted a reader after its assessor committed, and a state write after file replacement but before memo commitment. Both resumed under their original run IDs. The retry of the state write created no second group.
+
+Independent review caught possible cross-event resume, dropped dependency information and obsolete recommendations after a question became unresolved. Regression checks cover those transitions. The workflow installs `decision.orc` under its module name in each workspace. The state adapter and the scripted CLI launcher have separate responsibilities and files.
+
+Document links, JSON parsing, diff and function complexity checks passed. Development-agent work supplies no experimental outcomes. The judgments here were scripted, so the replay measures neither the quality of discovery nor the cost of real review.
+
+The 10% random suite passed on seed `931845` with 2,930 passed, 104 skipped and 14 warnings.

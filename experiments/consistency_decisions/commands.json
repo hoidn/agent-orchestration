@@ -1,0 +1,18 @@
+{
+  "$schema": "workflow-command-boundaries.v1",
+  "shared_closure": [
+    "experiments/consistency_decisions/replay.py",
+    "experiments/consistency_decisions/state.py"
+  ],
+  "commands": {
+    "load-question": {
+      "stable_command": ["python", "-m", "experiments.consistency_decisions.replay", "load-question"]
+    },
+    "validate-finding": {
+      "stable_command": ["python", "-m", "experiments.consistency_decisions.replay", "validate-finding"]
+    },
+    "save-disposition": {
+      "stable_command": ["python", "-m", "experiments.consistency_decisions.replay", "save-disposition"]
+    }
+  }
+}

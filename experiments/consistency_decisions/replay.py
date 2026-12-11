@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import tempfile
+
+
+from orchestrator._common.io_atomic import durable_atomic_write
 
 
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -145,24 +151,17 @@ def _source_receipt(repo: Path, head: str, path: str, refs: list[str]) -> tuple[
             "command": commands[-1]}, errors
 
 
-def _write_packet(out: Path, event_id: str, data: dict) -> Path:
-    out.mkdir(parents=True, exist_ok=True)
-    target = out / f"{event_id}.json"
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out, prefix=f".{event_id}.", delete=False) as temp:
-        json.dump(data, temp, ensure_ascii=False, indent=2)
-        temp.write("\n")
-        temp_path = Path(temp.name)
-    os.replace(temp_path, target)
-    return target
-
-
-def prepare_case(repo: Path, case: dict, out: Path) -> dict:
-    """Capture declared source blobs at a pinned head without reading checkout files."""
+def _repo_root(repo: Path) -> Path:
     repo_path = Path(repo).resolve(strict=True)
     root_result = _git(repo_path, "rev-parse", "--show-toplevel")
     if root_result.returncode:
         raise ValueError(f"not a Git worktree: {repo_path}")
-    repo_root = Path(_text(root_result)).resolve(strict=True)
+    return Path(_text(root_result)).resolve(strict=True)
+
+
+def prepare_case(repo: Path, case: dict, out: Path) -> dict:
+    """Capture declared source blobs at a pinned head without reading checkout files."""
+    repo_root = _repo_root(repo)
     out_path = Path(out).resolve()
     if _inside(out_path, repo_root):
         raise ValueError(f"output directory must be outside the inspected repository: {out_path}")
@@ -176,13 +175,14 @@ def prepare_case(repo: Path, case: dict, out: Path) -> dict:
     refs = _refs(case, source_paths)
     metadata = {key: case[key] for key in (
         "event_id", "base_commit", "first_parent", "parent_commits", "head_commit", "scope", "question_id",
-        "question", "governing_choice", "reader_routes", "source_paths", "follow_up",
+        "question", "governing_choice", "reader_routes", "source_paths", "follow_up", "dependencies",
     ) if key in case}
     packet = {"schema_version": 1, "status": "READY", **metadata, "checks": [], "receipts": [], "evidence": refs}
 
     def finish(status: str, reason: str = "") -> dict:
         packet["status"], packet["reason"] = status, reason
-        path = _write_packet(out_path, event_id, packet)
+        path = out_path / f"{event_id}.json"
+        _write_json(path, packet)
         return {"status": status, "event_id": event_id, "packet": str(path), "reason": reason}
 
     status, reason = _validate_range(repo_root, case, packet["checks"], packet["receipts"])
@@ -196,3 +196,153 @@ def prepare_case(repo: Path, case: dict, out: Path) -> dict:
     if errors:
         return finish("INCOMPLETE", " ".join(errors))
     return finish("READY")
+
+
+MANIFEST_PATH = Path(__file__).with_name("cases.json")
+
+
+def _write_json(path, value):
+    durable_atomic_write(path, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode())
+
+
+def _start(repo, output, resume):
+    raw = MANIFEST_PATH.read_bytes()
+    manifest = json.loads(raw)
+    cases = manifest["cases"]
+    ids = [case["event_id"] for case in cases]
+    if manifest.get("schema_version") != 1 or not ids or len(set(ids)) != len(ids):
+        raise ValueError("expected a version 1 manifest with unique events")
+    if any(not _EVENT_ID.fullmatch(key) or key in {".", ".."} for key in ids):
+        raise ValueError("invalid event identifier")
+    if output.is_relative_to(repo):
+        raise ValueError("output directory must be outside the inspected repository")
+    controller = output / "controller.json"
+    identity = {"status": "incomplete", "repo": str(repo), "output": str(output),
+                "manifest_sha256": hashlib.sha256(raw).hexdigest()}
+    if resume:
+        if not controller.is_file() or json.loads(controller.read_text()) != identity:
+            raise ValueError("resume requires an incomplete replay with the same repository, output and manifest")
+    else:
+        if output.exists() and any(output.iterdir()):
+            raise ValueError("fresh replay requires an empty output directory")
+        _write_json(controller, identity)
+    return cases, identity
+
+
+def _packets(repo, output, cases):
+    # Verify every retained input before allowing a retry to change state.
+    packets = []
+    for case in cases:
+        target = output / "events" / (case["event_id"] + ".json")
+        if target.exists():
+            with tempfile.TemporaryDirectory(dir=output) as stage:
+                fresh = prepare_case(repo, case, Path(stage))
+                if target.read_bytes() != Path(fresh["packet"]).read_bytes():
+                    raise ValueError(f"pinned evidence differs for {case['event_id']}")
+        else:
+            if target.with_suffix("").exists():
+                raise ValueError(f"missing retained evidence for {case['event_id']}")
+            prepare_case(repo, case, target.parent)
+        packets.append(target)
+    return packets
+
+
+def _decision(case, packet, result, error=None):
+    from .visits import _run_dir
+
+    output = packet.parent.parent
+    folder = packet.with_suffix("")
+    run = _run_dir(folder / "workspace")
+    log = folder / "calls.jsonl"
+    calls = [json.loads(line)["role"] for line in log.read_text().splitlines()] if log.exists() else []
+    artifacts = {"packet": packet, "workspace": folder / "workspace", "calls": log}
+    if run:
+        artifacts["run"] = run / "memo.jsonl"
+    row = {k: case[k] for k in ("event_id", "question_id", "scope", "question", "head_commit")}
+    groups = []
+    if result is not None:
+        saved = json.loads((output / "state.json").read_text())
+        groups = saved["events"][case["event_id"]]["new_correction_groups"]
+    else:
+        result = {"action": "INCOMPLETE", "reason": error or "Not visited", "evidence": [],
+                  "reopening_condition": "Resume this interrupted replay."}
+    return {**row, **result, "new_correction_groups": groups, "run_id": run.name if run else None, "visits": calls,
+            "outstanding_dependency": case.get("follow_up") or case.get("dependencies") or None,
+            "artifacts": {k: str(v.relative_to(output)) for k, v in artifacts.items()}}
+
+
+def _markdown(report, output):
+    lines = ["# Consistency decisions", "",
+             f"**{report['status'].capitalize()}** · scripted development control · 0 real provider calls · recommendation only", ""]
+    for row in report["decisions"]:
+        links = [f"[{name}]({path})" for name, path in row["artifacts"].items() if (output / path).is_file()]
+        label = row["action"]
+        if label == "CORRECTION_READY":
+            label += " · new recommendation" if row["new_correction_groups"] else " · no new recommendation"
+        lines.extend([f"## {row['event_id']} · {label}", "", row["question"], "", row["reason"], "",
+                      f"Scope is `{row['scope']}`. Outstanding dependency is {row['outstanding_dependency'] or 'none'}.",
+                      row["reopening_condition"], "",
+                      " · ".join(links + [f"`{ref}`" for ref in row["evidence"]]), ""])
+    return "\n".join(lines)
+
+
+def run_replay(repo_path, output_path, *, resume=False):
+    from .visits import visit
+
+    repo = _repo_root(repo_path)
+    output = Path(output_path).resolve()
+    cases, identity = _start(repo, output, resume)
+    packets = _packets(repo, output, cases)
+    rows = []
+    error = None
+    for case, packet in zip(cases, packets, strict=True):
+        result = None
+        if error is None:
+            try:
+                answers = {role: case.get(role) for role in ("assessor", "reader")}
+                result, _ = visit(packet, output / "state.json", answers, resume=resume)
+            except (OSError, RuntimeError, ValueError) as exc:
+                error = str(exc)
+        rows.append(_decision(case, packet, result, error if not result else None))
+        if result and result["action"] == "RECONSTRUCTION_REQUIRED":
+            error = result["reason"]
+    if not error:
+        identity["status"] = "complete"
+    report = {**identity, "judgment_basis": "scripted development control", "real_provider_calls": 0,
+              "correction_output": "recommendation only", "error": error, "decisions": rows}
+    _write_json(output / "report.json", report)
+    durable_atomic_write(output / "report.md", _markdown(report, output).encode())
+    _write_json(output / "controller.json", identity)
+    print(f"Replay {identity['status']}. See {output / 'report.md'}")
+    if error:
+        print(error, file=sys.stderr)
+    return int(bool(error))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Replay pinned consistency decisions with scripted providers")
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        return run_replay(args.repo, args.output, resume=args.resume)
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+
+def _dispatch() -> None:
+    """The external-tool contract supplies a JSON input path and an output bundle path."""
+    from experiments.consistency_decisions.state import command
+
+    inputs = json.loads(Path(sys.argv[2]).read_text())
+    result = command(sys.argv[1], inputs)
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(result))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in {"load-question", "validate-finding", "save-disposition"}:
+        _dispatch()
+    else:
+        raise SystemExit(main())
