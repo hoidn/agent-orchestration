@@ -32,6 +32,9 @@
       (if report.passed
         (variant Outcome DONE :summary draft.summary)
         (let* ((repair (provider-result providers.claude :prompt (repair-prompt :task task :repo repo :notes report.excerpt)
-                         :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400)))
-          (variant Outcome DONE :summary repair.summary)))))
+                         :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400))
+               (final (command-result wide-check :argv ("python" "wide_check.py") :returns CheckReport)))
+          (if final.passed
+            (variant Outcome DONE :summary repair.summary)
+            (variant Outcome BLOCKED :reason final.excerpt))))))
 )

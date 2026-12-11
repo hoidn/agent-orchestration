@@ -20,15 +20,16 @@
 
   (defworkflow run ((task String) (repo String)) -> Outcome
     (let* ((draft (provider-result providers.claude :prompt (implement :task task :repo repo :notes "")
-                    :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400)))
-      (loop/recur :max 2
-        :state (loop-state (summary String draft.summary))
-        :on-exhausted (variant Outcome BLOCKED :reason "round limit reached; the last repair was not checked")
-        (fn (state)
-          (let* ((report (command-result wide-check :argv ("python" "wide_check.py") :returns CheckReport)))
+                    :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400))
+           (initial (command-result wide-check :argv ("python" "wide_check.py") :returns CheckReport)))
+      (if initial.passed
+        (variant Outcome DONE :summary draft.summary)
+        (loop/recur ((failure initial.excerpt)) :max 2
+          :on-exhausted (variant Outcome BLOCKED :reason failure)
+          (let* ((repair (provider-result providers.claude :prompt (repair-prompt :task task :repo repo :notes failure)
+                           :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400))
+                 (report (command-result wide-check :argv ("python" "wide_check.py") :returns CheckReport)))
             (if report.passed
-              (done (variant Outcome DONE :summary state.summary))
-              (let* ((repair (provider-result providers.claude :prompt (repair-prompt :task task :repo repo :notes report.excerpt)
-                               :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400)))
-                (continue (loop-state :like state :summary repair.summary)))))))))
+              (done (variant Outcome DONE :summary repair.summary))
+              (continue report.excerpt)))))))
 )
