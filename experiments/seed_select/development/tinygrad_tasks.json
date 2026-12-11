@@ -1,0 +1,74 @@
+{
+  "schema": "tinygrad-development-pack-v1",
+  "repository_default": "/home/ollie/Documents/tinygrad",
+  "upstream": "https://github.com/tinygrad/tinygrad",
+  "environment": {
+    "DEV": "CPU:LLVM",
+    "torch": "2.9.1"
+  },
+  "tasks": [
+    {
+      "id": "relu6-hardswish-boundary-gradients",
+      "role": "paired-development",
+      "public_task": "Match PyTorch for ReLU6 and hard-swish outputs and gradients, including the ReLU6 boundaries at 0 and 6 and the hard-swish boundaries at -3 and 3. Preserve the existing scalar and tensor behavior.",
+      "anchor": {
+        "commit": "ee3cd40969b83c95bf95b76c4bd6ce70908b8d2c",
+        "parent": "c591fa70d6da15430891e8e2e15191e126a35746",
+        "changed_source_files": [
+          "tinygrad/mixin/elementwise.py"
+        ],
+        "upstream_test_files": [
+          "test/backend/test_ops.py"
+        ]
+      },
+      "visible": [
+        {
+          "selector": "test/backend/test_ops.py::TestOps::test_relu6",
+          "base": "fail",
+          "reference": "pass"
+        }
+      ],
+      "hidden": [
+        {
+          "selector": "test/backend/test_ops.py::TestOps::test_hardswish",
+          "base": "fail",
+          "reference": "pass"
+        }
+      ]
+    },
+    {
+      "id": "fast-integer-division-rewrite",
+      "role": "paired-development",
+      "public_task": "Correct the fast integer division and remainder rewrite. Apply it only to supported positive constant divisors. Keep ordinary remainder operations when a dynamic divisor or an unsupported width prevents the fast rewrite. Eliminate the division for eligible divisors with power-of-two factors.",
+      "anchor": {
+        "commit": "5a906101e28a1530ca05834240baf67ceb3252cc",
+        "parent": "f7a3ef2ab87beeced345107d681a66f52a94817f",
+        "changed_source_files": [
+          "tinygrad/codegen/decomp/op.py"
+        ],
+        "upstream_test_files": [
+          "test/null/test_uops.py"
+        ]
+      },
+      "visible": [
+        {
+          "selector": "test/null/test_uops.py::TestFastIdiv::test_fast_idiv_nonpositive_divisor",
+          "base": "fail",
+          "reference": "pass"
+        }
+      ],
+      "hidden": [
+        {
+          "selector": "test/null/test_uops.py::TestFastIdiv::test_fast_idiv_cmod_kept_when_idiv_declines",
+          "base": "fail",
+          "reference": "pass"
+        },
+        {
+          "selector": "test/null/test_uops.py::TestFastIdiv::test_fast_idiv_remove_powers_of_two",
+          "base": "fail",
+          "reference": "pass"
+        }
+      ]
+    }
+  ]
+}
