@@ -12,6 +12,28 @@ page is not a source of copyable examples.
 pipeline, and find a small number of simple workflows that work well on a
 calibrated task set, as seeds for a search over workflow programs.
 
+**Research direction for review, 11 December 2026.** [Which decisions should an
+ORC workflow make?](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
+proposes choosing seeds by the job they do. A workflow earns adoption by
+moving the quality–cost frontier on a real task or by completing a recurring
+batch that currently needs a person. Measure human review and compute separately.
+
+1. Make the first seed decide **when this repository needs a consistency
+   pass**. Trace a changed promise to the reader action it affects. Skip a
+   covered change, investigate an uncertainty and group related gaps for
+   one correction. Keep unresolved questions until their evidence changes.
+2. Compare that decision with a simple rule and a capable agent using the
+   same skill. Audit skipped work. Count material misses, needless passes,
+   operator time and cost across the whole incoming stream.
+3. Test the same judgment on [PtychoPINN comparisons](../superpowers/specs/2026-12-11-orc-research-direction-design.md#ptychopinn--which-results-can-we-still-use).
+   When an assumption changes, which fits can be reused, which evaluations
+   need repeating and which claims need review? Start from saved evidence.
+   Return to coding search when a real failure or cost opportunity suggests a policy.
+
+This proposal would defer the eight-arm study from S2 onward. The selected
+scope below and the [seed selection ledger](2026-12-10-seed-selection-plan.md#13-ledger)
+remain in force pending adoption. No experiment starts or changes under this note.
+
 **Research scope (owner, 2026-11-11, after selection):** the research work is
 scaled down to that second aim. Calibration of the task set and of the judge
 comes first; every later research or practical use depends on it. The
@@ -179,6 +201,13 @@ full designs.
   by hand or by agent subagents, named at selection (decision 3). Written as
   an ordinary workflow on today's system; progressive execution is used only
   if the consumer needs it.
+- **Proposed paper use.** If the next campaign involves changed results,
+  identify which comparisons still hold and the smallest set of results
+  that need recomputing. Reconcile dependent manuscript claims and
+  hand-written legends with the generated outputs. Compare human review
+  time and unresolved claims with the existing scripts and agent session. The [worked example](../superpowers/specs/2026-12-11-orc-research-direction-design.md#applying-the-same-decision-to-a-paper-revision)
+  uses a historical rescore. Decision 3 still selects the next campaign
+  the owner starts. A repository consistency pass does not satisfy this exit test.
 - **Friction log:** every workaround, fallback to manual orchestration and
   restart from scratch, with the compute it discarded. The log selects the
   Phase 3 and Phase 4 work items and feeds H-G2.
@@ -697,45 +726,35 @@ every removed test is listed with the code it covered".
 
 ### Phase 5: Seed set (calibration, then seed selection)
 
-Owned by two plans: the [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md)
-for the first study, closed after its calibration's stop on 2026-11-26, and the
-[study 2 plan](2026-11-30-seed-set-study-2-plan.md) for the second, chosen on
-2026-11-30 under the owner's delegation (the
-[proposal](2026-11-26-seed-set-calibration-v2-proposal.md)'s Option 3). This
-section only summarizes them.
+The [December seed selection plan](2026-12-10-seed-selection-plan.md) owns the
+current study. The [first calibration](2026-11-11-seed-set-calibration-plan.md)
+stopped at its gates and [study 2](2026-11-30-seed-set-study-2-plan.md) closed
+after one void pair. Their ledgers retain the original evidence.
 
-- **Aim:** two to four simple workflows, each shown to run reliably and to do
-  at least as well as one direct call at acceptable cost on a small calibrated
-  task set. This is seed selection, not a test of H-Q: at this size only
-  differences of about 20 points can be resolved.
-- **Tasks:** about 20 small natural bug fixes from this repository, dated
-  after the bound model's training cutoff, each with a visible failing check
-  and a disjoint hidden test set. The second study draws 20 larger changes
-  (tiers T3 and T4) in the check-withheld form, with hand-audited hidden
-  checks and statements that name every checked behaviour.
-- **Programs:** `direct`, `retry_until_check`, `implement_check_repair` and
-  `implement_review_revise`, all on `claude-haiku-5-5`. Each seed program file
-  has fewer than 50 lines of `.orc`; the shared result types in `common.orc`
-  do not count and are frozen.
-- **Measure:** a blind judge's functional 0–8 score is primary; hidden tests
-  are secondary evidence and the check on the judge.
-- **Calibration first:** direct Haiku and Sonnet runs on every task, then two
-  judges on the same batches. Gates on task difficulty, on the stronger
-  model's observed advantage, and on the judge (reference fix above the
-  untouched base, a repeat judgment of identical code agreeing, agreement
-  with the hidden tests). One redraw of tasks, then stop. The second study
-  puts a cheap arm-separation probe on hidden tests before its calibration:
-  a probe that does not pass ends the line with a measure-free report.
-- **Spend:** the first study's tranches are spent (206 calls, USD 14.31
-  priced). The second study's probe (at most 16 `claude-haiku-5-5` and 16
-  `claude-sonnet-5-5` calls, USD 6) has its spend row; it is paused after its
-  first pair (2 calls, USD 1.50 priced, the pair void), as its plan's ledger
-  records. After a passing probe reported to the owner, its smoke and
-  calibration (USD 40) each need a spend row in its ledger first; their rule paragraph is in
-  `AGENTS.md`, "Experiment rules". The seed evaluation needs a new owner approval
-  after the calibration result is reported.
-- **Output:** the seed programs, the frozen task list and per-run results, in
-  a place a later search can load.
+- **Aim.** Select one to three small programs for further search on repository
+  changes in the screened difficulty band. Six workflow structures run beside
+  two direct baselines. Direct Sonnet is an additional confirmation reference.
+- **Decision.** The plan owns task and judge qualification, the hidden-test
+  fallback, the 40/60 split and the fresh paired confirmation. Selection
+  requires a quality improvement over direct Haiku under the adjusted test,
+  completion of at least 95%, fewer than 50 lines and no dominating confirmation
+  arm. Report each cost tradeoff explicitly. A more expensive finalist can
+  qualify without dominating direct Haiku.
+- **Current dependency.** The first live stage needs a compatible
+  [host worker](2026-12-10-seed-selection-host-transport-plan.md) and its accounting
+  evidence. The [development pilot](2026-12-10-seed-improvement-pilot.md)
+  has its own tasks and results.
+
+**Proposed direction for the next design cycle.** [Which decisions should an ORC
+workflow make?](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
+recommends deferring S2 through S7. Compare ORC with a capable agent
+deciding when to invoke the consistency skill. The [comparison](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it)
+counts correct work completed without intervention, misses, unnecessary
+edits, operator time and priced compute. For a later coding comparison, use
+a separate development sample to test whether an independent check can
+detect and correct violations on apparently successful patches. The registered
+screen excludes some tasks that all direct workers miss. Keep its arms and
+split fixed for any run under that plan.
 
 ### Phase 5b: Long-horizon task family and staged seed
 
@@ -809,6 +828,11 @@ staging.
 
 ### Phase 6: Program evolution
 
+The [research design review](../superpowers/specs/2026-12-11-orc-research-direction-design.md#what-to-carry-forward)
+proposes measuring how often alternative programs produce different useful
+outcomes before spending on a selector. The [harness evolution plan](2026-12-09-harness-evolution-plan.md)
+owns its separate proposer and simulation evidence.
+
 The owner chose the form below on 2026-11-11 (decision 7). The alternative,
 closing the question as answered in the literature for cheap-fitness regimes,
 was not taken. No spend is authorized.
@@ -830,7 +854,7 @@ was not taken. No spend is authorized.
   1,600 calls at 15-point resolution, about 2,100 at 9. Below that, "not
   tested".
 - Whatever form is chosen, the search starts from the
-  [seed set](2026-11-11-seed-set-calibration-plan.md) and admits a generated
+  [seed set](2026-12-10-seed-selection-plan.md) and admits a generated
   program only if it compiles and stays under the seed set's size limit
   (fewer than 50 lines of `.orc`; owner, 2026-11-11).
 - The campaign code from the closed search roadmap is kept outside the default
@@ -1027,7 +1051,10 @@ After them come the [parked work](#parked-work), the
   replacement rule are not selected.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
-- Phase 5, the first study stopped at its calibration's gates, before any quality comparison, and a second study is built and frozen at zero spend: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), kit [README](../../experiments/seed_set/README.md). The third smoke passed on 2026-11-23 (the first stopped on an isolation incident, the second failed its check on scanner false positives), and the ladder probe, the plan's one redraw, chose the 20 calibration tasks (9 of T0, 11 of T2). The calibration restarted on 2026-11-26 under a 2,400 s call limit (ruling R19; the 20 runs made under 1,200 s are superseded) and ran 100 candidate runs and 60 judge calls. The calibration checks the instruments (whether the task set separates a stronger from a weaker model and whether a blind judge qualifies), not the workflows. Its readout is a stop (ledger row of 2026-11-26, `2c6c2aa3`): no judge passed its gate (both fail V2 and V4, the Haiku judge V3 as well), and the stronger arm's advantage that the gates require was not observed (on hidden tests Sonnet leads Haiku by 9.7 points against the 10-point line; by the judges, +0.04 and −0.24 points against 0.5). So no quality comparison of workflows has been run, and no seed is chosen. Spend for the line: 206 calls, USD 14.31 priced. A stop is final for the kit's ledger, so no seed evaluation can start on it. The [proposal](2026-11-26-seed-set-calibration-v2-proposal.md) (`19cdc968`, zero spend) sets out four options (end with a report; re-judge the 100 patches; redesign the task family behind an arm-separation probe; hidden tests primary) and recommends the third. On 2026-11-30 the coordinating session, under the owner's delegation, chose Option 3 behind the probe with Option 1 as its exit (the proposal's section 6) and planned the [second study](2026-11-30-seed-set-study-2-plan.md): Tasks 1 to 8 and 12 of its zero-spend build are built and reviewed, and the kit now serves that study only (the first study is read from its frozen runtime); Tasks 9 and 10 are done (22 tasks kept, so Task 11 is not needed); of Task 13, the stand-in rehearsal, the real-CLI check and the freeze are done (ledger rows of 2026-12-01); its rule paragraph is in `AGENTS.md`. The probe's spend row is recorded and its first pair ran (2 calls, USD 1.50 priced); a Sonnet run settled above its per-call worst case, which voids the pair and pauses the probe. The coordinator ruled to reopen under the frozen terms, and the kit refused the reopening without a numeric meter reading, so the probe stays paused for the coordinator (the plan's ledger rows of 2026-12-07). The [seed evaluation apparatus plan](2026-11-25-seed-evaluation-apparatus-plan.md) has A1 to A4 and B1 to B4 on `main` (2026-11-26, `32fce11b`); C1 to C3, D1 and D2 are not started, and by that plan's own table nothing more is built after a stop.
+- Phase 5, updated 2026-12-11. [Seed selection](2026-12-10-seed-selection-plan.md)
+  supersedes the closed study 2 probe. The offline kit is built. Its first
+  live stage awaits host qualification. The [design review](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
+  proposes testing when a consistency pass is needed before S2 through S7.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
 - Phase 5b, MLE-bench (steps 10 to 12; decision 17): [plan](2026-11-15-mle-bench-family-plan.md), accepted for its Tasks 1 to 9. On `main`: Tasks 1 to 9 and 10a, that is the fixture and the task wrapper, the verifier path, the withholding check, the configuration as data, the wrapper around the launcher, the readout, the fixture on containers (images named `mle-bench.invalid/<name>@<store digest>`, which Harbor's teardown keeps), the independent review, the zero-spend rehearsal on containers (reviewed ready, merged 2026-11-29, `0d8f8477`) and the download script (`a819e351`). The 16 GB revision (the RTX 5080 with 16 GB as the GPU class; Task 11 needs PyTorch 2.7 or later; rulings R-a to R-i) merged the same day; the whole suite on the merge: 25,442 passed, 4 known failures (ledger row of 2026-11-29, `31f1d908`). Tasks 10 to 16 wait for the owner's actions 1 to 9 ([open owner decisions](#open-owner-decisions)); how the account name is searched for was ruled on 2026-11-30 (R-j: by `fetch.sh` itself, a change built and reviewed with Task 10). Nothing is spent and nothing paid is approved.
 - Experiment models, the third tier: [plan](2026-11-23-gpt-6-luna-third-tier-plan.md). T1 to T8 are on `main` (2026-11-25, `de952c1f`): the price row, the model guard and the scan, Codex 0.171.0 pinned, the Codex unit and its login check, the model-to-CLI map and the `luna_smoke` tranche, all run offline with a stand-in `codex`. No `gpt-6-luna` call has been made. The Luna smoke is not among the second seed-set study's tranches, and that study's kit refuses it, so it needs a decision of its own (the Luna plan predates the stop). T9 (Luna in the mutation model set) waits for a search launcher.
@@ -1199,6 +1226,10 @@ The long-horizon plan's questions 3 to 6 (quiet machine time, two root
 commands, tasks outside the 16, the disk) stay in that plan.
 
 ### Progress by the weight table
+
+This engineering estimate is a historical snapshot. For current research
+status use [Phase 5](#phase-5-seed-set-calibration-then-seed-selection)
+and the linked experiment ledgers.
 
 Done weeks over the [whole-roadmap weights](#effort), with `main` at
 `31f1d908` (2026-11-29), and Lane D's stage 6 at the closeout of its plan. The weights are unchanged. A share is hours on
