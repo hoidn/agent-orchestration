@@ -23,12 +23,14 @@ batch that currently needs a person. Measure human review and compute separately
    changed promise to the reader action it affects. Skip a covered change,
    investigate an uncertainty and group related gaps for one correction.
    Keep unresolved questions until their evidence changes.
-2. Compare that decision with a simple rule and a capable agent using the
-   same skill. Audit skipped work. Count material misses, needless passes,
-   operator time and cost across the whole incoming stream.
+2. Compare that decision with a simple rule, a capable agent using the
+   same skill and a script with the same recovery options. Audit skipped
+   work. Count material misses, needless passes, operator time and cost
+   across the whole incoming stream. Measure [what an independent reader adds](#evidence-for-better-seeds).
 3. Test the same judgment on [PtychoPINN comparisons](../superpowers/specs/2026-12-11-orc-research-direction-design.md#ptychopinn--which-results-can-we-still-use).
    When an assumption changes, which fits can be reused, which evaluations
    need repeating and which claims need review? Start from saved evidence.
+   Where investigators repeat the same work, test [sharing the research](#evidence-for-better-seeds).
    Return to coding search when a real failure or cost opportunity suggests a policy.
 
 The [seed selection ledger](2026-12-10-seed-selection-plan.md#13-ledger)
@@ -730,7 +732,45 @@ every removed test is listed with the code it covered".
 tests the workflow's control flow on recorded changes. A replay with
 stand-ins cannot establish effectiveness.
 
-**Deferred coding study.** The [December seed selection plan](2026-12-10-seed-selection-plan.md)
+#### Evidence for better seeds
+
+**After replay.** Compare ORC with the file-change rule, a capable agent and
+a script with the same recovery options. The [comparison](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it)
+counts correct work completed without intervention, misses, unnecessary
+edits, operator time and priced compute.
+Use development cases for the observations below. Keep scripted replay and
+sealed evaluation cases out of the evidence supplied to workflow authors.
+
+- **Consistency review.** On questions the assessor cleared, what did a
+  second reader catch and how often did they flag correct guidance?
+  Keep the reader independent of the proposed answer. For a testable objection, reproduce
+  the discrepancy against the governing rule before repairing anything.
+  Escalate conflicting rules with the example that separates them. Record
+  confirmed catches, false alarms and completed checks by role, model,
+  effort and evidence in the [behavior ledger](2026-12-11-model-behavior-ledger.md).
+  Drop the extra reader if it adds no value over the ordinary skill.
+- **PtychoPINN transfer.** Before results are known, record which uncertainty
+  each investigator would resolve first, what outcome would change the
+  reuse decision and what they would skip. Track who proposed an idea
+  separately from who selected it. This gives [research judgment](../design/model_behavior.md)
+  an observable consequence, including a justified decision to stop.
+- **Shared investigation.** If training and scoring investigators both
+  reconstruct the same dataset history, compare independent discovery with
+  [one research brief shared across workers](../design/shared_research_context.md).
+  Keep a fresh check for a disputed common premise. Try native forks when
+  workers need evidence the brief loses and can use the same stable source.
+  Count preparation, inherited tokens, retries, correlated mistakes and
+  human review. Keep the simpler approach if it matches the result.
+
+Consider automatic [native context capture](../design/workflow_lisp_provider_context_values.md)
+only if preserving the investigation helps and supplying a stable session
+remains a bottleneck. A retry must inherit the same history as its siblings
+or explicitly reject the mismatch. The [retry example](../design/shared_research_context.md#working-shapes-in-workflow-lisp)
+shows why a session ID alone cannot guarantee this.
+
+#### Deferred coding study
+
+The [December seed selection plan](2026-12-10-seed-selection-plan.md)
 retains the original comparison. The [first calibration](2026-11-11-seed-set-calibration-plan.md)
 stopped at its gates and [study 2](2026-11-30-seed-set-study-2-plan.md) closed
 after one void pair. Their ledgers retain the original evidence.
@@ -749,12 +789,8 @@ after one void pair. Their ledgers retain the original evidence.
   evidence. The [development pilot](2026-12-10-seed-improvement-pilot.md)
   has its own tasks and results.
 
-**After replay.** Compare ORC with a capable agent
-deciding when to invoke the consistency skill. The [comparison](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it)
-counts correct work completed without intervention, misses, unnecessary
-edits, operator time and priced compute. For a later coding comparison, use
-a separate development sample to test whether an independent check can
-detect and correct violations on apparently successful patches. The registered
+Use a separate development sample to test whether an independent check
+can detect and correct violations on apparently successful patches. The registered
 screen excludes some tasks that all direct workers miss. Keep its arms and
 split fixed for any run under that plan.
 
@@ -835,17 +871,16 @@ calls for measuring how often alternative programs produce different useful
 outcomes before spending on a selector. The [harness evolution plan](2026-12-09-harness-evolution-plan.md)
 owns its separate proposer and simulation evidence.
 
-Keep [model behavior observations](2026-12-11-model-behavior-ledger.md)
-when existing work reveals a useful difference between roles or evidence
-sources. The [proposal](../design/model_behavior.md) describes how an author
-or mutator could use those observations to suggest edits. Test any benefit
-on whole programs against equally funded proposals without that information.
-This leaves the consistency replay first and the selection criteria unchanged.
-
-When workers repeat the same discovery, test [sharing preliminary research](../design/shared_research_context.md)
-as a program change. Compare a typed brief and native forks with independent
-work. Include the cost of the shared history and errors that all workers
-inherit. Keep an independent path for testing the shared premise.
+**When to use development evidence in search.** If [Phase 5](#evidence-for-better-seeds)
+reveals a recurring difference that could change a role, give a workflow
+author or mutator a frozen summary of the relevant [observations](../design/model_behavior.md).
+Ask for one specific edit and its predicted downside. For example, share
+source discovery between investigators while keeping the checker independent.
+Compare whole programs on fresh tasks against an equally funded author or
+mutator without the summary. Keep ordinary exploration in the comparison.
+Automate the use of profiles only if this improves the quality–cost frontier
+or removes a recurring human decision at fixed acceptance quality. A trait
+score earns no credit in selection.
 
 The owner chose the form below on 2026-11-11 (decision 7). The alternative,
 closing the question as answered in the literature for cheap-fitness regimes,
@@ -1067,7 +1102,8 @@ After them come the [parked work](#parked-work), the
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
 - Phase 5, updated 2026-12-11. The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
-  is next. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
+  is next. [Reader behavior and shared research](#evidence-for-better-seeds)
+  are conditional follow-ons. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
   retains its offline kit. S2 through S7 are deferred. No S1 run is needed
   for the replay.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
