@@ -1,7 +1,6 @@
-"""Seed selection programs (experiments/seed_select/programs/): each compiles at 2.40, stays under the line limit,
-binds the models of the run table, and runs end to end through the public CLI on a scripted stand-in installed as
-both `claude` and `codex`, with the real wide-check, reset-clone and ws boundaries, in a clone built by the
-comparison harness's `build_candidate`. No provider is called."""
+"""Exercise seed selection programs and development prototypes through the public CLI.
+The candidate is a real seeded clone with the installed command boundaries and scripted provider CLIs."""
+
 
 import json
 import os
@@ -22,8 +21,10 @@ from tests.agent_session_shims import closed_path
 
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAMS = ROOT / "experiments" / "seed_select" / "programs"
-SEED_SET = ROOT / "experiments" / "seed_set" / "programs"
+DEVELOPMENT = PROGRAMS.parent / "development"
 CHECK_TOKEN = "CHECK-OUTPUT-7f3a"
+GREEN_TOKEN = "CHECK-GREEN-28ba"
+TASK = "make the check pass"
 # The visible check passes when solution.txt holds "ok"; the wide check's extra nodes (any argument after the
 # script) also fail it while regress.txt exists: an existing test the change broke.
 CHECK = ("import pathlib, sys; ok = pathlib.Path('solution.txt').is_file() and "
@@ -76,19 +77,52 @@ def pick(first):
 
 @pytest.fixture
 def world(tmp_path):
-    """A harness-built clone (base commit + "compare seed" commit holding dev-check.json), the four boundaries
-    copied in and excluded from its patch, a wide-check.json naming one extra node, and the stand-in first on PATH."""
+    return build_world(tmp_path, {"argv": [sys.executable, "-c", CHECK], "timeout_sec": 30})
+
+
+@pytest.fixture
+def dev_world(tmp_path, request):
+    """Run a real two-test pytest suite on the seed and ordinary candidate edits."""
+    case = getattr(request, "param", "red")
+    check = {"argv": [sys.executable, "-m", "pytest", "-qs", "tests/test_x.py::test_solution"],
+             "timeout_sec": 0.001 if case == "timeout" else 30}
+    tests = f"""from pathlib import Path
+import pytest
+
+@pytest.fixture
+def expected():
+    return Path("expected.txt").read_text()
+
+def test_solution(expected):
+    assert Path("solution.txt").read_text() == expected, "{CHECK_TOKEN}"
+    print("{GREEN_TOKEN}")
+
+def test_existing():
+    assert not Path("regress.txt").exists()
+"""
+    files = {"tests/test_x.py": tests, "solution.txt": "ok" if case == "green" else "seed"}
+    if case != "setup":
+        files["expected.txt"] = "ok"
+    return build_world(tmp_path, check, source_files=files, development=True)
+
+
+def build_world(tmp_path, check, *, source_files=None, development=False):
+    """Create a seeded clone with the real command boundaries and scripted provider CLIs."""
     source, seed = tmp_path / "source", tmp_path / "seed"
     source.mkdir()
     seed.mkdir()
     git(source, "init", "-q")
     (source / ".gitignore").write_text(".orchestrate/\n")
-    git(source, "add", ".gitignore")
+    for name, content in (source_files or {}).items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    git(source, "add", "-A")
     git(source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
-    (seed / "dev-check.json").write_text(json.dumps({"argv": [sys.executable, "-c", CHECK], "timeout_sec": 30}))
+    (seed / "dev-check.json").write_text(json.dumps(check))
     repo = tmp_path / "repo"
     build_candidate(source, git(source, "rev-parse", "HEAD"), seed, repo)
-    kit.install_boundaries(repo, ["tests/test_x.py::test_existing"])
+    kit.install_boundaries(repo, ["tests/test_x.py::test_existing"], development=development)
     (tmp_path / "bin").mkdir()
     for name in ("claude", "codex"):
         (tmp_path / "bin" / name).write_text(SHIM)
@@ -98,25 +132,37 @@ def world(tmp_path):
 
 def cli(world, *args):
     env = {**os.environ, "PATH": closed_path(world / "bin"), "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1",
+           "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
            "SS_CALLS": str(world / "calls.jsonl"), "SS_SCRIPT": str(world / "script.json")}
     return subprocess.run([sys.executable, "-B", "-m", "orchestrator", *args], cwd=world / "repo", env=env,
                           capture_output=True, text=True, timeout=300)
 
 
-def run(world, program, script):
-    """Run `program`; return (terminal value, calls)."""
+def launch(world, program, script, source_dir):
     (world / "script.json").write_text(json.dumps(script))
-    proc = cli(world, "run", "--no-chat", "--quiet", str(PROGRAMS / f"{program}.orc"),
-               "--entry-workflow", f"{program}::run", "--source-root", str(PROGRAMS),
+    return cli(world, "run", "--no-chat", "--quiet", str(source_dir / f"{program}.orc"),
+               "--entry-workflow", f"{program}::run", "--source-root", str(source_dir),
                "--provider-externs-file", str(PROGRAMS / "providers.json"),
-               "--command-boundaries-file", str(PROGRAMS / "commands.json"),
-               "--input", "task=make the check pass", "--input", f"repo={world / 'repo'}")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+               "--command-boundaries-file", str(source_dir / "commands.json"),
+               "--input", f"task={TASK}", "--input", f"repo={world / 'repo'}")
+
+
+def memo(world):
     (run_root,) = (world / "repo" / ".orchestrate" / "runs").iterdir()
-    rows = [json.loads(line) for line in (run_root / "memo.jsonl").read_text().splitlines()]
-    (end,) = [row for row in rows if row["record"] == "terminal"]
-    made = [json.loads(line) for line in (world / "calls.jsonl").read_text().splitlines()]
-    return end["value"], made
+    return [json.loads(line) for line in (run_root / "memo.jsonl").read_text().splitlines()]
+
+
+def calls(world):
+    log = world / "calls.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def run(world, program, script, source_dir=PROGRAMS):
+    """Run `program`; return (terminal value, calls)."""
+    proc = launch(world, program, script, source_dir)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (end,) = [row for row in memo(world) if row["record"] == "terminal"]
+    return end["value"], calls(world)
 
 
 def final_solution(world):
@@ -159,10 +205,12 @@ def test_every_program_has_the_same_implementer_prompt():
 
 
 def test_every_provider_call_has_the_kits_call_limit_and_no_command_step_a_timeout():
-    text = "".join(p.read_text() for p in PROGRAMS.glob("*.orc"))
-    limits = set(re.findall(r":timeout-sec\s+(\d+)", text))
-    commands = re.findall(r"\(command-result[^)]*:timeout-sec", text)
-    assert (limits, commands) == ({"2400"}, [])
+    for folder in (PROGRAMS, DEVELOPMENT):
+        for path in folder.glob("*.orc"):
+            source = path.read_text()
+            limits = re.findall(r":timeout-sec\s+(\d+)", source)
+            assert limits == ["2400"] * source.count("(provider-result"), path
+            assert not re.search(r"\(command-result[^)]*:timeout-sec", source), path
 
 
 # --- each structure on the stand-in -------------------------------------------------------------------------------
@@ -261,3 +309,58 @@ def test_on_a_stand_in_that_never_passes_each_program_makes_at_most_its_tables_c
     script = [{"result": answers, "write": {"solution.txt": "bad"}}] * 6
     _, made = run(world, program, script)
     assert Counter(c["model"] for c in made) <= Counter(kit.CALLS[program])
+
+
+def only_wide_report(world):
+    (report,) = [row["value"] for row in memo(world) if row["record"] == "committed"
+                 and isinstance(row["value"], dict) and "passed" in row["value"]]
+    return report
+
+
+def test_fresh_fallback_keeps_the_first_green_patch(dev_world):
+    value, made = run(dev_world, "fresh_fallback", [change("ok", summary="first")], DEVELOPMENT)
+    assert only_wide_report(dev_world)["passed"] is True
+    assert value == {"variant": "DONE", "summary": "first"}
+    assert final_solution(dev_world) == "ok"
+    assert [(c["model"], c["effort"]) for c in made] == [(kit.H, "medium")]
+
+
+@pytest.mark.parametrize("second", ["ok", "still-red"])
+def test_fresh_fallback_discards_the_first_patch_and_keeps_the_independent_second(dev_world, second):
+    first = change("partial", regress="first-only file", summary="partial-first-845a")
+    value, made = run(dev_world, "fresh_fallback", [first, change(second, summary="second")], DEVELOPMENT)
+    assert only_wide_report(dev_world)["passed"] is False
+    assert [(c["model"], c["effort"], c["solution"]) for c in made] == [
+        (kit.H, "medium", "seed"), (kit.S, "medium", "seed")]
+    assert TASK in made[1]["prompt"]
+    assert CHECK_TOKEN not in made[1]["prompt"] and "partial-first-845a" not in made[1]["prompt"]
+    assert value == {"variant": "DONE", "summary": "second"}
+    assert final_solution(dev_world) == second
+    assert not (dev_world / "repo" / "regress.txt").exists()
+
+
+@pytest.mark.parametrize("dev_world", ["red", "green"], indirect=True)
+def test_diagnostic_first_passes_only_the_failing_seed_excerpt_to_one_implementer(dev_world):
+    initial = final_solution(dev_world)
+    value, made = run(dev_world, "diagnostic_first", [change("implemented", summary="done")], DEVELOPMENT)
+    report = only_wide_report(dev_world)
+    assert report["passed"] is (initial == "ok")
+    (coder,) = made
+    assert (coder["model"], coder["effort"], coder["solution"]) == (kit.H, "medium", initial)
+    assert TASK in coder["prompt"]
+    if report["passed"]:
+        assert GREEN_TOKEN in report["excerpt"] and GREEN_TOKEN not in coder["prompt"]
+    else:
+        assert CHECK_TOKEN in report["excerpt"] and report["excerpt"] in coder["prompt"]
+    assert (value, final_solution(dev_world)) == ({"variant": "DONE", "summary": "done"}, "implemented")
+
+
+@pytest.mark.parametrize("dev_world", ["timeout", "setup"], indirect=True)
+@pytest.mark.parametrize("program,expected_models", [("diagnostic_first", []), ("fresh_fallback", [kit.H])])
+def test_development_stops_on_an_inconclusive_check(dev_world, program, expected_models):
+    proc = launch(dev_world, program, [change("partial"), change("second")], DEVELOPMENT)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert [c["model"] for c in calls(dev_world)] == expected_models
+    assert final_solution(dev_world) == ("partial" if expected_models else "seed")
+    stderr = (dev_world / "repo" / ".orchestrate" / "runs").glob("*/effects/*/attempt-*/stderr.txt")
+    assert any("wide check has no qualifying pytest result" in file.read_text() for file in stderr)

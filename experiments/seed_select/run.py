@@ -48,6 +48,7 @@ from experiments.compare.repos import build_candidate, dump, git, load, main_che
 from experiments.ft1 import stage_a
 from experiments.ft1.stage_a import Refused, closed, committed_usd, events, record, rows
 from experiments.harness_evolution import pilot
+from experiments.seed_select.pytest_wide_check import check_assertions
 from experiments.seed_set import anchors, build_tasks, host, study, units
 from experiments.seed_set.spend import CLI
 
@@ -461,15 +462,15 @@ def wide_nodes(task, repo=CHECKOUT):
     return kept, left
 
 
-def install_boundaries(clone, nodes):
-    """Copy the four boundaries into `clone`, write `wide-check.json` naming `nodes`, and exclude all five from the
-    clone's patch."""
+def install_boundaries(clone, nodes, *, development=False):
+    """Install and exclude the wide node list and command scripts used in this candidate."""
     clone = Path(clone)
-    for name, source in BOUNDARIES.items():
+    boundaries = BOUNDARIES | {"pytest_wide_check.py": KIT} if development else BOUNDARIES
+    for name, source in boundaries.items():
         shutil.copyfile(source / name, clone / name)
     (clone / WIDE).write_text(json.dumps({"nodes": list(nodes)}))
     with (clone / ".git" / "info" / "exclude").open("a") as exclude:
-        exclude.write("".join(f"/{name}\n" for name in (*BOUNDARIES, WIDE)))
+        exclude.write("".join(f"/{name}\n" for name in (*boundaries, WIDE)))
 
 
 def _wide_check(task, patch, runtime, nodes):
@@ -526,19 +527,6 @@ def wide_oracle(runtime, tasks, out, width=4):
     dump(out, {"measured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "runtime": runtime_commit(Path(runtime)),
                "tasks": found})
     return found
-
-
-def check_assertions(report):
-    """Only a pytest assertion run qualifies; collection/setup errors and timeouts fail closed."""
-    excerpt = report.get("excerpt", "")
-    if re.search(r"(?m)^(?:ERROR \S+::|ERROR collecting |INTERNALERROR\b|.*\b[1-9]\d* errors?(?: in |[ =]*$)|no tests ran\b)",
-                 excerpt):
-        return False
-    if report.get("passed") is True:
-        return re.search(r"\b[1-9]\d* passed\b", excerpt) is not None
-    assertion_exit = any(re.search(r" exited 1$", failure) for failure in report.get("failing", []))
-    return report.get("passed") is False and assertion_exit and re.search(r"\b[1-9]\d* failed\b", excerpt) is not None \
-        and re.search(r"(?m)^FAILED \S+::", excerpt) is not None
 
 
 def wide_binding(task, runtime):
