@@ -104,6 +104,8 @@ The public schema supplies per-thread and per-turn usage joins and account-wide 
 
 The offline parser accepts an explicitly nonsecret reservation manifest and a unit-scoped JSONL capture of the public `thread/start` request and reply, a single `turn/started` notification and associated events. Invoke it with `python -m experiments.seed_select.host_transport MANIFEST.json EVENTS.jsonl`. The receipt includes the input digests, cumulative usage snapshots, terminal status and separate account meter references. The completion event supplies no final usage total. The receipt therefore leaves complete call usage, answering model and effort unknown. Runtime configuration, authentication and live accounting still require the host checks above.
 
+To check a Linux host offline, run `python -m experiments.seed_select.host_preflight --out preflight.json` from the repository root, using a new output filename. If the reviewed native executable is installed elsewhere, supply its path with `--binary`. The check verifies the pinned digest for Codex 0.171.0, creates an empty synthetic home and validates the strict startup configuration. It then asks the native sandbox to copy one fixed input to a file in the candidate directory. The receipt records which step ran, its exit status and whether the copied contents matched. The check requires no login. A successful edit settles only the ordinary candidate-edit part of Task 1.
+
 ## Task 2: Integrate the selected Codex capture boundary
 
 **Files:** `experiments/seed_select/host_transport.py`, `run.py`, `run_seed_select.sh`, `rehearsal.py`; tests in `tests/experiments/test_seed_select_host_transport.py`, `test_seed_select_run.py`, `test_seed_select_rehearsal.py`. The generic harness and frozen programs remain unchanged.
