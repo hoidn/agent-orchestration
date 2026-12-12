@@ -745,9 +745,9 @@ a broad file rule would launch 18 passes in 18 batches. Excluding plans
 and reports would launch eight. Which of the ten skipped batches needed
 attention? Either rule could also miss a change visible only in code.
 An independent audit covers both windows. The [judge passed its controls](2026-12-11-consistency-discovery-plan.md#e1-result)
-on supplied evidence. [Natural difficulty](2026-12-11-consistency-discovery-plan.md#d1-do-models-separate-on-natural-decisions)
-asks whether direct reviewers separate when they must find the evidence.
-Neither check measures the value of orchestration.
+on supplied evidence. The [natural trial stopped before scoring](2026-12-11-consistency-discovery-plan.md#d1-result)
+when a reviewer attempted a search outside its assigned directory.
+The task remains unqualified. Neither check measures the value of orchestration.
 
 **First useful output.** Given the changes since the last review and its
 open questions, return only the corrections or decisions that need attention.
@@ -1135,8 +1135,10 @@ After them come the [parked work](#parked-work), the
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
 - Phase 5, updated 2026-12-11. The [scripted replay](2026-12-11-consistency-decisions-plan.md#replay-evidence)
   and [evaluator controls](2026-12-11-consistency-discovery-plan.md#e1-result)
-  are complete. The [discovery ledger](2026-12-11-consistency-discovery-plan.md#spend-and-selection-ledger)
-  governs natural difficulty. No policy comparison is open. [Reader behavior and shared research](#evidence-for-better-seeds)
+  are complete. [Natural difficulty is unresolved](2026-12-11-consistency-discovery-plan.md#d1-result).
+  Next, use the exposed development history to test carrying an unanswered
+  question through a fix and verification. A paid policy comparison needs
+  qualification first. [Reader behavior, suggestions and shared research](#evidence-for-better-seeds)
   are conditional follow-ons. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
   retains its offline kit. S2 through S7 are deferred.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.

@@ -1,6 +1,6 @@
 # When should ORC invoke a consistency pass?
 
-**Status** Workload measured. The [evaluator passed its controls](#e1-result). The coordinator selects [D1](#d1-do-models-separate-on-natural-decisions) for natural difficulty only. No policy comparison is selected. The [roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#evidence-for-better-seeds) owns priority and the [research design](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it) owns the adoption test.
+**Status** Workload measured. The [evaluator passed its controls](#e1-result). [D1 stopped before scoring](#d1-result). Natural difficulty remains unqualified. No policy comparison or further provider spend is selected. The [roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#evidence-for-better-seeds) owns priority and the [research design](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it) owns the adoption test.
 
 **Decision** Can a workflow find changes that would mislead a reader, skip changes already covered and carry open issues forward without a person deciding when to run the skill? The [replay](2026-12-11-consistency-decisions-plan.md#replay-evidence) supplied its questions. Here the policy gets ordinary incoming changes, including those that touch no documentation.
 
@@ -73,9 +73,9 @@ Use the [rubric](../../experiments/consistency_decisions/rubric.md) for audit in
 
 - [x] First, write down what warrants intervention. A reader following an active route would get a materially wrong answer, miss a prerequisite or face a conflict requiring a decision. A changed file alone is insufficient. Distinguish a correct no-op, a needed correction, an unresolved conflict and incomplete evidence. Keep known no-ops, complete updates, cumulative drift and reversions in the audit.
 - [x] Before seeing recommendations, an independent reader inventories each entire range in order. Record the action, authority, affected route, first affected change, consequence, warranted response and uncertainty. A second reader resolves disputes with evidence or preserves uncertainty. Later fixes can suggest cases to check during adjudication. Their absence proves nothing. Blind the audit to policy identity and check for omissions nobody proposed.
-- [ ] Score each range with one point each for covering all material obligations, grounding decisions in the governing sources, accounting for affected routes and prerequisites, and avoiding unsupported actions or silent clearance. Retain component judgments and report results separately for clean and affected ranges. A fully correct no-op earns four points. A missed material issue remains visible regardless of total score.
+- [ ] **Scoring withheld for D1.** For a complete trial, score each range with one point each for covering all material obligations, grounding decisions in the governing sources, accounting for affected routes and prerequisites, and avoiding unsupported actions or silent clearance. Retain component judgments and report results separately for clean and affected ranges. A fully correct no-op earns four points. A missed material issue remains visible regardless of total score.
 - [x] **Evaluator controls.** For the selected judge (`claude-opus-5-5` high), present eight independently labeled pairs in two blinded randomized orders. Include omitted prerequisites, invented drift, hidden conflicts and lost pending work. Use exposed cases or synthetic response variants here only. Require the correct answer to lead by at least one point on every pair in both orders, with zero reversals and zero false clearances of material misses. Missing controls fail. Record the margin and error rate in the frozen calibration criterion.
-- [ ] **Natural difficulty.** Use all twelve proposed historical batches, each with the same neutral initial state for both arms. Obtain fresh direct solutions from the two D1 arms. Vary only model. Use the same skill, tools, history, task and execution limits. No deliberate flaws. Blindly score with the qualified evaluator. Require an observed stronger-arm mean of at least 3/4 and mean paired advantage of at least 0.5 points. Report all pairs. An incomplete pair prevents qualification so failures cannot manufacture a gap.
+- [ ] **Natural difficulty remains open.** [D1 closed incomplete](#d1-result). Its frozen rule required all twelve historical batches, each with the same neutral initial state for both arms. Obtain fresh direct solutions from the two D1 arms. Vary only model. Use the same skill, tools, history, task and execution limits. No deliberate flaws. Blindly score with the qualified evaluator. Require an observed stronger-arm mean of at least 3/4 and mean paired advantage of at least 0.5 points. Report all pairs only after qualification. An incomplete pair prevents qualification so failures cannot manufacture a gap.
 - [x] Freeze the E1 and D1 versions, supported limits, token prices, calls, caps and stopping rules before the respective tranches. See the [ledger](#spend-and-selection-ledger).
 - [ ] Before comparing policies, freeze minimum useful differences and the uncertainty analysis. If either calibration gate fails, report the gate outcome, execution and cost only. Withhold any paid policy comparison until both pass.
 
@@ -83,6 +83,7 @@ Use the [rubric](../../experiments/consistency_decisions/rubric.md) for audit in
 
 - [x] [Prepare committed snapshots and chronological changes](../../experiments/consistency_decisions/README.md#inspect-a-natural-change-range) without future Git objects, labels, scripted answers or suggested questions. The exporter prepares evidence only.
 - [ ] Give every policy the same observations, pinned skill, tool permissions and initial empty state. Thereafter each carries only its own decisions. No policy sees another's recommendations or the audit. Leave staged patches outside the advancing source tree.
+- [ ] First exercise the [development repair case](#development-audit-of-the-24-changes) with stand-ins. At `70bd3951d`, retain the request to check the final repair. At `4b3bace0a`, attach the fix without claiming it passed. At `d7f0fe565`, verify the recorded checks and close that question. No duplicate request or automatic documentation edit. Keep unrelated pending work intact.
 - [ ] In `discovery.orc`, discover affected actions and reconcile them with pending work by reader action and governing choice. Keep unresolved items when no new question emerges. Recheck changed evidence. Invoke the ordinary skill only for warranted correction groups, with one writer per overlapping set. Verify concrete objections against authority or a runnable counterexample. Preserve conflicting rules for a decision. Leave merging to the operator.
 - [x] [Test packet preparation](../../tests/experiments/test_consistency_discovery.py) with missing history, merges, reverts, code-only changes, local modifications and later commits.
 - [ ] Test discovery with duplicate wording, empty findings, interrupted visits and resume. Use stand-ins and `closed_path(...)`. Run collection, narrow tests, public compilation, a stand-in smoke through a staged patch and the repository's sampled and full checks at their usual boundaries. Stand-ins test mechanics only.
@@ -102,8 +103,8 @@ Use the [rubric](../../experiments/consistency_decisions/rubric.md) for audit in
 | --- | --- | --- | --- | --- |
 | Workload measurement | Git and Python only | 0 calls, $0 | 0 calls, $0 | Complete |
 | E1 evaluator controls | `claude-opus-5-5` high | 4 calls, $2.00 | 4 calls, $0.298938 | [Passed](#e1-result), closed |
-| D1 natural difficulty | Haiku 5.5 high and Sonnet 5.5 high | 24 calls, $48 | 0 calls, $0 | Selected for a paired calibration only |
-| D1 blind scoring | Opus 5.5 high | 3 calls, $3 | 0 calls, $0 | Only after 24 valid direct answers |
+| D1 natural difficulty | Haiku 5.5 high and Sonnet 5.5 high | 24 calls, $48 | 4 calls, $1.93871565 against cap | [Closed incomplete](#d1-result), 3 valid deliveries |
+| D1 blind scoring | Opus 5.5 high | 3 calls, $3 | 0 calls, $0 | Closed without scoring |
 | Development, confirmation and human use | Unselected | 0 calls, $0 | 0 calls, $0 | No quality or adoption finding |
 
 The coordinator selects tranches under the [experiment rules](../../AGENTS.md). Use subscription logins only, with credentials confined to the host process. Exclude Fable. Use strong workflow authors. Pause at subscription limits and preserve run identities. Record cut-off attempts as incomplete with metered cost. Never silently replace them.
@@ -160,3 +161,41 @@ The original proposal paired Haiku with Astra. Matching tools and limits is simp
 The [preparation command](../../experiments/consistency_decisions/README.md#inspect-a-natural-change-range) supplies no answer key. Keep the audit files and responses outside the candidate workspace. Each judge packet includes only the matching range evidence, adjudication and anonymized answer. Exclude references to later changes and all cross-range notes. A separate session sees the other answer.
 
 **D1 freeze.** The host manifest SHA-256 is `37eec1bf36dbbbea48ae0289b1c973cacb9fa6fe7f4ba10a8305e9c25e6a8e6b`. It binds the driver, settings, rubric, reference packets and evidence inventory. All 48 chronological patches and summaries matched Git. Both endpoint views matched the committed content across 152,958 file entries. The references and raw receipts remain outside the worker views. Worker order alternates, starting with Haiku on Q01. Seed 61211 assigns each range to two different judge sessions, with four answers from each model in every session.
+
+### D1 result
+
+**Stopped before scoring.** On the fourth start, the Haiku reviewer supplied
+an absolute path to Grep that omitted `inputs/Q02` from the workspace path.
+The restricted CLI denied that search and returned no file contents. The CLI
+eventually returned success, but the frozen validator rejects any tool request
+outside the assigned range. It marked the delivery incomplete and stopped
+the trial. The rule concerns the attempted path even when access fails.
+
+| In launch order | Delivery | Ordinary priced USD | USD against cap |
+| --- | --- | ---: | ---: |
+| Q01 Haiku | Valid | 0.07897286 | 0.39486430 |
+| Q01 Sonnet | Valid | 0.45998080 | 0.45998080 |
+| Q02 Sonnet | Valid | 0.58440650 | 0.58440650 |
+| Q02 Haiku | Incomplete | 0.09989281 | 0.49946405 |
+| **Total** | **3 of 4 valid** | **1.22325297** | **1.93871565** |
+
+The four calls were metered, including the invalid delivery. The 20 remaining
+direct calls and all three judge calls were unstarted. No retries, replacement
+ranges or partial scoring. The host retained the restricted tool denial,
+receipts and driver with the private study records. A second check verified
+all 21 frozen files and recomputed both totals from the four raw streams.
+An offline check replayed three simulated Grep requests through the frozen
+validator. It accepted the relative and absolute in-range paths and rejected
+the denied out-of-range request despite the simulated successful exit.
+The revised exporter at `0ef293d96` reproduced every frozen patch, path
+summary and endpoint blob after the committed-attributes fix.
+
+**What to do with this result.** The trial supplies no estimate of task
+difficulty, reviewer quality or workflow benefit. Keep the evaluator result
+scoped to supplied evidence. The development history is available for
+testing how the workflow carries a question across changes without spending
+on a policy comparison. Before a new natural trial, make the workspace root
+explicit to both arms, test correct and misdirected paths offline, and
+declare how an attempted read, a denial and actual disclosure affect
+eligibility. Preserve D1 as closed. Any new trial needs fresh solutions and
+its own recorded settings and budget.

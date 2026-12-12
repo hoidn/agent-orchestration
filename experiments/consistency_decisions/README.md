@@ -123,4 +123,4 @@ Open `summary.json` in the destination. Follow `01.patch` through `04.patch` in 
 
 These snapshots are historical source material. Inspect them as data. The command exports committed files and patches only. It supplies no suggested questions, later fixes, judge references or provider access. If preparation fails, check the pinned objects and ancestry before trying a new destination. Never fill gaps with the current working tree.
 
-The [difficulty check](../../docs/plans/2026-12-11-consistency-discovery-plan.md#d1-do-models-separate-on-natural-decisions) gives both arms the same evidence and an empty review queue. Pending decisions carried between batches belong to the later policy comparison.
+The [natural trial](../../docs/plans/2026-12-11-consistency-discovery-plan.md#d1-result) started each range with an empty queue. It stopped before scoring. Exporting a range demonstrates what evidence was available. It cannot establish how well a reviewer used it. Carrying pending decisions between batches belongs to the later policy comparison.
