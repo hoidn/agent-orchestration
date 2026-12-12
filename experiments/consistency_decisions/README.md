@@ -55,3 +55,45 @@ Each row in `report.md` and `report.json` describes one question at one revision
 `controller.json` records replay identity and status. The controller reads scripted answers from [cases.json](cases.json) and keeps them outside the evidence packets. Under `events/`, each packet has its own directory with a `workspace/` and, when a stand-in ran, a `calls.jsonl` log. The launcher installs [decision.orc](decision.orc) as `consistency_decisions.orc` to match its exported module. Use the replay command above to install the local provider stand-ins.
 
 Judgments are **scripted development control**. Provider calls are **0 real**. Correction output is **recommendation only**. Nothing edits the inspected repository. These cases check execution, evidence identity and recovery. Whether an agent can discover a real obligation, judge it correctly or reduce human effort requires the [discovery study](../../docs/plans/2026-12-11-consistency-discovery-plan.md).
+
+## Recheck the blind evaluator without a provider
+
+The [audit rubric](rubric.md) asks when to leave a route alone, correct it, seek a decision or retain uncertainty. The [control pairs](controls.json) exercise the scoring step with evidence supplied. Each of four fresh calls saw one answer per case. The [published ratings](e1.json) add control IDs and answer labels **after** collection. Keep those labels and the controls out of discovery tasks.
+
+From the repository root, reconstruct the two orders from the [frozen settings](study.json), check the assignments and attach the recorded response IDs. The command checks the input hashes and recomputes the [E1 decision and cost](../../docs/plans/2026-12-11-consistency-discovery-plan.md#e1-result). It makes no model calls.
+
+```sh
+python - <<'PY'
+import hashlib
+import json
+from pathlib import Path
+from experiments.consistency_decisions.calibration import assess, make_batches
+from orchestrator.providers.pricing import load_price_table, priced
+
+kit = Path("experiments/consistency_decisions")
+study = json.loads((kit / "study.json").read_text())
+for name, digest in study["sha256"].items():
+    assert hashlib.sha256((kit / name).read_bytes()).hexdigest() == digest
+table = Path(study["pricing"]["path"])
+assert hashlib.sha256(table.read_bytes()).hexdigest() == study["pricing"]["sha256"]
+controls = json.loads((kit / "controls.json").read_text())
+batches, key = make_batches(controls, study["calibration"]["seed"])
+calls = json.loads((kit / "e1.json").read_text())["calls"]
+results = []
+for batch, mapping, call in zip(batches, key["batches"], calls, strict=True):
+    ratings = []
+    for item, row in zip(batch, call["ratings"], strict=True):
+        identity = {field: row[field] for field in ("control_id", "variant")}
+        assert mapping.pop(item["id"]) == identity
+        item["id"] = row["id"]
+        mapping[item["id"]] = identity
+        ratings.append({k: v for k, v in row.items() if k not in identity})
+    results.append({"ratings": ratings})
+verdict = assess(batches, key, results)
+print(verdict["passed"], verdict["error_counts"])
+print({r["control_id"]: r["gaps"] for r in verdict["receipts"]})
+print("USD", priced([row for call in calls for row in call["usage"]], load_price_table(table)))
+PY
+```
+
+Expect a pass with zero errors and a minimum gap of two points. These are deliberately exposed controls. The ability to discover problems in a repository and the usefulness of an extra review remain open.
