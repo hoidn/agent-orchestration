@@ -105,3 +105,25 @@ error (`value`) and two comparator errors (`left`, `right`). The caller owns
 coverage. [Check the pairing](inspect_claim.py) with
 `python -m experiments.claim_check.inspect_claim PATH`. See the
 [pilot record](../../docs/plans/2026-12-11-claim-check.md) for provenance and limits.
+
+## Should we always continue refining?
+
+Use the same saved measurements to compare two checkpoints of the filtered
+smooth field. Run from the repository root.
+
+```sh
+python -m experiments.claim_check.step_choice
+```
+
+Supply `--snapshot "$work/fresh.json"` to use the refreshed file. Negative
+deltas favor step 16. The output lists the exceptions to strict improvement
+and checks the direction of the majority again after excluding failed
+registrations. More than half the scans in a group must favor one checkpoint.
+Ties count in the denominator. A lost majority does not establish reversal.
+
+Step 16 beats step 1 on six of nine scans, or four of six after exclusions.
+IC2 and microLFP double get worse even in the smaller group. The
+[paired investigation](../../docs/plans/2026-12-12-intervention.md#two-questions-from-one-brief)
+explains how to check a proposed rule before using it. These are retrospective
+comparisons with the reference. Choosing when to stop on an unseen scan
+would require evidence available at that time.

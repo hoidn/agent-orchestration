@@ -58,6 +58,24 @@ Haiku and Luna solved the same six tasks. Test delivery differed. Neither test e
 
 At the next suitable development decision, save the options and each investigator's prediction before revealing the result. Include who proposed each option separately from who chose it. Later append the observation and whether it would have changed the decision. Record “unknown” for the payoff of untried alternatives.
 
+## J2 · Two questions before seeing the scores
+
+On December 12, one `claude-sonnet-5-5` high session summarized the E103
+protocol. Two fresh sessions of the same model and effort used its brief
+without tools or scores. The coordinator chose both questions and the strict
+majority rule before launch. Both delivered a test. One required a
+counterexample among registered scans. The other derived a shortcut from
+counts of improvements. [Checking that shortcut](2026-12-12-intervention.md#a-proposed-shortcut-that-needs-a-qualification)
+exposed a missing tie condition. No scores in the observed batch tied.
+
+For a proposed shortcut with a small input space, test it exhaustively
+before adding a second opinion. Keep the direct count when it is just as
+cheap. This is one exposed proposal in one role. The question did not
+mention ties, so the omission could reflect framing. Reconsider the prompt
+if another decision depends on how ties are handled. There is no model
+ranking or estimate of transfer. The [plan](2026-12-12-intervention.md#two-questions-from-one-brief)
+owns the prompt scope, common prefix identity, cost and evidence.
+
 ## Accounting
 
 This ledger reuses recorded evidence. No new provider calls or priced spend. Any new comparison belongs in its own experiment plan under the [experiment rules](../../AGENTS.md).

@@ -71,3 +71,72 @@ missing usage at reservation, no replacements. Keep raw receipts private.
 
 No deployment, timer, native session fork or GPU training. A fresh adoption
 trial still needs both calibration gates and an audit of skipped changes.
+
+## Two questions from one brief
+
+One Sonnet high investigator received only the protocol in PtychoPINN
+`fc0cde8c4`, `docs/plans/2026-12-11-presubmission-experiments.md` §4,
+from the start through Scores. Its summary plus definitions of the step
+fields and registration flag initialized two fresh tool-free calls.
+The identical prefix SHA-256 was
+`380e185aac8a099e935c7d2c28a5749c913284a6853cc629efcfd1e25982151c`.
+The workers saw neither scores nor each other's proposals. They shared
+an interpretation, so their agreement would not confirm that interpretation.
+This used plain text, with no native session copying. The study was already
+known to the coordinator. These are exposed development observations.
+
+The first worker proposed a per-scan counterexample to “always improves”.
+The second proposed counting improvements in both populations. I independently
+checked the 22 digests, re-imported the scores and subtracted the recorded
+step 1 phase MAE from step 16 for every measured `a5-s1.5` trajectory.
+[Reproduce the readout](../../experiments/claim_check/README.md#should-we-always-continue-refining).
+
+| Population | Improved | Tied | Worsened | Mean change, radians |
+| --- | ---: | ---: | ---: | ---: |
+| Nine measured scans | 6 | 0 | 3 | −0.004221 |
+| Six without failed registration | 4 | 0 | 2 | −0.011923 |
+
+IC2 (+0.004513) and microLFP double (+0.000201) rule out universal
+improvement even after excluding the flagged scans. The third regression,
+NCM1 (+0.104920), has a failed registration. The direction of the majority
+survives. Reuse the same fitted trajectories and recalculate the summaries.
+No retraining or GPU work. No claim about a deployable stopping rule.
+
+### A proposed shortcut that needs a qualification
+
+The subset worker predicted a reversal from the two counts of improvers
+alone. For nine total and six retained, the proposed pairs were (5, 2) and
+(4, 4). This works on these tie-free data. Suppose the six retained scans
+have two improvements, three regressions and one tie. If all three excluded
+scans improved, the counts are (5, 2), but only three of the retained six
+regress. There is no opposite majority. Count both signs directly.
+
+The following exhaustive check tests the logical rule only. The sign vectors
+are synthetic controls. The last three positions represent the excluded scans.
+
+```sh
+python - <<'PY'
+from itertools import product
+
+def direction(group):
+    if group.count(1) * 2 > len(group):
+        return 1
+    return -1 if group.count(-1) * 2 > len(group) else 0
+
+extra = missed = tie_free_errors = 0
+for signs in product((-1, 0, 1), repeat=9):
+    kept = signs[:6]
+    shortcut = (signs.count(1), kept.count(1)) in {(5, 2), (4, 4)}
+    reversal = direction(signs) * direction(kept) == -1
+    extra += shortcut and not reversal
+    missed += reversal and not shortcut
+    tie_free_errors += 0 not in signs and reversal != shortcut
+assert (extra, missed, tie_free_errors) == (690, 0, 0)
+PY
+```
+
+Of 19,683 vectors, 690 yield a spurious reversal. None of the 512 tie-free
+vectors disagree. This is a count of logical cases, with no assumption about
+how often ties occur. The three calls cost $0.0364053 in priced tokens.
+The saved briefing work and the cost of reading it twice remain unmeasured
+against independent research.
