@@ -1,8 +1,8 @@
 # Progressive Execution From An Agreed Goal
 
-Admission boundary: this is a proposed demo/coordinator architecture, not an implemented conversation runner. Historical portable context capture and host-input effects are retired; current [Agent Sessions](workflow_lisp_agent_sessions.md) has only its bounded native-turn contract. Use admitted evaluated workflows under the drafting guide; selecting this target requires a separately accepted route for every required effect.
-
-Status: draft target design; not an implemented framework or runnable example.
+**Draft coordinator design.** The complete conversation loop is a proposal.
+For executable building blocks use the [drafting guide](../lisp_workflow_drafting_guide.md#2-availability-model).
+For a single optional follow-up see [next action suggestions](next_action_suggestions.md).
 
 Scope: a software-task demo and a small callable `.orc` coordinator.
 
@@ -141,15 +141,15 @@ successful checks alone cannot establish semantic completion.
 
 `Ask` returns `NeedsInput` to the surrounding chat. After an answer, that agent
 calls the same coordinator again with the clarified brief and prior progress.
-This is a new invocation with explicit inputs, not a claim that workflow
-`resume` injects human answers. The planner checks the current workspace before
-relying on prior completion claims; it does not blindly repeat earlier work.
+This starts a new invocation with explicit inputs. The planner checks the
+current workspace before relying on prior completion claims.
 
-Target 2.32 now offers `(request-input question)` for an explicitly chosen
-same-run variant. It returns `HumanReply` after CLI submission and resume,
-including inside imported calls and loops. That capability does not silently
-change this demo's `NeedsInput` contract; choose one interaction boundary when
-implementing the caller, and remove any restart glue it genuinely replaces.
+For a required decision within the same run, use [typed host input](../lisp_workflow_drafting_guide.md#durable-host-input)
+at target 2.40 instead. Provide `:returns` or a prompt with a declared answer
+type. The [CLI](../../specs/cli.md#evaluated-host-input-target-240) records the
+answer or cancellation. Resume explicitly and handle `ANSWERED`, `CANCELLED`
+and `EXPIRED`. The old single-argument text request and fixed `HumanReply`
+are retired. Choose one interaction boundary for each decision.
 
 Use the existing bounded-loop mechanism. Exhaustion returns `Incomplete` with
 useful progress, never `Done`; the bound is an execution limit, not a definition
@@ -169,8 +169,9 @@ The planner adds task-specific context before dispatch. A worker receives the
 original objective, its current task and completion conditions, relevant prior
 findings, and the software instructions. It need not receive every prior chat
 message. This is an explicit, potentially lossy handoff, not native session
-continuation. The target-2.31 portable context facility is available when its
-captured content is useful, but is not required for this explicit handoff.
+continuation. When several workers need the same investigation, use
+[a typed brief or a fork from a known session](shared_research_context.md).
+The evaluated runtime cannot capture a new portable context for this handoff.
 
 No automatic model router is required. Bind planner and worker independently;
 using the same provider/model for both is valid. Add further specialization only
@@ -283,9 +284,8 @@ Keep improvements tied to demonstrated needs across the five axes:
   useful alternatives and meaningful evaluation exist; it is not part of this
   demo. Retire policies that do not earn their complexity.
 
-Using the implemented host-input and portable-context facilities in this
-coordinator, or adding parallel decomposition and recursion, should follow
-observed needs. A troublesome
+Use same-run decisions or shared research only where the task benefits.
+Parallel decomposition and recursion need their own justification. A troublesome
 current type or language restriction warrants reconsidering the foundation,
 not automatically abandoning the use case. Conversely, a capability that adds
 no practical value should be dropped and its surrounding machinery simplified.
