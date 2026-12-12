@@ -77,6 +77,7 @@ Read the one for a feature when you use it.
 
 | Document | What it proposes | Status |
 | --- | --- | --- |
+| [next_action_suggestions.md](next_action_suggestions.md) | When to offer an editable next request, ask an authorized worker or stay quiet | Proposed pattern. Scripted replay illustrates duplicate suppression and closure |
 | [shared_research_context.md](shared_research_context.md) | One investigation shared through a typed brief or parallel forks of an existing native session | Proposed pattern with stand-in examples. Publishing a new session reference within one workflow is open |
 | [model_behavior.md](model_behavior.md) | Observing how models challenge, verify and choose research directions to inform workflow authoring and evolution | Proposal. [Behavior ledger](../plans/2026-12-11-model-behavior-ledger.md) records initial observations |
 | [workflow_lisp_checked_program_evaluation.md](workflow_lisp_checked_program_evaluation.md) | Generated source checked and evaluated through the existing compiler | Proposed; parked 2026-11-11 |

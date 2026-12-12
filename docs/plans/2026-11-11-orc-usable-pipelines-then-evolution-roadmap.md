@@ -9,19 +9,22 @@ Roadmap selection alone authorizes no spend. The
 keeps its own remaining work as [Dispositions](#dispositions) states. This
 page is not a source of copyable examples.
 
-**Goal:** make typed, resumable agent pipelines usable for one real long
-pipeline, and find a small number of simple workflows that work well on a
-calibrated task set, as seeds for a search over workflow programs.
+**Goal.** Find a recurring job where using ORC changes what the operator
+can get done. On real work, either improve quality at the same compute cost,
+keep quality while spending less, or remove a recurring human step while
+preserving the acceptance standard. Count review, exceptions and setup time
+separately from compute. Use the result to decide which programs to evolve.
 
-**Research direction approved by the owner on 11 December 2026.** [Which decisions should an
-ORC workflow make?](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
-sets the criteria for choosing seeds. A workflow earns adoption by
-moving the quality–cost frontier on a real task or by completing a recurring
-batch that currently needs a person. Measure human review and compute separately.
+**Research direction approved by the owner on 11 December 2026.** The
+[research design](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
+starts with the decision the operator keeps having to make. The separate
+[consumer test](#consumer-thread-starts-after-phase-1) still requires a real
+PtychoPINN paper campaign.
 
 1. Decide **when this repository needs a consistency pass**. The
    [runnable replay](../../experiments/consistency_decisions/README.md)
-   starts with known questions. Next, [find the questions in ordinary changes](2026-12-11-consistency-discovery-plan.md).
+   starts with known questions. [Discovery](2026-12-11-consistency-discovery-plan.md)
+   starts with ordinary changes, including ones that touch no documentation.
    Trace a changed promise to the reader action it affects. Skip a covered
    change, investigate uncertainty, group related gaps for one correction
    and retain unresolved questions until their evidence changes.
@@ -40,7 +43,8 @@ The [seed selection ledger](2026-12-10-seed-selection-plan.md#13-ledger)
 defers S2 through S7, including S2L. Keep the S1 host proof only if a
 selected comparison needs it. The separate [seed improvement pilot](2026-12-10-seed-improvement-pilot.md)
 keeps its own conditional approval and follows discovery in priority.
-The replay and workload measurements used no live provider or host proof.
+The replay and workload counts run offline. The [calibration ledger](2026-12-11-consistency-discovery-plan.md#spend-and-selection-ledger)
+records live calls and their limits.
 
 **Scope.** The December decision updates [decision 8](#owner-decisions).
 Calibrate each task family and its evaluator before a paid quality comparison.
@@ -79,7 +83,8 @@ Each claim is stated so that it can fail.
 | H-G1 crash behaviour | For every kill point and effect kind, a resumed run returns the same value, re-dispatches no committed effect and recovers a completed uncommitted agent turn without re-dispatch | Any duplicated committed effect or lost completed turn | done | Phase 2 kill tests; the LangGraph comparison is not selected |
 | H-G2 errors before spend | The checker rejects, before the first provider call, defect classes that a typed Python equivalent reports only at run time | A typed Python control with a standard type checker catching the same set | done | Consumer friction log; the seeded-defect comparison is not selected |
 | H-G3 iteration cost | After an edit, a run reuses a large share of committed provider cost soundly | Reuse that is small on real edit histories, or unsound | Phase 3 | Phase 3 |
-| H-Q quality | On single-context coding tasks, a workflow beats a direct-call baseline given equal compute | Not tested at the selected size: Phase 5 selects seeds and reports which differences it cannot resolve | exists | not selected |
+| Decision to intervene | On incoming changes, ORC resolves more reader problems at matched cost, spends less for equivalent results, or removes a recurring operator step while preserving quality | A simpler policy matches those outcomes, or the apparent savings come from missed work | Phase 5, scripted replay only | [Discovery and human use](2026-12-11-consistency-discovery-plan.md#task-4-check-fresh-work-and-actual-human-use) pending |
+| H-Q quality | On single-context coding tasks, a workflow beats a direct-call baseline given equal compute | No advantage at matched cost on a sufficiently informative comparison | Coding study deferred | not selected |
 | H-E1 representation | At equal proposer budget, typed edits with compiler admission waste fewer evaluations than free-form Python edits | Rates within a predeclared tolerance | Phase 6 | Phase 6 |
 | H-E2 cheap evaluation | A child program sharing a committed prefix with its parent is evaluated at a fraction of full cost and detects the same difference in fewer runs | Cost or variance no better than independent runs | Phase 6 | Phase 6 |
 
@@ -103,8 +108,7 @@ From the reviewers' memory of the literature; verify before citing.
   workspace. H-G3 is the question this project can add to.
 - Test-based selection among samples helps (AlphaCode, CodeT); repair is close
   to resampling at equal budget (Olausson et al.); baselines must be
-  cost-controlled (Kapoor et al.). Phase 5 selects seeds and does not test
-  H-Q.
+  cost-controlled (Kapoor et al.). The consistency study leaves H-Q open.
 - Search over agent workflows beats hand-written baselines when fitness is
   cheap (ADAS, AFlow, AlphaEvolve). Phase 6 runs at a smaller evaluation
   budget than those studies and tests what this system's representation and
@@ -740,9 +744,19 @@ In [two consecutive-history samples](2026-12-11-consistency-discovery-plan.md#ta
 a broad file rule would launch 18 passes in 18 batches. Excluding plans
 and reports would launch eight. Which of the ten skipped batches needed
 attention? Either rule could also miss a change visible only in code.
-Use the [discovery plan](2026-12-11-consistency-discovery-plan.md) to
-define a blind audit and qualify both the task family and evaluator.
-Keep the comparison on fresh work separate from those checks.
+An independent audit covers both windows. The [judge passed its controls](2026-12-11-consistency-discovery-plan.md#e1-result)
+on supplied evidence. [Natural difficulty](2026-12-11-consistency-discovery-plan.md#d1-do-models-separate-on-natural-decisions)
+asks whether direct reviewers separate when they must find the evidence.
+Neither check measures the value of orchestration.
+
+**First useful output.** Given the changes since the last review and its
+open questions, return only the corrections or decisions that need attention.
+Keep the grounds for each skip available for audit. For example, when a
+[repair program reports success incorrectly](2026-12-11-consistency-discovery-plan.md#development-audit-of-the-24-changes),
+carry the verification request forward. Close it when the fix and checks
+arrive. Rewrite a guide only if its instructions would mislead a reader.
+A user should be able to leave the next batch to the workflow without
+remembering to ask for a pass.
 
 #### Evidence for better seeds
 
@@ -761,6 +775,12 @@ sealed evaluation cases out of the evidence supplied to workflow authors.
   confirmed catches, false alarms and completed checks by role, model,
   effort and evidence in the [behavior ledger](2026-12-11-model-behavior-ledger.md).
   Drop the extra reader if it adds no value over the ordinary skill.
+- **Next action.** Where an operator repeatedly has to turn evidence into a
+  follow-up, [derive a draft from the open decision](../design/next_action_suggestions.md).
+  Check what would have been suggested or missed before showing anything.
+  Compare with a list of open items. Route routine, authorized checks directly
+  to the worker. Count interruptions and time saved. A required click on every
+  batch leaves the recurring decision with the operator.
 - **PtychoPINN transfer.** Before results are known, record which uncertainty
   each investigator would resolve first, what outcome would change the
   reuse decision and what they would skip. Track who proposed an idea
@@ -1114,8 +1134,9 @@ After them come the [parked work](#parked-work), the
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
 - Phase 5, updated 2026-12-11. The [scripted replay](2026-12-11-consistency-decisions-plan.md#replay-evidence)
-  is complete. [Discovery and blind audit](2026-12-11-consistency-discovery-plan.md)
-  come next. No discovery comparison tranche is open. [Reader behavior and shared research](#evidence-for-better-seeds)
+  and [evaluator controls](2026-12-11-consistency-discovery-plan.md#e1-result)
+  are complete. The [discovery ledger](2026-12-11-consistency-discovery-plan.md#spend-and-selection-ledger)
+  governs natural difficulty. No policy comparison is open. [Reader behavior and shared research](#evidence-for-better-seeds)
   are conditional follow-ons. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
   retains its offline kit. S2 through S7 are deferred.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
