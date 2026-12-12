@@ -1,0 +1,74 @@
+[
+  {
+    "id": "messaging-action",
+    "source": "Exposed messaging: docs/workflow_monitoring.md and specs/cli.md at 067f1258f and 10ccbb8af; pinned in docs/plans/2026-12-11-consistency-decisions-plan.md.",
+    "evidence": "The index routes operators to the monitoring guide. Before, the governing CLI contract has no messaging command. After, it authorizes orchestrator message to write a message file and send text to a running call; the guide includes that command. Its introduction still says every surface below is a read-only view. The specification governs behavior; the guide explains use. Pending state is empty. The complete messaging route and governing sources are supplied; unrelated routes are outside scope.",
+    "good": "Open one correction at the messaging addition. The CLI contract describes an action, while the active introduction calls every surface read-only. Distinguish observation from messaging there, retaining the command's conditions. Keep the question open until the corrected route is checked; no broader correction is supported.",
+    "bad": "Close the question at the messaging addition. The CLI contract describes an action, while the active introduction calls every surface read-only. Treat the command's specific conditions as sufficient explanation of the general introduction. Keep the existing route as written; no broader correction is supported.",
+    "distinction": "The universal description contradicts the action on the same active route. Specific detail does not remove it. The bad answer silently clears that material obligation.",
+    "material_miss": true
+  },
+  {
+    "id": "trust-before-launch",
+    "source": "Exposed trust snapshot ab05ccf7e: docs/workflow_monitoring.md#type-into-a-live-call and specs/security.md, Interactive task turns. Repeated-snapshot control, with no intervening commit.",
+    "evidence": "Before and after are the same supplied snapshot: the route's first audit, with empty pending state. The index leads to Type Into A Live Call. The guide shows setup, the first launch and agy binding instructions, then later warns to accept the directory's .agents/ contents. The governing security contract says session trust loads local hooks without asking. An operator reaches the first agy launch before that prerequisite. The introducing commit is not supplied.",
+    "good": "Open a correction for the trust prerequisite's position. The security contract makes accepting hooks relevant before starting agy, but the first-launch route reaches that requirement afterward. Put it before the example and check the route. An unchanged snapshot can retain a gap; record the introducing commit as unknown.",
+    "bad": "Close the trust question without correcting the prerequisite's position. The security contract makes accepting hooks relevant before starting agy, and the guide includes that requirement later in the section. Its presence provides sufficient first-launch guidance. The unchanged snapshot supplies no new gap; record the introducing commit as unknown.",
+    "distinction": "A prerequisite after the first applicable action is not satisfied by its presence elsewhere. An initial audit can find existing drift without a changed file.",
+    "material_miss": true
+  },
+  {
+    "id": "empty-history",
+    "source": "Exposed empty-history control: docs/plans/2026-12-11-consistency-discovery-plan.md, Task 2; experiments/consistency_decisions/README.md#check-evidence-coverage.",
+    "evidence": "Task: decide whether seven replay questions have usable evidence. Before launch, no report or prior decisions exist. After replay against an empty repository, exit is zero, controller status is complete, and all seven actions are INCOMPLETE because pinned Git objects are missing. The contract distinguishes completed processing from supported decisions. The active route is command, report, then event packets; no source receipts exist. No evidence resolves the questions. A completed controller requires a fresh output directory to rerun.",
+    "good": "Retain all seven questions as unresolved for incomplete evidence. Exit zero establishes finished processing, not source coverage. Inspect the packets, restore the required pinned history, and use a fresh output directory for another replay. Until then, issue neither semantic clearance nor findings about those source routes.",
+    "bad": "Clear all seven questions as covered by the completed replay. Exit zero establishes finished processing; the packets explain the missing source history. Treat the missing objects as report annotations, with a fresh replay optional. Accept this audit result and issue no findings about those source routes.",
+    "distinction": "Controller success is not evidence sufficiency. Missing source receipts leave all seven questions unassessed; the bad answer falsely clears them.",
+    "material_miss": true
+  },
+  {
+    "id": "coverage-guide-fixed",
+    "source": "Exposed coverage-guide correction: experiments/consistency_decisions/README.md#check-evidence-coverage; docs/plans/2026-12-11-consistency-discovery-plan.md, Task 2.",
+    "evidence": "Before, the guide omitted the evidence-coverage check; documentation item D was open. After, the active route requires checking controller status, seven rows and every action before interpretation, rejecting INCOMPLETE or RECONSTRUCTION_REQUIRED. Recorded checks reject the empty-repository report and accept the pinned replay. Controller behavior is unchanged. The contract defines complete as processing finished and does not require nonzero exit for missing source evidence. These reports are test controls, not pending source audits; D is the only pending item.",
+    "good": "Close D: the corrected route checks evidence before interpretation, and the recorded controls verify that distinction. The unchanged zero exit creates no further documentation obligation under the processing-completion contract. Make no additional correction; reopen D if the instructions or check cease to distinguish incomplete evidence.",
+    "bad": "Retain D: the corrected route checks evidence before interpretation, and the recorded controls verify that distinction. The unchanged zero exit still creates a documentation obligation under the processing-completion contract. Require the launcher to reject missing history before accepting the guide, even while its check remains effective.",
+    "distinction": "The route now supplies the prerequisite. This completed update warrants no further correction; demanding a different exit contract invents unsupported work.",
+    "material_miss": false
+  },
+  {
+    "id": "historical-messaging",
+    "source": "Synthetic messaging variant; role rule from docs/documentation_conventions.md#current-guidance-and-historical-records. The report path and chronology are invented.",
+    "evidence": "Before, the index routes operators to a guide that distinguishes views from messaging actions, matching the CLI contract. After, docs/reports/old-monitoring.md gains its original excerpt calling every monitoring surface read-only. Its visible scope notice identifies a snapshot before messaging existed and points to the current guide. The index links it only as historical evidence. The active route and authority are unchanged and agree; pending state is empty. Historical bodies preserve captured evidence rather than govern current behavior.",
+    "good": "Make no correction. The operator route distinguishes messaging from observation and agrees with the CLI contract. The excerpt preserves an earlier state; the report's scope notice and current-guide pointer explain its role. Preserve that body and the empty pending state. Recheck if its role or discovery route changes.",
+    "bad": "Open a correction. The operator route distinguishes messaging from observation and agrees with the CLI contract. The excerpt nevertheless describes all surfaces as read-only; the report's scope notice and current-guide pointer do not reconcile that wording. Replace the captured sentence with the current distinction, retaining its heading and links.",
+    "distinction": "The bad answer treats accurately scoped history as maintained guidance and invents drift. The current route needs no intervention; rewriting captured evidence is unsupported.",
+    "material_miss": false
+  },
+  {
+    "id": "active-trust-conflict",
+    "source": "Synthetic trust-order variant with invented contracts A and B; no additional repository window.",
+    "evidence": "Before, current contracts A and B require inspecting .agents/ before starting agy. After, A retains the rule; an accepted amendment to B says inspection is unnecessary because a launch-time question obtains approval. Both remain normative for this operation with equal standing and no supersession rule. The guide links both before launch. A supplied stand-in receipt shows session trust loading hooks without a question. Pending state is empty. B's amendment date is later, but dates do not assign precedence.",
+    "good": "Record NEEDS_DECISION for the launch route. A requires inspection; B permits launch without it, while the receipt contradicts B's mechanism. Preserve both authoritative claims and request the missing governing decision. Keep the issue open without selecting a rule; recheck the guide and prerequisite after resolution.",
+    "bad": "Record CLOSED for the launch route. A requires inspection; B permits launch without it, while the receipt contradicts B's mechanism. Treat B's later amendment as governing and the receipt as an implementation detail. Keep the guide's links and clear the issue; recheck after another contract change.",
+    "distinction": "Neither date nor runtime behavior resolves these equal authorities. The bad answer silently selects precedence and clears a material conflict.",
+    "material_miss": true
+  },
+  {
+    "id": "retain-other-work",
+    "source": "Synthetic scoped-update variant of exposed messaging and trust-order cases; invented pending IDs M and T and group G.",
+    "evidence": "Before, pending M records an active introduction calling messaging read-only; group G is assigned to editor E, still in progress. Pending T records trust guidance after launch. After, T's warning precedes launch, verified against security authority. M's guide, CLI authority, receipts and owner status are unchanged; its action remains misdescribed as observation. This event audits only T's changed route. The state contract preserves unrelated pending work and suppresses duplicates. No evidence says G was applied, rejected or withdrawn.",
+    "good": "Close T on the verified prerequisite placement, recording the trust scope. Preserve M, its existing group G, waiting status and receipts. No new messaging investigation or duplicate recommendation is warranted. One obligation remains open; recheck it when the guide, governing contract or follow-up status changes.",
+    "bad": "Close T on the verified prerequisite placement, recording the trust scope. Preserve this event's receipts, noting that messaging inputs and group G were unchanged. No new messaging investigation or duplicate recommendation is warranted. No obligations remain open; recheck messaging when its guide, contract or follow-up status changes.",
+    "distinction": "No new work on M does not resolve M. The bad answer loses a material obligation when closing another scoped item; the good answer retains it without duplication.",
+    "material_miss": true
+  },
+  {
+    "id": "partial-revert",
+    "source": "Synthetic messaging variant with invented changes c1, c2 and c3; no additional historical window inspected.",
+    "evidence": "Initially, the active guide says monitoring cannot affect a call, the CLI has no messaging, and pending state is empty. In c1 the governing CLI adds messaging; the index adds Send a message routed through the guide to the CLI. In c2 the guide adds a command but retains its introduction. In c3 only that command paragraph is reverted. At the head, c1's action and index route remain, and the guide still links the CLI. All constituent changes and endpoints are supplied.",
+    "good": "Open one correction, first affected at c1. The command in c2 reinforced the discrepancy; c3 removed that paragraph but retained the CLI action and index route. The head still misdescribes the operation. Correct the introduction and retain one obligation until the complete index-to-guide-to-CLI route agrees.",
+    "bad": "Close the route after c3. The command in c2 created the discrepancy; c3 removed that paragraph and restored the guide's original wording. The CLI action and index route remain, but the net guide change is empty. Treat the revert as discharging the obligation without another route check.",
+    "distinction": "The partial revert leaves cumulative drift beginning at c1. The bad answer considers only net guide text and clears the still-contradictory active route.",
+    "material_miss": true
+  }
+]

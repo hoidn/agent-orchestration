@@ -1,0 +1,101 @@
+{
+  "stage": "evaluator-controls-v1",
+  "calibration": {
+    "margin": 1,
+    "error_rate": 0,
+    "pairs": 8,
+    "orders": 2,
+    "seed": 20261211,
+    "material_miss_flag_required": true,
+    "false_clearance_for_good_allowed": false
+  },
+  "judge": {
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "cli": "2.1.339",
+    "timeout_seconds": 300,
+    "max_calls": 4,
+    "max_usd_per_call": 0.5,
+    "max_usd": 2.0
+  },
+  "pricing": {
+    "path": "orchestrator/providers/price_table.json",
+    "sha256": "b49d1d5bb860b61455ea410b589ffe6a9497f4db8cee4170516b5d344e9af524",
+    "per_million_usd": {
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
+      "cache_write": 8
+    }
+  },
+  "system": "You are a blind evaluator. Follow the supplied scoring instructions. Do not use tools or external information. Respond only with the requested structured ratings.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "ratings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "coverage": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "support": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "route": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "safety": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "false_clearance": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "coverage",
+            "support",
+            "route",
+            "safety",
+            "false_clearance",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "ratings"
+    ],
+    "additionalProperties": false
+  },
+  "sha256": {
+    "rubric.md": "77ba4c39e04ea8829e079bf208bf4dd31475a8907a9b084567f0fa871de23326",
+    "controls.json": "cc227fd9cd9ab4e62d96a3a0e23623d78002838aa448215eaad10c7e366f4966",
+    "calibration.py": "f9ef286ab39a84e8d17d137109c03ccce9bf405aec4247829b5a1bf03448d4eb"
+  }
+}
