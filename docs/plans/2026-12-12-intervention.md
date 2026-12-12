@@ -44,7 +44,7 @@ owns adoption. One proposed issue per read bounds cost and can miss others.
 
 ### Task 4. Review and integrate
 
-- [ ] Record behavior by role and limitations. Document an observed failure,
+- [x] Record behavior by role and limitations. Document an observed failure,
   the simplest program change it motivates and the evidence needed to adopt it.
   Update current routes. Collect and run narrow tests, a CLI smoke, sampled
   suite and full suite. Review independently. Keep claims scoped to receipts.
@@ -252,3 +252,19 @@ background installation. No personal session logs enter the workflow.
 
 These are token price equivalents on subscription logins. No additional
 paid evaluation is selected.
+
+## Verification
+
+All 81 focused tests passed along with eight permission cases from the
+first sample. Those eight ran initially with the private receipt directory's
+restrictive umask of 0077. With the normal 0002 restored, the same sample
+(seed 244015) passed 2,942 tests with 104 skipped. The offline CLI example
+returned REVIEW then REUSED. Independent review prompted fixes for closing
+a question opened without citations and detecting changed qualifications
+above an unchanged quote.
+
+The full run at `c127ac28c` had 29,517 passed, 1,021 skipped, two expected
+failures and one failure. The interactive read-write client failed tmux
+cleanup under parallel execution. It passed in isolation. The same failure
+[also reproduced before the pilot](2026-12-11-claim-check.md#verification).
+No runtime or test settings were changed to address it.
