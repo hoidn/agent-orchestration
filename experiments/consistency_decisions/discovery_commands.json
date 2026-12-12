@@ -1,0 +1,8 @@
+{
+  "$schema": "workflow-command-boundaries.v1",
+  "shared_closure": ["respond.py", "followup.py"],
+  "commands": {
+    "reconcile": {"stable_command": ["python", "respond.py", "reconcile"]},
+    "follow": {"stable_command": ["python", "respond.py", "follow"]}
+  }
+}
