@@ -97,3 +97,14 @@ reintroduce the interruption. No hook was installed. Before expanding this
 pattern, observe a fresh result change, whether the operator would have
 requested a pass, what work the brief saved, and any missed obligation outside
 the registered count. Include the cost of maintaining the binding.
+
+### Verification
+
+All 34 focused tests passed. The sample passed 2,937 tests on seed
+`150854`. The full run at `d58b745d8` failed with 29,473 passed, 1,021
+skipped, two expected failures and three failures. The late thread rollout,
+parallel spend cap and interactive read-write client tests all passed
+in isolation. Running them alongside the 34 pilot tests with 16 workers
+reproduced only the interactive client's tmux cleanup failure. That same
+failure also reproduced running just the three selectors with 16 workers
+on the pre-pilot commit `a311d4842`. No runtime or test settings were changed.
