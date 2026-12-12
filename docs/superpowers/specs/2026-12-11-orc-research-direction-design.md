@@ -1,9 +1,10 @@
 # Which decisions should an ORC workflow make?
 
-**Research direction approved by the owner on 11 December 2026.** Begin with the
-[consistency decision replay](../../plans/2026-12-11-consistency-decisions-plan.md).
+**Research direction approved by the owner on 11 December 2026.**
 The [roadmap](../../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md) owns priorities.
-The [registered comparison](../../plans/2026-12-10-seed-selection-plan.md) owns its arms, task split, approvals and decision rules.
+Use the [scripted replay](../../../experiments/consistency_decisions/README.md) to inspect how a known question is handled.
+The [discovery plan](../../plans/2026-12-11-consistency-discovery-plan.md) covers finding those questions in ordinary changes.
+The [deferred coding study](../../plans/2026-12-10-seed-selection-plan.md) owns its own arms, task split, approvals and decision rules.
 The examples below are design sketches. For runnable programs use the [catalog](../../../workflows/README.md)
 and [drafting guide](../../lisp_workflow_drafting_guide.md).
 

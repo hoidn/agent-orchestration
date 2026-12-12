@@ -1,10 +1,11 @@
 # Seed Selection: A Few Simple Workflows That Measurably Do Well
 
 **Deferred by the owner’s 11 December 2026 [research decision](../superpowers/specs/2026-12-11-orc-research-direction-design.md#which-experiments-to-defer).**
-The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
-takes priority. S2 through S7, including S2L and S7a, are deferred.
-Retain S1 only if a selected comparison needs the host proof. The replay
-does not. The registered tasks, arms, split and caps remain unchanged.
+The [consistency discovery study](2026-12-11-consistency-discovery-plan.md)
+takes priority after the [scripted replay](2026-12-11-consistency-decisions-plan.md#replay-evidence).
+S2 through S7, including S2L and S7a, are deferred. Retain S1 only if a
+selected comparison needs the host proof. The registered tasks, arms,
+split and caps remain unchanged.
 See the [ledger](#13-ledger) before considering any start.
 
 On 10 December the coordinator accepted this design and approved the

@@ -128,12 +128,12 @@ Durable state is a single validated JSON document written by atomic replacement 
 - [x] Document the command and outputs. Each decision row links to evidence and names its action, scope, outstanding dependency and reopening condition. Label judgments `scripted development control`, provider calls `0 real`, and correction output `recommendation only`. Routine no-action rows need no notification.
 - [x] Run `pytest --collect-only -q tests/experiments/test_consistency_decisions.py` and `pytest -q tests/experiments/test_consistency_decisions.py`. Then run the README replay command against the real pinned history as the orchestrator smoke and end-to-end usage check. Confirm the inspected checkout has no new modifications attributable to replay.
 - [x] Run `python scripts/check_doc_links.py experiments/consistency_decisions/README.md docs/plans/2026-12-11-consistency-decisions-plan.md` and require `ok`.
-- [ ] Use the tmux skill for `pytest -q -n 16 --dist=worksteal --sample 10`. Preserve a failing seed and fix relevant failures without weakening checks. Run `pytest -q -n 16 --dist=worksteal` once when this finished line of work is merged, as required by `AGENTS.md`.
+- [x] Use the tmux skill for `pytest -q -n 16 --dist=worksteal --sample 10`. Preserve a failing seed and fix relevant failures without weakening checks. Run `pytest -q -n 16 --dist=worksteal` once when this finished line of work is merged, as required by `AGENTS.md`.
 - [x] Obtain independent whole-change review. The coordinator inspects the final diff, fresh verification and remaining limits, records them below, and commits only this task's files. No launch with a live provider or claim of measured utility belongs to completion.
 
 ## Moving from replay to fresh evaluation and human use
 
-After this slice works, select a separate evaluation plan before provider spend. Take consecutive historical ranges without selecting on later fixes, reserve the exposed examples above for development, and independently enumerate reader obligations before recommendations are shown. Include no-documentation changes, ordinary no-ops, complete updates, cumulative drift, reversions and unresolved decisions. Hide later actions from candidates and use later fixes only as adjudication leads.
+The [discovery plan](2026-12-11-consistency-discovery-plan.md) takes up the next question. Its calibration and comparison tranches require separate selection before provider spend. Take consecutive historical ranges without selecting on later fixes, reserve the exposed examples above for development, and independently enumerate reader obligations before recommendations are shown. Include no-documentation changes, ordinary no-ops, complete updates, cumulative drift, reversions and unresolved decisions. Hide later actions from candidates and use later fixes only as adjudication leads.
 
 Freeze family qualification, natural model/effort difficulty comparison, separate blind evaluator controls, useful differences, uncertainty analysis, models, reasoning efforts, frozen prices and spend caps under the owner's experiment rules. Qualification work receives its own declared tranche. No quality-comparison candidate or judge calls begin before both qualification requirements pass. Use strong non-Fable workflow authors, cheap worker arms where appropriate and subscription credentials only.
 
@@ -174,3 +174,11 @@ Independent review caught possible cross-event resume, dropped dependency inform
 Document links, JSON parsing, diff and function complexity checks passed. Development-agent work supplies no experimental outcomes. The judgments here were scripted, so the replay measures neither the quality of discovery nor the cost of real review.
 
 The 10% random suite passed on seed `931845` with 2,930 passed, 104 skipped and 14 warnings.
+
+The full suite at `7290fc6c8` ran for 21m 41s with 29,415 passed, 1,021 skipped, two expected failures, 225 warnings and two failures. The nested public CLI test loaded an older editable installation outside the checkout and rejected target 2.40. The interactive read-write client reported a tmux cleanup failure that did not recur in isolation. Both selectors passed together with the checkout on `PYTHONPATH`. The full run remains recorded as failed.
+
+```sh
+PYTHONPATH="$PWD" pytest -q tests/test_workflow_evaluated_item_io.py::test_nested_public_orchestrator_clears_parent_coordinate_in_own_serial_launch 'tests/test_workflow_evaluated_interactive_turn.py::test_agy_hold_by_a_read_write_client_until_it_detaches[read_write]'
+```
+
+The revised guide ran through all seven events. Its separate coverage check also rejected a completed controller with seven incomplete decisions against an empty Git repository. This exposed control is recorded in the [discovery plan](2026-12-11-consistency-discovery-plan.md).

@@ -1,5 +1,11 @@
 # Seed improvement on development tasks
 
+**Current priority.** Follow the [roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#phase-5-seed-set-calibration-then-seed-selection)
+for work selection. [Consistency discovery](2026-12-11-consistency-discovery-plan.md)
+comes first. The four-call Haiku comparison below retains its separate
+conditional approval. Its December window establishes eligibility within
+this pilot only. The local model results are a different experiment.
+
 The seed-selection pilot paid for a planning call on every task. It produced the same eight pass/fail outcomes as direct Sonnet. This development pilot tests two changes in the timing of information and model spend. The existing [selection study](2026-12-10-seed-selection-plan.md) owns its eight registered arms, task split, approvals and confirmation. These prototypes use its workflow interface and existing check boundaries.
 
 ## Candidates
@@ -56,7 +62,7 @@ To prepare either arm, run `python -m experiments.seed_select.development.tinygr
 | --- | --- | --- |
 | 2026-12-10 | The candidate scorer gave each empty patch 0 and each upstream production-only patch 1. All four controls used the same CPU and PyTorch settings. The predeclared gap was met on both tasks, with zero errors. Through the public workflow CLI the two gradient control runs exposed an identical patch hash and both scored 1. These were known-control and input-delivery checks. No candidate quality comparison has run. | [Four separate scorer receipts](/home/ollie/seed-select-results/development/tinygrad-candidate-46apmfq5/controls.json) · [Preparation through final patch and score](/home/ollie/seed-select-results/development/tinygrad-cli-chain/verified.json) |
 
-The independent review accepted the fixture pack and scorer at `645301a9d`. Eleven targeted tests passed. The repository’s 10% sample passed with seed 113497 (2,926 passed, 104 skipped). The four-call paired run remains the next model experiment, with USD 0 spent.
+The independent review accepted the fixture pack and scorer at `645301a9d`. Eleven targeted tests passed. The repository’s 10% sample passed with seed 113497 (2,926 passed, 104 skipped). The four-call paired run remains unstarted within this pilot, with USD 0 spent.
 
 ## Local model comparison, December 10
 

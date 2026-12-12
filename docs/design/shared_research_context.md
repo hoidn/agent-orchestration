@@ -76,6 +76,14 @@ The module filename is `shared_research.orc`. The stand-in check used `{"provide
 
 **Retry check.** Let training finish, fail scoring once, then resume. With the brief, the researcher ran once and all three worker attempts received the same fact. With the session, I appended a record to the simulated source before resume, keeping its ID. The run succeeded with training's original result and scoring's new result. Their source receipts showed 84 and 103 bytes and different hashes. A successful run can therefore mix source versions. Use the brief by default when the session might change.
 
+The two-worker retry is a development observation. Its original stand-in and receipts are not part of the repository. To check the underlying [provider contract](../../specs/providers.md#provider-calls-from-an-existing-session), run these [stand-in tests](../../tests/test_provider_fork_session.py) from the repository root.
+
+```sh
+pytest -q -p no:cacheprovider tests/test_provider_fork_session.py -k 'test_claude_fork_run or test_committed_fork_is_reused_without_its_source or test_failed_fork_attempt_forks_again_on_resume'
+```
+
+They check the source receipt, reuse of a committed result and a new fork after failure. They use a Claude stand-in and leave the source unchanged across retry. To audit a worker pair, compare the `size` and `sha256` fields beside each contributing attempt's `prompt.txt`, including a reused attempt from before the interruption.
+
 ## The missing handoff
 
 [Provider calls from an existing session](../../specs/providers.md#provider-calls-from-an-existing-session) accept an ID for Claude, Codex or agy. A fork copies conversational history, leaving the source alone. It does not clone the filesystem. Do not use append for parallel workers. An [Agent initialized from a session](agent_session_fork.md) is a separate unimplemented design. The evaluated frontend [refuses session artifacts and portable context capture](../../orchestrator/workflow_lisp/closed/effects.py). An ordinary typed research result cannot currently expose its own authenticated native session identity to the next step.

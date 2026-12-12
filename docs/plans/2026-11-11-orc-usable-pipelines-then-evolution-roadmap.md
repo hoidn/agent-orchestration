@@ -2,8 +2,9 @@
 
 **Status: Selected 2026-11-11 by owner approval (revision 2).** This page is
 the project's current roadmap. It owns order, gates and dispositions; accepted
-designs and `specs/` own behavior. Selection authorizes no provider spend:
-each experiment budget is requested when its phase starts. The
+designs and `specs/` own behavior. The coordinator selects and records
+provider budgets in each experiment ledger under the [experiment rules](../../AGENTS.md).
+Roadmap selection alone authorizes no spend. The
 [evaluated-execution delivery plan](2026-09-29-workflow-lisp-evaluated-execution-plan.md)
 keeps its own remaining work as [Dispositions](#dispositions) states. This
 page is not a source of copyable examples.
@@ -18,15 +19,17 @@ sets the criteria for choosing seeds. A workflow earns adoption by
 moving the quality–cost frontier on a real task or by completing a recurring
 batch that currently needs a person. Measure human review and compute separately.
 
-1. Start with the [consistency decision replay](2026-12-11-consistency-decisions-plan.md).
-   Decide **when this repository needs a consistency pass**. Trace a
-   changed promise to the reader action it affects. Skip a covered change,
-   investigate an uncertainty and group related gaps for one correction.
-   Keep unresolved questions until their evidence changes.
-2. Compare that decision with a simple rule, a capable agent using the
-   same skill and a script with the same recovery options. Audit skipped
-   work. Count material misses, needless passes, operator time and cost
-   across the whole incoming stream. Measure [what an independent reader adds](#evidence-for-better-seeds).
+1. Decide **when this repository needs a consistency pass**. The
+   [runnable replay](../../experiments/consistency_decisions/README.md)
+   starts with known questions. Next, [find the questions in ordinary changes](2026-12-11-consistency-discovery-plan.md).
+   Trace a changed promise to the reader action it affects. Skip a covered
+   change, investigate uncertainty, group related gaps for one correction
+   and retain unresolved questions until their evidence changes.
+2. Compare that decision with file rules, a capable agent using the same
+   skill and a script with the same recovery options. Audit whole ranges
+   independently, including work everyone skipped. Count material misses,
+   needless passes, operator time and cost across the incoming stream.
+   Measure [what an independent reader adds](#evidence-for-better-seeds).
 3. Test the same judgment on [PtychoPINN comparisons](../superpowers/specs/2026-12-11-orc-research-direction-design.md#ptychopinn--which-results-can-we-still-use).
    When an assumption changes, which fits can be reused, which evaluations
    need repeating and which claims need review? Start from saved evidence.
@@ -35,8 +38,9 @@ batch that currently needs a person. Measure human review and compute separately
 
 The [seed selection ledger](2026-12-10-seed-selection-plan.md#13-ledger)
 defers S2 through S7, including S2L. Keep the S1 host proof only if a
-selected comparison needs it. The initial replay uses saved evidence and
-stand-ins. It needs no live provider or host proof.
+selected comparison needs it. The separate [seed improvement pilot](2026-12-10-seed-improvement-pilot.md)
+keeps its own conditional approval and follows discovery in priority.
+The replay and workload measurements used no live provider or host proof.
 
 **Scope.** The December decision updates [decision 8](#owner-decisions).
 Calibrate each task family and its evaluator before a paid quality comparison.
@@ -128,7 +132,7 @@ From the reviewers' memory of the literature; verify before citing.
 Phase 0 ─ Phase 1 ─┬─ Consumer thread (continuous, selects Phase 3 and 4 items)
                    ├─ Phase 2 ─ Phase 3 ─ Phase 4
                    └─ Lane D (background, time-boxed)
-Phase 5 starts with the consistency decision replay. The coding screen is deferred.
+Phase 5: scripted replay → discover reader tasks → compare on fresh work. Coding screen deferred.
 Phase 5b keeps its own gates. Experiment ledgers govern paid work, including Phase 6.
 ```
 
@@ -728,13 +732,21 @@ every removed test is listed with the code it covered".
 
 ### Phase 5: Seed set (calibration, then seed selection)
 
-**Selected first.** The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
-tests the workflow's control flow on recorded changes. A replay with
-stand-ins cannot establish effectiveness.
+**Current question.** Can ORC discover when a reader needs help without
+being told what to check? The [seven scripted visits](2026-12-11-consistency-decisions-plan.md#replay-evidence)
+verified decision reuse, grouping and recovery. They supply no effectiveness estimate.
+
+In [two consecutive-history samples](2026-12-11-consistency-discovery-plan.md#task-1-measure-the-workload),
+a broad file rule would launch 18 passes in 18 batches. Excluding plans
+and reports would launch eight. Which of the ten skipped batches needed
+attention? Either rule could also miss a change visible only in code.
+Use the [discovery plan](2026-12-11-consistency-discovery-plan.md) to
+define a blind audit and qualify both the task family and evaluator.
+Keep the comparison on fresh work separate from those checks.
 
 #### Evidence for better seeds
 
-**After replay.** Compare ORC with the file-change rule, a capable agent and
+**Baselines.** Compare ORC with both file rules, a capable agent and
 a script with the same recovery options. The [comparison](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it)
 counts correct work completed without intervention, misses, unnecessary
 edits, operator time and priced compute.
@@ -1101,11 +1113,11 @@ After them come the [parked work](#parked-work), the
   replacement rule are not selected.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
-- Phase 5, updated 2026-12-11. The [consistency decision replay](2026-12-11-consistency-decisions-plan.md)
-  is next. [Reader behavior and shared research](#evidence-for-better-seeds)
+- Phase 5, updated 2026-12-11. The [scripted replay](2026-12-11-consistency-decisions-plan.md#replay-evidence)
+  is complete. [Discovery and blind audit](2026-12-11-consistency-discovery-plan.md)
+  come next. No discovery comparison tranche is open. [Reader behavior and shared research](#evidence-for-better-seeds)
   are conditional follow-ons. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
-  retains its offline kit. S2 through S7 are deferred. No S1 run is needed
-  for the replay.
+  retains its offline kit. S2 through S7 are deferred.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
 - Phase 5b, MLE-bench (steps 10 to 12; decision 17): [plan](2026-11-15-mle-bench-family-plan.md), accepted for its Tasks 1 to 9. On `main`: Tasks 1 to 9 and 10a, that is the fixture and the task wrapper, the verifier path, the withholding check, the configuration as data, the wrapper around the launcher, the readout, the fixture on containers (images named `mle-bench.invalid/<name>@<store digest>`, which Harbor's teardown keeps), the independent review, the zero-spend rehearsal on containers (reviewed ready, merged 2026-11-29, `0d8f8477`) and the download script (`a819e351`). The 16 GB revision (the RTX 5080 with 16 GB as the GPU class; Task 11 needs PyTorch 2.7 or later; rulings R-a to R-i) merged the same day; the whole suite on the merge: 25,442 passed, 4 known failures (ledger row of 2026-11-29, `31f1d908`). Tasks 10 to 16 wait for the owner's actions 1 to 9 ([open owner decisions](#open-owner-decisions)); how the account name is searched for was ruled on 2026-11-30 (R-j: by `fetch.sh` itself, a change built and reviewed with Task 10). Nothing is spent and nothing paid is approved.
 - Experiment models, the third tier: [plan](2026-11-23-gpt-6-luna-third-tier-plan.md). T1 to T8 are on `main` (2026-11-25, `de952c1f`): the price row, the model guard and the scan, Codex 0.171.0 pinned, the Codex unit and its login check, the model-to-CLI map and the `luna_smoke` tranche, all run offline with a stand-in `codex`. No `gpt-6-luna` call has been made. The Luna smoke is not among the second seed-set study's tranches, and that study's kit refuses it, so it needs a decision of its own (the Luna plan predates the stop). T9 (Luna in the mutation model set) waits for a search launcher.

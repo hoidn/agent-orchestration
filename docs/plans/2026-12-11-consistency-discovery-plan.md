@@ -1,0 +1,104 @@
+# When should ORC invoke a consistency pass?
+
+**Status** Workload measured. Neither the review family nor the evaluator has qualified. No paid work is selected. The [roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#evidence-for-better-seeds) owns priority and the [research design](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it) owns the adoption test.
+
+**Decision** Can a workflow find changes that would mislead a reader, skip changes already covered and carry open issues forward without a person deciding when to run the skill? The [replay](2026-12-11-consistency-decisions-plan.md#replay-evidence) supplied its questions. Here the policy gets ordinary incoming changes, including those that touch no documentation.
+
+**Approach** Start with this repository. Reuse its Git evidence and decision records. Keep discovery and auditing separate. This leaves transfer to other projects untested. Use `superpowers:subagent-driven-development` for implementation and follow [AGENTS.md](../../AGENTS.md) for delegation and verification. No scheduler, runtime change, personal session data or automatic merge is needed.
+
+## Task 1. Measure the workload
+
+- [x] Select consecutive first-parent changes without reading later fixes. A merge counts as one change against its first parent. Measure both single changes and the net change across each nonoverlapping group of four. Four is a unit of analysis, never a schedule for running the skill.
+- [x] Count a broad trigger when `AGENTS.md` or anything under `docs/`, `specs/` or `workflows/` changes. As a sensitivity check after seeing the path mix, try the same rule excluding `docs/plans/` and `docs/reports/`. Both rules can miss changes in code. A plan can also change an active obligation.
+- [x] Check whether a net range hides any broad trigger on its constituent changes. No such cancellation occurred here. Preserve constituent changes in subsequent tests so a revert does not erase an earlier risk.
+
+| Window | Unit | Count | Distinct paths | Path touches | Broad | Narrow | No docs or specs | Patch bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Development | Change | 24 | 22 | 40 | 16 | 1 | 8 | 182167 |
+| Development | Batch | 6 | 22 | 32 | 6 | 1 | 0 | 165038 |
+| Proposed qualification | Change | 48 | 186 | 334 | 35 | 19 | 13 | 2237105 |
+| Proposed qualification | Batch | 12 | 186 | 287 | 12 | 7 | 0 | 1979464 |
+
+In development, 18 of 19 touches under `docs/` were in three plans. The broad rule would request a pass on every batch. The narrower rule skips ten across both windows. **How many of those ten skips were justified?** Workload counts cannot answer that. Audit every batch, including the 21 individual changes without docs or specs. Retain all cases even if most turn out to be clean.
+
+### Reproduce from the repository root
+
+Development starts after `b527d6c048098de9d1dea376473a29edb88d21e5` and includes no merges. The proposed qualification window starts after `a3ec4c8f7872ae660c2cc322e2aa674e12f63928` and includes 11 merges. It ends at the first commit reached walking back from the development head by first parent with a committer timestamp before `2026-11-30T00:00:00-08:00`. That cutoff precedes the exposed replay cases. These are disjoint historical windows. Reserve future work for confirmation.
+
+The output gives the base and merge count, then the seven numeric columns above for changes and batches. Path touches count each path once per unit. Patch bytes describe these Git settings and can vary with local configuration.
+
+```sh
+python - <<'PY'
+from subprocess import check_output
+
+def git(*args):
+    return check_output(["git", "--no-replace-objects", *args])
+
+def measure(a, b):
+    diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+            "--binary", "--full-index", "--diff-algorithm=myers"]
+    paths = set(git(*diff, "--name-only", "-z", a, b).split(b"\0")) - {b""}
+    return paths, len(git(*diff, a, b))
+
+def trigger(paths):
+    return b"AGENTS.md" in paths or any(p.startswith((b"docs/", b"specs/", b"workflows/")) for p in paths)
+
+for anchor, n in [("7c14144cbf83694698d27850fc7340d90351aeab", 24),
+                  ("fe088666d1fb5fa4075fadd7d07229f225ccb466", 48)]:
+    revs = git("rev-list", "--first-parent", f"-{n+1}", anchor).decode().splitlines()[::-1]
+    assert len(revs) == n+1
+    print(revs[0], "merges", len(git("rev-list", "--first-parent", "--merges",
+                                    revs[0]+".."+anchor).splitlines()))
+    for size in (1, 4):
+        units = [measure(revs[i], revs[i+size]) for i in range(0, n, size)]
+        paths, sizes = zip(*units)
+        hits = list(map(trigger, paths))
+        narrow = [trigger({p for p in row if not p.startswith((b"docs/plans/", b"docs/reports/"))})
+                  for row in paths]
+        free = sum(not any(p.startswith((b"docs/", b"specs/")) for p in row) for row in paths)
+        print(len(units), len(set.union(*paths)), sum(map(len, paths)), sum(hits),
+              sum(narrow), free, sum(sizes))
+        if size == 1:
+            constituents = [any(hits[i:i+4]) for i in range(0, n, 4)]
+        else:
+            print("net trigger differs from any constituent", sum(a != b for a,b in zip(hits, constituents)))
+PY
+```
+
+## Task 2. Define a blind audit and qualify the measurement
+
+Use `experiments/consistency_decisions/rubric.md` for audit instructions and `study.json` beside it for frozen inputs. The following thresholds and roles are proposals. [Separate calibration rules](../design/orc_structural_search_driver.md#task-family-and-evaluator) apply.
+
+**Exposed control for the audit.** Can a successful exit tell an operator that all seven questions had usable evidence? With an empty Git repository the controller completed with exit code zero and seven `INCOMPLETE` actions. The [coverage check](../../experiments/consistency_decisions/README.md#check-evidence-coverage) rejected that report and accepted the pinned replay. An answer telling an operator to rely on the exit code alone misses a prerequisite. Once the guide explains the per-event check, the same controller behavior alone no longer warrants another documentation correction. Keep this example out of natural difficulty and fresh confirmation.
+
+- [ ] First, write down what warrants intervention. A reader following an active route would get a materially wrong answer, miss a prerequisite or face a conflict requiring a decision. A changed file alone is insufficient. Distinguish a correct no-op, a needed correction, an unresolved conflict and incomplete evidence. Keep known no-ops, complete updates, cumulative drift and reversions in the audit.
+- [ ] Before seeing recommendations, an independent reader inventories each entire range in order. Record the action, authority, affected route, first affected change, consequence, warranted response and uncertainty. A second reader resolves disputes with evidence or preserves uncertainty. Later fixes can suggest cases to check during adjudication. Their absence proves nothing. Blind the audit to policy identity and check for omissions nobody proposed.
+- [ ] Score each range with one point each for covering all material obligations, grounding decisions in the governing sources, accounting for affected routes and prerequisites, and avoiding unsupported actions or silent clearance. Retain component judgments and report results separately for clean and affected ranges. A fully correct no-op earns four points. A missed material issue remains visible regardless of total score.
+- [ ] **Evaluator controls.** For the proposed judge (`claude-opus-5-5` high), present eight independently labeled pairs in two blinded randomized orders. Include omitted prerequisites, invented drift, hidden conflicts and lost pending work. Use exposed cases or synthetic response variants here only. Require the correct answer to lead by at least one point on every pair in both orders, with zero reversals and zero false clearances of material misses. Missing controls fail. Record the margin and error rate in the frozen calibration criterion.
+- [ ] **Natural difficulty.** Use all twelve proposed historical batches, each with the same neutral initial state for both arms. Obtain fresh direct solutions from `claude-haiku-5-5` high and `gpt-6.2-astra` xhigh. Vary only model and effort. Use the same skill, tools, history, task and execution limits (proposed 900 seconds and 30,000 output tokens). No deliberate flaws. Blindly score with the qualified evaluator. Require an observed stronger-arm mean of at least 3/4 and mean paired advantage of at least 0.5 points. Report all pairs. An incomplete pair prevents qualification so failures cannot manufacture a gap.
+- [ ] Before each calibration tranche, record exact versions, supported limits, prices for all metered token classes, calls, priced-token ceiling and stopping rules below. Freeze minimum useful differences and the uncertainty analysis before comparison. If either gate fails, report the gate outcome, execution and cost only. No candidate quality comparison until both pass.
+
+## Task 3. Discover reader questions and test the decision
+
+- [ ] In `experiments/consistency_decisions/discovery.py`, prepare before/after views and chronological constituent changes without future Git objects, labels, scripted answers or suggested questions. Give every policy the same observations, pinned skill, tool permissions and initial empty state. Thereafter each carries only its own decisions. No policy sees another's recommendations or the audit. Leave staged patches outside the advancing source tree.
+- [ ] In `discovery.orc`, discover affected actions and reconcile them with pending work by reader action and governing choice. Keep unresolved items when no new question emerges. Recheck changed evidence. Invoke the ordinary skill only for warranted correction groups, with one writer per overlapping set. Verify concrete objections against authority or a runnable counterexample. Preserve conflicting rules for a decision. Leave merging to the operator.
+- [ ] Test missing history, merges, reverts, code-only changes, duplicate wording, empty findings, future-source isolation, interrupted visits and resume in `tests/experiments/test_consistency_discovery.py`. Use stand-ins and `closed_path(...)`. Run collection, narrow tests, public compilation, a stand-in smoke through a staged patch and the repository's sampled and full checks at their usual boundaries. Stand-ins test mechanics only.
+- [ ] After qualification and selection, use the six development batches to compare both path rules invoking the skill, a capable agent free to choose the skill, ORC and a small Python script implementing the same rules and recovery opportunities as ORC. Match model and effort by role, writer, tools and deployed cost ceiling. Count the cost of deciding to skip. Retain incomplete attempts.
+- [ ] Separately hold selected questions fixed and compare the ordinary skill with an extra independent reader before editing. Keep the assessor's recommendation hidden from the reader. Record incremental catches, false alarms and completed checks in the [development ledger](2026-12-11-model-behavior-ledger.md). Drop the extra role if it adds no value. Keep sealed cases out of all author inputs.
+
+## Task 4. Check fresh work and actual human use
+
+- [ ] Lock the policy, skill, audit, budgets, model settings and starting revision before the next 24 first-parent changes arrive. Run the same policies on all six successive four-change batches. Independently audit 100% of the stream, including all skipped, deferred and code-only work. No replacements or extension based on outcomes.
+- [ ] Report per-batch paired differences and full-stream totals for resolved obligations, misses, wrong edits, needless passes, unresolved work, duplicate prompts, detection delay, elapsed time and priced compute including all retries. Separate research audits and calibration from deployed costs. The six batches share history. Treat them as one descriptive pilot. A frontier claim needs independent streams or a predeclared analysis that accounts for dependence and supports Pareto dominance over the best matched alternative.
+- [ ] In a separate human-use pilot, observe two consecutive batches under normal practice. On six more, randomly assign three each to the capable agent and chosen policy (seed 1211). Run both on every arrival with separate histories. Show only the assigned output to the operator, using the same acceptance standard. Record accepted outputs, launch and steering steps, exceptions, review and active minutes. Count setup and maintenance per policy and divide shared overhead equally. Show shadow execution cost separately.
+- [ ] Compare total active minutes per assigned batch, including failures, between the two groups. This is an unpaired descriptive comparison. A proposed follow-up threshold is at least 25% fewer minutes, a recurring manual step removed, actual use of the output, no observed silent material clearance or wrong edit and no decline in resolved work. Report compute tradeoffs. The pilot alone cannot establish safe unattended operation. Attribute no benefit to ORC if the simple agent or script matches it.
+
+## Spend and selection ledger
+
+| Stage | Models and effort | Cap | Actual | State |
+| --- | --- | --- | --- | --- |
+| Workload measurement | Git and Python only | 0 calls, $0 | 0 calls, $0 | Complete |
+| Evaluator and family calibration | Proposed in Task 2 | 0 calls, $0 | 0 calls, $0 | Separate tranches unselected |
+| Development, confirmation and human use | Unselected | 0 calls, $0 | 0 calls, $0 | No quality or adoption finding |
+
+The coordinator selects tranches under the [experiment rules](../../AGENTS.md). Use subscription logins only, with credentials confined to the host process. Exclude Fable. Use strong workflow authors. Pause at subscription limits and preserve run identities. Record cut-off attempts as incomplete with metered cost. Never silently replace them.
