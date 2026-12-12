@@ -10,7 +10,7 @@
 
 - [x] Build `failure_triage/triage.orc`, its commands and an acceptance test in `tests/experiments/test_failure_triage.py`. Consume a real pytest summary, a candidate checkout and a baseline. Reject malformed input and incomplete reruns. Preserve the original failure even on a green retry.
 - [x] Replay the [claim check](2026-12-11-claim-check.md#verification) three failures and the [intervention](2026-12-12-intervention.md#verification) permission sample on today's code. Compare with plain rerunning the selectors. Isolate each failure, conditionally check the environment or grouped execution and compare with base when useful. Require every selector accounted for and a verified disposition beyond a plain rerun on at least one batch. Check fresh logs independently against the earlier operator decisions. Report differences.
-- [ ] Use the same workflow for new local suite failures when applicable. A passing retry supplies evidence about that run only.
+- [x] Use the same workflow for new local suite failures when applicable. A passing retry supplies evidence about that run only.
 
 ## Paper figure handoff
 
@@ -19,7 +19,7 @@
 
 ## Verification
 
-- [ ] Collect and run focused tests, dry-run and run each public workflow, check recovery after interruption and audit receipts. Review the diff independently and run the repository 10% sample. Keep all observed failures in the record.
+- [x] Collect and run focused tests, dry-run and run each public workflow, check recovery after interruption and audit receipts. Review the diff independently and run the repository 10% sample. Keep all observed failures in the record.
 
 ## Operator evidence
 
@@ -136,3 +136,20 @@ the public runs above and independent review passed. Sample 983666 passed
 2,945 tests with 104 skips and 14 warnings. Before the first paper dry run
 the launch script's unset-variable check conflicted with a conda deactivation
 hook. Removing that shell setting let the environment activate normally.
+
+**Fresh dispatch.** The full suite ran from the same staged workflow and
+test files committed as `6dc5f3703`. It ended with 29,533 passed, 1,021
+skipped, two expected failures, 225 warnings and one failure after 1,020 s.
+The read-write client's `interactive_cleanup_incomplete` failure recurred
+with `cleanup_backend_error`, as in the pre-existing reports above.
+
+Before completion, a one-run shell listener was set to pass the original log
+to triage on pytest exit 1. It launched `20261212T204552Z-n3wnnb` in `fresh`.
+The operator supplied the checkout pair and settings once, with zero
+selector or retry instructions after the failure. In 52 s the workflow
+extracted the test, ran it alone on `6dc5f3703` and `e4fa067cb`, ran the
+selector with 16 workers on the candidate, then skipped the conditional
+baseline group because the candidate group passed. All three retries passed.
+The receiver used the receipt to keep the full-suite failure open as
+unconfirmed on retry. The new comparison required no manual scheduling.
+One issue still needs investigation. No persistent watcher was installed.
