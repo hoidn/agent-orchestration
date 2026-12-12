@@ -758,6 +758,11 @@ can produce one focused consistency request. The [pilot](2026-12-11-claim-check.
 leaves discovery of unregistered claims, operator savings and the value of
 ORC over a script open.
 
+**Review beyond the diff.** A [four-change window](2026-12-11-consistency-discovery-plan.md#how-far-would-reviewing-only-changed-files-get-us)
+included only 48 of 98 eventual Markdown edits counted by group. Use the
+diff to ask what a reader can now do. Follow that question to the guide
+they would use, even if the guide has not changed.
+
 **First useful output.** Given the changes since the last review and its
 open questions, return only the corrections or decisions that need attention.
 Keep the grounds for each skip available for audit. For example, when a

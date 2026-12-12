@@ -21,6 +21,26 @@
 
 In development, 18 of 19 touches under `docs/` were in three plans. The broad rule would request a pass on every batch. The narrower rule skips ten across both windows. **How many of those ten skips were justified?** Workload counts cannot answer that. Audit every batch, including the 21 individual changes without docs or specs. Retain all cases even if most turn out to be clean.
 
+### How far would reviewing only changed files get us?
+
+Take the [19 consistency commits](../superpowers/specs/2026-12-11-orc-research-direction-design.md)
+at `7c14144cb`. Group adjacent selected commits along first-parent links.
+For each of the 12 groups, count each Markdown path modified (`--diff-filter=M`)
+in that group once. Compare those paths with the union of Markdown paths
+changed in the preceding four first-parent diffs, ending just before the group.
+
+The four-change window included at least one eventual edit in every group,
+but only **48 of 98** across groups. Widening it to 16 changes raised that
+to **68 of 98** and expanded the reading list from 181 to 308 paths counted
+across groups. These are retrospective overlaps. Some edits were editorial.
+This sample cannot tell us when to skip a pass.
+
+The short window before `55a62b9c6` missed `docs/workflow_monitoring.md`.
+Its introduction still said every surface was read-only after messaging shipped.
+Carry forward the question “Can I intervene in a running call?” until the
+answer from the guide agrees with the CLI. A later unrelated diff should
+neither erase the question nor trigger a second request.
+
 ### Reproduce from the repository root
 
 Development starts after `b527d6c048098de9d1dea376473a29edb88d21e5` and includes no merges. The proposed qualification window starts after `a3ec4c8f7872ae660c2cc322e2aa674e12f63928` and includes 11 merges. It ends at the first commit reached walking back from the development head by first parent with a committer timestamp before `2026-11-30T00:00:00-08:00`. That cutoff precedes the exposed replay cases. These are disjoint historical windows. Reserve future work for confirmation.
