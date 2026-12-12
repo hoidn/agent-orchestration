@@ -21,6 +21,14 @@ starts with the decision the operator keeps having to make. The separate
 [consumer test](#consumer-thread-starts-after-phase-1) still requires a real
 PtychoPINN paper campaign.
 
+**Current work.** [When to intervene](2026-12-12-intervention.md) connects
+discovery, shared evidence, role observations and the next action in one
+[design](../superpowers/specs/2026-12-12-intervention-design.md).
+Run a fresh natural calibration separately from two development exercises.
+Use a change to a reader's instructions and a change to a scientific
+comparison. Count what reaches the operator and check what goes quiet.
+Keep a simpler script when it provides the same service.
+
 1. Decide **when this repository needs a consistency pass**. The
    [runnable replay](../../experiments/consistency_decisions/README.md)
    starts with known questions. [Discovery](2026-12-11-consistency-discovery-plan.md)
