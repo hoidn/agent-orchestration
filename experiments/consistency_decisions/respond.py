@@ -14,7 +14,7 @@ def follow(packet, decision):
     Path("request.md").write_text(draft + "\n", encoding="utf-8")
     worker = Path("reviewer.txt")
     if worker.exists():
-        request = {"prompt": draft, "packet": packet}
+        request = {"role": "reviewer", "prompt": draft, "packet": packet}
         review = subprocess.run(
             [worker.read_text(encoding="utf-8")], input=json.dumps(request), text=True,
             stdout=subprocess.PIPE, check=True,

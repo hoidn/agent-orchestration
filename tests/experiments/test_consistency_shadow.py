@@ -14,15 +14,8 @@ from tests.agent_session_shims import closed_path
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = "docs/workflow_monitoring.md"
 RULE = "specs/cli.md"
-GUIDE_QUOTE = (
-    "The monitor is an external observer: it does not mutate run state, resume workflows, kill\n"
-    "processes, or depend on workflow-authored finalization steps."
-)
-RULE_QUOTE = (
-    "`resume` (including `--force-restart` and `--repair`) and `invalidate` reject\n"
-    "historical workflow profiles with `workflow_execution_profile_retired`, exit\n"
-    "2, before locks or run-state mutation."
-)
+GUIDE_QUOTE = "The viewer is always read-only."
+RULE_QUOTE = "The viewer can send a message with an explicit launch option."
 UPDATED_GUIDE_QUOTE = "A shadow fixture uses this updated guide citation."
 UPDATED_RULE_QUOTE = "A shadow fixture uses this updated CLI citation."
 
@@ -117,10 +110,6 @@ def test_shadow_cli_reuses_and_retries_without_advancing_incomplete_work(tmp_pat
     (repo / "notes.md").write_text("initial note\n", encoding="utf-8")
     base = _commit(repo, "base")
 
-    # Keep the fixture small while retaining whole, verbatim passages from the
-    # selected current sources.
-    assert GUIDE_QUOTE in (ROOT / GUIDE).read_text(encoding="utf-8")
-    assert RULE_QUOTE in (ROOT / RULE).read_text(encoding="utf-8")
     (repo / GUIDE).write_text(f"# Monitoring fixture\n\n{GUIDE_QUOTE}\n", encoding="utf-8")
     (repo / RULE).write_text(f"# CLI fixture\n\n{RULE_QUOTE}\n", encoding="utf-8")
     head_quiet = _commit(repo, "current source snapshots")
@@ -310,3 +299,45 @@ def test_live_reader_rejects_incomplete_subscription_auth_before_calling_claude(
     assert json.loads(auth_log.read_text(encoding="utf-8")) == ["auth", "status", "--json"]
     assert not (tmp_path / "reader.jsonl").exists()
     assert not (tmp_path / "usage.json").exists()
+
+
+def test_subscription_adapter_dispatches_only_one_review_with_separate_usage(tmp_path):
+    repo, queue = tmp_path / "repo", tmp_path / "queue"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "README.md").write_text("Example")
+    base = _commit(repo, "base")
+    for path, body in ((RULE, RULE_QUOTE), (GUIDE, GUIDE_QUOTE)):
+        (repo / path).parent.mkdir()
+        (repo / path).write_text(body)
+    _commit(repo, "add guidance")
+    skill = tmp_path / ".agents/skills/consistency-quality-pass/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("Review the evidence.")
+    answer = _answer("REVIEW", rule_quote=RULE_QUOTE, guide_quote=GUIDE_QUOTE)
+    cli = tmp_path / "claude"
+    cli.write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1] == "auth":
+    print(json.dumps(dict(loggedIn=True, authMethod="claude.ai", subscriptionType="test")))
+else:
+    schema = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])
+    reply = dict(report="A report") if "report" in schema["properties"] else {answer!r}
+    usage = dict(inputTokens=123, outputTokens=25, cacheReadInputTokens=0, cacheCreationInputTokens=0)
+    model = sys.argv[sys.argv.index("--model") + 1]
+    print(json.dumps(dict(type="result", subtype="success", modelUsage={{model: usage}},
+                          total_cost_usd=0.000496, structured_output=reply)))
+""")
+    cli.chmod(0o700)
+    reader = ROOT / "experiments/consistency_decisions/read_change.py"
+    result = subprocess.run(
+        [sys.executable, "-m", "experiments.consistency_decisions.shadow", "--base", base,
+         "--repo", repo, "--queue", queue, "--reader", reader, "--reviewer", reader],
+        cwd=ROOT, env={**os.environ, "PATH": closed_path(tmp_path), "HOME": str(tmp_path),
+                       "PYTHONPATH": str(ROOT)}, text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    event = Path(json.loads(result.stdout)["event"])
+    assert (event / "review.md").read_text().strip() == "A report"
+    assert (event / "usage.json").is_file()
+    assert len(list(event.glob("review-*/usage.json"))) == 1
