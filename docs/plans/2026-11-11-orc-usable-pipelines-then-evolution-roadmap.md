@@ -34,6 +34,14 @@ next fresh retirement, record setup, exceptions and final review time.
 For prose, test whether the evaluation can distinguish a missed obligation
 from a justified finding missing from its reference before another paid comparison.
 
+For a failed local suite, [replay the failing selectors](../../experiments/failure_triage/README.md)
+to check file permissions and parallel execution against a baseline.
+For a paper handoff, [reproduce the split figures](../../experiments/figure_recovery/README.md)
+to check the exports and their recorded inputs. Both [operator trials](2026-12-12-two-batches.md)
+automated per-item follow-up. On the next fresh batch, record the operator's
+setup, review and exception time alongside the ordinary procedure. Keep the
+broader question of agent quality open.
+
 1. Decide **when this repository needs a consistency pass**. The
    [runnable replay](../../experiments/consistency_decisions/README.md)
    starts with known questions. [Discovery](2026-12-11-consistency-discovery-plan.md)

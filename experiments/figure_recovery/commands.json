@@ -1,0 +1,9 @@
+{
+  "$schema": "workflow-command-boundaries.v1",
+  "shared_closure": ["recover.py"],
+  "commands": {
+    "discover": {"stable_command": ["python", "-B", "recover.py", "discover"]},
+    "render": {"stable_command": ["python", "-B", "recover.py", "attempt"]},
+    "accept": {"stable_command": ["python", "-B", "recover.py", "accept"]}
+  }
+}

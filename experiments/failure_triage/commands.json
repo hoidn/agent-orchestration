@@ -1,0 +1,9 @@
+{
+  "$schema": "workflow-command-boundaries.v1",
+  "shared_closure": ["triage.py", "triage_report.py"],
+  "commands": {
+    "discover": {"stable_command": ["python", "triage.py", "discover"]},
+    "probe": {"stable_command": ["python", "triage.py", "probe"]},
+    "publish": {"stable_command": ["python", "triage.py", "publish"]}
+  }
+}
