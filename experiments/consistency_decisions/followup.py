@@ -116,16 +116,18 @@ def _quoted(sources, record, name):
 
 
 def _contexts(text, quote):
-    """Fingerprint each cited line (or lines) with its immediately preceding line.
+    """Fingerprint cited lines and the preceding nonempty Markdown paragraph.
 
-    Following additions alone do not retire evidence. This is a bounded context
-    check, not proof that an unchanged passage still has the same meaning.
+    Skip blank separators before the citation; additions after it do not retire
+    evidence. This bounded context check does not prove unchanged meaning.
     """
     for match in re.finditer(re.escape(quote), text):
-        start = text.rfind("\n", 0, match.start())
-        start = text.rfind("\n", 0, start) + 1 if start >= 0 else 0
+        start = text.rfind("\n", 0, match.start()) + 1
+        preceding = re.split(r"\n[ \t]*\n", text[:start].rstrip())[-1]
         end = text.find("\n", match.end() - 1)
-        yield sha256(text[start:end if end >= 0 else len(text)].encode()).hexdigest()
+        passage = text[start:end if end >= 0 else len(text)]
+        context = preceding + "\n" + passage if preceding else passage
+        yield sha256(context.encode()).hexdigest()
 
 
 def _retained(issue, sources):

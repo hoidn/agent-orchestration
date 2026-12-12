@@ -237,10 +237,11 @@ def test_wait_closure_cannot_change_a_known_source_pair():
 
 
 @pytest.mark.parametrize("action", ["REVIEW", "CLOSED"])
-def test_preceding_qualifier_changes_context_even_when_original_quotes_survive(action):
+@pytest.mark.parametrize("separator", ["\n", "\n\n", "\n \n\t\n"])
+def test_preceding_qualifier_changes_context_even_when_original_quotes_survive(action, separator):
     prior = decide({}, _packet(), _answer())["open"]
     before = deepcopy(prior)
-    packet = _packet("b" * 40, "For production runs only:\n" + RULE_QUOTE)
+    packet = _packet("b" * 40, "For production runs only:" + separator + RULE_QUOTE)
 
     result = decide(prior, packet, _answer(action))
 
@@ -254,10 +255,8 @@ def test_preceding_qualifier_changes_context_even_when_original_quotes_survive(a
 
 
 def test_remote_changes_keep_original_local_context_pending():
-    packet = _packet("b" * 40, "Unrelated addition.\n\n" + RULE_QUOTE)
-    # A blank immediately preceding line is context, so keep that same line
-    # in both snapshots while changing the material before it.
-    original = _packet(rule="Heading.\n\n" + RULE_QUOTE)
+    packet = _packet("b" * 40, "Unrelated addition.\n\nSame scope.\n\n" + RULE_QUOTE)
+    original = _packet(rule="Heading.\n\nSame scope.\n\n" + RULE_QUOTE)
     prior = decide({}, original, _answer())["open"]
 
     result = decide(prior, packet, _answer(rule_quote="current receipt"))
@@ -278,3 +277,14 @@ def test_legacy_records_without_context_conservatively_retain_exact_quotes(actio
     assert result["action"] == expected
     assert "receipt-route" in result["open"]
     assert result["draft"] == ""
+
+
+@pytest.mark.parametrize("action", ["REVIEW", "CLOSED"])
+def test_changed_qualifier_in_preceding_multiline_paragraph_reopens_evidence(action):
+    original = "For every run.\nThe following receipt rule applies.\n\n" + RULE_QUOTE
+    revised = "For production only.\nThe following receipt rule applies.\n\n" + RULE_QUOTE
+    prior = decide({}, _packet(rule=original), _answer())["open"]
+
+    result = decide(prior, _packet("b" * 40, rule=revised), _answer(action))
+
+    assert result["action"] == action
