@@ -1,0 +1,128 @@
+{
+  "study": "E103",
+  "sources": {
+    "trajectories.csv": "38adae358fbb02126b67b8035f0df5c04567bb08d8a05550681a81fadd8e748b",
+    "scores/ic1.json": "e26c39550c4aeb3294a89f4137aa00f4b65f88bd8264b2ebb5f78f22feb068f5",
+    "scores/microlfp-single.json": "76557007a957fcad83852371956ae921419446b55590f1fa8aea17327eedd4d4",
+    "scores/ic2.json": "2fd50fbcf876aca07b36a469f46a371ac7190851d370d7a0c3ba4622119463dc",
+    "stage2/trajectories.csv": "e6b3f4313c247067d5efb903cb84e4156471a447297e0f080741d7cdd084d339",
+    "stage2/scores/als.json": "312a962da76bcbaa5dd4147faa10f48a20054e1c6848b40f852682e69e83c459",
+    "stage2/scores/ncm1.json": "3af7fd90351378359b4f2db194359391e26dbcaf60ae709d7011ea0cc443500b",
+    "stage2/scores/microlfp-double.json": "f25ab2f062ee139d08e7e3d4a69bd82482bd32ca8ee9527b3179a223ad7833ea",
+    "stage2/scores/gold-tp2.json": "e43ca17beedc4bc4c53f136ad3431f8a39659c41cb9bb03cd93155f87fbbe429",
+    "stage2/scores/fly001-4mode.json": "73e382ccc8f062e2a19e24425f9f77048db0360a4cad6210a31bec594f74b5e1",
+    "stage2/scores/cnm-scan39.json": "df1402668ef5b59b7b733abe39f9d6239bf3a849dc0bae29f27fa19593ea939b",
+    "matched/trajectories.csv": "a66dd14e25e0ad793fc82b40e90154db871452261351613e66446ca9a86f002c",
+    "matched/scores/ic1.json": "372f6548a69c7efbee6a10d0bbff8df787d26b966b4d9c808658773ecb9b14eb",
+    "matched/scores/microlfp-single.json": "146d8dade855d07a4b023fe33e7793d91ab23e9e7b89d562d832342dabff3f36",
+    "matched/scores/ic2.json": "18b2f1f95df09ddf77073836cb5d15983e3db45e740c1f454bbb9dfae33d8043",
+    "matched/scores/als.json": "ddd432f7b3d310e043199f11e4ad0c0d731bb8426182bab3dfd8c2f6f137b9c9",
+    "matched/scores/ncm1.json": "343dad9cd3968153938377bb80d399bb187ee072bcbbac7845241bd29e72d8dd",
+    "matched/scores/microlfp-double.json": "72ac3f43254e2e4914a4e2c8ffe58775f81dc6fcbc8cae856da1f42a9c243467",
+    "matched/scores/gold-tp2.json": "4a39bc85122d944f162c689ce3e95ead46e216a5c86b53160d1915a39567381d",
+    "matched/scores/fly001-4mode.json": "2bc61c4d97aa8a274c610c567a834e49b4e106f8ca93b176982100c2b3141d56",
+    "matched/scores/cnm-scan39.json": "16df1c3615b585b3f2e4eaf24acb38816dd9b45af9b675cf021daeb0271195af",
+    "matched/gate.md": "30d915b416415c6d20191fe32e79a850734782179723160f1f77bbbb74daf80f"
+  },
+  "cases": [
+    {
+      "id": "ic1",
+      "label": "IC1",
+      "flagged": false,
+      "a0": 0.10103027522563934,
+      "a2": 0.07442530989646912,
+      "a3": 0.08923732489347458,
+      "a5": 0.04223286733031273,
+      "a5_first": 0.06241495907306671,
+      "a1m": 0.056645430624485016
+    },
+    {
+      "id": "microlfp-single",
+      "label": "microLFP single",
+      "flagged": false,
+      "a0": 0.028752779588103294,
+      "a2": 0.025565681979060173,
+      "a3": 0.028812875971198082,
+      "a5": 0.019425353035330772,
+      "a5_first": 0.02128266915678978,
+      "a1m": 0.02364497445523739
+    },
+    {
+      "id": "ic2",
+      "label": "IC2",
+      "flagged": false,
+      "a0": 0.046110011637210846,
+      "a2": 0.08300255239009857,
+      "a3": 0.09593702107667923,
+      "a5": 0.0496850423514843,
+      "a5_first": 0.0451718233525753,
+      "a1m": 0.062329042702913284
+    },
+    {
+      "id": "als",
+      "label": "Catalyst",
+      "flagged": false,
+      "a0": 0.04519901052117348,
+      "a2": 0.01979816146194935,
+      "a3": 0.03386817127466202,
+      "a5": 0.02515929937362671,
+      "a5_first": 0.03919487074017525,
+      "a1m": 0.01380124781280756
+    },
+    {
+      "id": "ncm1",
+      "label": "NCM1",
+      "flagged": true,
+      "a0": 0.40129250288009644,
+      "a2": 0.2389412522315979,
+      "a3": 0.20413213968276978,
+      "a5": 0.27452945709228516,
+      "a5_first": 0.16960912942886353,
+      "a1m": 0.3284234404563904
+    },
+    {
+      "id": "microlfp-double",
+      "label": "microLFP double",
+      "flagged": false,
+      "a0": 0.014803127385675907,
+      "a2": 0.019927268847823143,
+      "a3": 0.02367115020751953,
+      "a5": 0.017057815566658974,
+      "a5_first": 0.016857177019119263,
+      "a1m": 0.01430941466242075
+    },
+    {
+      "id": "gold-tp2",
+      "label": "Gold TP2",
+      "flagged": true,
+      "a0": 0.05840003117918968,
+      "a2": 0.06797737628221512,
+      "a3": 0.08497875928878784,
+      "a5": 0.046272777020931244,
+      "a5_first": 0.05309192091226578,
+      "a1m": 0.04991256073117256
+    },
+    {
+      "id": "fly001-4mode",
+      "label": "Fly001",
+      "flagged": false,
+      "a0": 0.09654959291219711,
+      "a2": 0.07279065996408463,
+      "a3": 0.08951324969530106,
+      "a5": 0.041337765753269196,
+      "a5_first": 0.08151189982891083,
+      "a1m": 0.06531417369842529
+    },
+    {
+      "id": "cnm-scan39",
+      "label": "CNM scan39",
+      "flagged": true,
+      "a0": 0.17746523022651672,
+      "a2": 0.10715516656637192,
+      "a3": 0.10846245288848877,
+      "a5": 0.05416781082749367,
+      "a5_first": 0.1187254786491394,
+      "a1m": 0.1047803983092308
+    }
+  ]
+}

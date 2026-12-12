@@ -1,0 +1,10 @@
+{
+  "observe": {
+    "stable_command": ["python", "post_batch.py"],
+    "closure": ["post_batch.py", "inspect_claim.py", "consistency.py"]
+  },
+  "prepare": {
+    "stable_command": ["python", "post_batch.py"],
+    "closure": ["post_batch.py", "inspect_claim.py", "consistency.py"]
+  }
+}

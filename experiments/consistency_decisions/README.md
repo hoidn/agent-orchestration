@@ -8,6 +8,8 @@ Choose the question you want to check. All three recipes run locally without a p
 | Could the judge distinguish known good answers from unsafe ones? | [Recheck the recorded ratings](#recheck-the-blind-evaluator-without-a-provider) on eight exposed controls. |
 | What would a reviewer have seen without a list of questions? | [Export one historical range](#inspect-a-natural-change-range) for inspection. |
 
+For an existing claim with an explicit source, [check a result after a batch](../claim_check/README.md#decide-whether-a-pass-is-needed). That example queues a focused consistency request when a scan count disagrees.
+
 These checks leave open whether ORC can take over the decision to run a pass. The [discovery plan](../../docs/plans/2026-12-11-consistency-discovery-plan.md#spend-and-selection-ledger) records which comparisons have run.
 
 ## Replay seven visits

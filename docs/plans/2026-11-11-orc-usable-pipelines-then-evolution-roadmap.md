@@ -749,6 +749,15 @@ on supplied evidence. The [natural trial stopped before scoring](2026-12-11-cons
 when a reviewer attempted a search outside its assigned directory.
 The task remains unqualified. Neither check measures the value of orchestration.
 
+**A first use on real results.** The [paired claim check](../../experiments/claim_check/README.md)
+catches a change that a headline count can hide. Three comparisons each win
+on seven of nine scans. Only five scans support all three. The existing
+PtychoPINN finding correctly names its comparator, so no edit was warranted.
+For a bound count, use the cheap check when results change. A new discrepancy
+can produce one focused consistency request. The [pilot](2026-12-11-claim-check.md#pilot-result)
+leaves discovery of unregistered claims, operator savings and the value of
+ORC over a script open.
+
 **First useful output.** Given the changes since the last review and its
 open questions, return only the corrections or decisions that need attention.
 Keep the grounds for each skip available for audit. For example, when a
@@ -1136,9 +1145,11 @@ After them come the [parked work](#parked-work), the
 - Phase 5, updated 2026-12-11. The [scripted replay](2026-12-11-consistency-decisions-plan.md#replay-evidence)
   and [evaluator controls](2026-12-11-consistency-discovery-plan.md#e1-result)
   are complete. [Natural difficulty is unresolved](2026-12-11-consistency-discovery-plan.md#d1-result).
-  Next, use the exposed development history to test carrying an unanswered
-  question through a fix and verification. A paid policy comparison needs
-  qualification first. [Reader behavior, suggestions and shared research](#evidence-for-better-seeds)
+  [A bound claim](2026-12-11-claim-check.md#pilot-result) can be checked
+  without asking the operator each time. On the next changed result, measure
+  whether this eliminates a manual pass and audit what the binding missed.
+  Use the development repair case to test carrying a verification request.
+  A paid policy comparison needs qualification first. [Reader behavior, suggestions and shared research](#evidence-for-better-seeds)
   are conditional follow-ons. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
   retains its offline kit. S2 through S7 are deferred.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.

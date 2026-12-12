@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which scans support the claim? · ORC</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#172f32;font:16px/1.45 system-ui,sans-serif}
+main{max-width:1120px;padding:24px 4vw 36px;margin:auto}
+header,.bar,.switch,.legend,.scope{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:16px;border-bottom:1px solid #bac5bc;font:600 12px monospace;letter-spacing:1.4px}
+strong{color:#075e57}h1{font:normal clamp(32px,4vw,51px)/1.08 Georgia,serif;letter-spacing:-1.2px;margin:22px 0 10px}
+p{max-width:85ch;margin:8px 0}button{cursor:pointer;font:inherit;color:inherit}
+.switch{background:#e3e6de;border-radius:8px;padding:4px;gap:0}
+.switch button{padding:7px 12px;border:0;background:none;font-size:14px;border-radius:6px}
+.switch button[aria-pressed=true]{background:#173f42;color:white}
+button:focus-visible,summary:focus-visible{outline:3px solid #cf6809;outline-offset:2px}
+.bar{margin:22px 0 12px}.legend{justify-content:flex-start;font-size:13px}.legend span{padding:5px 9px;border-radius:4px}
+.grid{display:grid;grid-template-columns:1.8fr repeat(3,1fr);gap:4px}
+#matrix{padding:13px;background:white;border:1px solid #d5dcd3;border-radius:12px}
+.top{display:flex;flex-direction:column;justify-content:end;text-align:center;font-size:14px;line-height:1.25;padding:0 3px 8px}
+.top:first-child{text-align:left;padding-left:9px;color:#53666b}
+.top b{font:normal 32px Georgia,serif;color:#0a524e;display:block}
+.row{grid-column:1/-1;display:grid;grid-template-columns:subgrid;text-align:left;background:transparent;border:0;padding:0;align-items:stretch;font-size:14px;border-radius:4px}
+.row:hover,.row[aria-pressed=true]{box-shadow:0 0 0 2px #193f42}
+.row span{padding:6px 10px;background:#f5f6f3;border-radius:3px;align-content:center}
+.row span:not(:first-child){font:14px/1.25 ui-monospace,monospace;font-variant-numeric:tabular-nums;text-align:center}
+.yes,.row span.yes{background:#ccebe0;color:#004c44}.no,.row span.no{background:#fbe0c8;color:#763506}
+.row small{color:#865011;font-size:12px}
+#detail{padding:13px 10px 2px;font-size:14px;min-height:64px}
+#claim{margin-top:17px;border-left:4px solid #147c70;padding:3px 18px;font:20px/1.42 Georgia,serif}
+details,footer{margin-top:18px;color:#40595a;font-size:14px}summary{cursor:pointer;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+@media(max-width:620px){main{padding:15px 10px}header{font-size:10px}.top{font-size:11px}.top b{font-size:25px}.grid{grid-template-columns:1.35fr repeat(3,1fr);gap:3px}#matrix{padding:7px}.row span{padding:7px 2px}.row,.row span:not(:first-child){font-size:11px}.row small{display:block}.legend{gap:4px}.switch button{font-size:13px}.bar{margin-top:14px}}
+</style>
+<main>
+<header><strong>ORC &nbsp; / &nbsp; CLAIM CHECK</strong><span>PTYCHOPINN &nbsp; · &nbsp; E103 &nbsp; / &nbsp; MEASURED</span></header>
+<h1 id="headline"></h1>
+<p>Which scans support the claim? Compare smooth phase refinement at step 16 with three alternatives. Each cell shows the alternative’s phase error minus the refinement’s error, in radians.</p>
+<div class="bar">
+<div class="switch" role="group" aria-label="Scans included"><button id="all">All scans</button><button id="registered">Exclude registration failures</button></div>
+<div class="legend"><span class="yes">+ Refinement wins</span><span class="no">− Alternative wins</span></div>
+</div>
+<section id="matrix" aria-label="Paired phase error differences">
+<div class="grid" id="rows"></div>
+<div id="detail" aria-live="polite"></div>
+</section>
+<p id="claim" aria-live="polite"></p>
+<details><summary>Check another assumption · What if we stopped after one step?</summary><p id="early"></p></details>
+<details><summary>Method, limitations and source receipts</summary>
+<p>Each row is paired within one measured scan. A win requires strictly lower phase MAE before rounding. The per-pixel comparison uses the lower error of the complex and phase-only fits (a2 and a3). The other columns use the network canvas before refinement (a0) and the Poisson LSQ-ML control on admitted frames (a1m). The smooth field is a5 with the 1.5 px filter.</p>
+<p>Scoring uses trajectory-specific fitted shifts. The three flagged scans failed reference registration. Fly001 uses the four-mode reference. The comparison concerns phase MAE alone. Steps and passes differ in cost, the parameterizations differ, and the matched solver is a control. These counts cannot establish speed, overall image quality or an optimizer effect.</p>
+<p>Source paths are relative to the E103 same-start output directory. SHA-256 receipts identify the imported files. The snapshot digest covers the normalized JSON.</p>
+<pre id="sources"></pre>
+</details>
+<footer>Descriptive analysis of saved scores · No retraining or rescoring · Select any scan to inspect its values.</footer>
+</main>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), rows=el('rows');
+let selected="ic2";
+function node(tag,text,cls=""){
+ const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;
+}
+function show(c){
+ selected=c.id;
+ rows.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id===selected));
+ const f=n=>n.toFixed(6);
+ el('detail').replaceChildren(node('strong', c.label+'  ·  '),
+ document.createTextNode('Smooth '+f(c.a5)+' rad. Starting image '+f(c.a0)+', complex fit '+f(c.a2)+', phase-only fit '+f(c.a3)+', matched solver '+f(c.a1m)+'. '+(c.a5>c.a0?'Refinement increased phase error relative to the start.':c.a5<c.a0?'Refinement reduced phase error relative to the start.':'Refinement tied the start.')));
+}
+function render(scope){
+ const cases=data.snapshot.cases.filter(c=>scope==="all"||!c.flagged),n=cases.length;
+ const {common,results}=data.groups[scope],{start,solver,first}=results;
+ const counts=[start.left,start.right,solver.right];
+ ['registered','all'].forEach(k=>el(k).setAttribute("aria-pressed",k===scope));
+ const different=start.changed||solver.changed;
+ el('headline').textContent=new Set(counts).size===1&&different?
+  'Three '+counts[0]+'/'+n+' results. '+common.length+' scans in common.':
+  common.length+' of '+n+' scans support all three comparisons.';
+ rows.replaceChildren();
+ ['Scan · select for values','Per-pixel fits · 16','Starting image','Matched solver · 16'].forEach((t,i)=>{
+  const a=node('div',t,'top');if(i)a.prepend(node('b',counts[i-1]+'/'+n));rows.append(a);
+ });
+ for(const c of cases){
+  const b=node('button','','row');b.dataset.id=c.id;
+  const label=node('span',c.label);if(c.flagged) label.append(node('small',' †'));
+  b.append(label);b.onclick=()=>show(c);
+  for(const v of [Math.min(c.a2,c.a3),c.a0,c.a1m]){
+   const d=v-c.a5;
+   b.append(node('span',(d>0?'+':d<0?'−':'')+Math.abs(d).toFixed(4),d>0?'yes':d<0?'no':''));
+  }
+  rows.append(b);
+ }
+ show(cases.find(c=>c.id===selected)||cases[0]);
+ el('claim').textContent='Smooth refinement beat both per-pixel fits on '+start.left+' of '+n+' scans. '+
+ (start.left_only.length?'On '+start.left_only.join(' and ')+', it did so without improving on the starting image. ':'')+
+ (scope==='all'?'† marks failed reference registration.':'Only scans without a registration failure are included.');
+ el('early').textContent=first.summary+' The one-step check is exploratory. Choosing a stopping point after seeing the reference would require fresh validation.';
+}
+el('all').onclick=()=>render('all');el('registered').onclick=()=>render('registered');
+el('sources').textContent='Snapshot  '+data.digest+'\n'+Object.entries(data.snapshot.sources).map(([p,h])=>p+'  '+h).join('\n');
+render('all');
+</script>
+</html>
