@@ -27,9 +27,12 @@ discovery, shared evidence, role observations and the next action in one
 The [shadow reader](../../experiments/consistency_decisions/README.md#check-a-change-without-supplying-a-question)
 can request a focused pass. It also missed a documented contradiction.
 [Calibration failed](2026-12-12-intervention.md#d2-result). Keep human review.
-Next, test whether the evaluation can distinguish a missed obligation from
-a justified finding missing from its reference. Work offline before another
-paid comparison. Keep a script when it provides the same service.
+Use the [offline matrix check](../../experiments/consistency_decisions/README.md#check-the-example-column)
+for missing test examples. It produced one usable patch. The plain script
+and ORC produced the same output, so use the script by default. For the
+next fresh retirement, record setup, exceptions and final review time.
+For prose, test whether the evaluation can distinguish a missed obligation
+from a justified finding missing from its reference before another paid comparison.
 
 1. Decide **when this repository needs a consistency pass**. The
    [runnable replay](../../experiments/consistency_decisions/README.md)
@@ -782,6 +785,16 @@ two workers inherited one research brief. A proposed shortcut for detecting
 a reversal failed on ties. Test small logical rules exhaustively before
 adopting them. Compare the cost of briefing and reuse with independent
 work only if the same investigation recurs.
+
+**Where to spend review time.** The [decision study](2026-12-12-decision-evidence.md)
+found one retirement that left five rows with missing test examples and a
+sixth with a claim about coverage. Historical lookup commands resolved the
+five rows in one patch. The coverage claim required judgment. On a fresh
+change, route only unresolved meaning to the reader. Audit skipped rows and
+record whether the operator accepts the batch without per-item steering.
+For a scientific batch, test the claim a decision depends on. In the E104
+replay all NCM1 subsets selected solver pass 42, yet only one of ten at
+batch 128 met the reproduction rule. Keep a separate decision for each.
 
 **Review beyond the diff.** A [four-change window](2026-12-11-consistency-discovery-plan.md#how-far-would-reviewing-only-changed-files-get-us)
 included only 48 of 98 eventual Markdown edits counted by group. Use the

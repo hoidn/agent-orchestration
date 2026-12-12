@@ -4,6 +4,7 @@ Start with an offline example. The optional live reader uses a subscription logi
 
 | Question | What to run |
 | --- | --- |
+| Can a reader still retrieve a test in the capability matrix? | [Check the example column](#check-the-example-column) and prepare a historical lookup patch offline. |
 | Could an incoming change justify a pass? | [Check a change](#check-a-change-without-supplying-a-question) with a stand-in or opt into a live reader. |
 | What does ORC do with an open question when the evidence changes? | [Replay seven visits](#replay-seven-visits) with scripted answers. |
 | Could the judge distinguish known good answers from unsafe ones? | [Recheck the recorded ratings](#recheck-the-blind-evaluator-without-a-provider) on eight exposed controls. |
@@ -12,6 +13,33 @@ Start with an offline example. The optional live reader uses a subscription logi
 For an existing claim with an explicit source, [check a result after a batch](../claim_check/README.md#decide-whether-a-pass-is-needed). That example queues a focused consistency request when a scan count disagrees.
 
 These checks leave open whether ORC can take over the decision to run a pass. The [discovery plan](../../docs/plans/2026-12-11-consistency-discovery-plan.md#spend-and-selection-ledger) records which comparisons have run.
+
+## Check the example column
+
+From this checkout with local Git history, run the inspector on a committed
+revision. With no revision it uses `HEAD`. Each command prints a fresh
+private event directory. The second runs the same check through the
+[review branch](discovery.orc) on the revision where flat execution retired.
+
+```sh
+python -m experiments.consistency_decisions.matrix
+python -m experiments.consistency_decisions.matrix 026f2fa47 --orc
+```
+
+Read `audit.json` for literal Python test paths in the capability matrix's
+Example / reference column. A bare list of missing modules can become
+historical lookup instructions if the row and files coexisted. Check any
+`fix.patch` against the selected revision with `git apply --check` and
+review outstanding cases before using it. A file's existence alone says
+nothing about current behavior coverage. This check runs on demand, once
+per invocation. The [study](../../docs/plans/2026-12-12-decision-evidence.md)
+records what happened at retirement and after a later correction.
+
+`QUIET` means this check found no work. `REVIEW` means a patch is ready.
+`WAIT` means at least one row needs judgment. A patch for other rows can
+still be ready. In `audit.json`, `unresolved_rows` counts the exceptions.
+`missing_references` includes every mention absent from the selected tree,
+even when a historical lookup or an absence notice explains it.
 
 ## Check a change without supplying a question
 

@@ -46,6 +46,26 @@ inherits an answer is not independent. The [shared research design](../../design
 also describes native sessions. Start with a portable brief so the other
 worker can audit exactly what was inherited.
 
+## When a command can settle the question
+
+Give a checkable claim to the smallest procedure that can disprove it.
+A reader following a test example needs to retrieve the named file.
+For a bare group of missing tests, find a revision where that same row
+cited the group and all its files existed. Offer one historical lookup
+patch for every such row. A sentence promising current coverage needs
+an editor to establish what covers the behavior today. Carry it as an
+exception even if the lookup patch is ready. An explicit retirement or
+absence notice can explain why a path is missing.
+
+For three-trial research decisions, share the individual scores and the
+comparison rule. Reuse each measurement across all subsets that contain
+it. Check both the per-trial tolerance and the selected solver pass.
+One can be stable while the other changes. Two scores farther apart than
+twice the tolerance rule out repairing the whole set by changing the
+common comparison value alone. Bring the two repeat IDs to the owner.
+The [batch study](../../plans/2026-12-12-decision-evidence.md) records
+these checks and the limits of the evidence.
+
 ## How to improve the program
 
 Compare a list of all observations with the same stream filtered for a new
