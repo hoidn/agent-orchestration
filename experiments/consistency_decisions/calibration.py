@@ -131,7 +131,9 @@ def _validate_key_batches(batches: list[Any], controls: dict[str, Any]) -> None:
             if type(record) is not dict or set(record) != {"control_id", "variant"}:
                 raise ValueError("key batch contains a malformed answer mapping")
             control_id, variant = record["control_id"], record["variant"]
-            if control_id not in controls or variant not in {"good", "bad"}:
+            if type(control_id) is not str or control_id not in controls:
+                raise ValueError("key batch contains an unknown control")
+            if type(variant) is not str or variant not in {"good", "bad"}:
                 raise ValueError("key batch contains an unknown control or variant")
             variants[control_id].add(variant)
         if any(len(values) != 1 for values in variants.values()):
