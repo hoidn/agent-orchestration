@@ -157,7 +157,13 @@ def test_shadow_cli_reuses_and_retries_without_advancing_incomplete_work(tmp_pat
         "SHADOW_REVIEWER_LOG": str(reviewer_log),
     }
 
-    def visit(head: str, *, base_arg: str | None = None, expected_status: int = 0):
+    def visit(
+        head: str,
+        *,
+        base_arg: str | None = None,
+        resume_event: Path | None = None,
+        expected_status: int = 0,
+    ):
         command = [
             sys.executable,
             "-B",
@@ -167,13 +173,15 @@ def test_shadow_cli_reuses_and_retries_without_advancing_incomplete_work(tmp_pat
             str(repo),
             "--head",
             head,
-            "--reader",
-            str(reader),
             "--reviewer",
             str(reviewer),
             "--queue",
             str(queue),
         ]
+        if resume_event is None:
+            command.extend(("--reader", str(reader)))
+        else:
+            command.extend(("--resume", str(resume_event)))
         if base_arg is not None:
             command.extend(("--base", base_arg))
         result = subprocess.run(
@@ -243,18 +251,24 @@ def test_shadow_cli_reuses_and_retries_without_advancing_incomplete_work(tmp_pat
     assert state.read_bytes() == checkpoint
     assert len(_read_rows(reviewer_log)) == 1
 
+    events_before_failure = {path.resolve() for path in queue.glob("event-*")}
     failed_callback = visit(head_retry, expected_status=1)
     assert not failed_callback.stdout
     assert state.read_bytes() == checkpoint
     assert len(_read_rows(reviewer_log)) == 2
+    failed_events = {path.resolve() for path in queue.glob("event-*")} - events_before_failure
+    assert len(failed_events) == 1
+    failed_event = failed_events.pop()
+    reader_count = len(_read_rows(reader_log))
 
-    retried = json.loads(visit(head_retry).stdout)
+    retried = json.loads(visit(head_retry, resume_event=failed_event).stdout)
     assert retried["action"] == "REVIEW"
     assert retried["head"] == head_retry
+    assert Path(retried["event"]) == failed_event
     assert state.read_bytes() != checkpoint
     assert json.loads(state.read_text(encoding="utf-8"))["head"] == head_retry
     assert len(_read_rows(reviewer_log)) == 3
-    assert len(_read_rows(reader_log)) == 6
+    assert len(_read_rows(reader_log)) == reader_count == 5
 
 
 def test_live_reader_rejects_incomplete_subscription_auth_before_calling_claude(tmp_path):
