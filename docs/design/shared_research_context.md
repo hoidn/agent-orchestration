@@ -2,6 +2,11 @@
 
 **Design proposal.** Before sending several workers into the same unfamiliar domain, identify which part of the investigation they would repeat. Do that part once. Share sources and facts. Give each worker a separate question and keep its findings private until the answers come back.
 
+The [two-question example](../plans/2026-12-12-intervention.md#two-questions-from-one-brief)
+uses one factual prefix to initialize two fresh sessions. It illustrates
+the difference between sharing a research summary and copying a native
+session. The prefix and both follow-up prompts still cost tokens.
+
 ## A concrete use
 
 For [PtychoPINN](../superpowers/specs/2026-12-11-orc-research-direction-design.md#ptychopinn--which-results-can-we-still-use), suppose the synthetic data law changes. A researcher traces the dataset, measurement geometry, model checkpoints, reference controls and scoring protocol to their source manifests. The researcher records which identities are known and which are missing. Stop before recommending what to retrain.

@@ -6,6 +6,10 @@ or stay quiet. Start by showing what the workflow already knows. The useful
 prediction is which action would change the outcome. Copying the operator's
 usual request can perpetuate an unnecessary review.
 
+For a working example, [inspect a reader's next action](../../experiments/consistency_decisions/README.md#check-a-change-without-supplying-a-question).
+It can send a focused request to a read-only reviewer. The editable UI and
+the benefit over an open list remain research questions.
+
 ## A suggestion that expires
 
 Imagine reviewing the change that introduced live messaging. The CLI and

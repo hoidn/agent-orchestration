@@ -76,6 +76,24 @@ if another decision depends on how ties are handled. There is no model
 ranking or estimate of transfer. The [plan](2026-12-12-intervention.md#two-questions-from-one-brief)
 owns the prompt scope, common prefix identity, cost and evidence.
 
+## R2 · Inspecting a read-only claim
+
+On December 12, four tool-free `claude-sonnet-5-5` high readings produced
+one request for a second look. A fifth session had the same sources,
+the proposed change and the skill. It separated an interactive program
+from the read-only page that links to it. The source confirmed that
+distinction. It saw the first answer, so this cannot establish independent
+discovery. In another reading the introduction and counterexample were both
+visible and no concern was raised. On the later resolution question the
+reader identified missing passages and kept the issue open.
+
+The [shadow record](2026-12-12-intervention.md#shadow-run) identifies
+input revisions and the prompt change. These observations suggest trying a
+reader who starts from the entry point. Vary only the starting instruction
+on fresh work before attributing an effect. Reviewers also need the parts of
+the sources that could change their decision. A refusal to close an issue
+on a truncated packet says little about a model's general cautiousness.
+
 ## Accounting
 
 This ledger reuses recorded evidence. No new provider calls or priced spend. Any new comparison belongs in its own experiment plan under the [experiment rules](../../AGENTS.md).

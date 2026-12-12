@@ -24,10 +24,12 @@ PtychoPINN paper campaign.
 **Current work.** [When to intervene](2026-12-12-intervention.md) connects
 discovery, shared evidence, role observations and the next action in one
 [design](../superpowers/specs/2026-12-12-intervention-design.md).
-Run a fresh natural calibration separately from two development exercises.
-Use a change to a reader's instructions and a change to a scientific
-comparison. Count what reaches the operator and check what goes quiet.
-Keep a simpler script when it provides the same service.
+The [shadow reader](../../experiments/consistency_decisions/README.md#check-a-change-without-supplying-a-question)
+can request a focused pass. It also missed a documented contradiction.
+[Calibration failed](2026-12-12-intervention.md#d2-result). Keep human review.
+Next, test whether the evaluation can distinguish a missed obligation from
+a justified finding missing from its reference. Work offline before another
+paid comparison. Keep a script when it provides the same service.
 
 1. Decide **when this repository needs a consistency pass**. The
    [runnable replay](../../experiments/consistency_decisions/README.md)
@@ -91,7 +93,7 @@ Each claim is stated so that it can fail.
 | H-G1 crash behaviour | For every kill point and effect kind, a resumed run returns the same value, re-dispatches no committed effect and recovers a completed uncommitted agent turn without re-dispatch | Any duplicated committed effect or lost completed turn | done | Phase 2 kill tests; the LangGraph comparison is not selected |
 | H-G2 errors before spend | The checker rejects, before the first provider call, defect classes that a typed Python equivalent reports only at run time | A typed Python control with a standard type checker catching the same set | done | Consumer friction log; the seeded-defect comparison is not selected |
 | H-G3 iteration cost | After an edit, a run reuses a large share of committed provider cost soundly | Reuse that is small on real edit histories, or unsound | Phase 3 | Phase 3 |
-| Decision to intervene | On incoming changes, ORC resolves more reader problems at matched cost, spends less for equivalent results, or removes a recurring operator step while preserving quality | A simpler policy matches those outcomes, or the apparent savings come from missed work | Phase 5, scripted replay only | [Discovery and human use](2026-12-11-consistency-discovery-plan.md#task-4-check-fresh-work-and-actual-human-use) pending |
+| Decision to intervene | On incoming changes, ORC resolves more reader problems at matched cost, spends less for equivalent results, or removes a recurring operator step while preserving quality | A simpler policy matches those outcomes, or the apparent savings come from missed work | Phase 5, shadow exercise only | [Discovery and human use](2026-12-11-consistency-discovery-plan.md#task-4-check-fresh-work-and-actual-human-use) pending |
 | H-Q quality | On single-context coding tasks, a workflow beats a direct-call baseline given equal compute | No advantage at matched cost on a sufficiently informative comparison | Coding study deferred | not selected |
 | H-E1 representation | At equal proposer budget, typed edits with compiler admission waste fewer evaluations than free-form Python edits | Rates within a predeclared tolerance | Phase 6 | Phase 6 |
 | H-E2 cheap evaluation | A child program sharing a committed prefix with its parent is evaluated at a fraction of full cost and detects the same difference in fewer runs | Cost or variance no better than independent runs | Phase 6 | Phase 6 |
@@ -753,9 +755,20 @@ a broad file rule would launch 18 passes in 18 batches. Excluding plans
 and reports would launch eight. Which of the ten skipped batches needed
 attention? Either rule could also miss a change visible only in code.
 An independent audit covers both windows. The [judge passed its controls](2026-12-11-consistency-discovery-plan.md#e1-result)
-on supplied evidence. The [natural trial stopped before scoring](2026-12-11-consistency-discovery-plan.md#d1-result)
-when a reviewer attempted a search outside its assigned directory.
-The task remains unqualified. Neither check measures the value of orchestration.
+on supplied evidence. [D1 stopped before scoring](2026-12-11-consistency-discovery-plan.md#d1-result).
+[D2 completed](2026-12-12-intervention.md#d2-result) with 24 fresh answers.
+The stronger arm needed 36 of 48 points and a six-point lead. It scored 11
+with a four-point lead. The task remains unqualified. Reconcile the scope
+of the audit and the reader's assignment before selecting any policy.
+
+**What to change in the program.** The [shadow run](2026-12-12-intervention.md#shadow-run)
+missed a contradiction present in its input. Ask the reader to follow an
+action from the introduction through the example. On a separate change,
+a reviewer narrowed the proposed correction by distinguishing a read-only
+dashboard from the interactive terminal it links to. When the reader later
+lacked the evidence to close the issue, the queue retained it. Give prior
+citations priority in the next brief. Test these choices on fresh changes
+before drawing conclusions about their value.
 
 **A first use on real results.** The [paired claim check](../../experiments/claim_check/README.md)
 catches a change that a headline count can hide. Three comparisons each win
@@ -764,7 +777,11 @@ PtychoPINN finding correctly names its comparator, so no edit was warranted.
 For a bound count, use the cheap check when results change. A new discrepancy
 can produce one focused consistency request. The [pilot](2026-12-11-claim-check.md#pilot-result)
 leaves discovery of unregistered claims, operator savings and the value of
-ORC over a script open.
+ORC over a script open. In [a second investigation](2026-12-12-intervention.md#two-questions-from-one-brief)
+two workers inherited one research brief. A proposed shortcut for detecting
+a reversal failed on ties. Test small logical rules exhaustively before
+adopting them. Compare the cost of briefing and reuse with independent
+work only if the same investigation recurs.
 
 **Review beyond the diff.** A [four-change window](2026-12-11-consistency-discovery-plan.md#how-far-would-reviewing-only-changed-files-get-us)
 included only 48 of 98 eventual Markdown edits counted by group. Use the
@@ -1155,16 +1172,16 @@ After them come the [parked work](#parked-work), the
   replacement rule are not selected.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
-- Phase 5, updated 2026-12-11. The [scripted replay](2026-12-11-consistency-decisions-plan.md#replay-evidence)
-  and [evaluator controls](2026-12-11-consistency-discovery-plan.md#e1-result)
-  are complete. [Natural difficulty is unresolved](2026-12-11-consistency-discovery-plan.md#d1-result).
-  [A bound claim](2026-12-11-claim-check.md#pilot-result) can be checked
-  without asking the operator each time. On the next changed result, measure
-  whether this eliminates a manual pass and audit what the binding missed.
-  Use the development repair case to test carrying a verification request.
-  A paid policy comparison needs qualification first. [Reader behavior, suggestions and shared research](#evidence-for-better-seeds)
-  are conditional follow-ons. The [coding study](2026-12-10-seed-selection-plan.md#13-ledger)
-  retains its offline kit. S2 through S7 are deferred.
+- Phase 5. The [replay](2026-12-11-consistency-decisions-plan.md#replay-evidence),
+  [evaluator controls](2026-12-11-consistency-discovery-plan.md#e1-result)
+  and [shadow exercise](2026-12-12-intervention.md#shadow-run) are complete.
+  [Natural calibration failed](2026-12-12-intervention.md#d2-result).
+  Test audit coverage and conflicting labels offline before a fresh trial.
+  Use the development repair case to test carrying an unresolved question.
+  On the next changed scientific result, measure whether [checking a bound claim](2026-12-11-claim-check.md#pilot-result)
+  eliminates a manual pass and audit what the binding missed. The
+  [coding study](2026-12-10-seed-selection-plan.md#13-ledger) retains its
+  offline kit. S2 through S7 are deferred.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
 - Phase 5b, MLE-bench (steps 10 to 12; decision 17): [plan](2026-11-15-mle-bench-family-plan.md), accepted for its Tasks 1 to 9. On `main`: Tasks 1 to 9 and 10a, that is the fixture and the task wrapper, the verifier path, the withholding check, the configuration as data, the wrapper around the launcher, the readout, the fixture on containers (images named `mle-bench.invalid/<name>@<store digest>`, which Harbor's teardown keeps), the independent review, the zero-spend rehearsal on containers (reviewed ready, merged 2026-11-29, `0d8f8477`) and the download script (`a819e351`). The 16 GB revision (the RTX 5080 with 16 GB as the GPU class; Task 11 needs PyTorch 2.7 or later; rulings R-a to R-i) merged the same day; the whole suite on the merge: 25,442 passed, 4 known failures (ledger row of 2026-11-29, `31f1d908`). Tasks 10 to 16 wait for the owner's actions 1 to 9 ([open owner decisions](#open-owner-decisions)); how the account name is searched for was ruled on 2026-11-30 (R-j: by `fetch.sh` itself, a change built and reviewed with Task 10). Nothing is spent and nothing paid is approved.
 - Experiment models, the third tier: [plan](2026-11-23-gpt-6-luna-third-tier-plan.md). T1 to T8 are on `main` (2026-11-25, `de952c1f`): the price row, the model guard and the scan, Codex 0.171.0 pinned, the Codex unit and its login check, the model-to-CLI map and the `luna_smoke` tranche, all run offline with a stand-in `codex`. No `gpt-6-luna` call has been made. The Luna smoke is not among the second seed-set study's tranches, and that study's kit refuses it, so it needs a decision of its own (the Luna plan predates the stop). T9 (Luna in the mutation model set) waits for a search launcher.

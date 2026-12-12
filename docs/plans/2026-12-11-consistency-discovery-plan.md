@@ -1,6 +1,6 @@
 # When should ORC invoke a consistency pass?
 
-**Status** Workload measured. The [evaluator passed its controls](#e1-result). [D1 stopped before scoring](#d1-result). Natural difficulty remains unqualified. No policy comparison or further provider spend is selected. The [roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#evidence-for-better-seeds) owns priority and the [research design](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it) owns the adoption test.
+**Status** Workload measured. The [evaluator passed its controls](#e1-result). [D1 stopped before scoring](#d1-result). [D2 completed below both thresholds](2026-12-12-intervention.md#d2-result). Natural difficulty remains unqualified. No policy comparison or further provider spend is selected. The [roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#evidence-for-better-seeds) owns priority and the [research design](../superpowers/specs/2026-12-11-orc-research-direction-design.md#how-to-decide-whether-to-keep-it) owns the adoption test.
 
 **Decision** Can a workflow find changes that would mislead a reader, skip changes already covered and carry open issues forward without a person deciding when to run the skill? The [replay](2026-12-11-consistency-decisions-plan.md#replay-evidence) supplied its questions. Here the policy gets ordinary incoming changes, including those that touch no documentation.
 
@@ -100,6 +100,11 @@ Use the [rubric](../../experiments/consistency_decisions/rubric.md) for audit in
 - [ ] Before comparing policies, freeze minimum useful differences and the uncertainty analysis. If either calibration gate fails, report the gate outcome, execution and cost only. Withhold any paid policy comparison until both pass.
 
 ## Task 3. Discover reader questions and test the decision
+
+The [shadow exercise](2026-12-12-intervention.md#shadow-run) covers one
+proposed issue per read and an optional read-only follow-up. It does not
+complete the policy comparison, multi-issue reconciliation or patch delivery
+below. Keep the historical calibration settings unchanged.
 
 - [x] [Prepare committed snapshots and chronological changes](../../experiments/consistency_decisions/README.md#inspect-a-natural-change-range) without future Git objects, labels, scripted answers or suggested questions. The exporter prepares evidence only.
 - [ ] Give every policy the same observations, pinned skill, tool permissions and initial empty state. Thereafter each carries only its own decisions. No policy sees another's recommendations or the audit. Leave staged patches outside the advancing source tree.

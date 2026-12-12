@@ -1,9 +1,10 @@
 # When does a documentation change warrant a consistency pass?
 
-Choose the question you want to check. All three recipes run locally without a provider login.
+Start with an offline example. The optional live reader uses a subscription login.
 
 | Question | What to run |
 | --- | --- |
+| Could an incoming change justify a pass? | [Check a change](#check-a-change-without-supplying-a-question) with a stand-in or opt into a live reader. |
 | What does ORC do with an open question when the evidence changes? | [Replay seven visits](#replay-seven-visits) with scripted answers. |
 | Could the judge distinguish known good answers from unsafe ones? | [Recheck the recorded ratings](#recheck-the-blind-evaluator-without-a-provider) on eight exposed controls. |
 | What would a reviewer have seen without a list of questions? | [Export one historical range](#inspect-a-natural-change-range) for inspection. |
@@ -11,6 +12,101 @@ Choose the question you want to check. All three recipes run locally without a p
 For an existing claim with an explicit source, [check a result after a batch](../claim_check/README.md#decide-whether-a-pass-is-needed). That example queues a focused consistency request when a scan count disagrees.
 
 These checks leave open whether ORC can take over the decision to run a pass. The [discovery plan](../../docs/plans/2026-12-11-consistency-discovery-plan.md#spend-and-selection-ledger) records which comparisons have run.
+
+## Check a change without supplying a question
+
+The [shadow run](../../docs/plans/2026-12-12-intervention.md#shadow-run)
+takes a committed Git range and asks what a reader might do wrong. The
+reader may miss a problem even when both passages are visible. Keep normal
+review in place. A quiet run does not clear a change for release.
+
+### Try the queue offline
+
+From the repository root, use a private directory and a stand-in reader.
+This requires the local history of the browser terminal change. It exercises
+a real Git comparison and the [workflow](discovery.orc) with a supplied
+answer. It makes no provider calls.
+
+```sh
+work=$(mktemp -d)
+cat > "$work/reader" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+packet = json.load(sys.stdin)["packet"]
+assert packet["head"].startswith("05c2ef009")
+print(json.dumps(dict(
+    action="REVIEW", key="browser-terminal",
+    rule_path="specs/cli.md",
+    rule_quote="the one exception is the browser terminal's link on the Chat tab",
+    guide_path="docs/workflow_monitoring.md",
+    guide_quote="Every surface below is a read-only view",
+    reason="Can the terminal start an interactive program? Check the opening guidance."
+)))
+PY
+chmod +x "$work/reader"
+python -m experiments.consistency_decisions.shadow --queue "$work/q" \
+  --reader "$work/reader" --base '05c2ef009^' --head 05c2ef009
+python -m experiments.consistency_decisions.shadow --queue "$work/q" \
+  --reader "$work/reader" --head 05c2ef009
+```
+
+The first result should be `REVIEW` with a draft in `request.md` under the
+returned event directory. The repeat is `REUSED`. Neither edits the checkout.
+Read `open` for outstanding questions. Historical requests can be obsolete.
+
+### Connect a reader to a producing job
+
+Run after a batch of commits. Set `--base` to the last reviewed commit on
+the first invocation. Omit it thereafter. The head defaults to `HEAD`.
+Use one queue per repository and line of work. If history diverges, inspect
+open questions and reconstruct the range before starting a different queue.
+
+The following **opt-in example spends subscription tokens**. It sends
+committed code, documentation and outstanding questions to Claude Code.
+Use only where that transfer is authorized. It requires a Claude subscription
+login, the local consistency skill under `~/.agents/skills` for the reviewer
+and a CLI supporting the [reader's flags](read_change.py). The study used
+2.1.339. Each call uses Sonnet 5.5 high with no tools, 300 seconds and a
+$0.75 priced-token limit. Record the experiment budget before starting.
+A new head can spend one call on discovery, then one on a new review.
+Omit `--reviewer` to prepare only a draft.
+
+```sh
+reader=experiments/consistency_decisions/read_change.py
+python -m experiments.consistency_decisions.shadow --queue "$work/live" \
+  --base HEAD^ --reader "$reader" --reviewer "$reader"
+```
+
+The [launcher](shadow.py) supplies a bounded first-parent diff, selected
+current passages, open issues and omissions. Give it trusted executables.
+Both receive JSON with `prompt` and `packet` on stdin. A reader returns
+one JSON object following the [schema](read_change.py). A reviewer also
+receives `role=reviewer` and writes a text report to stdout. Its working
+directory is the private event. The launcher does not sandbox a custom
+executable. Keep events private. They include evidence, outputs and, with
+the supplied adapter, provider streams and usage receipts.
+
+| Result | What follows |
+| --- | --- |
+| REVIEW | Exact citations located. Prepare one request. If configured, run the skill read-only and save `review.md`. The question stays open. |
+| PENDING or REUSED | Existing evidence or the same revision. No additional reviewer. |
+| WAIT | Evidence is missing. Keep the question for later changes. |
+| CLOSED | A reader returned supporting evidence for resolution. Remove that question only. |
+| QUIET | No new request. Preserve every open question. |
+| INCOMPLETE | Invalid answer or citations. Exit 2 and keep the previous checkpoint. |
+
+A process failure also leaves the previous checkpoint intact. Inspect the
+event before retrying. For a failed workflow follow-up, rerun with the same
+queue, repo, base if used, pinned head and reviewer, replacing `--reader PATH`
+with `--resume EVENT_DIRECTORY`. This reuses the discovery answer. The
+reviewer can run again. A reader that failed before ORC started needs a
+fresh invocation. Stop on a subscription limit and account for cut attempts.
+
+The [queue](followup.py) uses the reader's stable issue key. It checks the
+full cited Git files, including the paragraph before an existing citation.
+A wording change farther away or a different key for the same problem
+can fool this check. Review reports are advice. No automatic edits, hook
+or timer are installed.
 
 ## Replay seven visits
 
