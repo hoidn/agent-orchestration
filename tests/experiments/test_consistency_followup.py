@@ -1,5 +1,7 @@
 from copy import deepcopy
 
+import pytest
+
 from experiments.consistency_decisions.followup import decide
 
 
@@ -189,3 +191,90 @@ def test_wait_rejects_partial_and_escaping_source_pairs():
     assert partial["action"] == "INCOMPLETE"
     assert escaping["action"] == "INCOMPLETE"
     assert partial["open"] == escaping["open"] == {}
+
+
+@pytest.mark.parametrize("known_pair", [False, True])
+def test_unreviewed_wait_closes_directly_with_current_quotes(known_pair):
+    waiting = _answer("WAIT", rule_quote="", guide_quote="")
+    if not known_pair:
+        waiting.update(rule_path="", guide_path="")
+    prior = decide({}, _packet(), waiting)["open"]
+
+    result = decide(prior, _packet("b" * 40), _answer("CLOSED"))
+
+    assert result["action"] == "CLOSED"
+    assert result["draft"] == ""
+    assert result["open"] == {}
+    assert prior["receipt-route"]["reviewed"] is False
+
+
+@pytest.mark.parametrize("known_pair", [False, True])
+def test_wait_closure_still_requires_fresh_revision_and_exact_quotes(known_pair):
+    waiting = _answer("WAIT", rule_quote="", guide_quote="")
+    if not known_pair:
+        waiting.update(rule_path="", guide_path="")
+    prior = decide({}, _packet(), waiting)["open"]
+    attempts = [
+        (_packet(), _answer("CLOSED")),
+        (_packet("b" * 40), _answer("CLOSED", rule_quote="not present")),
+        (_packet("b" * 40), _answer("CLOSED", guide_quote="")),
+    ]
+    for packet, answer in attempts:
+        result = decide(prior, packet, answer)
+        assert result["action"] == "INCOMPLETE"
+        assert result["open"] == prior
+
+
+def test_wait_closure_cannot_change_a_known_source_pair():
+    prior = decide({}, _packet(), _answer("WAIT", rule_quote="", guide_quote=""))["open"]
+    packet = _packet("b" * 40)
+    packet["sources"]["other/rule.md"] = RULE_QUOTE
+
+    result = decide(prior, packet, _answer("CLOSED", rule_path="other/rule.md"))
+
+    assert result["action"] == "INCOMPLETE"
+    assert result["open"] == prior
+
+
+@pytest.mark.parametrize("action", ["REVIEW", "CLOSED"])
+def test_preceding_qualifier_changes_context_even_when_original_quotes_survive(action):
+    prior = decide({}, _packet(), _answer())["open"]
+    before = deepcopy(prior)
+    packet = _packet("b" * 40, "For production runs only:\n" + RULE_QUOTE)
+
+    result = decide(prior, packet, _answer(action))
+
+    assert result["action"] == action
+    assert bool(result["draft"]) is (action == "REVIEW")
+    assert prior == before
+    if action == "REVIEW":
+        assert result["open"]["receipt-route"]["context"] != prior["receipt-route"]["context"]
+    else:
+        assert result["open"] == {}
+
+
+def test_remote_changes_keep_original_local_context_pending():
+    packet = _packet("b" * 40, "Unrelated addition.\n\n" + RULE_QUOTE)
+    # A blank immediately preceding line is context, so keep that same line
+    # in both snapshots while changing the material before it.
+    original = _packet(rule="Heading.\n\n" + RULE_QUOTE)
+    prior = decide({}, original, _answer())["open"]
+
+    result = decide(prior, packet, _answer(rule_quote="current receipt"))
+
+    assert result["action"] == "PENDING"
+    assert result["draft"] == ""
+    assert result["open"]["receipt-route"]["rule_quote"] == RULE_QUOTE
+
+
+@pytest.mark.parametrize("action, expected", [("REVIEW", "PENDING"), ("CLOSED", "INCOMPLETE")])
+def test_legacy_records_without_context_conservatively_retain_exact_quotes(action, expected):
+    prior = decide({}, _packet(), _answer())["open"]
+    del prior["receipt-route"]["context"]
+    packet = _packet("b" * 40, "For production runs only:\n" + RULE_QUOTE)
+
+    result = decide(prior, packet, _answer(action))
+
+    assert result["action"] == expected
+    assert "receipt-route" in result["open"]
+    assert result["draft"] == ""
