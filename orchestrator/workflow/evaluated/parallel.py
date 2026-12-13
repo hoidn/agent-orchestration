@@ -353,12 +353,19 @@ class ParallelCoordinator:
         if kind == 'finish':
             attempt = args[1]
             snapshot = self._snapshot()
-            return not _durably_failed(snapshot, attempt)
+            # An unresolved observer turn must not prevent its live source from saving its result.
+            return not self._review_unresolved(args[0], attempt, exc, snapshot) and not _durably_failed(snapshot, attempt)
         if kind == 'prepare' and args[3] in self.active:
             return True
         if kind == 'prepare' and getattr(exc, 'code', '') in {'run_ref_ledger_invalid', 'run_ref_child_launch_failed'}:
             return True
         return isinstance(exc, (OSError, MemoError, ViewPublicationError))
+
+    def _review_unresolved(self, token, attempt, exc, snapshot):
+        state = self.observers.get(token)
+        return (state is not None and token is state.watch_token and attempt.observer_reviewer
+            and getattr(exc, 'code', None) == 'agent_turn_unresolved'
+            and attempt.identity in snapshot.pending_starts)
 
     def _stop(self, exc):
         """Fail every later request; an interrupt stays an interrupt, so the run ends as interrupted (design P3)."""

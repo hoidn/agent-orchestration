@@ -38,6 +38,8 @@ class ObserverState:
     def ingest(self, identity, attempt, kind, text):
         self.sequence += 1
         event = dict(sequence=self.sequence, effect=identity, attempt=attempt, kind=kind, text=text)
+        if len(_bytes([event])) > EVIDENCE_LIMIT // 2:
+            return
         self.events.append(event)
         # Reserve half the visit for completion metadata and the validated source result.
         while self.events and len(_bytes(self.events)) > EVIDENCE_LIMIT // 2:

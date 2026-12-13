@@ -304,3 +304,80 @@ def test_completion_only_observer_uses_one_slot(tmp_path, monkeypatch):
     with _publish(tmp_path, program) as authority:
         assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (
             0, {'value': 'saved', 'reviews': ['defer']})
+
+
+@pytest.mark.parametrize('mode', ['nonzero', 'timeout'])
+def test_unresolved_interim_review_preserves_pending_turn_and_writer_commit(tmp_path, monkeypatch, mode):
+    program = setup_case(tmp_path, monkeypatch)
+    (tmp_path / 'reverse').touch()  # Hold the writer after its second progress event.
+    ticking_clock(monkeypatch)
+    if mode == 'nonzero':
+        monkeypatch.setenv('AGENT_SHIM_PLAN', json.dumps({'codex': [{'mode': 'nonzero'}]}))
+    else:
+        # A real launched stand-in remains alive until the reviewer attempt deadline.
+        shim = tmp_path / 'bin' / 'codex'
+        header, body = shim.read_text().split('\n', 1)
+        shim.write_text(header + '\n' + body.replace(
+            'emit({"type": "thread.started", "thread_id": session})',
+            'emit({"type": "thread.started", "thread_id": session})\ntime.sleep(8)', 1))
+        # Use an authored deadline so the normal timeout/receipt path remains active.
+        from tests.test_workflow_lisp_observer import LONG
+        text = source(LONG.replace('(monitor "Review." :context ctx)',
+            '(provider-result monitor :prompt (consistency-check) :context ctx :timeout-sec 1)'))
+        program = build(tmp_path, text, providers={'provider': 'codex', 'writer': 'codex'})
+    from orchestrator.workflow.evaluated import agent_turns
+    provider_errors = []
+    classify = agent_turns._unresolved_or_failed
+    def observed_error(attempt, exc):
+        provider_errors.append((exc.code, exc.exit_info))
+        return classify(attempt, exc)
+    monkeypatch.setattr(agent_turns, '_unresolved_or_failed', observed_error)
+    failed = threading.Event()
+    completed = parallel.ParallelCoordinator._observer_completed
+    def observe_failure(self, state, *args):
+        result = completed(self, state, *args)
+        if state.review_error is not None:
+            failed.set()
+        return result
+    monkeypatch.setattr(parallel.ParallelCoordinator, '_observer_completed', observe_failure)
+    errors = []
+    with _publish(tmp_path, program) as authority, ThreadPoolExecutor(max_workers=1) as pool:
+        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id='run-1', workspace=tmp_path,
+            on_error=errors.append)
+        try:
+            assert failed.wait(5), 'reviewer did not reach its unresolved branch outcome'
+            assert not run.done()
+            memo = read_memo(authority.memo_path, site_classes(program))
+            assert len(memo.pending_starts) == 2  # Reviewer recovery and the still-running writer.
+            assert not any(row.data['effect_class'] == 'provider' for row in memo.active_commits.values())
+            (tmp_path / 'source-release').touch()
+            assert run.result(timeout=5) == (1, None)
+        finally:
+            (tmp_path / 'source-release').touch()
+            (tmp_path / 'review-release').touch()
+            (tmp_path / 'review-started').touch()
+        memo = read_memo(authority.memo_path, site_classes(program))
+        assert [row.data['value'] for row in memo.active_commits.values() if row.data['effect_class'] == 'provider'] == ['saved']
+        assert len(memo.pending_starts) == 1
+        pending, = memo.pending_starts.values()
+        assert site_classes(program)[pending.data['identity'].replace('watch[0]', 'watch[*]')] == 'agent_turn'
+        assert memo.terminal is None
+    assert errors[0].code == 'agent_turn_unresolved'
+    assert len(provider_errors) == 1
+    code, exit_info = provider_errors[0]
+    if mode == 'timeout':
+        assert exit_info['exit_code'] == 124
+        assert exit_info['error']['context']['timeout_sec'] == 1
+    else:
+        assert code == 'provider_exit_nonzero'
+        assert exit_info['exit_code'] == 9
+
+
+def test_oversized_event_preserves_earlier_fitting_evidence():
+    state = observer.ObserverState(2, object(), object())
+    state.ingest('source', 1, 'progress', 'small')
+    state.ingest('source', 1, 'progress', 'x' * observer.EVIDENCE_LIMIT)
+    visit = json.loads(state.freeze(False).evidence)
+    assert [event['text'] for event in visit['events']] == ['small']
+    assert visit['cursor'] == 2
+    assert visit['omitted'] == 1
