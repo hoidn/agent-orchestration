@@ -63,6 +63,8 @@ def _translate_agent_turn(builder: Any, perform: WccPerform, d: Any, env: Mappin
         "origins": origins,
         **core,
     }
+    if perform.operation_payload.get("observation_source") is not None:
+        node["observation"] = {"source": perform.operation_payload["observation_source"]}
     provenance = builder.provenance(perform.metadata)
     if source_subjects:
         provenance.setdefault("@", {})["source_map_subject"] = source_subjects

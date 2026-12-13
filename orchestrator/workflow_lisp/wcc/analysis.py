@@ -43,6 +43,7 @@ from .model import (
     WccPureOp,
     WccRecJoin,
     WccParallelMap,
+    WccParallelGroup,
     WccRecordAtom,
     WccSelect,
     WccSelectArm,
@@ -320,6 +321,11 @@ def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
             return
         if isinstance(node, WccJump):
             jump_args_by_join[node.join_name].append(tuple(node.args))
+            return
+        if isinstance(node, WccParallelGroup):
+            walk(node.source_body)
+            walk(node.watch_body)
+            walk(node.join_body)
             return
         if isinstance(node, WccParallelMap):
             walk(node.workspace_body)
@@ -945,6 +951,11 @@ def _free_wcc_names_in_body(
             for name in _referenced_wcc_names(arg)
             if name not in bound_names
         }
+    if isinstance(body, WccParallelGroup):
+        return (_free_wcc_names_in_body(body.source_body, bound_names=bound_names)
+            | _free_wcc_names_in_body(body.watch_body, bound_names=bound_names)
+            | _free_wcc_names_in_body(body.join_body,
+                bound_names=bound_names | {body.source_name, body.reviews_name}))
     if isinstance(body, WccParallelMap):
         item_names = bound_names | {body.binder_name}
         return (_referenced_wcc_names(body.source) - bound_names
@@ -1013,7 +1024,7 @@ def _disqualifying_member_control_metadata(value: object):
             body = body.body
         return (_disqualifying_member_control_metadata(body.result)
             if isinstance(body, WccHalt) else body.metadata)
-    if isinstance(value, WccParallelMap):
+    if isinstance(value, (WccParallelGroup, WccParallelMap)):
         return value.metadata
     if (
         isinstance(value, WccOpaqueFrontendValue)
@@ -1196,6 +1207,11 @@ def _proof_scopes(body: WccBody) -> tuple[object, ...]:
         if isinstance(node, WccIf):
             walk(node.then_body)
             walk(node.else_body)
+            return
+        if isinstance(node, WccParallelGroup):
+            walk(node.source_body)
+            walk(node.watch_body)
+            walk(node.join_body)
             return
         if isinstance(node, WccParallelMap):
             walk(node.workspace_body)

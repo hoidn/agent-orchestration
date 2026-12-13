@@ -851,6 +851,19 @@ class WccRecJoin:
 
 
 @dataclass(frozen=True)
+class WccParallelGroup:
+    metadata: WccNodeMetadata
+    source_name: str
+    source_body: "WccBody"
+    reviews_name: str
+    review_type_ref: TypeRef
+    watch_body: "WccBody"
+    join_body: "WccBody"
+    every_ms: int
+    max_visits: int
+
+
+@dataclass(frozen=True)
 class WccParallelMap:
     """A terminal collection control; workspace and body bind one item."""
 
@@ -885,7 +898,7 @@ class WccLet:
     body: "WccBody"
 
 
-WccBody = WccLet | WccCase | WccIf | WccJoin | WccJump | WccLoopContinue | WccLoopDone | WccRecJoin | WccParallelMap | WccHalt
+WccBody = WccLet | WccCase | WccIf | WccJoin | WccJump | WccLoopContinue | WccLoopDone | WccRecJoin | WccParallelGroup | WccParallelMap | WccHalt
 WccProgram = WccBody
 
 

@@ -26,8 +26,8 @@ AGENT_DESCRIPTOR = {"kind": "primitive", "name": "Agent"}
 _STRING = {"kind": "primitive", "name": "String"}
 _AGENT_KEYS = {"k", "class", "result", "repeat", "site", "@", "provider", "policy"}
 _TURN_KEYS = {"k", "class", "result", "repeat", "site", "@", "agent", "origins",
-              "prompt", "inputs", "dependencies", "policy", "contract"}
-_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@"}
+              "prompt", "inputs", "dependencies", "policy", "contract", "observation"}
+_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "observation"}
 
 
 def check_agent_target(checker, descriptor, node=None) -> None:
@@ -223,6 +223,9 @@ def _check_agent_origins(checker, node) -> list[str]:
 def _check_agent_turn(checker, node, env, walk) -> None:
     if set(node) - _TURN_KEYS or not _TURN_REQUIRED <= set(node):
         checker.fail("effect_shape", "agent turn has missing or class-inappropriate fields", node)
+    active = vars(checker).get("_observation_turn")
+    if "observation" in node and (active is not node or node["observation"] != vars(checker).get("_observation_reference")):
+        checker.fail("observer_context", "observation is not owned by this direct reviewer turn", node)
     origins = _check_agent_origins(checker, node)
     if not isinstance(node["policy"], Mapping) or set(node["policy"]) - {"timeout_sec"}:
         checker.fail("effect_shape", "agent turn policy may only carry timeout_sec", node)
@@ -233,5 +236,5 @@ def _check_agent_turn(checker, node, env, walk) -> None:
     if not required <= set(origins):
         checker.fail("agent_origin_mismatch", f"agent turn origins {origins!r} omit reachable providers "
                      f"{sorted(required - set(origins))!r}", node)
-    provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins"}}
+    provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins", "observation"}}
     checker._check_effect_node({**provider_view, "class": "provider", "provider": origins[0]}, env, **walk)

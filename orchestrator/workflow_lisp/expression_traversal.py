@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from .expressions import (
     AgentExpr,
+    ObserverExpr,
     BindProcExpr,
     CallExpr,
     CommandResultExpr,
@@ -156,6 +157,8 @@ _LEAF_EXPRS = (
 def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
     """Return the direct child expressions for one authored expression node."""
 
+    if isinstance(expr, ObserverExpr):
+        return (expr.source_expr, expr.reviewer_expr, *((expr.join_expr,) if expr.join_expr is not None else ()))
     if isinstance(expr, _LEAF_EXPRS):
         return ()
     if isinstance(expr, RecordExpr):
@@ -428,6 +431,11 @@ def map_expr(
         # an invalid non-Name-rooted FieldAccessExpr; the caller owns how a
         # non-name substitution is handled.
         return expr
+    if isinstance(expr, ObserverExpr):
+        return replace(expr,
+            source_expr=map_expr(expr.source_expr, on_name, bound=bound, on_free_callee=on_free_callee),
+            reviewer_expr=map_expr(expr.reviewer_expr, on_name, bound=bound | {expr.context_name}, on_free_callee=on_free_callee),
+            join_expr=map_expr(expr.join_expr, on_name, bound=bound | {expr.source_name, expr.reviews_name}, on_free_callee=on_free_callee))
     if isinstance(expr, LetStarExpr):
         retained_input = expr.condition_normalization_input
         rewritten_retained_input = (

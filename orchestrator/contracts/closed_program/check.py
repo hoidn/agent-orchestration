@@ -84,6 +84,7 @@ _TOP_FIELDS = {
     "sites",
 }
 _BODY_KEYS = {
+    "par-group": {"k", "version", "label", "source", "watch", "join", "result", "@"},
     "let": {"k", "name", "value", "body", "label", "@"},
     "halt": {"k", "value", "@"},
     "done": {"k", "value", "@"},
@@ -117,7 +118,7 @@ _VALUE_KEYS = {
     "perform": {
         "k", "class", "result", "repeat", "site", "@", "boundary", "command",
         "closure", "contract", "argv", "document", "argv_transport", "provider", "prompt", "inputs",
-        "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "answer", "show", "timeout_sec",
+        "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "observation", "answer", "show", "timeout_sec",
     },
 }
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
@@ -419,6 +420,10 @@ class _Checker:
                     self.fail("join_arity", "join must have exactly one result parameter", node)
                 walk_body(node.get("body"))
                 walk_body(node.get("cont"))
+            elif kind == "par-group":
+                walk_body(node["source"]["body"])
+                walk_body(node["watch"]["body"])
+                walk_body(node["join"])
             elif kind == "par-map":
                 label(node)
                 value(node.get("source"))
@@ -446,6 +451,7 @@ class _Checker:
         if not isinstance(kind, str):
             self.fail("node_kind", "node kind must be a string", node if node is not None else value)
         required: dict[str, set[str]] = {
+            "par-group": {"k", "version", "label", "source", "watch", "join", "result"},
             "let": {"k", "name", "value", "body"},
             "halt": {"k", "value"}, "done": {"k", "value"},
             "if": {"k", "cond", "then", "else"},
@@ -710,6 +716,12 @@ class _Checker:
             elif kind == "join":
                 scan_body(node["body"], owner)
                 scan_body(node["cont"], owner)
+            elif kind == "par-group":
+                from .check_observer import check_group_shape
+                check_group_shape(self, node)
+                scan_body(node["source"]["body"], owner)
+                scan_body(node["watch"]["body"], owner)
+                scan_body(node["join"], owner)
             elif kind == "par-map":
                 scan_value(node["source"], owner)
                 scan_value(node["workspace"], owner)
@@ -834,6 +846,10 @@ class _Checker:
                             nested[row[0]] = None
                 body(node.get("body"), dict(env), owner)
                 body(node.get("cont"), nested, owner)
+            elif kind == "par-group":
+                body(node["source"]["body"], dict(env), owner)
+                body(node["watch"]["body"], dict(env), owner)
+                body(node["join"], {**env, node["source"]["name"]: None, node["watch"]["name"]: None}, owner)
             elif kind == "par-map":
                 value(node.get("source"), env, owner)
                 nested = {**env, node.get("binder"): None}
@@ -1625,6 +1641,9 @@ class _Checker:
                 body = body_effect(node["body"])
                 cont = body_effect(node["cont"])
                 return body or cont
+            if kind == "par-group":
+                effects = [body_effect(node["source"]["body"]), body_effect(node["watch"]["body"]), body_effect(node["join"])]
+                return any(effects)
             if kind == "par-map":
                 pure_value(node["source"])
                 pure_value(node["workspace"])
@@ -1688,6 +1707,15 @@ class _Checker:
                     label = next_label(scope, param_name, body.get("label"))
                     walk_body(owner, body["body"], (*prefix, label, "body"), _SiteLabels())
                 walk_body(owner, body["cont"], prefix, scope)
+            elif kind == "par-group":
+                label = next_label(scope, body["source"]["name"], body["label"])
+                group = (*prefix, f"par-group:{label}")
+                if (body["source"]["site"] != " / ".join((*group, "source"))
+                        or body["watch"]["site"] != " / ".join((*group, "watch[*]"))):
+                    self.fail("observer_site", "group branch sites differ from lexical ownership", body)
+                walk_body(owner, body["source"]["body"], (*group, "source"), _SiteLabels())
+                walk_body(owner, body["watch"]["body"], (*group, "watch[*]"), _SiteLabels())
+                walk_body(owner, body["join"], (*group, "join"), _SiteLabels())
             elif kind == "par-map":
                 if body_effect(body["body"]):
                     label = next_label(scope, body["binder"], body.get("label"))
@@ -3343,6 +3371,11 @@ class _Checker:
                 observed = self._value(argument, env, owner=owner, loops=loops, scope=scope, allow_effect=False, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
                 self._require_type(observed, expected, "type_mismatch", argument)
             return (_BodyOutcome("jump", target=target),)
+        if kind == "par-group":
+            from .check_observer import check_group
+            return check_group(self, node, env, owner=owner, scope=scope,
+                provider_origins=provider_origins, command_roots=command_roots,
+                command_index=command_index)
         if kind == "par-map":
             return self._parallel_map_body(node, env, owner=owner, scope=scope,
                 provider_origins=provider_origins, command_roots=command_roots,
@@ -4252,6 +4285,9 @@ class _Checker:
             body = self._body_has_effect(node.get("body"))
             cont = self._body_has_effect(node.get("cont"))
             return body or cont
+        if kind == "par-group":
+            return any(self._body_has_effect(branch) for branch in
+                (node["source"]["body"], node["watch"]["body"], node["join"]))
         if kind == "par-map":
             return (self._effect_in_value(node.get("source"))
                 or self._effect_in_value(node.get("workspace"))

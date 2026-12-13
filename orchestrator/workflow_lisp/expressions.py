@@ -899,6 +899,24 @@ class SessionArtifactSpec:
 
 
 @dataclass(frozen=True)
+class ObserverExpr:
+    source_name: str
+    source_expr: "ExprNode"
+    reviews_name: str
+    context_name: str
+    reviewer_expr: "ExprNode"
+    join_expr: "ExprNode | None"
+    every_ms: int
+    max_visits: int
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+    result_type_ref: "TypeRef | None" = None
+    review_type_ref: "TypeRef | None" = None
+    reviewer_context_supplied: bool = False
+
+
+@dataclass(frozen=True)
 class AgentExpr:
     """One run-local agent allocation over a statically resolved provider extern."""
 
@@ -959,6 +977,7 @@ class ProviderResultExpr:
         default=None,
         metadata={"json_omit_if_none": True},
     )
+    observation_source: str | None = field(default=None, metadata={"json_omit_if_none": True})
     agent_origins: tuple[str, ...] | None = field(default=None, metadata={"json_omit_if_none": True})
     return_spec: ReturnSpec | None = field(
         default=None,
@@ -1145,7 +1164,8 @@ class LoopRecurExpr:
 
 
 ExprNode = (
-    NameExpr
+    ObserverExpr
+    | NameExpr
     | LiteralExpr
     | EnumMemberExpr
     | FieldAccessExpr
@@ -1440,6 +1460,12 @@ def _elaborate_list(
             form_path=form_path,
             expansion_stack=datum.expansion_stack,
         )
+    if (head.resolved_name in {"parallel", "with-observer", "watch"}
+            and head.resolved_name not in procedure_names | session_state.function_names
+            and head.resolved_name not in available_names):
+        from .observer import elaborate_observer
+        return elaborate_observer(datum, form_path=form_path, bound_names=bound_names,
+            procedure_names=procedure_names, session_state=session_state)
     form_spec = get_form_spec(
         head.resolved_name,
         target_dsl_version=session_state.target_dsl_version,
