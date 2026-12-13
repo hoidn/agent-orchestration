@@ -741,6 +741,10 @@ def create_session_transport_accumulator(
             tool_activity_callback=tool_activity_callback,
             acknowledgment_callback=acknowledgment_callback,
         )
+    if metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value:
+        from .session_transport_pi import PiJsonAccumulator
+        return PiJsonAccumulator(assistant_text_callback=assistant_text_callback,
+                                 tool_activity_callback=tool_activity_callback)
     if metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if expectation is None:
             raise TypeError(
@@ -760,10 +764,11 @@ def transport_error_fails_call(
     metadata_mode: str | ProviderSessionMetadataMode | None,
     session_request: Any,
 ) -> bool:
-    """A session turn and an OMP call need their transport; a plain metered call only reads usage from it."""
+    """Session, OMP and Pi calls need valid transport; other plain metered calls only read usage from it."""
     return (
         session_request is not None
-        or metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value
+        or metadata_mode in {ProviderSessionMetadataMode.OMP_JSON_STDOUT.value,
+                             ProviderSessionMetadataMode.PI_JSON_STDOUT.value}
     )
 
 

@@ -152,6 +152,7 @@ class ProviderSessionMetadataMode(str, Enum):
     OMP_JSON_STDOUT = "omp_json_stdout"
     CLAUDE_STREAM_JSON_STDOUT = "claude_stream_json_stdout"
     AGY_STREAM_JSON_STDOUT = "agy_stream_json_stdout"
+    PI_JSON_STDOUT = "pi_json_stdout"
 
 
 @dataclass(frozen=True)

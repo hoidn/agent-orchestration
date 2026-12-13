@@ -29,6 +29,7 @@ _TRANSPORTS = {
     "claude": (2, ("--output-format", "stream-json", "--verbose"),
                ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
                ("--input-format", "stream-json", "--replay-user-messages")),
+    "pi": (2, ("--mode", "json"), ProviderSessionMetadataMode.PI_JSON_STDOUT.value, ()),
     "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ()),
     "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value,
             ("--input-format", "stream-json")),
@@ -168,7 +169,7 @@ AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"
 
 
 def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
-    """`<name>_metered` and `<name>_plain` for each plain built-in `claude`/`codex`/`agy` template.
+    """`<name>_metered` and `<name>_plain` for each plain built-in `claude`/`codex`/`agy`/`pi` template.
 
     `<name>_metered` is the same call printing transport JSON: the plain command gains its CLI's structured-output
     flags and `command_metadata_mode`, so the attempt's `usage.json` reports tokens; everything else is the original
@@ -369,8 +370,8 @@ class ProviderRegistry:
             """pi print mode for calls that want its short default prompt and tools; empty system-prompt values
             suppress auto-loaded system-prompt files, and opt-out flags suppress saved sessions and context sources.
             It still trusts pi's global config and account state. `--provider openai-codex` selects a provider, but
-            does not guarantee billing treatment. The model has no default. Plain-text output has unknown usage and
-            no saved session."""
+            does not guarantee billing treatment. The model has no default. Ordinary calls are ephemeral; `pi_plain` selects text output
+            with unknown usage, while `pi` and `pi_metered` use JSON output."""
             return ProviderTemplate(
                 name="pi",
                 command=["pi", "-p", "--provider", "openai-codex", "--model", "${model}", "--no-session",

@@ -542,7 +542,7 @@ def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, exe
 _AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
 _READABLE_TRANSPORTS = frozenset(mode.value for mode in (
     ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
-    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
+    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.PI_JSON_STDOUT))
 CORRECTION_DETAIL_LIMIT = 2000      # characters of the validator's message a correction launch quotes
 
 
