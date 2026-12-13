@@ -205,15 +205,12 @@ class ParallelCoordinator:
         from orchestrator.contracts.closed_program.sites import _effect_value_children
         from .agent_sessions import resolve_agent_reference
         from .effect_inputs import _PreflightRefusal
+        from .observer import branch_effect
         capacity = self.context.get('provider_capacity', 2)
         if capacity < 1 or (capacity < 2 and node['watch']['max'] > 1):
             raise _PreflightRefusal('observer_capacity_insufficient', 'interim observation requires two provider slots')
-        body = node['watch']['body']
-        while body.get('k') == 'let' and body['value'].get('class') != 'agent_turn':
-            value = machine._bound(body['value'], environment, owner, activation, loops)
-            environment = environment.extend(body['name'], value)
-            body = body['body']
-        turn = body['value']
+        branch_effect(machine, node['source'], environment, owner, activation, loops)
+        turn, environment = branch_effect(machine, node['watch'], environment, owner, activation, loops)
         agent_node = _effect_value_children(dict(turn))[0]
         reference = machine._value(agent_node, environment, owner, activation, loops)
         binding = resolve_agent_reference(self._snapshot(), reference.json_value(), run_id=machine.run_id)

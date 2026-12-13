@@ -1,6 +1,6 @@
 # Structured concurrency in ORC
 
-**Design proposal.** Let a persistent reviewer follow a task while it runs.
+**Current one-call design and proposed extensions.** Let a persistent reviewer follow a task while it runs.
 The caller chooses the work, the reviewer and the instruction. ORC delivers
 new evidence and manages both lifetimes. The reviewer decides when to act.
 
@@ -10,12 +10,17 @@ new evidence and manages both lifetimes. The reviewer decides when to act.
   (execute-plan plan))
 ```
 
-This is the recommended authoring surface. The examples below are proposed
-syntax. Today the [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
-feeds supplied updates to one agent sequentially. The [parallel map](workflow_lisp_evaluated_execution.md#11-parallel-effects)
-runs independent items. The [capability matrix](../capability_status_matrix.md)
-tracks availability. The [implementation plan](../plans/2026-12-13-orc-structured-concurrency-plan.md)
-starts with a single writer call and a continuing reviewer.
+The implemented surface observes one noninteractive built-in Codex provider call
+returning `String`, with one preallocated continuing Codex agent. Both spellings
+below run through the public CLI with stand-ins; no live-provider qualification
+or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
+and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
+
+A whole `execute-plan` body, sequential effects and independent heterogeneous
+branches remain proposed. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
+stays runnable. Later sections describe the broader design where they exceed
+the current contract. The [capability matrix](../capability_status_matrix.md)
+tracks availability.
 
 ## Two ways to work together
 
@@ -126,7 +131,7 @@ diagnostics. Keep the long form for explicit call options.
 A session ID alone can refer to different histories on retry. The
 [shared research design](shared_research_context.md#the-missing-handoff)
 explains the missing checkpoint guarantee. Keep live observation independent
-of native copying. A monitor can use a different provider from the author.
+of native copying. The current monitor and author require built-in Codex profiles; cross-provider observation remains proposed.
 
 ## What crosses the boundary
 
@@ -156,12 +161,12 @@ reasoning, operator input and unrelated sessions. Shared prose can still
 contain sensitive material. Treat it as untrusted data. The
 [display stream](../../specs/observability.md) cannot serve as execution input.
 
-For a consistency pass, the monitor needs to inspect current files. Require
-an enforced read-only workspace view and private scratch for its own result.
-A text-only profile can inspect only supplied evidence. Refuse a requested
-file review if write isolation is unavailable. A prompt or separate working
-directory alone cannot enforce the [host process boundary](../../specs/security.md).
-Files can change during inspection. Recheck the cited text before editing.
+For a consistency pass, the current monitor uses Codex native `--sandbox read-only`
+tools on the trusted host. The trusted installed CLI writes the typed final JSON
+through `--output-last-message` to the private attempt result path. This is not a
+confidentiality or hostile-process boundary; no additional isolation backend or
+credential/session segregation is supplied. Files can change during inspection.
+Recheck cited text before editing. Other access profiles remain proposed.
 
 ## Scheduling and completion
 
@@ -280,8 +285,7 @@ The `execute-plan` example is the target for this broader capability.
 Existing [overlap](../../tests/test_workflow_evaluated_parallel.py),
 [activity](../../tests/test_attempt_activity_stream.py) and
 [agent recovery](../../tests/test_workflow_evaluated_agent_turn_recovery.py)
-tests cover separate components. Their integration, live event coverage
-and enforced workspace isolation remain unproven.
+tests cover separate components. [CLI integration](../../tests/test_workflow_evaluated_observer_cli.py) checks overlap, scoped evidence, session continuity and completed resume with stand-ins. Live-provider qualification and isolation beyond trusted Codex tool sandboxing remain unproven.
 
 **Usefulness.** In a [consistency trial](../superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent),
 compare incremental review with the same reviewer at handoff on equivalent

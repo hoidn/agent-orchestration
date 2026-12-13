@@ -2101,9 +2101,9 @@ headless with its input closed).
   an index replaced under another database's log, the agent's output quoting the trust sentence before the claim,
   a transcript rewritten in place.
 
-## Observer adapter boundary (internal)
+## Scoped observation adapter
 
-The internal observer coordinator can attach an `on_progress(kind, text)` sink
+The checked observer coordinator can attach an `on_progress(kind, text)` sink
 before dispatch. For built-in Codex JSONL calls and agent turns the sink receives
 only `progress` from native `agent_message` completion items, and `tool` with the
 native tool type on its first start. It requires one observed session identity
@@ -2115,7 +2115,7 @@ identity and event sequencing; a raw callback is not journal authority.
 
 Reviewer turns require an explicit coordinator-owned flag after checked watch
 ownership. `ProviderExecutor.reviewer_preflight` rejects every provider except
-an unmodified built-in Codex session template; the coordinator must call it
+an unmodified built-in metered Codex session template (`_plain` refuses); the coordinator must call it
 before starting the source. Fresh and resumed reviewer launches remove sandbox
 bypass, put `--sandbox read-only` before the `resume` subcommand, and pass
 `--output-last-message` with the absolute attempt-private result path. The

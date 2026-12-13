@@ -527,3 +527,19 @@ source/manifests and never imports original Python or rereads authoring template
   markup or a link into the page.
 - `run.log` in the folder holds the output of each `run` and `resume` the
   command started, including the last lines of a failed call's error stream.
+
+## Trusted-host consistency observation
+
+[One-call observation](dsl.md#one-call-observation-target-240) trusts the host,
+installed Codex CLI and writer. Reviewer turns use Codex native
+`--sandbox read-only` tool access, for fresh and resumed native sessions. The
+trusted CLI writes the final response to the private attempt result path via
+`--output-last-message`; typed validation still gates the ordinary commit.
+Other reviewer profiles refuse before the source starts. Nonobserver provider
+launch authority is unchanged.
+
+This is no confidentiality or hostile-process boundary. No added isolation
+backend, credential protection or session segregation is provided. The writer
+can access host files, including reviewer state, and shared assistant prose may
+contain sensitive material. Files can change while inspected. Recheck cited
+text before applying a finding.

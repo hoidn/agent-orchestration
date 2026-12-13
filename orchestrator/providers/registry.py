@@ -601,7 +601,7 @@ class ProviderRegistry:
     def supports_observer_reviewer(self, name: str) -> bool:
         """Only unmodified built-in Codex session commands have the trusted reviewer profile."""
         template = self._builtin_providers.get(name) if name not in self._providers else None
-        return bool(template is not None and template.session_support is not None
+        return bool(template is not None and not name.endswith('_plain') and template.session_support is not None
                     and template.session_support.metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
                     and template.session_support.fresh_command[:2] == ["codex", "exec"]
                     and template.session_support.resume_command is not None)

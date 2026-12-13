@@ -6,7 +6,7 @@ from typing import Literal
 
 EVIDENCE_LIMIT = 16 * 1024
 DEFAULT_TIMEOUT_SEC = 600
-ENABLED = False  # Task 6 opens public execution after recovery and preflight integrate.
+ENABLED = True
 
 
 @dataclass(frozen=True)
@@ -89,10 +89,60 @@ def groups(program):
     return [node for body in bodies for node in _ast_nodes(body) if node.get('k') == 'par-group']
 
 
-def require_enabled(program):
-    if not ENABLED and groups(program):
+def require_enabled(program, *, interactive=False):
+    observed = groups(program)
+    if not observed:
+        return
+    if not ENABLED:
         from .effect_inputs import _PreflightRefusal
         raise _PreflightRefusal('observer_runtime_unavailable', 'observer execution awaits recovery and public preflight')
+    if interactive:
+        from .effect_inputs import _PreflightRefusal
+        raise _PreflightRefusal('observer_source_unsupported', 'observed sources require a headless provider call; omit --chat')
+    from orchestrator.providers.executor import ProviderExecutor
+    from orchestrator.providers.registry import ProviderRegistry
+    from orchestrator.contracts.closed_program.sites import _ast_nodes
+    registry = ProviderRegistry()
+    for group in observed:
+        for node in _ast_nodes(group['source']['body']):
+            if node.get('class') == 'provider' and not registry.supports_observer_reviewer(node['provider']):
+                from .effect_inputs import _PreflightRefusal
+                raise _PreflightRefusal('observer_source_unsupported', 'observed progress requires a built-in Codex provider')
+        for node in _ast_nodes(group['watch']['body']):
+            if node.get('class') == 'agent_turn':
+                for provider in node['origins']:
+                    ProviderExecutor('.', registry).reviewer_preflight(provider)
+
+
+def launch_notices(program):
+    """Describe the checked sharing boundary without printing prompts or evidence."""
+    from orchestrator.contracts.closed_program.sites import _ast_nodes
+    for group in groups(program):
+        source = next(node for node in _ast_nodes(group['source']['body']) if node.get('class') == 'provider')
+        watch = next(node for node in _ast_nodes(group['watch']['body']) if node.get('class') == 'agent_turn')
+        yield (f"Observation: source {source['provider']} at {source.get('@', {}).get('span', source['site'])}; "
+            f"recipient {', '.join(watch['origins'])} agent at {watch['site']}; "
+            f"every {group['watch']['every_ms']}ms; cap {group['watch']['max']} visits (last reserved for completion).")
+        yield ("Shares assistant progress, tool type names, effect/attempt boundaries and validated completion; "
+            "reviewer has Codex read-only file tools on the trusted host. Progress may contain sensitive prose; "
+            "files may change during review. No confidentiality guarantee.")
+
+
+def branch_effect(machine, branch, environment, owner, activation, loops):
+    """Resolve the pure prefix of the admitted one-effect branch before either worker starts."""
+    body = branch['body']
+    while body['value'].get('k') != 'perform':
+        value = machine._bound(body['value'], environment, owner, activation, loops)
+        environment = environment.extend(body['name'], value)
+        body = body['body']
+    effect = body['value']
+    timeout = effect['policy'].get('timeout_sec')
+    if timeout is not None:
+        from .providers import ProviderTimeoutNonpositive
+        value = machine._value(timeout, environment, owner, activation, loops).json_value()
+        if value < 1:
+            raise ProviderTimeoutNonpositive(value, [])
+    return effect, environment
 
 
 def run_group(coordinator, machine, node, environment, owner, activation, loops):

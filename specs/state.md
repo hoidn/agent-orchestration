@@ -2195,3 +2195,25 @@ gets a new ordinal and deadline. There is no direct pending-request invalidation
 door: cancel yields a typed outcome; changing a question requires invalidating
 an earlier active commit or starting a new run. See [IO](io.md#evaluated-host-input-io-target-240)
 for evidence drift and replay.
+
+## Observation journal
+
+The evaluated memo owns observation group version 1. `observer_open` binds a
+concrete source activation, checked source/reviewer sites, interval and visit
+cap. `observer_frozen` records exact UTF-8 evidence, digest, ordinal, interim or
+final reason and cursor before dispatch. `observer_input` binds the rendered
+and canonical prompt, input parts/digest, attempt result path and native
+predecessor before `started`. `observer_closed` records the validated source
+result, dependency barrier, residual events, cursor and recovery-gap marker
+before final review. These records use ordinary retained memo publication.
+
+The pure reducer rejects altered bindings/digests, orphan evidence, overlapping
+visits, noncontiguous ordinals and misuse of the completion reservation. Each
+frozen visit counts once across retries. Ordinary agent-turn commits and native
+settlement retain authority; a view cannot authorize a call. Recovery reuses
+settled turns and exact frozen inputs, reconciles pending native completion and
+continues only an eligible uncommitted visit. Completed resume makes no calls.
+Downtime generates no ticks; lost buffered evidence is marked as a recovery gap.
+Uncertain native continuation blocks recovery without resetting the reviewer.
+Invalidation/rebase refuse orphaned evidence or a closed source cut; existing
+agent-history guards still apply.

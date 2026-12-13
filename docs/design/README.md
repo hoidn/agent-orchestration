@@ -77,7 +77,7 @@ Read the one for a feature when you use it.
 
 | Document | What it proposes | Status |
 | --- | --- | --- |
-| [Structured concurrency](workflow_lisp_structured_concurrency.md) | Follow one expression across agents, checks and retries with `with-observer`, or name concurrent branches explicitly | Proposed. For independent batches use the [parallel map](workflow_lisp_evaluated_execution.md#11-parallel-effects) |
+| [Structured concurrency](workflow_lisp_structured_concurrency.md) | Follow one expression across agents, checks and retries with `with-observer`, or name concurrent branches explicitly | One-call Codex observation implemented and checked with stand-ins; whole-job observation and independent heterogeneous branches remain proposed. For independent batches use the [parallel map](workflow_lisp_evaluated_execution.md#11-parallel-effects) |
 | [Consistency observer](../superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent) | Follow a task alongside its author and decide when a focused pass is warranted | Proposed. The [shadow reader](../../experiments/consistency_decisions/README.md#check-a-change-without-supplying-a-question) runs on demand |
 | [next_action_suggestions.md](next_action_suggestions.md) | When to offer an editable next request, ask an authorized worker or stay quiet | Proposed pattern. Scripted replay illustrates duplicate suppression and closure |
 | [shared_research_context.md](shared_research_context.md) | One investigation shared through a typed brief or parallel forks of an existing native session | Proposed pattern with stand-in examples. Publishing a new session reference within one workflow is open |

@@ -1470,6 +1470,8 @@ def _elaborate_list(
         head.resolved_name,
         target_dsl_version=session_state.target_dsl_version,
     )
+    if head.resolved_name in {"parallel", "with-observer", "watch"}:
+        form_spec = None  # The unshadowed forms returned above; keep existing lexical calls.
     if head.resolved_name in _PRIVATE_EXPANSION_FORM_OWNERS:
         if not _has_packaged_private_form_origin(head):
             _raise_error(
@@ -1885,8 +1887,10 @@ def _route_run_ref(
 
 def _elaboration_route_handlers() -> dict[str, _ElaborationRouteHandler]:
     from .agent_forms import _elaborate_agent
+    from .observer import elaborate_observer
 
     return {
+        "observer": elaborate_observer,
         "record": _elaborate_record,
         "pure_op": _elaborate_pure_op,
         "list": _elaborate_list_constructor,

@@ -1243,3 +1243,40 @@ or typed prompt operands, optional timeout, ordered show operands, and full
 closed answer/reply descriptors. The [state contract](state.md#evaluated-durable-host-input-target-240)
 owns durable lifecycle and typed replay; [CLI](cli.md#evaluated-host-input-target-240)
 owns settlement. Native Python `ask` emits this same effect.
+
+## One-call observation (target 2.40)
+
+`(with-observer (AGENT :every "5m" :max 4) PROMPT SOURCE)` evaluates one
+independent composed provider call returning `String` alongside one continuing
+reviewer. `AGENT` is allocated before the group; `PROMPT` is a string or typed
+prompt. The result has `value` (the saved source result) and `reviews` (ordered
+validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
+(watch (ctx work) :every "5m" :max 4 (AGENT PROMPT :context ctx)))) JOIN)`.
+`JOIN` is pure. Both spellings lower to the same checked locally versioned
+`par-group` shape, version 1. Existing lexical call names retain precedence.
+
+Each branch contains one direct effect with pure argument bindings. Sources
+require an unmodified built-in metered Codex profile, independent composed
+delivery and a shareable string result; reviewers require its native session
+profile. Nested groups, host input, child runs, sequential source effects,
+multiple watchers, interactive `--chat` task turns and independent heterogeneous
+fan-out refuse. `Observation`
+is lexical and nonportable. It cannot escape through a result or storage.
+
+`:every` is a positive literal integer duration in `ms`, `s`, `m` or `h`;
+`:max` is a positive literal visit cap. The coordinator owns a monotonic clock,
+freezes bounded new evidence before dispatch and coalesces ticks while busy.
+Idle ticks produce no calls. Reserve the last visit for completion; `:max 1`
+is completion-only. A fast source gets one final review. Source success closes
+the scope durably before final dispatch. A source failure starts no success
+visit. Reviewer failure lets the source finish, preserves its saved result and
+fails the join. A failed visit is not an empty finding. Completed interim
+reviews remain provisional until the group joins.
+
+Both timeouts must be positive and are checked before the source starts;
+unspecified timeouts default to 600 seconds. Interim visits require capacity
+for two overlapping provider calls; completion-only needs one. Every attempt
+uses ordinary metering and spend-stop rules. The coordinator drains workers on
+failure or interrupt. Public launch and dry-run disclose the sharing boundary;
+see [CLI](cli.md#one-call-observation), [providers](providers.md#scoped-observation-adapter)
+and [state](state.md#observation-journal).

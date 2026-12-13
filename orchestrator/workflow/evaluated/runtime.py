@@ -211,7 +211,7 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
                        interactive=False):
     from .parallel import ParallelCoordinator, has_parallel
     from . import observer
-    observer.require_enabled(authority.program)
+    observer.require_enabled(authority.program, interactive=interactive)
     if not has_parallel(authority.program):
         return handle
     frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
@@ -254,7 +254,7 @@ def execute_pure_resume(
 
     try:
         from .observer import require_enabled
-        require_enabled(authority.program)
+        require_enabled(authority.program, interactive=interactive)
         snapshot, commits, consumed, value, reached_boundary = _replay_resume_prefix(
             authority, inputs, run_id=run_id, workspace=workspace, provider_io=provider_io,
             site_classes=checked_site_classes, confined=confined,

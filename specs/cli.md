@@ -2167,3 +2167,20 @@ requiring a new rebuild/evidence snapshot. Suspension itself is normal exit
 `0`, leaves no terminal, and publishes `suspended` before releasing the locks.
 Expiration is an ordinary runtime `EXPIRED` value committed by resume, not a
 CLI error or a host-authored settlement.
+
+## One-call observation
+
+`run` and `run --dry-run` admit the checked version-1
+[observation group](dsl.md#one-call-observation-target-240). Before launch they
+print source and reviewer provider/sites, shared data classes, file access,
+interval and visit cap. Unsupported source/reviewer profiles and interactive `--chat` task turns refuse before the
+writer launches. Runtime preflight checks both timeouts and overlap capacity
+before dispatching the source. Dry-run compiles and checks profile admission;
+runtime-dependent policy and capacity checks occur when the group is reached.
+
+`report` includes the [observation projection](observability.md#observation-projection),
+including provisional reviews, incomplete/failed review and the saved source
+result. `resume` uses the ordinary evaluated/native recovery path; a completed
+run dispatches no calls. The [live example](../experiments/consistency_decisions/README.md#observe-a-live-writer)
+uses explicit `--input brief=...` because the sibling `inputs.json` belongs to
+the sequential replay.

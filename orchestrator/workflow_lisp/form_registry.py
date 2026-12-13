@@ -81,6 +81,13 @@ def _spec(
 
 
 _FORM_SPECS = (
+    *(
+        _spec(name, kind=FormKind.CORE_SPECIAL, owner_module="observer",
+              introduced_in="workflow_lisp_observer", remove_by=None, macro_bindable=True,
+              admitted_top_level=False, elaboration_route="observer",
+              rationale="Lexical procedures retain precedence over the bounded observation syntax.")
+        for name in ("with-observer", "parallel", "watch")
+    ),
     _spec(
         "workflow-lisp",
         kind=FormKind.TOP_LEVEL_DEFINITION,
@@ -691,6 +698,20 @@ _ORDERING = "both Int or both Float; the result is Bool"
 # Hover text of each public registered head (language-server plan 2026-11-30, H4). Meanings come from the
 # frontend specification, drafting guide and library reference; syntax and keywords from each form's parser.
 FORM_TEXT: dict[str, FormText] = {
+    "with-observer": FormText(
+        '(with-observer (AGENT :every "5m" :max N) PROMPT SOURCE)',
+        "Observes one Codex provider call with a continuing Codex agent and returns value and reviews.",
+        {":every": "Positive literal duration (ms, s, m or h).", ":max": "Positive literal visit cap, including completion."},
+    ),
+    "parallel": FormText(
+        '(parallel ((WORK SOURCE) (REVIEWS (watch (CTX WORK) :every "5m" :max N (AGENT PROMPT :context CTX)))) JOIN)',
+        "Names the source and observer branches, then evaluates a pure join after both finish.",
+    ),
+    "watch": FormText(
+        '(watch (CTX WORK) :every "5m" :max N (AGENT PROMPT :context CTX))',
+        "The observer branch of parallel; CTX is lexical evidence, not a portable value.",
+        {":every": "Positive literal duration.", ":max": "Visit cap including completion.", ":context": "The lexical CTX of this watch."},
+    ),
     # module structure and definitions
     "workflow-lisp": FormText(
         '(workflow-lisp (:language "0.1") (:target-dsl STRING) [(defmodule NAME)] [(import ...) ...] [(export ...)] FORM ...)',
