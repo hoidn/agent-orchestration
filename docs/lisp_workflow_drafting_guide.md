@@ -4067,7 +4067,8 @@ and cap. The runtime checks the first source and reviewer timeouts before starti
 later data-dependent timeouts are checked when reached. Provider attempts default
 to 600 seconds. Interim observation requires two provider slots; `:max 1`
 reserves a completion-only visit. Every attempt uses ordinary metering and spend
-stops. Busy ticks coalesce; the last visit is reserved for completion. A fast
+stops. Busy ticks coalesce; starts alone do not trigger interim review. Progress,
+outcomes and retries do. The last visit is reserved for completion. A fast
 writer may receive only that final review.
 
 Review tools use Codex native read-only sandboxing on the trusted host. Progress
