@@ -131,3 +131,26 @@ new `tests/test_provider_pi_interactive.py`.
   Run all Pi tests and `pytest -q -n 16 --dist=worksteal --sample 10`.
   Run the full suite at line completion. Record stand-in coverage separately
   from live qualification and obtain an independent final review.
+
+### Task 5 — Pi and structured observation
+
+Integrate after the [observer plan](2026-12-13-orc-structured-concurrency-plan.md)
+and the four native Pi tasks meet on the same branch. Use the existing checked
+group, progress callback, native store, attempt result and recovery paths.
+
+- [ ] In the Pi decoder and session factory, forward completed public assistant
+  messages and tool names to the existing progress callback as they arrive.
+  Admit only verified source profiles. Keep reasoning, arguments, tool results
+  and unverified sessions out of the evidence. Keep observed calls headless.
+- [ ] For a persistent reviewer, restrict built-in Pi to
+  `--tools read,grep,find,ls` with ambient extensions disabled. Use the settled
+  last assistant text for the host-owned typed result. Keep earlier progress
+  out of it. Preserve marker, validation, recovery and refusal on ambiguity.
+  Document and disclose trusted local tool selection and the absence of OS
+  filesystem isolation for Pi. Leave normal launches alone.
+- [ ] Add a CLI stand-in check with an overlapping Pi writer and Pi reviewer,
+  a second visit in the same session, earlier prose and a distinct typed final
+  value. Check no delivery from an unexpected identity, malformed results,
+  interruption at result handoff, and completed resume without duplicate calls.
+  Run Pi and observer regressions, the combined sample and full suite. Check
+  the guide, matrix, provider and observer docs for the supported combinations.
