@@ -68,6 +68,7 @@ logger = logging.getLogger(__name__)
 # Codex lookup from globbing many rollouts; an agy conversation id is a plain token.
 _SESSION_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _AGY_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_PI_THINKING_LEVELS = frozenset({"off", "minimal", "low", "medium", "high", "xhigh", "max"})
 
 
 def _require_session_id(value: Any, form: "re.Pattern[str]", what: str) -> None:
@@ -568,6 +569,14 @@ class ProviderExecutor:
             }
 
         try:
+            effort = self._prepared_canonical_policy_value(provider, substituted_params, "effort")
+            if (
+                provider_name == "pi"
+                and self.registry.is_builtin(provider_name)
+                and effort is not None
+                and effort not in _PI_THINKING_LEVELS
+            ):
+                raise ValueError(f"pi effort must be one of: {', '.join(sorted(_PI_THINKING_LEVELS))}")
             prepared_provider_policy = PreparedProviderPolicy(
                 provider_name=provider_name,
                 model=self._prepared_canonical_policy_value(
@@ -575,11 +584,7 @@ class ProviderExecutor:
                     substituted_params,
                     "model",
                 ),
-                effort=self._prepared_canonical_policy_value(
-                    provider,
-                    substituted_params,
-                    "effort",
-                ),
+                effort=effort,
                 timeout_sec=timeout_sec,
                 input_mode=provider.input_mode.value,
             )

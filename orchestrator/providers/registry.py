@@ -366,15 +366,16 @@ class ProviderRegistry:
             )
 
         def pi_provider() -> ProviderTemplate:
-            """pi's print mode, for calls that want a short system prompt (writing): nothing discovered from the
-            working directory or the user's pi settings is added to it (context files, skills, prompt templates,
-            extensions, project-local settings). `--provider openai-codex` pins pi's ChatGPT subscription login, its
-            flat-rate one that needs no key (pi's Claude login is billed per token), so a call cannot name a
-            key-billed provider; the model has no default. Plain text out: usage is not recorded, and no session."""
+            """pi print mode for calls that want its short default prompt and tools; empty system-prompt values
+            suppress auto-loaded system-prompt files, and opt-out flags suppress saved sessions and context sources.
+            It still trusts pi's global config and account state. `--provider openai-codex` selects a provider, but
+            does not guarantee billing treatment. The model has no default. Plain-text output has unknown usage and
+            no saved session."""
             return ProviderTemplate(
                 name="pi",
-                command=["pi", "-p", "--provider", "openai-codex", "--model", "${model}", "--no-context-files",
-                         "--no-skills", "--no-prompt-templates", "--no-extensions", "--no-approve"],
+                command=["pi", "-p", "--provider", "openai-codex", "--model", "${model}", "--no-session",
+                         "--system-prompt", "", "--append-system-prompt", "", "--no-context-files", "--no-skills",
+                         "--no-prompt-templates", "--no-extensions", "--no-approve"],
                 defaults={},
                 input_mode=InputMode.STDIN,
                 call_policy_bindings={
@@ -632,6 +633,10 @@ class ProviderRegistry:
             True if provider exists
         """
         return name in self._providers or name in self._builtin_providers
+
+    def is_builtin(self, name: str) -> bool:
+        """Whether a provider name resolves to its built-in template rather than a workflow override."""
+        return name not in self._providers and name in self._builtin_providers
 
     def list_providers(self) -> List[str]:
         """
