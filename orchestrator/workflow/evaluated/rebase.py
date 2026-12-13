@@ -201,6 +201,7 @@ class _Lenient:
 
     def __init__(self, discovery: _Discovery) -> None:
         self.discovery, self.parallel_map, self.why = discovery, discovery.parallel_map, {}
+        self.parallel_group = discovery.parallel_group
 
     def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None):
         snapshot = self.discovery.snapshot
@@ -403,6 +404,8 @@ def _refuse(authority, snapshot, candidate, cut, cancelled, retired, written) ->
     if coordinators:
         raise PlanRefusal("invalidate_coordinator_committed", "the plan would cancel a committed run reference, agent "
                           f"turn or phased provider: {', '.join(coordinators)}", coordinators[0], coordinators=coordinators)
+    from .memo_reducer_observer import check_snapshot_cut
+    check_snapshot_cut(snapshot, cut)
     from .agent_guards import check_invalidation_suffix
     from .run_ref import guard_confined_invalidation
     check_invalidation_suffix(snapshot, next(entry for entry in snapshot.entries if entry.offset == cut),

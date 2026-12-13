@@ -52,6 +52,7 @@ from orchestrator.workflow_lisp.wcc.model import (
     WccPureOp,
     WccRecJoin,
     WccParallelMap,
+    WccParallelGroup,
     WccRecordAtom,
     WccSelect,
     WccProviderSupervision,
@@ -2028,6 +2029,9 @@ class Builder:
                 "loop": d.loops[-1][1],
                 "args": [self.value(arg, d, env) for arg in node.state_args],
             }
+        elif isinstance(node, WccParallelGroup):
+            from ..observer import build_group
+            result = build_group(self, node, d, env)
         elif isinstance(node, WccParallelMap):
             result = self._parallel_map(node, d, env)
         elif isinstance(node, WccRecJoin):
@@ -4369,6 +4373,10 @@ class Builder:
             elif isinstance(node, WccJoin):
                 visit(node.body)
                 visit(node.continuation)
+            elif isinstance(node, WccParallelGroup):
+                visit(node.source_body)
+                visit(node.watch_body)
+                visit(node.join_body)
             elif isinstance(node, WccParallelMap):
                 self._note_parallel_map_body(node)
                 visit_value(node.source)

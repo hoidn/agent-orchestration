@@ -448,3 +448,22 @@ answer/cancel and resume command shapes. It excludes question/evidence bodies,
 attestation strings and suspension log previews. The monitor never settles,
 expires or resumes the run and uses existing delivery configuration; there is
 no notification daemon or selected live-mail acceptance requirement.
+
+## Observation projection
+
+Evaluated views and `report` expose `observations` only for checked journal
+activations. Each row names the source/reviewer, cap, ordered visits and status
+(`review_incomplete`, `failed` or `completed`); each visit carries ordinal,
+final flag, ordinary effect status, `provisional`, and its committed `value` or
+failure `error`. Once the final visit and earlier visits settle, the group is
+completed and its reviews cease being provisional. An empty committed string
+is a valid finding, never a failure surrogate. A closed source exposes its
+`source_result` even when review fails. Markdown reports show the same data.
+These fields are derived views, not scheduling or settlement authority.
+
+Scoped Codex assistant progress and tool type names, plus coordinator-owned
+source attempt boundaries and outcomes, feed observation;
+raw tool outputs/arguments, private reasoning, operator input and unrelated
+sessions do not. Evidence carries source effect/attempt and coordinator sequence,
+with explicit omissions and recovery gaps. Shared progress can contain sensitive
+prose. Current file reads can race with the writer.

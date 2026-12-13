@@ -678,3 +678,97 @@ def test_diagnostic_names_a_specialization_as_declared(tmp_path, code):
 
     assert (diagnostic.code, declared is not None, "%" in diagnostic.message) == (code, True, False), (
         diagnostic.message)
+
+
+def test_agent_can_be_called_with_a_typed_prompt(tmp_path):
+    body = f'(let* ((reviewer (agent providers.a))) (reviewer {ASK}))'
+
+    assert outcome(tmp_path, body, result="Pair")[0] == "builds"
+
+
+def test_callable_agent_matches_provider_result(tmp_path):
+    shorthand_dir, explicit_dir = tmp_path / "shorthand", tmp_path / "explicit"
+    shorthand_dir.mkdir()
+    explicit_dir.mkdir()
+    shorthand = build(shorthand_dir, f'(let* ((reviewer (agent providers.a)) (answer (reviewer {ASK}))) answer)',
+                      result="Pair").program.tree
+    explicit = build(
+        explicit_dir,
+        f'(let* ((reviewer (agent providers.a)) (answer (provider-result reviewer :prompt {ASK}))) answer)',
+        result="Pair",
+    ).program.tree
+    (callable_turn,) = [node for node in _tree_nodes(shorthand) if node.get("class") == "agent_turn"]
+    (explicit_turn,) = [node for node in _tree_nodes(explicit) if node.get("class") == "agent_turn"]
+
+    assert shorthand["result"] == explicit["result"]
+    assert callable_turn["site"] == explicit_turn["site"] == "answer"
+    assert _without_spans(callable_turn) == _without_spans(explicit_turn)
+
+
+@pytest.mark.parametrize("provider", ("providers.a", "providers.b"))
+def test_provider_extern_can_be_called_with_a_typed_prompt(tmp_path, provider):
+    assert outcome(tmp_path, f'({provider} {ASK})', result="Pair")[0] == "builds"
+
+
+def test_provider_extern_can_be_called_with_a_literal_string_prompt(tmp_path):
+    assert outcome(tmp_path, '(providers.a "Summarize the change.")', result="String")[0] == "builds"
+
+
+def test_callable_provider_accepts_a_prompt_parameter(tmp_path):
+    wrapper = "(defproc invoke ((who Provider) (prompt Prompt[Pair])) -> Pair (who prompt))"
+
+    assert outcome(tmp_path, f'(invoke providers.a {ASK})', wrapper, result="Pair")[0] == "builds"
+
+
+def _tree_nodes(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _tree_nodes(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _tree_nodes(child)
+
+
+def _without_spans(value):
+    if isinstance(value, dict):
+        return {key: _without_spans(child) for key, child in value.items() if key != "@"}
+    if isinstance(value, list):
+        return [_without_spans(child) for child in value]
+    return value
+
+
+def test_agent_binding_shadows_same_named_prompt(tmp_path):
+    shadowed_prompt = '(defprompt reviewer (:fills) -> Pair "No fills.")'
+    built = build(tmp_path, f'(let* ((reviewer (agent providers.a))) (reviewer {ASK}))', shadowed_prompt,
+                  result="Pair")
+
+    (turn,) = [node for node in _tree_nodes(built.program.tree) if node.get("class") == "agent_turn"]
+    assert turn["origins"] == ["codex"]
+
+
+def test_static_procedure_precedes_same_named_agent_binding(tmp_path):
+    procedure = "(defproc reviewer ((p Prompt[Pair])) -> Pair (provider-result providers.b :prompt p))"
+    built = build(tmp_path, f'(let* ((reviewer (agent providers.a)) (answer (reviewer {ASK}))) answer)',
+                  procedure, result="Pair")
+
+    assert not any(node.get("class") == "agent_turn" for node in _tree_nodes(built.program.tree))
+
+
+def test_callable_provider_rejects_non_prompt_arguments(tmp_path):
+    assert outcome(tmp_path, "(providers.a n)")[0:2] == ("refused", "provider_result_prompt_invalid")
+
+
+def test_callable_operator_with_non_callable_type_is_diagnosed(tmp_path):
+    assert outcome(tmp_path, '(n "prompt")')[0:2] == ("refused", "procedure_call_unknown")
+
+
+def test_callable_provider_rejects_multiple_prompt_arguments(tmp_path):
+    assert outcome(tmp_path, f'(providers.a {ASK} n)')[0:2] == ("refused", "callable_provider_arity_invalid")
+
+
+def test_callable_provider_effect_introduced_by_macro_is_refused(tmp_path):
+    macro = "(defmacro ask-with (prompt) (providers.a prompt))"
+
+    assert outcome(tmp_path, "(ask-with " + ASK + ")", macro, result="Pair") == (
+        "refused", "macro_hidden_effect")

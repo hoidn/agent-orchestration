@@ -62,6 +62,7 @@ class _Discovery:
         self.starts = {}
         self.settlements = {}
         self.agent_cursor = {}
+        self.observer_groups = set()
         for entry in snapshot.entries:
             row = entry.data
             if row['record'] in {'started', 'settled'}:
@@ -169,7 +170,67 @@ class _Discovery:
         result = machine._coerce_result(result, node['result']['item'], node)
         return machine._add_dependencies(result, workspace.dependencies | source.dependencies)
 
+    def parallel_group(self, machine, node, environment, owner, activation, loops):
+        from .observer import binding, records
+        description = binding(machine, node, activation, loops)
+        group = description['group']
+        self.observer_groups.add(group)
+        opened, visits, closed = records(self.snapshot, group)
+        self._check_observer_activation(opened, description)
+        outer, before = self.order, len(self.prefix.commits)
+        tails, results, faults = [], {}, []
+        try:
+            for branch in ('source', 'watch'):
+                self.order = _Order(outer.predecessors, True, outer.map_barrier)
+                try:
+                    results[branch] = self._observer_branch(machine, node, environment, owner, activation, loops,
+                        branch, description, visits, closed)
+                except (MissingCommit, PureExprEvaluationError) as exc:
+                    faults.append(exc)
+                tails.extend(self.order.predecessors)
+        finally:
+            self.order = outer
+        self._complete_map(outer, tails, before)
+        if faults:
+            raise faults[0]
+        # An unfrozen final visit is still owed even with no ordinary effect frontier.
+        if closed is None or not visits or not visits[-1].data['final']:
+            raise MissingCommit(group)
+        result, reviews = results['source'], results['watch']
+        dependencies = result.dependencies | frozenset(d for review in reviews for d in review.dependencies)
+        review_value = coerce_evaluated_value([review.json_value() for review in reviews],
+            {'kind': 'list', 'item': node['watch']['result']}, dependencies=dependencies)
+        local = environment.extend(node['source']['name'], result).extend(node['watch']['name'], review_value)
+        return machine._add_dependencies(machine._body(node['join'], local, owner, activation, loops), dependencies)
+
+    def _check_observer_activation(self, opened, description):
+        if opened is not None and opened.data != dict(record='observer_open', **description):
+            raise MemoError('memo_inconsistent', 'observer activation differs from the checked group')
+        if opened is None and any(identity in self.snapshot.latest_starts for identity in description['source_sites']):
+            raise MemoError('memo_inconsistent', 'observer source lacks its activation')
+
+    def _observer_branch(self, machine, node, environment, owner, activation, loops, branch, description, visits, closed):
+        from .observer import source_result
+        if branch == 'source':
+            result = machine._body(node['source']['body'], environment, owner, activation, loops)
+            result = machine._coerce_result(result, node['source']['result'], node)
+            result = source_result(result, self.snapshot, description['source_sites'])
+            if closed is not None and (closed.data['value'] != result.json_value()
+                    or closed.data['depends_on'] != sorted(result.dependencies)):
+                raise MemoError('memo_inconsistent', 'observer closed result differs from replayed source')
+            return result
+        reviews = []
+        for entry in visits:
+            ordinal = entry.data['ordinal']
+            review = machine._body(node['watch']['body'], environment, owner, activation,
+                (*loops, (node['label'], ordinal - 1)))
+            reviews.append(machine._coerce_result(review, node['watch']['result'], node))
+        return reviews
+
     def finish(self):
+        groups = set(self.snapshot.observer_opens)
+        if groups - self.observer_groups:
+            raise MemoError('memo_inconsistent', 'observer evidence is unreachable from the checked program')
         if self.consumed != set(self.snapshot.active_commits):
             raise MemoError('memo_inconsistent', 'an active commit is unreachable from the evaluated program')
         if set(self.snapshot.pending_starts) - self.frontiers:

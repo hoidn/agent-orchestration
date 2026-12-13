@@ -489,6 +489,8 @@ class ProviderExecutor:
         provider_session_identity: Optional[Tuple[int, int]] = None,
         fork_session: Optional[str] = None,
         open_input: Optional[OpenInput] = None,
+        on_progress: Optional[Callable[[str, str], None]] = None,
+        reviewer: bool = False,
     ) -> Tuple[Optional[ProviderInvocation], Optional[Dict[str, Any]]]:
         """
         Prepare a provider invocation.
@@ -509,6 +511,8 @@ class ProviderExecutor:
             timeout_sec: Execution timeout
             provider_call_policy: Closed compiler-owned provider/runtime policy;
                 only model and effort are translated into the invocation
+            reviewer: Checked observer turn using trusted Codex read-only tools and CLI-owned result
+            on_progress: Scoped Codex progress/tool-name sink; the coordinator stamps event identities
 
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
@@ -521,6 +525,17 @@ class ProviderExecutor:
                 "message": f"Provider '{provider_name}' not found",
                 "context": {"provider": provider_name}
             }
+
+        if reviewer:
+            try:
+                self.reviewer_preflight(provider_name)
+            except ProviderSessionRefusal as exc:
+                return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
+            if session_request is None or open_input is not None or fork_session is not None:
+                return None, {"type": "observer_reviewer_unsupported", "message": "reviewer turns require closed input and their own session", "context": {"provider": provider_name}}
+            result_path = (env or {}).get("ORCHESTRATOR_OUTPUT_BUNDLE_PATH")
+            if not result_path or not Path(result_path).is_absolute():
+                return None, {"type": "observer_reviewer_result_invalid", "message": "reviewer requires an absolute private result path", "context": {"provider": provider_name}}
 
         translated_policy: Dict[str, str] = {}
         policy_fragments: Dict[str, Tuple[str, ...]] = {}
@@ -688,6 +703,11 @@ class ProviderExecutor:
                 "context": {"missing_placeholders": missing_placeholders}
             }
 
+        if reviewer:
+            command = [token for token in command if token != "--dangerously-bypass-approvals-and-sandbox"]
+            command[2:2] = ["--sandbox", "read-only"]
+            command.extend(["--output-last-message", result_path])
+
         # Resolve secrets and check for missing (AT-41,42,54,55)
         secrets_context = self.secrets_manager.resolve_secrets(
             declared_secrets=secrets,
@@ -784,6 +804,7 @@ class ProviderExecutor:
                 inherited_fd_authority=attempt_authority,
                 env_unset=tuple(provider.env_unset),
                 open_input=open_input,
+                on_progress=on_progress,
             )
         except (TypeError, ValueError) as exc:
             self._remove_prepared_omp_roots(empty_cwd, attempt_authority)
@@ -1173,6 +1194,11 @@ class ProviderExecutor:
                 "prepared canonical provider policy value is invalid"
             )
         return value
+
+    def reviewer_preflight(self, provider_name: str) -> None:
+        """Reject unsupported reviewers before the coordinator starts its source branch."""
+        if not self.registry.supports_observer_reviewer(provider_name):
+            raise ProviderSessionRefusal("observer_reviewer_unsupported", "observer reviewer requires a built-in Codex session provider")
 
     def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
                           continue_session: Optional[str] = None, two_turn: bool = False) -> Optional[_ForkSource]:
@@ -1804,6 +1830,8 @@ class ProviderExecutor:
                 tool_activity_callback=_emit_tool_activity if shown else None,
                 expectation=invocation.omp_transport_expectation,
                 acknowledgment_callback=getattr(open_writer, "acknowledge", None),
+                on_progress=invocation.on_progress,
+                expected_session_id=expected_session_id,
             )
             if accumulator is not None and controlled:
                 control.publish_session_snapshot(accumulator.snapshot())
@@ -3179,6 +3207,8 @@ class ProviderExecutor:
                     else None
                 ),
                 expectation=invocation.omp_transport_expectation,
+                on_progress=invocation.on_progress,
+                expected_session_id=self._expected_session_id(invocation),
             )
         omp_mode = (
             invocation.metadata_mode

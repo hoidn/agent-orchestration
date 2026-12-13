@@ -784,6 +784,9 @@ entry here or in a heading.
 | `print` | Writes a value to stdout and returns it | [§10.2](#102-closed-pure-expression-surface) |
 | `list` | Constructs a `List[T]` from elements of one type | [§10.3](#103-target-218-bounded-list-traversal) |
 | `list/map` | Maps a pure body over a list | [§10.3](#103-target-218-bounded-list-traversal) |
+| `with-observer` | Direct sequential provider calls and commands with one continuing reviewer, returning value and reviews | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
+| `parallel` | Names source and watch branches and a pure join | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
+| `watch` | Lexical observation branch inside parallel | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
 | `list/map-effect` | Evaluates a body that may hold effects once per element of a list of at most `:max` elements | [§10.3](#103-target-218-bounded-list-traversal) |
 | `path/join-under` | A path below the root of a named path type | [§10.3](#103-target-218-bounded-list-traversal) |
 | `provider-result` | A provider step with a typed result | [§22](#22-provider-result) |

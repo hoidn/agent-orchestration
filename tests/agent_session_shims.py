@@ -51,7 +51,8 @@ def write_result():
         Path(name).parent.mkdir(parents=True, exist_ok=True); Path(name).write_text(text, encoding="utf-8")
     if mode == "missing-result":
         return
-    target = Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"])
+    target = Path(argv[argv.index("--output-last-message") + 1] if "--output-last-message" in argv
+                  else os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"])
     payload = {"ok": "not-bool"} if mode == "invalid-result" else step["result"]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload), encoding="utf-8")
@@ -98,7 +99,9 @@ def turn(turn_id, text, complete, result_text="{}"):
 if mode == "overlap":
     turn("foreign-" + str(uuid.uuid4())[:8], "external operator turn", True)
 turn_id = str(uuid.uuid4())
-turn(turn_id, prompt, mode not in {"interrupted", "nonzero"})
+result_text = json.dumps({"ok": "not-bool"} if mode == "invalid-result" else step.get("result", {})) \
+    if "--output-last-message" in argv else "{}"
+turn(turn_id, prompt, mode not in {"interrupted", "nonzero"}, result_text=result_text)
 path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 log_request(session)
 emit({"type": "thread.started", "thread_id": session})
@@ -111,7 +114,7 @@ if mode == "interrupted":
 if mode == "nonzero":
     sys.exit(9)
 write_result()
-emit({"type": "item.completed", "item": {"type": "agent_message", "text": "done"}})
+emit({"type": "item.completed", "item": {"type": "agent_message", "text": result_text if "--output-last-message" in argv else "done"}})
 emit({"type": "turn.completed"})
 finish()
 '''

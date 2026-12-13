@@ -136,7 +136,7 @@ def _closed_perform_payload(perform, builder):
         "continue_session", "delivery",
         "session_artifact", "context_expr", "capture_context", "materialization_attempts"}
     if kind == "agent_turn":
-        allowed.add("agent_origins")
+        allowed.update({"agent_origins", "observation_source"})
     _payload_fields(payload, {"return_spec"}, allowed, "provider")
     application = payload.get("prompt_application")
     if application is not None:
@@ -177,7 +177,7 @@ def assert_closed_preparation(body, children, *, context, builder):
     value_types = {w.WccLiteralAtom, w.WccNameAtom, w.WccFieldAccessAtom, w.WccRecordAtom,
         w.WccInject, w.WccPureOp, w.WccSelect, w.WccList, w.WccListMap, w.WccBlock, w.WccResultPath}
     body_types = {w.WccLet, w.WccCase, w.WccIf, w.WccJoin, w.WccJump, w.WccLoopContinue,
-        w.WccLoopDone, w.WccRecJoin, w.WccParallelMap, w.WccHalt}
+        w.WccLoopDone, w.WccRecJoin, w.WccParallelMap, w.WccParallelGroup, w.WccHalt}
     binding_types = value_types | {w.WccPerform, w.WccCall, w.WccProviderSupervision, w.WccProviderPeerGroup}
     domains = {"value": value_types, "body": body_types, "binding": binding_types,
         "arm": {w.WccCaseArm, w.WccSelectArm}, "capture": {w.WccSpecializationCapture}}
@@ -218,7 +218,7 @@ def assert_closed_preparation(body, children, *, context, builder):
             for child in w.perform_payload_values(node.perform_kind, node.operation_payload):
                 operand(child, children=children, inventory=inventory, seen=seen, variants=variants)
         for field, child in _wcc_semantic_children(node):
-            domain = ("body" if field in {"body", "then_body", "else_body", "continuation", "exhaustion", "workspace_body", "settlement_body"}
+            domain = ("body" if field in {"body", "then_body", "else_body", "continuation", "exhaustion", "workspace_body", "settlement_body", "source_body", "watch_body", "join_body"}
                 else "binding" if field == "bound_value" else "arm" if field in {"arm", "then_arm", "else_arm"}
                 else "capture" if field == "specialization_captures" else "value")
             child_variants = (*variants, child.variant_name) if type(child) is w.WccCaseArm else variants
@@ -608,6 +608,12 @@ class _Comparison:
         local = _bind(frame, (left.binder_name, right.binder_name),
             (left.binding_identity, right.binding_identity), path)
         self.walk(left.body, right.body, local, path + ".body")
+
+    def WccParallelGroup(self, left, right, frame, path):
+        self.record(left, right, frame, path, ("source_name", "reviews_name", "join_body"))
+        local = _bind(frame, (left.source_name, right.source_name), (None, None), path)
+        local = _bind(local, (left.reviews_name, right.reviews_name), (None, None), path)
+        self.walk(left.join_body, right.join_body, local, path + ".join_body")
 
     def WccParallelMap(self, left, right, frame, path):
         from .command_templates import command_parallel_index_name

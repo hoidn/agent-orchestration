@@ -157,10 +157,17 @@ class _Machine:
             "continue": self._continue,
             "done": self._done,
             "par-map": self._par_map,
+            "par-group": self._par_group,
         }.get(node.get("k"))
         if evaluator is None:
             raise self._error("closed_body_kind", f"unsupported body kind {node.get('k')!r}", node)
         return evaluator(node, environment, owner, activation, loops)
+
+    def _par_group(self, node, environment, owner, activation, loops):
+        handler = getattr(self.effect_handler, "parallel_group", None)
+        if handler is None:
+            raise self._error("closed_body_kind", "unsupported body kind 'par-group'", node)
+        return handler(self, node, environment, owner, activation, loops)
 
     def _par_map(self, node, environment, owner, activation, loops):
         handler = getattr(self.effect_handler, "parallel_map", None)

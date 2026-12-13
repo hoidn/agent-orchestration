@@ -18,6 +18,9 @@ import time
 
 from tests.test_workflow_evaluated_provider_usage import _env, _memo, _orchestrator, _workspace
 from tests.stand_in_kit import kill_processes_under
+from tests.agent_session_shims import install_agent_shims, shim_requests
+from tests.test_workflow_evaluated_agent_turns import fixture as _agent_fixture, memo_of as _agent_memo, turns as _agent_turns
+from tests.test_workflow_evaluated_invalidate import _cli
 
 LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule lib) (export wrap)
@@ -211,3 +214,93 @@ def test_kill_inside_a_wrapper_call_resumes_with_one_dispatch(tmp_path):
     assert resumed.returncode == 0, resumed.stderr
     starts = [row for row in _memo(root) if row.get("record") == "started" and row["identity"] == killed["identity"]]
     assert (len(starts), _launches(root), _memo(root)[-1]["outcome"]) == (2, 3, "completed")
+
+
+CALLABLE_AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Response (ok Bool))
+  (defprompt review (:fills (doc :text)) -> (result Response :description "Return a structured response.")
+    "Inspect: {doc}.")
+  (defworkflow run ((task String)) -> Response
+    (let* ((reviewer (agent providers.codex)) (answer CALL)) answer)))'''
+
+
+def test_callable_agent_matches_provider_result(tmp_path, monkeypatch):
+    spellings = {
+        "callable": '(reviewer (review :doc task))',
+        "provider-result": '(provider-result reviewer :prompt (review :doc task))',
+    }
+    observed = {}
+    for label, call in spellings.items():
+        root = tmp_path / label
+        root.mkdir()
+        install_agent_shims(
+            root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude",
+            plan={"codex": [{"mode": "success", "result": {"ok": True}}]},
+        )
+        run = _cli(root, "run", *_agent_fixture(root, CALLABLE_AGENT_SOURCE.replace("CALL", call)))
+        assert run.returncode == 0, run.stderr
+        run_root, authority, classes, memo = _agent_memo(root)
+        (turn,) = _agent_turns(memo, classes).values()
+        (request,) = shim_requests(root)
+        assert turn["identity"].endswith("/ answer")
+
+        resumed = _cli(root, "resume", run_root.name)
+        assert resumed.returncode == 0, resumed.stderr
+        assert len(shim_requests(root)) == 1
+        observed[label] = (authority.program.tree, _prompt_text(root, turn))
+
+    def without_spans(value):
+        if isinstance(value, dict):
+            return {key: without_spans(child) for key, child in value.items() if key != "@"}
+        if isinstance(value, list):
+            return [without_spans(child) for child in value]
+        return value
+
+    callable_tree, callable_rendered = observed["callable"]
+    explicit_tree, explicit_rendered = observed["provider-result"]
+    (callable_turn,) = [node for node in _json_nodes(callable_tree) if node.get("class") == "agent_turn"]
+    (explicit_turn,) = [node for node in _json_nodes(explicit_tree) if node.get("class") == "agent_turn"]
+    assert callable_tree["result"] == explicit_tree["result"]
+    assert callable_turn["site"] == explicit_turn["site"] == "answer"
+    assert without_spans(callable_turn) == without_spans(explicit_turn)
+    assert callable_rendered == explicit_rendered
+
+
+CALLABLE_LITERAL_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defprompt literal (:fills) -> String "Literal {{value}}.")
+  (defworkflow run ((task String)) -> String
+    (let* ((reviewer (agent providers.codex)) (answer CALL)) answer)))'''
+
+
+def test_callable_agent_literal_prompt_matches_a_zero_fill_prompt(tmp_path, monkeypatch):
+    spellings = {
+        "literal": '(reviewer "Literal {value}.")',
+        "zero-fill": '(provider-result reviewer :prompt (literal))',
+    }
+    prompts = {}
+    for label, call in spellings.items():
+        root = tmp_path / label
+        root.mkdir()
+        install_agent_shims(
+            root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude",
+            plan={"codex": [{"mode": "success", "result": "done"}]},
+        )
+        run = _cli(root, "run", *_agent_fixture(root, CALLABLE_LITERAL_SOURCE.replace("CALL", call)))
+        assert run.returncode == 0, run.stderr
+        _run_root, _authority, classes, memo = _agent_memo(root)
+        (turn,) = _agent_turns(memo, classes).values()
+        prompts[label] = _prompt_text(root, turn)
+
+    assert prompts["literal"] == prompts["zero-fill"]
+
+
+def _json_nodes(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _json_nodes(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _json_nodes(child)

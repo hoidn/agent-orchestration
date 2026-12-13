@@ -27,7 +27,7 @@ from ..wcc.hygiene import _free_names
 from ..wcc import model as w
 from ..wcc.model import (
     WccBody, WccCase, WccHalt, WccIf, WccJoin, WccJump, WccLet,
-    WccLoopContinue, WccLoopDone, WccNameAtom, WccPerform, WccRecJoin, WccParallelMap,
+    WccLoopContinue, WccLoopDone, WccNameAtom, WccPerform, WccRecJoin, WccParallelMap, WccParallelGroup,
 )
 from .names import canonical_type_descriptor
 from orchestrator.contracts.closed_program.program import _canonical_json
@@ -654,7 +654,7 @@ def _wcc_continuation_binding_demands(
             operands = (*value.positional_args, *(item for _, item in value.keyword_args),
                 *w.perform_payload_values(value.perform_kind, value.operation_payload))
             return merge(perform_demand(value), *(value_demand(item) for item in operands))
-        if isinstance(value, (WccLet, WccCase, WccIf, WccJoin, WccRecJoin, WccParallelMap, WccHalt, WccJump, WccLoopContinue, WccLoopDone)):
+        if isinstance(value, (WccLet, WccCase, WccIf, WccJoin, WccRecJoin, WccParallelMap, WccParallelGroup, WccHalt, WccJump, WccLoopContinue, WccLoopDone)):
             return body_demand(value)
         if isinstance(value, Mapping):
             return merge(*(value_demand(item) for item in value.values()))
@@ -697,6 +697,8 @@ def _wcc_continuation_binding_demands(
             )
         elif isinstance(body, WccJoin):
             demand = merge(body_demand(body.body), body_demand(body.continuation))
+        elif isinstance(body, WccParallelGroup):
+            demand = merge(body_demand(body.source_body), body_demand(body.watch_body), body_demand(body.join_body))
         elif isinstance(body, WccParallelMap):
             demand = merge(value_demand(body.source),
                 body_demand(body.workspace_body), body_demand(body.body))
@@ -739,6 +741,7 @@ _CALL_CHILD_FIELDS = {
     w.WccJump: ("args",),
     w.WccRecJoin: ("budget", "initial_state", "body", "exhaustion"),
     w.WccParallelMap: ("source", "workspace_body", "body"),
+    w.WccParallelGroup: ("source_body", "watch_body", "join_body"),
     w.WccLoopContinue: ("state_args",),
     w.WccLoopDone: ("result", "state"),
     w.WccHalt: ("result",),

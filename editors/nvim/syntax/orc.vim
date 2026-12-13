@@ -16,7 +16,7 @@ syntax match orcBoolean /\%(^\|[ \t(]\)\@1<=\%(true\|false\)\%([ \t()\[\];"]\|$\
 syntax match orcType /\%(^\|[ \t(]\)\@1<=\u[A-Za-z0-9_]*\%(\[[^();"]*\]\)\=\%([ \t();"]\|$\)\@=/
 syntax match orcConstant /\%(^\|[ \t(]\)\@1<=\u[A-Z0-9_]\+\%([ \t();"]\|$\)\@=/
 syntax keyword orcDefine contained defenum defmacro defmodule defpath defproc defprompt defrecord defschema defun defunion defworkflow export import workflow-lisp
-syntax keyword orcSpecial contained bind-proc call cond continue done fn if let* let-proc loop-state loop/recur match proc-ref provider-bundle-path record variant workflow-ref
+syntax keyword orcSpecial contained bind-proc call cond continue done fn if let* let-proc loop-state loop/recur match parallel proc-ref provider-bundle-path record variant watch with-observer workflow-ref
 syntax keyword orcBuiltin contained != * + - / < <= = > >= and float/abs float/floor float/log float/round float/sqrt int/div int/mod int/to-float list list/all list/any list/append list/empty? list/head list/length list/map list/rest list/take max min not or or-else path/join-under print record-update some? string/concat string/empty? symbol/name
 syntax keyword orcEffect contained agent command-result list/map-effect provider-result request-input run-ref with-live-provider-peers with-live-providers
 syntax keyword orcMacro contained review-revise-loop

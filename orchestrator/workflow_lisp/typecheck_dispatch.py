@@ -16,6 +16,7 @@ from .effects import (
 )
 from .expressions import (
     BindProcExpr,
+    ObserverExpr,
     CallExpr,
     CommandResultExpr,
     CondExpr,
@@ -193,6 +194,7 @@ def typecheck_expression(
     session_state = compiler_session.typecheck
     previous_session_state = snapshot_session_state(session_state)
     previous_type_refs = dict(type_env._type_refs)
+    previous_compiler_type_identities = dict(type_env._compiler_type_identities_by_definition_id)
     previous_compiler_owned_type_names = set(
         type_env._compiler_owned_type_names
     )
@@ -246,6 +248,8 @@ def typecheck_expression(
         restore_session_state(session_state, previous_session_state)
         type_env._type_refs.clear()
         type_env._type_refs.update(previous_type_refs)
+        type_env._compiler_type_identities_by_definition_id.clear()
+        type_env._compiler_type_identities_by_definition_id.update(previous_compiler_type_identities)
         type_env._compiler_owned_type_names.clear()
         type_env._compiler_owned_type_names.update(
             previous_compiler_owned_type_names
@@ -432,6 +436,9 @@ def _typecheck(
             session_state.proc_ref_value_env = previous_proc_ref_env
             session_state.value_expr_env = previous_value_expr_env
 
+    if isinstance(expr, ObserverExpr):
+        from .observer import typecheck_observer
+        return typecheck_observer(expr, context=context, recurse=recurse, typed_factory=_typed)
     typed_structural_value = typecheck_structural_value_expr(
         expr,
         context=context,
@@ -1107,6 +1114,16 @@ def _typecheck(
             typed_factory=_typed,
         )
     if isinstance(expr, ProcedureCallExpr):
+        from .typecheck_agents import callable_provider_application
+
+        provider_application = callable_provider_application(expr, context=context)
+        if provider_application is not None:
+            return _typecheck_provider_result_expr(
+                provider_application,
+                context=context,
+                recurse=recurse,
+                typed_factory=_typed,
+            )
         from .procedure_typecheck import ProcedureTypecheckContext, typecheck_procedure_call_expr
 
         return _no_effect_place_in_arguments(typecheck_procedure_call_expr(

@@ -617,6 +617,14 @@ class ProviderRegistry:
         for a template a workflow registers under a built-in's name, as `plain_call` treats it."""
         return None if name in self._providers else INTERACTIVE_LAUNCH.get(name)
 
+    def supports_observer_reviewer(self, name: str) -> bool:
+        """Only unmodified built-in Codex session commands have the trusted reviewer profile."""
+        template = self._builtin_providers.get(name) if name not in self._providers else None
+        return bool(template is not None and not name.endswith('_plain') and template.session_support is not None
+                    and template.session_support.metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
+                    and template.session_support.fresh_command[:2] == ["codex", "exec"]
+                    and template.session_support.resume_command is not None)
+
     def opens_input(self, name: str) -> bool:
         """Whether a call of `name` launches with its input kept open (open input, `plain_call`)."""
         return name not in self._providers and name in self._open_input

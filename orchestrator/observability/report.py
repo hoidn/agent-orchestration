@@ -112,6 +112,8 @@ def _render_evaluated_status_markdown(snapshot: Dict[str, Any], now: datetime | 
         ])
     if run["status"] == "completed":
         lines.extend(["## Outputs", "```json", json.dumps(run["workflow_outputs"], indent=2), "```", ""])
+    if run.get('observations'):
+        lines.extend(['## Observations', _render_json_fence(run['observations']), ''])
     if run.get("error"):
         lines.extend(["## Run Error", _render_kv_lines(run["error"].items()), ""])
     if run.get('run_ref_cleanup'):

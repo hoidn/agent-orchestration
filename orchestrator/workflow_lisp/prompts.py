@@ -154,6 +154,38 @@ class PromptCatalog:
         return self.definitions_by_name.get(name)
 
 
+def literal_prompt_application(value) -> PromptApplicationExpr:
+    """Represent a string as a zero-fill prompt without interpreting its braces as slots."""
+
+    from .result_guidance import ReturnSpec
+    from .type_env import PrimitiveTypeRef
+
+    span = value.span
+    template = value.value.replace("{", "{{").replace("}", "}}")
+    definition = PromptDef(
+        name="literal",
+        slots=(),
+        return_spec=ReturnSpec(type_name="String", guidance=None, span=span),
+        template=PromptTemplate(text=template, placeholder_names=(), span=span),
+        span=span,
+        form_path=value.form_path,
+        expansion_stack=value.expansion_stack,
+    )
+    prompt = ResolvedPromptDef(
+        qualified_name="std::literal",
+        declaration=definition,
+        slots=(),
+        return_type_ref=PrimitiveTypeRef(name="String"),
+    )
+    return PromptApplicationExpr(
+        prompt=prompt,
+        fills=(),
+        span=span,
+        form_path=value.form_path,
+        expansion_stack=value.expansion_stack,
+    )
+
+
 def with_phased_prompt_attempt_identity(
     application: PromptApplicationExpr,
 ) -> PromptApplicationExpr:

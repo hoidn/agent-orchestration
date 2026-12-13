@@ -69,6 +69,12 @@ class ProviderPerformerError(RuntimeError):
         super().__init__(message)
 
 
+def observer_reviewer_prompt(prompt: str) -> str:
+    """Render before hashing observation input; retain the contract's native recovery path marker."""
+    return prompt + ("\n\nReturn the JSON value required by the output contract as your final response. "
+                     "The CLI saves it to the result path; your tools are read-only.")
+
+
 @dataclass(frozen=True)
 class ResolvedProviderInput:
     prompt: str     # as delivered: the result path absolute (`delivered_cut`)
@@ -321,6 +327,7 @@ def launch_provider(
     attempt_files: WorkspaceFiles, workspace_files: WorkspaceFiles,
     result_path: str, stream_output: bool = False, launch_cwd=None, logical_workspace_root=None,
     session_request=None, observation_handle=None, control=None, usage_baseline=None, chat=False,
+    on_progress=None, reviewer=False,
 ):
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
@@ -332,6 +339,8 @@ def launch_provider(
     `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
     by the caller) and `control` are forwarded to the executor. `usage_baseline` is the transport stdout of the
     launch that last ended the session this one resumes (an agent turn's predecessor), for the usage reader.
+    `on_progress` receives scoped Codex evidence; `reviewer` is set only after checked watch ownership and
+    reviewer preflight. Render `observer_reviewer_prompt` before freezing the reviewer's input digest.
     `chat` (open input: the default of `run`, not under `--no-chat`) launches a plain call whose template
     `opens_input` with its input kept open (design dashboard_chat I1): `messages/` (mode 0700) is created before
     the launch, and `messages/closed` before the input
@@ -352,7 +361,8 @@ def launch_provider(
                                      options=_launch_options(identity, logical_workspace_root, observation_handle,
                                                              control),
                                      open_input=_open_input(executor, node, messages,
-                                                            partial(_show_operator, output, stream_output)))
+                                                            partial(_show_operator, output, stream_output)),
+                                     on_progress=on_progress, reviewer=reviewer)
         finally:
             output.close()
     except BaseException:
@@ -522,12 +532,12 @@ def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False)
 
 
 def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options,
-                 open_input=None):
+                 open_input=None, on_progress=None, reviewer=False):
     """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
     to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
     invocation, error = _prepare_provider_invocation(
         node, resolved, str(output.attempt_files.workspace / "result.json"), executor, session_request=session_request,
-        open_input=open_input)
+        open_input=open_input, on_progress=on_progress, reviewer=reviewer)
     if error is not None or invocation is None:
         raise ProviderPerformerError(
             "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
@@ -556,7 +566,7 @@ def two_turn_capable(template) -> bool:
 
 def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, attempt_files: WorkspaceFiles,
                     workspace_files: WorkspaceFiles, result_path: str, stream_output: bool = False, launch_cwd=None,
-                    logical_workspace_root=None, chat=False, capped=False, interactive=False):
+                    logical_workspace_root=None, chat=False, capped=False, interactive=False, on_progress=None):
     """One two-turn attempt (design D3, D4): the task slice by the fresh session command, then the contract slice
     by the resume command of the session it printed, then, when the result does not validate, one correction (the
     validator's diagnostic and the contract again) in the same session. At most three launches, one deadline taken
@@ -581,7 +591,8 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         timeout = resolved.policy.get("timeout_sec")
         deadline = None if timeout is None else time.monotonic() + timeout
         launch = partial(_timed_launch, node, resolved, output, deadline, executor=executor, cwd=cwd,
-                         stream_output=stream_output, options=_launch_options(identity, logical_workspace_root))
+                         stream_output=stream_output, options=_launch_options(identity, logical_workspace_root),
+                         on_progress=on_progress)
         task_session = _task_session(
             node, resolved, task, launch, output, executor=executor, chat=chat, interactive=interactive, capped=capped,
             deadline=deadline,
@@ -718,7 +729,8 @@ def _provider_execution_failure(execution):
         exit_info={"exit_code": execution.exit_code, "error": execution.error})
 
 
-def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None):
+def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None,
+                                 on_progress=None, reviewer=False):
     input_file = (
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
@@ -742,6 +754,8 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         provider_session_dir=None,
         provider_session_identity=None,
         open_input=open_input,
+        on_progress=on_progress,
+        reviewer=reviewer,
         # a Claude or Codex fork is its argv; an agy fork's launches resume the fork by `session_request` (D9)
         **({"fork_session": resolved.policy["fork_session"]}
            if "fork_session" in resolved.policy and session_request is None else {}),
