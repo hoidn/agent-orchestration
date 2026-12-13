@@ -99,7 +99,7 @@ def test_named_prompt_preserves_result(tmp_path):
     LONG.replace('(monitor "Review." :context ctx)', '(monitor (consistency-check) :context ctx :capture-context :portable)'),
     LONG.replace('(record Observed :value work :reviews reviews)', '(writer (write-guide))'),
     SHORT.replace('(writer (write-guide))', '(monitor (write-guide))'),
-    SHORT.replace('(writer (write-guide))', '(let* ((x (writer (write-guide)))) x)'),
+    SHORT.replace('(writer (write-guide))', '"pure"'),
     SHORT.replace('(monitor :every', '(writer :every'),
 ])
 def test_refuses_unsupported_observation(tmp_path, body):
@@ -197,3 +197,25 @@ def test_checked_source_delivery_matches_frontend_admission(tmp_path):
         'type': {'kind': 'primitive', 'name': 'String'}}
     with pytest.raises(ClosedProgramInvalid, match='observer_source'):
         ClosedProgram.from_artifact(json.dumps(tree))
+
+
+def test_sequential_spellings_share_checked_sites(tmp_path):
+    sequence = '(let* ((draft (writer (write-guide))) (finished (writer (write-guide)))) (if true finished "unused"))'
+    short = compile_observer(tmp_path / 'short', SHORT.replace('(writer (write-guide))', sequence))
+    explicit = compile_observer(tmp_path / 'explicit', LONG.replace('(writer (write-guide))', sequence))
+    for program in (short, explicit):
+        ClosedProgram.from_artifact(program.artifact())
+        group, = groups(program)
+        assert len([node for node in _ast_nodes(group['source']['body']) if node.get('class') == 'provider']) == 2
+    assert short.sites == explicit.sites
+
+
+@pytest.mark.parametrize('sequence', [
+    '(if true (writer (write-guide)) (writer (write-guide)))',
+    '(let* ((draft (writer (write-guide)))) (monitor (write-guide)))',
+    '(let* ((draft (writer (write-guide)))) (with-observer (monitor :every "5m" :max 2) "Review." (writer (write-guide))))',
+])
+def test_sequential_source_keeps_other_ownership_exclusions(tmp_path, sequence):
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+    with pytest.raises(LispFrontendCompileError):
+        compile_observer(tmp_path, SHORT.replace('(writer (write-guide))', sequence))

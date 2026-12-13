@@ -1,23 +1,24 @@
 # Structured concurrency in ORC
 
-**Current one-call design and proposed extensions.** Let a persistent reviewer follow a task while it runs.
+**Current sequential observation design and proposed extensions.** Let a persistent reviewer follow a task while it runs.
 The caller chooses the work, the reviewer and the instruction. ORC delivers
 new evidence and manages both lifetimes. The reviewer decides when to act.
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
   "Run $consistency-quality-pass if warranted."
-  (execute-plan plan))
+  (writer (write-guide :brief brief)))
 ```
 
-The implemented surface observes one noninteractive built-in Codex provider call
-returning `String`, with one preallocated continuing Codex agent. Both spellings
+The implemented surface observes a direct sequential spine of noninteractive
+built-in Codex provider calls and commands returning `String`, with one
+preallocated continuing Codex agent. Both spellings
 below run through the public CLI with stand-ins; no live-provider qualification
 or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
 and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
 
-A whole `execute-plan` body, sequential effects and independent heterogeneous
-branches remain proposed. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
+A helper-driven `execute-plan` body, effectful branches or loops and independent
+heterogeneous branches remain proposed. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
 stays runnable. Later sections describe the broader design where they exceed
 the current contract. The [capability matrix](../capability_status_matrix.md)
 tracks availability.
@@ -38,15 +39,16 @@ one long call to a writer bound as a provider role.
   (writer (write-guide :brief brief)))
 ```
 
-The same monitor can follow a whole job once the runtime can attribute
-activity across steps.
+The same monitor follows direct sequential calls and commands, through retries
+and the expression's pure return:
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
   "Run $consistency-quality-pass if warranted."
   (let* ((brief (researcher (investigate :task task)))
-         (draft (author (write-guide :brief brief))))
-    (test-and-retry draft)))
+         (draft (author (write-guide :brief brief)))
+         (finished (author (revise-guide :draft draft))))
+    finished))
 ```
 
 Suppose the author adds dashboard messaging and plans to fix the guide next.
@@ -55,7 +57,8 @@ The monitor sees the failed check and the retry, even though neither belongs
 to the author's conversation. It gets a final look when the whole job ends.
 No commit, progress report or helper script is required.
 
-The body runs once. For a body returning `T` and an observer prompt returning
+The body runs once. The current body returns `String`; the broader design considers any shareable `T`.
+For a body returning `T` and an observer prompt returning
 `R`, success yields a record with `value: T` and `reviews: List[R]` in visit
 order. A literal prompt gives `R = String`. Show each committed reply as
 provisional advice in the run view. Workflow code receives the pair only

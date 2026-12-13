@@ -700,7 +700,7 @@ _ORDERING = "both Int or both Float; the result is Bool"
 FORM_TEXT: dict[str, FormText] = {
     "with-observer": FormText(
         '(with-observer (AGENT :every "5m" :max N) PROMPT SOURCE)',
-        "Observes one Codex provider call with a continuing Codex agent and returns value and reviews.",
+        "Observes direct sequential Codex calls and commands with a continuing Codex agent and returns value and reviews.",
         {":every": "Positive literal duration (ms, s, m or h).", ":max": "Positive literal visit cap, including completion."},
     ),
     "parallel": FormText(

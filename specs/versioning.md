@@ -2145,11 +2145,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
 
 ## Observation group identity at target 2.40
 
-One-call observation adds a checked `par-group` with local `version: 1` and
+Observation of a call or direct sequential body adds a checked `par-group` with local `version: 1` and
 scoped source/watch site segments. The source target remains 2.40: old programs
 retain their meaning, effect identities and ordinary resume behavior. Both
 observation spellings lower to the same effect identity structure. New observer
 memo records are additive to the evaluated profile and checked independently;
-old artifacts stay readable. A later source/body admission extension must
+old artifacts stay readable. Sequential source admission preserves the one-call
+shape, sites and frozen inputs; source completion remains a full-expression
+close, including pure returns. A later source/body admission extension must
 preserve these identities and frozen input/recovery rules or apply the ordinary
 target/identity migration rules.

@@ -1,4 +1,4 @@
-"""Public one-call observation: real overlap, one continuing reviewer and read-only replay."""
+"""Public call and sequential observation: real overlap, one continuing reviewer and read-only replay."""
 import json
 import os
 from pathlib import Path
@@ -114,7 +114,7 @@ def test_live_observer_cli(tmp_path, monkeypatch, spelling):
     turns = [row for row in rows if row['record'] == 'committed' and row.get('effect_class') == 'agent_turn']
     assert len(turns) == 2 and turns[1]['proof']['predecessor'] == turns[0]['identity']
     visits = [json.loads(row['evidence']) for row in rows if row['record'] == 'observer_frozen']
-    assert [[event['text'] for event in visit['events']] for visit in visits] == [['a'], ['b']]
+    assert [[event['text'] for event in visit['events'] if event['kind'] == 'progress'] for visit in visits] == [['a'], ['b']]
     assert [visit['final'] for visit in visits] == [False, True]
     before = (run_root / 'memo.jsonl').read_bytes()
     continued = cli(root, 'resume', '--no-chat', run_root.name)
@@ -220,3 +220,26 @@ def test_interactive_source_refuses_before_writer(tmp_path, monkeypatch):
     done = cli(root, 'run', '--chat', 'live.orc', '--input', 'brief=Write a guide.')
     assert done.returncode != 0 and 'observer_source_unsupported' in done.stderr
     assert not shim_requests(root) and not (root / 'review-started').exists()
+
+
+def test_sequential_scope_through_public_cli(tmp_path, monkeypatch):
+    root = fixture(tmp_path, monkeypatch, early=True)
+    source_file = root / 'live.orc'
+    source_file.write_text(source_file.read_text().replace('(providers.codex (write-guide :brief brief))',
+        '(let* ((first (providers.codex (write-guide :brief brief))) (second (providers.codex (write-guide :brief first)))) "scope complete")'))
+    dry = cli(root, *launch_args('--dry-run'))
+    assert dry.returncode == 0, dry.stderr
+    launched = cli(root, *launch_args())
+    assert launched.returncode == 0, launched.stderr
+    run_root, rows = memo(root)
+    assert len([row for row in rows if row['record'] == 'committed' and row.get('effect_class') == 'provider']) == 2
+    final, = [json.loads(row['evidence']) for row in rows if row['record'] == 'observer_frozen']
+    assert final['final'] and final['result'] == 'scope complete'
+    report = cli(root, 'report', '--run-id', run_root.name, '--format', 'json')
+    assert report.returncode == 0, report.stderr
+    assert json.loads(report.stdout)['run']['workflow_outputs'] == {'value': 'scope complete', 'reviews': ['defer']}
+    raw = (run_root / 'memo.jsonl').read_bytes()
+    resumed = cli(root, 'resume', run_root.name, '--no-chat')
+    assert resumed.returncode == 0, resumed.stderr
+    assert (run_root / 'memo.jsonl').read_bytes() == raw
+    assert len(shim_requests(root)) == 1

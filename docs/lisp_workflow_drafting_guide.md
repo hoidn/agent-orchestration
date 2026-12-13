@@ -4022,17 +4022,38 @@ outcomes and bounded control. Keep runtime bookkeeping and report parsing out
 of domain code. A helper's existence at another target does not make its
 resource, publication or session effects available on the evaluated route.
 
-## Observe one provider call
+<a id="observe-one-provider-call"></a>
+
+## Observe a call or sequential task
 
 Use [`live.orc`](../experiments/consistency_decisions/observer/live.orc) for one
 Codex writer with a continuing Codex consistency reviewer. Allocate the monitor
 before the group, then write `(with-observer (monitor :every "5m" :max 4)
 "Run $consistency-quality-pass if warranted. Defer work in progress." SOURCE)`.
-`SOURCE` is one composed provider call returning `String`; the result has
+`SOURCE` is a composed provider call or a direct `let*` sequence of provider calls
+and commands ending in `String`; the result has
 `value` and ordered `reviews` fields. A string instruction yields string reviews;
 a typed prompt retains its review type. Provider/agent shorthand accepts one
 prompt and uses the existing provider launch defaults; use `provider-result` to
 pin per-call model, effort or timeout.
+
+Keep the one-call example for a single writer. To follow successive authors,
+use [`live-sequence.orc`](../experiments/consistency_decisions/observer/live-sequence.orc):
+
+```lisp
+(with-observer (monitor :every "5m" :max 4)
+  "Run $consistency-quality-pass if warranted. Defer work in progress."
+  (let* ((draft (providers.codex (write-guide :brief brief)))
+         (finished (providers.codex (revise-guide :draft draft))))
+    finished))
+```
+
+Direct `command-result` bindings can run between calls. The same monitor,
+clock, cursor and visit cap follow the sequence. The final visit follows the
+expression's return, including a pure suffix; the last effect alone cannot
+finish observation. Provider retries use the ordinary invocation budget;
+commands retry through `resume` after their failure is corrected. Resume reuses
+committed authors and marks any lost buffered evidence as a recovery gap.
 
 The explicit equivalent is `(parallel ((work SOURCE) (reviews (watch (ctx work)
 :every "5m" :max 4 (monitor "Review." :context ctx)))) JOIN)`, with a pure `JOIN`
@@ -4040,10 +4061,11 @@ that reads `work` and `reviews`. `Observation` is lexical evidence, not a value 
 return, store or pass elsewhere. Existing procedures named `parallel`, `watch` or
 `with-observer` keep their meaning.
 
-Both roles require unmodified built-in metered Codex profiles. Before launching,
+Every provider source and the reviewer require unmodified built-in metered Codex profiles. Before launching,
 `run` and `run --dry-run` disclose the source, recipient, shared data, file access
-and cap. The runtime checks both timeouts before starting the writer and defaults
-them to 600 seconds. Interim observation requires two provider slots; `:max 1`
+and cap. The runtime checks the first source and reviewer timeouts before starting work;
+later data-dependent timeouts are checked when reached. Provider attempts default
+to 600 seconds. Interim observation requires two provider slots; `:max 1`
 reserves a completion-only visit. Every attempt uses ordinary metering and spend
 stops. Busy ticks coalesce; the last visit is reserved for completion. A fast
 writer may receive only that final review.
@@ -4058,8 +4080,9 @@ native continuations can block recovery; it never silently resets the monitor.
 
 See the [launch command](../experiments/consistency_decisions/README.md#observe-a-live-writer),
 [DSL contract](../specs/dsl.md#one-call-observation-target-240) and
-[proposed extensions](design/workflow_lisp_structured_concurrency.md). Sequential
-source bodies and general fan-out are not admitted. Interactive `--chat` task
+[current design and proposed extensions](design/workflow_lisp_structured_concurrency.md).
+Effects hidden in helper procedures, effectful branches or loops, agent sources,
+nested groups, host input, child runs and general fan-out are not admitted. Interactive `--chat` task
 turns refuse; use headless calls (the example uses `--no-chat`). Qualification uses stand-ins;
 the sequential [replay](../experiments/consistency_decisions/observer/observer.orc)
 remains available.

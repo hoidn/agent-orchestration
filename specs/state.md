@@ -2205,7 +2205,10 @@ final reason and cursor before dispatch. `observer_input` binds the rendered
 and canonical prompt, input parts/digest, attempt result path and native
 predecessor before `started`. `observer_closed` records the validated source
 result, dependency barrier, residual events, cursor and recovery-gap marker
-before final review. These records use ordinary retained memo publication.
+before final review. Closure follows the full expression return, including a
+pure suffix, and retains all sequential source effect dependencies. Attempt
+boundaries and outcomes span author changes; retries keep the same scope, cap
+and evidence cursor. These records use ordinary retained memo publication.
 
 The pure reducer rejects altered bindings/digests, orphan evidence, overlapping
 visits, noncontiguous ordinals and misuse of the completion reservation. Each

@@ -51,7 +51,7 @@ def _close(reducer, entry, group):
         raise _inconsistent('observer close is repeated')
     reducer._dependencies(group, row['depends_on'])
     sources = reducer.observer_opens[group].data['source_sites']
-    if not any(identity in row['depends_on'] for identity in sources):
+    if not set(sources) <= set(row['depends_on']):
         raise _inconsistent('observer close lacks a committed source dependency')
     _events(row['events'], row['cursor'], sources)
     if type(row['recovery_gap']) is not bool:

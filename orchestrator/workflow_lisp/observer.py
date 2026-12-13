@@ -4,7 +4,7 @@ from dataclasses import replace
 import re
 
 from .effects import merge_effect_summaries
-from .expressions import FieldAccessExpr, ObserverExpr, NameExpr, ProviderResultExpr, RecordExpr, ProcedureCallExpr, _elaborate
+from .expressions import FieldAccessExpr, ObserverExpr, NameExpr, ProviderResultExpr, CommandResultExpr, LetStarExpr, RecordExpr, ProcedureCallExpr, _elaborate
 from .syntax import SyntaxIdentifier, SyntaxInt, SyntaxKeyword, SyntaxList, SyntaxString
 from .type_env import ListTypeRef, PrimitiveTypeRef
 from .typecheck_context import raise_error
@@ -114,12 +114,27 @@ def _review_turn(turn, ctx, bound_names, parse):
 
 
 def _check_source(expr, source, string):
-    if (not isinstance(source.expr, ProviderResultExpr) or source.type_ref != string
-            or source.expr.agent_origins is not None or source.expr.continue_session is not None
-            or source.expr.capture_context is not None or source.expr.context_expr is not None
-            or source.expr.session_artifact is not None
-            or source.expr.delivery is not None and source.expr.delivery.value != "composed"):
-        refuse(expr, "observation source must be one noninteractive provider returning String", "observer_source")
+    from .expression_traversal import walk_expr
+    effects = [node for node in walk_expr(source.expr) if isinstance(node, (ProviderResultExpr, CommandResultExpr))]
+    if source.type_ref != string or not effects or not _source_sequence(source.expr):
+        refuse(expr, "observation source requires direct sequential providers or commands returning String", "observer_source")
+
+
+def _source_sequence(node):
+    from .expression_traversal import is_pure_projection_expr, walk_expr
+    if isinstance(node, LetStarExpr):
+        return all(_source_sequence(value) for _name, value in node.bindings) and _source_sequence(node.body)
+    if isinstance(node, ProviderResultExpr):
+        return _source_provider(node)
+    if isinstance(node, CommandResultExpr):
+        return True
+    return all(is_pure_projection_expr(child) for child in walk_expr(node))
+
+
+def _source_provider(node):
+    return (node.agent_origins is None and node.continue_session is None
+        and node.capture_context is None and node.context_expr is None and node.session_artifact is None
+        and (node.delivery is None or node.delivery.value == "composed"))
 
 
 def _without_observation(expr, turn):

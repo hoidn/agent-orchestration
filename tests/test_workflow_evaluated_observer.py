@@ -97,7 +97,7 @@ def test_writer_finishes_during_review(tmp_path, monkeypatch):
             (tmp_path / 'review-release').touch()
             (tmp_path / 'review-started').touch()
         evidence = [json.loads(visit.evidence) for visit in visits]
-        assert [[event['text'] for event in visit['events']] for visit in evidence] == [['a'], ['b']]
+        assert [[event['text'] for event in visit['events'] if event['kind'] == 'progress'] for visit in evidence] == [['a'], ['b']]
         assert [visit['final'] for visit in evidence] == [False, True]
         assert evidence[1]['result'] == 'saved'
         requests = shim_requests(tmp_path)

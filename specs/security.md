@@ -530,7 +530,7 @@ source/manifests and never imports original Python or rereads authoring template
 
 ## Trusted-host consistency observation
 
-[One-call observation](dsl.md#one-call-observation-target-240) trusts the host,
+[Sequential observation](dsl.md#one-call-observation-target-240) trusts the host,
 installed Codex CLI and writer. Reviewer turns use Codex native
 `--sandbox read-only` tool access, for fresh and resumed native sessions. The
 trusted CLI writes the final response to the private attempt result path via

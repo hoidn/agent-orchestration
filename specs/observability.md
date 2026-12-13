@@ -461,7 +461,8 @@ is a valid finding, never a failure surrogate. A closed source exposes its
 `source_result` even when review fails. Markdown reports show the same data.
 These fields are derived views, not scheduling or settlement authority.
 
-Only scoped Codex assistant progress and tool type names feed observation;
+Scoped Codex assistant progress and tool type names, plus coordinator-owned
+source attempt boundaries and outcomes, feed observation;
 raw tool outputs/arguments, private reasoning, operator input and unrelated
 sessions do not. Evidence carries source effect/attempt and coordinator sequence,
 with explicit omissions and recovery gaps. Shared progress can contain sensitive

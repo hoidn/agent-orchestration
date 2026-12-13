@@ -52,6 +52,33 @@ def _direct_turn(checker, body, kind):
     return effects[0][1]
 
 
+def _source_sequence(checker, body):
+    current, effects, names = body, [], set()
+    while isinstance(current, Mapping) and current.get("k") == "let":
+        if current["name"] in names:
+            checker.fail("observer_body", "observation source cannot shadow a sequential binding", current)
+        names.add(current["name"])
+        value = current["value"]
+        if _source_value(checker, value):
+            effects.append(value)
+        current = current["body"]
+    if not effects or not isinstance(current, Mapping) or current.get("k") != "halt":
+        checker.fail("observer_body", "source requires a direct sequence and a local return", body)
+
+
+def _source_value(checker, value):
+    if value.get("k") == "perform":
+        if value.get("class") not in {"provider", "command"}:
+            checker.fail("observer_source", "source requires direct providers or commands", value)
+        if value["class"] == "provider":
+            _check_source_policy(checker, value)
+        return True
+    if any(n.get("k") in {"perform", "call", "par-group", "par-map", "loop"}
+            for n in _ast_nodes({"k": "halt", "value": value})):
+        checker.fail("observer_body", "source cannot hide effects or ownership in helpers", value)
+    return False
+
+
 def _check_source_policy(checker, writer):
     policy = writer.get("policy")
     if not isinstance(policy, Mapping) or "continue_session" in policy:
@@ -72,9 +99,8 @@ def check_group(checker, node, env, **context):
     checker._require_type(source["result"], STRING, "observer_source", node)
     for descriptor in (watch["result"], node["result"]):
         checker._validate_descriptor(descriptor, node=node)
-    writer = _direct_turn(checker, source["body"], "provider")
+    _source_sequence(checker, source["body"])
     reviewer = _direct_turn(checker, watch["body"], "agent_turn")
-    _check_source_policy(checker, writer)
     reference = {"source": source["name"], "site": source["site"]}
     if reviewer.get("observation") != reference:
         checker.fail("observer_context", "reviewer must consume this source's Observation", reviewer)

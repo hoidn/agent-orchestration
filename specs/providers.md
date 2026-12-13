@@ -2111,7 +2111,10 @@ and, on continuation, that identity must match the requested session. Missing,
 conflicting or wrong identities do not supply evidence. Reasoning, user input,
 tool arguments and tool results are excluded. Existing readable activity displays
 retain their separate rendering. The coordinator owns activation/effect/attempt
-identity and event sequencing; a raw callback is not journal authority.
+identity and event sequencing. It adds source attempt starts, committed/failed
+outcomes and supersession markers across sequential providers and commands;
+late progress from a superseded attempt is tagged stale. A raw callback is not
+journal authority.
 
 Reviewer turns require an explicit coordinator-owned flag after checked watch
 ownership. `ProviderExecutor.reviewer_preflight` rejects every provider except

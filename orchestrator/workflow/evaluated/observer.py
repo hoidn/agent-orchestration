@@ -38,6 +38,19 @@ class ObserverState:
     watch_site: str = ""
     source_sites: list[str] = field(default_factory=list)
     restored_visits: list[FrozenVisit] = field(default_factory=list)
+    attempts: dict[str, int] = field(default_factory=dict)
+
+    def started(self, identity, attempt):
+        prior = self.attempts.get(identity)
+        if prior is not None:
+            self.ingest(identity, prior, 'superseded', '')
+        self.attempts[identity] = attempt
+        self.ingest(identity, attempt, 'started', '')
+
+    def progress(self, identity, attempt, kind, text):
+        if self.attempts.get(identity) != attempt:
+            kind = 'stale-' + kind
+        self.ingest(identity, attempt, kind, text)
 
     def ingest(self, identity, attempt, kind, text):
         self.sequence += 1
@@ -118,9 +131,10 @@ def launch_notices(program):
     """Describe the checked sharing boundary without printing prompts or evidence."""
     from orchestrator.contracts.closed_program.sites import _ast_nodes
     for group in groups(program):
-        source = next(node for node in _ast_nodes(group['source']['body']) if node.get('class') == 'provider')
+        sources = [node for node in _ast_nodes(group['source']['body']) if node.get('class') in {'provider', 'command'}]
+        source_description = ', '.join(f"{source.get('provider', 'command')} at {source['site']}" for source in sources)
         watch = next(node for node in _ast_nodes(group['watch']['body']) if node.get('class') == 'agent_turn')
-        yield (f"Observation: source {source['provider']} at {source.get('@', {}).get('span', source['site'])}; "
+        yield (f"Observation: source {source_description}; "
             f"recipient {', '.join(watch['origins'])} agent at {watch['site']}; "
             f"every {group['watch']['every_ms']}ms; cap {group['watch']['max']} visits (last reserved for completion).")
         yield ("Shares assistant progress, tool type names, effect/attempt boundaries and validated completion; "
@@ -129,14 +143,14 @@ def launch_notices(program):
 
 
 def branch_effect(machine, branch, environment, owner, activation, loops):
-    """Resolve the pure prefix of the admitted one-effect branch before either worker starts."""
+    """Resolve the first effect; later data-dependent policies are checked when reached."""
     body = branch['body']
     while body['value'].get('k') != 'perform':
         value = machine._bound(body['value'], environment, owner, activation, loops)
         environment = environment.extend(body['name'], value)
         body = body['body']
     effect = body['value']
-    timeout = effect['policy'].get('timeout_sec')
+    timeout = effect.get('policy', {}).get('timeout_sec')
     if timeout is not None:
         from .providers import ProviderTimeoutNonpositive
         value = machine._value(timeout, environment, owner, activation, loops).json_value()
@@ -267,6 +281,8 @@ def open_scope(coordinator, state, node, machine, activation, loops):
     state.source_sites = description['source_sites']
     snapshot = coordinator._snapshot()
     opened, visits, closed = records(snapshot, state.group)
+    state.attempts = {site: snapshot.latest_starts[site].data['attempt']
+        for site in state.source_sites if site in snapshot.latest_starts}
     if opened is None:
         _append(coordinator, dict(record='observer_open', **description))
         state.restored_visits = []

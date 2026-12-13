@@ -2168,14 +2168,17 @@ requiring a new rebuild/evidence snapshot. Suspension itself is normal exit
 Expiration is an ordinary runtime `EXPIRED` value committed by resume, not a
 CLI error or a host-authored settlement.
 
-## One-call observation
+<a id="one-call-observation"></a>
+
+## Sequential observation
 
 `run` and `run --dry-run` admit the checked version-1
 [observation group](dsl.md#one-call-observation-target-240). Before launch they
 print source and reviewer provider/sites, shared data classes, file access,
 interval and visit cap. Unsupported source/reviewer profiles and interactive `--chat` task turns refuse before the
-writer launches. Runtime preflight checks both timeouts and overlap capacity
-before dispatching the source. Dry-run compiles and checks profile admission;
+writer launches. Runtime preflight checks the first source/reviewer provider timeouts and overlap
+capacity before dispatching the source; later data-dependent policies are checked
+when reached. Dry-run compiles and checks profile admission;
 runtime-dependent policy and capacity checks occur when the group is reached.
 
 `report` includes the [observation projection](observability.md#observation-projection),

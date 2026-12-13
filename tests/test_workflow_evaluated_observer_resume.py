@@ -120,11 +120,11 @@ def test_interim_pending_at_source_close_keeps_tail_and_session(tmp_path, monkey
                 runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)
         before = snapshot(authority)
         closed, = [entry.data for entry in before.entries if entry.data['record'] == 'observer_closed']
-        assert [event['text'] for event in closed['events']] == ['a', 'b']
+        assert [event['text'] for event in closed['events'] if event['kind'] == 'progress'] == ['a', 'b']
         assert resume(authority, tmp_path) == (0, {'value': 'saved', 'reviews': ['defer', 'finding']})
         visits = [entry.data for entry in snapshot(authority).entries if entry.data['record'] == 'observer_frozen']
         evidence = [json.loads(row['evidence']) for row in visits]
-        assert [[event['text'] for event in row['events']] for row in evidence] == [['a'], ['b']]
+        assert [[event['text'] for event in row['events'] if event['kind'] == 'progress'] for row in evidence] == [['a'], ['b']]
         requests = shim_requests(tmp_path)
         assert len(requests) == 2 and requests[0]['session'] == requests[1]['session']
 

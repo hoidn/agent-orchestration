@@ -149,6 +149,12 @@ Codex reviewer. From the repository root:
 python -m orchestrator run experiments/consistency_decisions/observer/live.orc --no-chat --input 'brief=Write a guide explaining the current dashboard message flow.' --dry-run
 ```
 
+For successive author calls, use [`observer/live-sequence.orc`](observer/live-sequence.orc)
+with the same command and input. It binds a draft and a revision inside one
+`with-observer`; the same reviewer and cap follow both. The one-call example
+above remains the smallest form. Direct command bindings may also appear in the
+sequence. A final visit follows the expression's return, including a pure suffix.
+
 Use explicit `--input brief=...`: the sibling `inputs.json` belongs to the
 sequential replay. The sibling `providers.json` binds `providers.codex` to the
 built-in `codex` profile. Remove `--dry-run` to spend subscription calls, after
@@ -166,7 +172,7 @@ one reserved completion visit. A fast writer gets only completion. `report`
 shows provisional reviews and distinguishes failure from an empty finding;
 `resume RUN_ID` reuses completed turns without calling either provider again.
 Both source spellings, overlap and recovery are checked with stand-ins, not live
-providers. This makes no claim about review quality. Whole-job observation remains
+providers. This makes no claim about review quality. Helper-driven whole-job observation remains
 an [extension](../../docs/design/workflow_lisp_structured_concurrency.md).
 
 ## Replay a consistency observer

@@ -1244,10 +1244,12 @@ closed answer/reply descriptors. The [state contract](state.md#evaluated-durable
 owns durable lifecycle and typed replay; [CLI](cli.md#evaluated-host-input-target-240)
 owns settlement. Native Python `ask` emits this same effect.
 
-## One-call observation (target 2.40)
+<a id="one-call-observation-target-240"></a>
 
-`(with-observer (AGENT :every "5m" :max 4) PROMPT SOURCE)` evaluates one
-independent composed provider call returning `String` alongside one continuing
+## Observation of sequential work (target 2.40)
+
+`(with-observer (AGENT :every "5m" :max 4) PROMPT SOURCE)` evaluates a direct sequence of
+independent composed provider calls and commands returning `String` alongside one continuing
 reviewer. `AGENT` is allocated before the group; `PROMPT` is a string or typed
 prompt. The result has `value` (the saved source result) and `reviews` (ordered
 validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
@@ -1255,12 +1257,19 @@ validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
 `JOIN` is pure. Both spellings lower to the same checked locally versioned
 `par-group` shape, version 1. Existing lexical call names retain precedence.
 
-Each branch contains one direct effect with pure argument bindings. Sources
-require an unmodified built-in metered Codex profile, independent composed
-delivery and a shareable string result; reviewers require its native session
-profile. Nested groups, host input, child runs, sequential source effects,
-multiple watchers, interactive `--chat` task turns and independent heterogeneous
-fan-out refuse. `Observation`
+The source is a direct sequential spine with at least one provider or command
+effect and a pure local return; `let*` may bind intermediate results. The reviewer
+contains one direct native agent turn. Provider sources require unmodified
+built-in metered Codex profiles and independent composed delivery. One source
+clock, reviewer session, evidence cursor and visit cap span all source effects
+and attempts. Attempt starts, outcomes and superseded attempts are explicit;
+late progress from an older attempt is tagged stale. Ordinary retry policy
+applies: eligible provider failures may retry within the invocation budget,
+while a command failure is retried through resume.
+
+Effects hidden in helper procedures, effectful branches or loops, agent sources,
+nested groups, host input, child runs, multiple watchers, interactive `--chat`
+task turns and independent heterogeneous fan-out refuse. `Observation`
 is lexical and nonportable. It cannot escape through a result or storage.
 
 `:every` is a positive literal integer duration in `ms`, `s`, `m` or `h`;
@@ -1268,13 +1277,15 @@ is lexical and nonportable. It cannot escape through a result or storage.
 freezes bounded new evidence before dispatch and coalesces ticks while busy.
 Idle ticks produce no calls. Reserve the last visit for completion; `:max 1`
 is completion-only. A fast source gets one final review. Source success closes
-the scope durably before final dispatch. A source failure starts no success
+the scope durably only after the full expression returns, before final dispatch.
+The close retains every source effect dependency even for a pure constant result. A source failure starts no success
 visit. Reviewer failure lets the source finish, preserves its saved result and
 fails the join. A failed visit is not an empty finding. Completed interim
 reviews remain provisional until the group joins.
 
-Both timeouts must be positive and are checked before the source starts;
-unspecified timeouts default to 600 seconds. Interim visits require capacity
+The first source and reviewer provider timeouts must be positive and are checked
+before source dispatch; subsequent data-dependent policies are checked when reached.
+Unspecified provider timeouts default to 600 seconds. Interim visits require capacity
 for two overlapping provider calls; completion-only needs one. Every attempt
 uses ordinary metering and spend-stop rules. The coordinator drains workers on
 failure or interrupt. Public launch and dry-run disclose the sharing boundary;

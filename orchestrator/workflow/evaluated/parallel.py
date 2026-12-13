@@ -236,6 +236,19 @@ class ParallelCoordinator:
         from .observer import close_scope
         close_scope(self, state, result)
 
+    def observer_started(self, token, attempt):
+        state = self.observers.get(token)
+        if state is not None and token is state.source_token:
+            state.started(attempt.identity, attempt.ordinal)
+
+    def observer_outcome(self, token, attempt, snapshot, successful, error):
+        state = self.observers.get(token)
+        if state is not None and token is state.source_token:
+            if successful:
+                state.ingest(attempt.identity, attempt.ordinal, 'committed', '')
+            elif _durably_failed(snapshot, attempt):
+                state.ingest(attempt.identity, attempt.ordinal, 'failed', getattr(error, 'code', ''))
+
     def _observer_completed(self, state, source, review, reviews):
         if source.done() and not state.source_finished:
             state.source_finished = True
@@ -301,7 +314,9 @@ class ParallelCoordinator:
     def _progress(self, token, identity, attempt, kind, text):
         state = self.observers.get(token)
         if state is not None and token is state.source_token:
-            state.ingest(identity, attempt, kind, text)
+            if identity not in state.source_sites:
+                raise MemoError('memo_inconsistent', 'progress does not belong to the observed source')
+            state.progress(identity, attempt, kind, text)
 
     def _results(self, futures):
         results, failures = [], []
@@ -462,6 +477,7 @@ class ParallelCoordinator:
                 on_progress=None if reviewer else lambda kind, text: self.queue.put(
                     ('progress', (token, identity, attempt.ordinal, kind, text), None)))
         self.active[identity] = token
+        self.observer_started(token, attempt)
         if node['class'] == 'run_ref':
             self.e1_owner = token
             try:
@@ -501,6 +517,7 @@ class ParallelCoordinator:
             return result
         finally:
             snapshot = self._snapshot()
+            self.observer_outcome(token, attempt, snapshot, successful, error)
             if (successful or _durably_failed(snapshot, attempt)) and attempt.identity not in snapshot.pending_starts and (attempt.identity, attempt.ordinal) not in snapshot.unsettled_coordinators:
                 self.active.pop(attempt.identity, None)
                 self.frontiers.discard(attempt.identity)
