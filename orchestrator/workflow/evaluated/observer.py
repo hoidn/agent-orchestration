@@ -23,6 +23,7 @@ class ObserverState:
     source_token: object
     watch_token: object
     sequence: int = 0
+    changed_sequence: int = 0
     committed_cursor: int = 0
     visits: int = 0
     active: FrozenVisit | None = None
@@ -54,6 +55,8 @@ class ObserverState:
 
     def ingest(self, identity, attempt, kind, text):
         self.sequence += 1
+        if kind != 'started':
+            self.changed_sequence = self.sequence
         event = dict(sequence=self.sequence, effect=identity, attempt=attempt, kind=kind, text=text)
         if len(_bytes([event])) > EVIDENCE_LIMIT // 2:
             return
@@ -91,7 +94,7 @@ def next_visit(state: ObserverState, *, tick: bool) -> Literal['interim', 'final
         return None
     if state.source_done:
         return 'final'
-    if tick and state.sequence > state.committed_cursor and state.visits < state.maximum - 1:
+    if tick and state.changed_sequence > state.committed_cursor and state.visits < state.maximum - 1:
         return 'interim'
     return None
 
@@ -302,6 +305,7 @@ def open_scope(coordinator, state, node, machine, activation, loops):
         state.sequence, state.events, state.recovery_gap = row['cursor'], list(row['events']), row['recovery_gap']
     else:
         state.sequence += 1
+        state.changed_sequence = state.sequence
         state.recovery_gap = True
 
 

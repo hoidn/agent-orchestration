@@ -1275,7 +1275,8 @@ is lexical and nonportable. It cannot escape through a result or storage.
 `:every` is a positive literal integer duration in `ms`, `s`, `m` or `h`;
 `:max` is a positive literal visit cap. The coordinator owns a monotonic clock,
 freezes bounded new evidence before dispatch and coalesces ticks while busy.
-Idle ticks produce no calls. Reserve the last visit for completion; `:max 1`
+Idle ticks and source starts alone produce no calls; progress, outcomes and
+retry supersession qualify as changes, including omitted activity. Reserve the last visit for completion; `:max 1`
 is completion-only. A fast source gets one final review. Source success closes
 the scope durably only after the full expression returns, before final dispatch.
 The close retains every source effect dependency even for a pure constant result. A source failure starts no success

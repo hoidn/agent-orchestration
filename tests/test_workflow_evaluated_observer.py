@@ -388,3 +388,51 @@ def test_oversized_event_preserves_earlier_fitting_evidence():
     assert [event['text'] for event in visit['events']] == ['small']
     assert visit['cursor'] == 2
     assert visit['omitted'] == 1
+
+
+@pytest.mark.parametrize('after_visit', [False, True])
+def test_started_boundary_does_not_spend_idle_visits(after_visit):
+    state = observer.ObserverState(4, object(), object())
+    if after_visit:
+        state.ingest('earlier', 1, 'progress', 'delivered')
+        state.commit(state.freeze(False))
+    state.started('source', 1)
+    for _ in range(5):
+        assert observer.next_visit(state, tick=True) is None
+    assert state.visits == int(after_visit)
+    assert state.events[-1]['kind'] == 'started'
+    state.progress('source', 1, 'progress', 'changed')
+    assert observer.next_visit(state, tick=True) == 'interim'
+    visit = state.freeze(False)
+    assert [event['kind'] for event in json.loads(visit.evidence)['events']] == ['started', 'progress']
+    state.commit(visit)
+    state.started('next-source', 1)
+    assert observer.next_visit(state, tick=True) is None
+    from orchestrator.workflow.evaluated.values import coerce_evaluated_value
+    state.result = coerce_evaluated_value('done', {'kind': 'primitive', 'name': 'String'})
+    state.source_done = True
+    assert observer.next_visit(state, tick=True) == 'final'
+
+
+@pytest.mark.parametrize('kind,text', [
+    ('progress', 'changed'), ('tool', 'command_execution'),
+    ('committed', ''), ('failed', 'provider_exit_nonzero'),
+    ('progress', 'x' * observer.EVIDENCE_LIMIT),
+], ids=['progress', 'tool', 'commit', 'failure', 'omitted-progress'])
+def test_meaningful_changes_and_omissions_still_enable_visits(kind, text):
+    state = observer.ObserverState(3, object(), object())
+    state.started('source', 1)
+    state.ingest('source', 1, kind, text)
+    assert observer.next_visit(state, tick=True) == 'interim'
+    evidence = json.loads(state.freeze(False).evidence)
+    assert evidence['cursor'] == 2
+    assert evidence['omitted'] == (1 if len(text) > observer.EVIDENCE_LIMIT // 2 else 0)
+
+
+def test_retry_boundary_is_a_meaningful_change():
+    state = observer.ObserverState(3, object(), object())
+    state.started('source', 1)
+    assert observer.next_visit(state, tick=True) is None
+    state.started('source', 2)
+    assert observer.next_visit(state, tick=True) == 'interim'
+    assert [event['kind'] for event in state.events] == ['started', 'superseded', 'started']
