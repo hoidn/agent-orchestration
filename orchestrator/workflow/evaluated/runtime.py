@@ -210,9 +210,13 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
                        site_classes, run_files, workspace_files, stream_output, confined=None, chat=False,
                        interactive=False):
     from .parallel import ParallelCoordinator, has_parallel
+    from . import observer
+    observer.require_enabled(authority.program)
     if not has_parallel(authority.program):
         return handle
-    frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
+    # Task 5 replaces this internal-only path with durable observer discovery.
+    frontiers = (() if observer.groups(authority.program) else
+        _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined))
     return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive), frontiers=frontiers)
@@ -251,6 +255,8 @@ def execute_pure_resume(
         return _reported_refusal(exc, on_error)
 
     try:
+        from .observer import require_enabled
+        require_enabled(authority.program)
         snapshot, commits, consumed, value, reached_boundary = _replay_resume_prefix(
             authority, inputs, run_id=run_id, workspace=workspace, provider_io=provider_io,
             site_classes=checked_site_classes, confined=confined,
@@ -383,6 +389,9 @@ def prepare_effect(
     parallel_unsettled: bool = False,
     confined: Any = None,
     views=None,
+    observation: bytes | None = None,
+    observer_input=None,
+    observer_timeout=None,
 ) -> PreparedAttempt | EvaluatedValue:
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
     commit = snapshot.active_commits.get(identity)
@@ -409,9 +418,13 @@ def prepare_effect(
         confined=confined,
         snapshot=snapshot,
         fresh_delivery=_fresh_delivery(provider_executor, node),
+        observation=observation,
+        observer_timeout=observer_timeout,
     )
     if confined is not None and commit is None:  # D5 attempt snapshot of named clone files (P1, Q3, Q5)
         parts = {**parts, **confined.clone_input_parts(node, launch_cwd, operands)}
+    if observer_input is not None:
+        observer_input(identity, resolved, parts)
     input_digest = canonical_sha256(parts)
     dependencies = effect_inputs.effect_dependencies(operands, launch_workspace)
     if commit is not None:

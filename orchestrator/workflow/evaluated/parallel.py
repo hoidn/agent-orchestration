@@ -4,7 +4,8 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
-from queue import Queue
+from queue import Queue, Empty
+from time import monotonic
 import re
 from threading import Event, get_ident
 
@@ -42,12 +43,12 @@ class _Item:
 
 def has_parallel(program):
     bodies = [program.tree['body'], *(row['body'] for row in program.tree['definitions'].values())]
-    return any(node.get('k') == 'par-map' for body in bodies for node in _ast_nodes(body))
+    return any(node.get('k') in {'par-map', 'par-group'} for body in bodies for node in _ast_nodes(body))
 
 
 def _partial_identity(machine, path, loops):
     ordinals = iter(index for _, index in loops)
-    return re.sub(r'\[\*\]', lambda match: f'[{next(ordinals)}]', path, count=len(loops))
+    return re.sub(r'\[\*\]', lambda match: f'[{next(ordinals)}]', path, count=len(loops)) if loops else path
 
 
 def _item_sites(machine, body, activation, loops):
@@ -151,6 +152,7 @@ class ParallelCoordinator:
         self.thread = get_ident()
         self.queue = Queue()
         self.items = {}
+        self.observers = {}
         self.active = {}
         self.frontiers = set(frontiers)
         self.e1_owner = None
@@ -195,6 +197,107 @@ class ParallelCoordinator:
         dependencies = source.dependencies | frozenset(d for result in results for d in result.dependencies)
         return coerce_evaluated_value([result.json_value() for result in results], node['result'], dependencies=dependencies)
 
+    def parallel_group(self, *args):
+        from .observer import run_group
+        return run_group(self, *args)
+
+    def observer_preflight(self, machine, node, environment, owner, activation, loops):
+        from orchestrator.contracts.closed_program.sites import _effect_value_children
+        from .agent_sessions import resolve_agent_reference
+        from .effect_inputs import _PreflightRefusal
+        capacity = self.context.get('provider_capacity', 2)
+        if capacity < 1 or (capacity < 2 and node['watch']['max'] > 1):
+            raise _PreflightRefusal('observer_capacity_insufficient', 'interim observation requires two provider slots')
+        body = node['watch']['body']
+        while body.get('k') == 'let' and body['value'].get('class') != 'agent_turn':
+            value = machine._bound(body['value'], environment, owner, activation, loops)
+            environment = environment.extend(body['name'], value)
+            body = body['body']
+        turn = body['value']
+        agent_node = _effect_value_children(dict(turn))[0]
+        reference = machine._value(agent_node, environment, owner, activation, loops)
+        binding = resolve_agent_reference(self._snapshot(), reference.json_value(), run_id=machine.run_id)
+        ProviderExecutor(self.context['workspace'], ProviderRegistry()).reviewer_preflight(binding.provider)
+
+    # Task 5 supplies durable transitions here; all hooks run on the publication owner thread.
+    def observer_open(self, state, node, machine, activation, loops):
+        pass
+
+    def observer_freeze(self, state, visit):
+        pass
+
+    def observer_input(self, state, visit, identity, resolved, parts):
+        pass
+
+    def observer_committed(self, state, visit, result):
+        state.commit(visit)
+
+    def observer_close(self, state, result):
+        state.source_done, state.result = True, result
+
+    def _observer_completed(self, state, source, review, reviews):
+        if source.done() and not state.source_finished:
+            state.source_finished = True
+            try:
+                self.observer_close(state, source.result())
+            except BaseException as exc:
+                state.source_error = exc
+        if review is not None and review.done():
+            try:
+                result = review.result()
+                self.observer_committed(state, state.active, result)
+                reviews.append(result)
+            except BaseException as exc:
+                state.review_error = exc
+            review = None
+        if self.fatal is not None:
+            state.source_error = self.fatal
+        return review
+
+    def _observer_finished(self, state, review):
+        if not state.source_finished or review is not None:
+            return False
+        if state.source_error or state.review_error:
+            raise state.source_error or state.review_error
+        return state.final_committed
+
+    def _observer_reason(self, state, tick):
+        from .observer import next_visit
+        if state.source_error or state.review_error or self.fatal:
+            return None
+        return next_visit(state, tick=tick)
+
+    def _observe_group(self, state, node, pool, source, evaluate, watch_item, reviews, futures):
+        interval = node['watch']['every_ms'] / 1000
+        deadline = monotonic() + interval
+        review = None
+        while True:
+            while not self.queue.empty():
+                self._service(self.queue.get_nowait())
+            review = self._observer_completed(state, source, review, reviews)
+            if self._observer_finished(state, review):
+                return
+            now = monotonic()
+            tick = now >= deadline
+            if tick:
+                deadline = now + interval
+            reason = self._observer_reason(state, tick)
+            if reason is not None:
+                visit = state.freeze(reason == 'final')
+                self.observer_freeze(state, visit)
+                review = pool.submit(evaluate, watch_item, state.watch_token, visit)
+                futures.append(review)
+                review.add_done_callback(lambda done: self.queue.put(('wake', (), None)))
+            try:
+                self._service(self.queue.get(timeout=min(0.05, max(0, deadline - monotonic()))))
+            except Empty:
+                pass
+
+    def _progress(self, token, identity, attempt, kind, text):
+        state = self.observers.get(token)
+        if state is not None and token is state.source_token:
+            state.ingest(identity, attempt, kind, text)
+
     def _results(self, futures):
         results, failures = [], []
         for future in futures:
@@ -217,6 +320,10 @@ class ParallelCoordinator:
     def _service(self, request):
         kind, args, reply = request
         if kind == 'wake':
+            return
+        if kind == 'progress':
+            if self.fatal is None:
+                self._progress(*args)
             return
         if self.fatal is not None:
             reply.set_exception(self.fatal)
@@ -294,6 +401,15 @@ class ParallelCoordinator:
             raise MemoError('memo_inconsistent', 'parallel effect identity differs from checked site')
         return item
 
+    def _sibling_frontiers(self, token):
+        state = self.observers.get(token)
+        candidates = self.frontiers | self.active.keys()
+        if state is None:
+            return frozenset(candidates)
+        siblings = (self.items[state.source_token], self.items[state.watch_token])
+        return frozenset(identity for identity in candidates if any(
+            pattern.fullmatch(identity) for sibling in siblings for pattern, _node in sibling.sites))
+
     def _prepare(self, token, node, operands, identity, owner, reader, kwargs):
         from . import runtime
         if node.get("class") == "provider_phased":
@@ -302,19 +418,34 @@ class ParallelCoordinator:
         if identity in self.active:
             raise MemoError('memo_inconsistent', 'parallel identity is already active')
         context = dict(self.context, owner=owner, reader=reader, **kwargs)
+        context.pop('provider_capacity', None)
         context['provider_executor'] = (ProviderExecutor(context['workspace'], ProviderRegistry(),
-            provider_observation_enabled=False) if node['class'] == 'provider' else None)
+            provider_observation_enabled=False) if node['class'] in {'provider', 'agent_turn'} else None)
         snapshot = self._snapshot()
         owned_unsettled = self.e1_owner is not None and all(
             self.active.get(identity) is self.e1_owner for identity, _attempt in snapshot.unsettled_coordinators)
+        siblings = self._sibling_frontiers(token)
         effect_inputs._ensure_effect_can_start(snapshot, identity,
-            reached_frontiers=frozenset(self.frontiers | self.active.keys()),
+            reached_frontiers=siblings,
             allow_unsettled=owned_unsettled)
+        state = self.observers.get(token)
+        reviewer = state is not None and token is state.watch_token
+        if state is not None:
+            from .observer import DEFAULT_TIMEOUT_SEC
+            context['observer_timeout'] = DEFAULT_TIMEOUT_SEC
+        if reviewer:
+            visit = state.active
+            context.update(observation=visit.evidence,
+                observer_input=lambda identity, resolved, parts: self.observer_input(state, visit, identity, resolved, parts))
         attempt = runtime.prepare_effect(self.authority, node, operands, identity,
-            parallel_frontiers=frozenset(self.frontiers | self.active.keys()),
+            parallel_frontiers=siblings,
             parallel_unsettled=owned_unsettled, **context)
         if isinstance(attempt, EvaluatedValue):
             return attempt
+        if state is not None:
+            attempt = replace(attempt, observer_reviewer=reviewer,
+                on_progress=None if reviewer else lambda kind, text: self.queue.put(
+                    ('progress', (token, identity, attempt.ordinal, kind, text), None)))
         self.active[identity] = token
         if node['class'] == 'run_ref':
             self.e1_owner = token

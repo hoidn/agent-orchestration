@@ -272,7 +272,7 @@ def _check_pending_turn(authority, snapshot, node, operands, identity, reader, w
 def _resolve_effect_input(
     authority, node, operands, identity, workspace, reader,
     commit, baseline, attempt_directory, result_path, *, owner, workspace_files=None, check_command_destinations=True, launch_cwd=None,
-    confined=None, snapshot=None, fresh_delivery=None,
+    confined=None, snapshot=None, fresh_delivery=None, observation=None, observer_timeout=None,
 ):
     """Resolve the reached effect; `snapshot` is required for `agent_turn`. `fresh_delivery` is the rendering a
     fresh attempt of a provider call uses when not the current default (`runtime.prepare_effect` chooses it).
@@ -288,15 +288,18 @@ def _resolve_effect_input(
             confined, snapshot)
     else:
         resolved, parts = _resolve_external_input(authority, node, operands, identity, workspace, reader,
-            commit, result_path, launch_cwd, snapshot, fresh_delivery)
+            commit, result_path, launch_cwd, snapshot, fresh_delivery, observation)
         implementation_files = {}
     if launch_cwd is not None:
         parts["launch_cwd"] = _cwd_digest(workspace, launch_cwd)
+    if observer_timeout is not None and node['class'] in {'provider', 'agent_turn'}:
+        from .observer import bounded_input
+        resolved, parts = bounded_input(resolved, parts, observer_timeout)
     return resolved, parts, implementation_files
 
 
 def _resolve_external_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot,
-                            fresh_delivery=None):
+                            fresh_delivery=None, observation=None):
     if node['class'] == 'request_input':
         from .host_input import resolve_request_input
         resolved = resolve_request_input(node, operands, workspace=workspace)
@@ -309,7 +312,7 @@ def _resolve_external_input(authority, node, operands, identity, workspace, read
     try:
         if node["class"] == "agent_turn":
             resolved = _resolve_turn_effect_input(authority, node, operands, identity, workspace, reader,
-                commit, result_path, launch_cwd, snapshot)
+                commit, result_path, launch_cwd, snapshot, observation)
         else:
             resolved = _resolve_provider_effect_input(authority, node, operands, identity, workspace, reader,
                 commit, result_path, launch_cwd, fresh_delivery)
@@ -322,12 +325,12 @@ def _resolve_external_input(authority, node, operands, identity, workspace, read
     return resolved, dict(resolved.input_parts)
 
 
-def _resolve_turn_effect_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot):
+def _resolve_turn_effect_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot, observation=None):
     """A committed turn replays against its historical predecessor and its committed delivery rendering."""
     try:
         return resolve_turn_input(authority, node, operands, identity, workspace, reader, snapshot=snapshot,
             result_path=result_path, launch_cwd=launch_cwd, committed_offset=None if commit is None else commit.offset,
-            delivery_name=None if commit is None else _provider_delivery_name(node, commit, identity))
+            delivery_name=None if commit is None else _provider_delivery_name(node, commit, identity), observation=observation)
     except (AgentTurnError, MemoError):
         raise
     except Exception as exc:
