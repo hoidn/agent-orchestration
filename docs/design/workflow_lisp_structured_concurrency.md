@@ -14,7 +14,8 @@ This is the recommended authoring surface. The examples below are proposed
 syntax. Today the [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
 feeds supplied updates to one agent sequentially. The [parallel map](workflow_lisp_evaluated_execution.md#11-parallel-effects)
 runs independent items. The [capability matrix](../capability_status_matrix.md)
-tracks availability.
+tracks availability. The [implementation plan](../plans/2026-12-13-orc-structured-concurrency-plan.md)
+starts with a single writer call and a continuing reviewer.
 
 ## Two ways to work together
 
@@ -70,18 +71,27 @@ expression after the bindings can read their finished values.
 ```
 
 The observer shorthand has the same execution model as this explicit form.
-Here `delivery` names the running branch and `update` is local to one visit.
+Here `delivery` names the running branch and `ctx` is local to one visit.
 
 ```lisp
 (parallel
   ((delivery (execute-plan plan))
-   (notes (watch (update delivery) :every "5m" :max 4
-            (monitor (observe :update update)))))
+   (notes (watch (ctx delivery) :every "5m" :max 4
+            (monitor "Run $consistency-quality-pass if warranted." :context ctx))))
   (record Handoff :value delivery :reviews notes))
 ```
 
-`observe` represents the same instruction with a slot for new evidence,
-as in the [replay](../../experiments/consistency_decisions/observer/observer.orc).
+`watch` binds an immutable `Observation` to `ctx` for this invocation.
+The monitor consumes it once, separately from its instruction. With a
+typed prompt the long form is equally explicit.
+
+```lisp
+(provider-result monitor :prompt (consistency-check) :context ctx)
+```
+
+Only the direct reviewer turn can consume this binding. It cannot escape
+the visit, become a prompt fill or initialize a native session. The retired
+portable `Context` and `:capture-context` remain unavailable.
 The source position of `watch` is the only
 place a branch can refer to a running sibling. Register it before starting
 the body. Reject self-observation, watching another observer and references
@@ -136,10 +146,10 @@ ambiguous agent ownership before either branch runs.
   shareable validated result. The reviewer can revisit privately deferred
   issues even if no more edits arrived.
 
-For `with-observer`, prepend one labelled evidence block to the supplied
-instruction on each turn. A typed prompt keeps its declared result type.
-The explicit `watch` form binds the same block to `update` for the caller
-to place in the prompt. Neither form sends the evidence twice. Keep
+For `with-observer`, the frontend generates the binding and supplies
+`:context` automatically. For both spellings, the runtime prepends one
+labelled evidence block to the instruction on each turn. A typed prompt
+keeps its declared result type. Keep
 the newest complete events that fit and mark omissions, truncation and
 recovery gaps. Exclude raw tool output, tool arguments, credentials, private
 reasoning, operator input and unrelated sessions. Shared prose can still
