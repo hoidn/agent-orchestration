@@ -677,6 +677,12 @@ class ProcedureCallExpr:
     form_path: tuple[str, ...]
     expansion_stack: ExpansionStack = ()
     authored_callee_span: SourceSpan | None = field(default=None, compare=False)
+    operator_is_lexical_binding: bool = field(
+        default=False,
+        compare=False,
+        repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
     retained_reference_actuals: tuple[tuple[str, "ExprNode"], ...] = field(
         default=(), repr=False, compare=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True},
@@ -1529,6 +1535,7 @@ def _elaborate_list(
             bound_names=bound_names,
             procedure_names=procedure_names,
             session_state=session_state,
+            operator_is_lexical_binding=True,
         )
     if (retired := retired_form_message(head.resolved_name, head.display_name)) is not None:
         _raise_error(
@@ -4057,6 +4064,7 @@ def _elaborate_procedure_call(
     bound_names: frozenset[str],
     procedure_names: frozenset[str],
     session_state: ElaborationSessionState,
+    operator_is_lexical_binding: bool = False,
 ) -> ProcedureCallExpr:
     callee_identifier = syntax_identifier(datum.items[0])
     assert callee_identifier is not None
@@ -4090,6 +4098,7 @@ def _elaborate_procedure_call(
             datum,
             callee_identifier,
         ),
+        operator_is_lexical_binding=operator_is_lexical_binding,
     )
 
 

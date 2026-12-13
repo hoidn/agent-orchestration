@@ -11,13 +11,76 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .effects import UsesProviderEffect, effect_summary_from_direct, merge_effect_summaries
-from .expressions import AgentExpr, ExprNode, FieldAccessExpr, LiteralExpr, NameExpr
-from .type_env import PrimitiveTypeRef, TypeRef
+from .expressions import (
+    AgentExpr,
+    ExprNode,
+    FieldAccessExpr,
+    LiteralExpr,
+    NameExpr,
+    ProcedureCallExpr,
+    ProviderResultExpr,
+)
+from .prompts import PromptApplicationExpr, literal_prompt_application
+from .prompt_values import PROMPT_PARAMETER_RETURNS
+from .result_guidance import ReturnSpec
+from .type_env import PrimitiveTypeRef, PromptTypeRef, TypeRef
 from .typecheck_context import raise_error
 from .typecheck_effects import _extern_operand_name, typecheck_expected_extern_operand
 
 AGENT_TYPE = PrimitiveTypeRef(name="Agent")
 _STRING_TYPE = PrimitiveTypeRef(name="String")
+
+
+def callable_provider_application(expr: ProcedureCallExpr, *, context) -> ProviderResultExpr | None:
+    """Lower a call whose lexical operator is a provider extern, Provider, or Agent."""
+
+    if not expr.operator_is_lexical_binding:
+        return None
+
+    from .workflows import ProviderExtern
+
+    name = expr.callee_name
+    value_type = context.value_env.get(name)
+    provider_binding = (
+        context.extern_environment.bindings_by_name.get(name)
+        if context.extern_environment is not None
+        else None
+    )
+    if value_type != AGENT_TYPE and value_type != PrimitiveTypeRef(name="Provider") and not (
+        name not in context.value_env and isinstance(provider_binding, ProviderExtern)
+    ):
+        return None
+    if len(expr.args) != 1:
+        raise_error(
+            "a callable provider or agent requires exactly one prompt",
+            code="callable_provider_arity_invalid",
+            span=expr.span,
+            form_path=expr.form_path,
+            expansion_stack=expr.expansion_stack,
+        )
+    prompt = expr.args[0]
+    if isinstance(prompt, LiteralExpr) and prompt.literal_kind == "string":
+        prompt = literal_prompt_application(prompt)
+    if isinstance(prompt, PromptApplicationExpr):
+        return_spec = prompt.prompt.declaration.return_spec
+    elif isinstance(prompt, NameExpr) and isinstance(context.value_env.get(prompt.name), PromptTypeRef):
+        return_spec = ReturnSpec(type_name=PROMPT_PARAMETER_RETURNS, guidance=None, span=prompt.span)
+    else:
+        return_spec = ReturnSpec(type_name="String", guidance=None, span=expr.span)
+    return ProviderResultExpr(
+        provider=NameExpr(
+            name=name,
+            span=expr.authored_callee_span or expr.span,
+            form_path=expr.form_path,
+            expansion_stack=expr.expansion_stack,
+        ),
+        prompt=prompt,
+        inputs=(),
+        span=expr.span,
+        form_path=expr.form_path,
+        expansion_stack=expr.expansion_stack,
+        return_spec=return_spec,
+    )
 
 
 def typecheck_agent_expr(expr: AgentExpr, *, context, recurse, typed_factory):

@@ -875,7 +875,7 @@ FORM_TEXT: dict[str, FormText] = {
     # effects
     "provider-result": FormText(
         "(provider-result PROVIDER :prompt PROMPT [:model STRING] [:effort STRING] [:timeout-sec INT] [:delivery MODE] ...)",
-        "Runs one provider call, or one turn of an `agent`, and returns its validated typed result; PROVIDER is a provider extern, a `Provider` parameter or an `Agent`.",
+        "Runs one provider call, or one turn of an `agent`, and returns its validated typed result; PROVIDER is a provider extern, a `Provider` parameter or an `Agent`. A provider or agent can also be called as `(CALLABLE PROMPT)`; a string literal is a zero-fill `Prompt[String]`.",
         {":prompt": "Required: a `defprompt` application `(NAME :SLOT VALUE ...)`, a `Prompt[T]` parameter, or a prompt extern (which also needs `:inputs` and `:returns`).",
          ":inputs": "List of values rendered into a prompt extern; refused with a `defprompt` application.",
          ":returns": "The result type; required with a prompt extern, refused with a `defprompt` application, whose `->` type is the result.",

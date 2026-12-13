@@ -1107,6 +1107,16 @@ def _typecheck(
             typed_factory=_typed,
         )
     if isinstance(expr, ProcedureCallExpr):
+        from .typecheck_agents import callable_provider_application
+
+        provider_application = callable_provider_application(expr, context=context)
+        if provider_application is not None:
+            return _typecheck_provider_result_expr(
+                provider_application,
+                context=context,
+                recurse=recurse,
+                typed_factory=_typed,
+            )
         from .procedure_typecheck import ProcedureTypecheckContext, typecheck_procedure_call_expr
 
         return _no_effect_place_in_arguments(typecheck_procedure_call_expr(
