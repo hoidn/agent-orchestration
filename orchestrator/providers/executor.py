@@ -137,6 +137,22 @@ def _locate_source(cli: str, adapter: Any, session_id: str) -> _ForkSource:
     return source
 
 
+def _pi_source(session_id: str) -> _ForkSource:
+    """Pi must resume an exact checked path; UUID lookup across workspaces may prompt to fork."""
+    from .native_store import NativeStoreError, native_store_adapter
+
+    _require_session_id(session_id, _SESSION_UUID, "a canonical session UUID")
+    adapter = native_store_adapter(ProviderSessionMetadataMode.PI_JSON_STDOUT.value)
+    try:
+        source = _locate_source("pi", adapter, session_id)
+        head = adapter.head(source.path)
+    except NativeStoreError as exc:
+        raise ProviderSessionRefusal("provider_session_not_found", "Pi native session cannot be verified") from exc
+    if head.locator != session_id or head.open_turn or head.position is None:
+        raise ProviderSessionRefusal("provider_session_not_found", "Pi native session has no safe completed head")
+    return source
+
+
 ProviderExecutionClassification = Literal[
     "normal",
     "cancelled_provisional",
@@ -646,6 +662,15 @@ class ProviderExecutor:
             from .omp_launch import neutral_conf_root
             provider_conf_root = self.no_tools_conf_root or neutral_conf_root()
 
+        command_session_id = session_request.session_id if session_request is not None else fork_session
+        pi_session = metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+        pi_fork = provider.command[:1] == ["pi"] and fork_session is not None
+        if command_session_id is not None and (pi_session or pi_fork):
+            try:
+                command_session_id = str(_pi_source(command_session_id).path.absolute())
+            except ProviderSessionRefusal as exc:
+                return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
+
         # Build command with substitution
         command, missing_placeholders, invalid_prompt = self._build_command(
             command_template=command_template,
@@ -653,7 +678,7 @@ class ProviderExecutor:
             params=substituted_params,
             context=context,
             prompt=prompt_content,
-            session_id=session_request.session_id if session_request is not None else fork_session,
+            session_id=command_session_id,
             provider_session_dir=provider_session_dir,
             provider_conf_root=provider_conf_root,
         )
@@ -1185,9 +1210,9 @@ class ProviderExecutor:
 
         Resolves the template as `prepare_invocation` does. Returns a fork's located source (it opens; nothing is
         read), None otherwise; raises ProviderSessionRefusal. An agy fork needs `tmux` on the `PATH` and finds its
-        source by file name in `$HOME/.gemini/antigravity-cli/conversations`; a Claude or Codex fork reads the
-        native store (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` or the default homes) and cannot deliver in two turns
-        (`two_turn`).
+        source by file name in `$HOME/.gemini/antigravity-cli/conversations`; Claude, Codex and Pi forks use the
+        native store and cannot deliver in two turns (`two_turn`). Pi also checks a closed native head before
+        either a fork or an append, and resolves the UUID to an exact path at preparation.
         """
         from .native_store import native_store_adapter
 
@@ -1197,7 +1222,10 @@ class ProviderExecutor:
         if continue_session is not None:
             if not continues_sessions(template):
                 raise ProviderSessionRefusal("provider_session_continue_unsupported", f"provider {provider_name!r} "
-                    "cannot append to a session: only an `agy` template with a resume command can")
+                    "cannot append to a session: only an `agy` or `pi` template with a resume command can")
+            if template.command[:1] == ["pi"]:
+                _pi_source(continue_session)
+                return None
             _require_session_id(continue_session, _AGY_CONVERSATION_ID, "an agy conversation id")
             return None
         if forks_in_tui(template):
@@ -1209,7 +1237,10 @@ class ProviderExecutor:
         if two_turn:
             raise ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {provider_name!r} cannot "
                 "fork with two-turn delivery: only an `agy` fork delivers in two turns")
-        adapter = native_store_adapter(fork_store(template))
+        mode = fork_store(template)
+        if template.command[:1] == ["pi"]:
+            return _pi_source(fork_session)
+        adapter = native_store_adapter(mode)
         _require_session_id(fork_session, _SESSION_UUID, "a canonical session UUID")
         return _locate_source(template.command[0], adapter, fork_session)
 

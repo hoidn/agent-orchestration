@@ -1,0 +1,163 @@
+"""Read-only Pi v3 session lineage and completed-turn evidence."""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from .native_store import (NativeHead, NativeLocate, NativePosition, NativeStoreError, NativeTurn,
+                           _has_marker, _read_jsonl, _successor, _texts, _unique_match)
+from .types import ProviderSessionMetadataMode
+
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_METADATA = {"thinking_level_change", "model_change", "compaction", "branch_summary", "custom", "label", "session_info"}
+
+
+def pi_session_root() -> Path:
+    """Pin launches and reads to the same root, overriding Pi's settings-file sessionDir."""
+    agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent")
+    return Path(os.environ.get("PI_CODING_AGENT_SESSION_DIR") or agent / "sessions").absolute()
+
+
+def _identity(value) -> bool:
+    return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
+
+
+def _lineage(path: Path):
+    records = _read_jsonl(path)
+    header = records[0][1]
+    if header.get("type") != "session" or type(header.get("version")) is not int or header["version"] != 3 \
+            or not isinstance(header.get("id"), str) or not _UUID.fullmatch(header["id"]):
+        raise NativeStoreError("Pi native session identity or version is unsupported")
+    suffix = re.search(r"_([0-9a-f-]{36})$", path.stem)
+    if suffix and suffix[1] != header["id"]:
+        raise NativeStoreError("Pi native filename and session identity differ")
+    by_id = _entries(records[1:])
+    active = []
+    key = records[-1][1]["id"] if len(records) > 1 else None
+    while key is not None:
+        line, row = by_id[key]
+        active.append((line, row))
+        key = row["parentId"]
+    return header["id"], records, list(reversed(active))
+
+
+def _entries(records):
+    by_id = {}
+    for line, row in records:
+        key, parent = row.get("id"), row.get("parentId")
+        if not _identity(key) or key in by_id or "parentId" not in row:
+            raise NativeStoreError("Pi native entry identity or ancestry is unsupported")
+        if parent is not None and (not _identity(parent) or parent not in by_id):
+            raise NativeStoreError("Pi native entry parent is missing or out of order")
+        kind = row.get("type")
+        if not isinstance(kind, str) or kind not in _METADATA | {"message", "custom_message"}:
+            raise NativeStoreError("Pi native entry type is unsupported")
+        _check_summary(row, by_id)
+        by_id[key] = (line, row)
+    return by_id
+
+
+def _check_summary(row, by_id):
+    reference = {"compaction": "firstKeptEntryId", "branch_summary": "fromId"}.get(row["type"])
+    if reference is None:
+        return
+    key = row.get(reference)
+    if not _identity(key) or key not in by_id or not isinstance(row.get("summary"), str):
+        raise NativeStoreError("Pi native summary reference or content is unsupported")
+
+
+def _assistant(message, pending: set[str]) -> bool:
+    content = message.get("content")
+    if not isinstance(content, list) or not all(isinstance(block, dict) for block in content):
+        raise NativeStoreError("Pi native assistant content is unsupported")
+    for block in content:
+        if block.get("type") == "toolCall":
+            key = block.get("id")
+            if not _identity(key) or key in pending:
+                raise NativeStoreError("Pi native tool identity is unsupported")
+            pending.add(key)
+    return message.get("stopReason") == "stop" and not pending
+
+
+def _message(row):
+    message = row.get("message")
+    if row["type"] != "message" or not isinstance(message, dict):
+        raise NativeStoreError("Pi native message is unsupported")
+    if message.get("role") not in ("user", "assistant", "toolResult"):
+        raise NativeStoreError("Pi native message role is unsupported")
+    return message
+
+
+def _completed(turn):
+    pending = set()
+    position = None
+    for line, row in turn[1:]:
+        if row["type"] in _METADATA:
+            if position is not None:
+                position = NativePosition(row["id"], line)
+            continue
+        message = _message(row)
+        if message["role"] == "assistant":
+            position = NativePosition(row["id"], line) if _assistant(message, pending) else None
+        elif message["role"] == "toolResult":
+            key = message.get("toolCallId")
+            if not _identity(key) or key not in pending:
+                raise NativeStoreError("Pi native tool result has no pending call")
+            pending.remove(key)
+            position = None
+        else:
+            raise NativeStoreError("Pi native turn contains another user")
+    return position
+
+
+def _turns(active):
+    """One completed position per submitted user on the active branch, including metadata at its end."""
+    turns = []
+    for line, row in active:
+        if row["type"] in _METADATA:
+            if turns:
+                turns[-1].append((line, row))
+            continue
+        message = _message(row)
+        if message["role"] == "user":
+            turns.append([])
+        if not turns:
+            raise NativeStoreError("Pi native response has no submitted user")
+        turns[-1].append((line, row))
+    completed = [_completed(turn) for turn in turns]
+    users = [turn[0][0] for turn in turns]
+    return completed, users, bool(active) and (not completed or completed[-1] is None)
+
+
+def _submitted_text(row):
+    message = row.get("message")
+    if row.get("type") != "message" or not isinstance(message, dict) or message.get("role") != "user":
+        return ""
+    return _texts(message.get("content"))
+
+
+class PiNativeStore:
+    metadata_mode = ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+
+    def __init__(self):
+        self.home = pi_session_root()
+
+    def locate(self, locator: str) -> NativeLocate:
+        if not isinstance(locator, str) or not _UUID.fullmatch(locator):
+            raise NativeStoreError("Pi native locator is not a canonical session UUID")
+        return _unique_match(sorted(self.home.rglob(f"*_{locator}.jsonl")))
+
+    def head(self, path: Path) -> NativeHead:
+        locator, _records, active = _lineage(path)
+        completed, _users, opened = _turns(active)
+        return NativeHead(locator, path, next((p for p in reversed(completed) if p is not None), None), opened)
+
+    def completed_turn(self, path: Path, *, after: NativePosition | None, prompt_marker: str) -> NativeTurn | None:
+        _locator, records, active = _lineage(path)
+        completed, users, opened = _turns(active)
+        target = None if opened else _successor(completed, after)
+        matches = [line for line, row in records if _has_marker(_submitted_text(row), prompt_marker)]
+        if target is None or len(matches) != 1 or matches[0] != users[-1]:
+            return None
+        return NativeTurn(target, matches[0])

@@ -38,8 +38,10 @@ _ARGV_PROMPT = ["-p", "${PROMPT}"]
 # A call that forks a session named by its id (provider_call_fork_session design D2), by the template's CLI
 # (`command[0]`): the native-store mode its sessions are looked up in. Claude appends `--resume ${SESSION_ID}
 # --fork-session`; Codex turns `exec` into `exec fork ${SESSION_ID}` and appends `-` (fork reads stdin only for `-`).
+# Pi uses `--fork` with the exact native path resolved by the executor.
 _FORKS = {"claude": ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
-          "codex": ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value}
+          "codex": ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
+          "pi": ProviderSessionMetadataMode.PI_JSON_STDOUT.value}
 # The options `codex exec fork --help` lists in codex-cli 0.172.0 (it has no `-s/--sandbox`, `-C/--cd`, `--add-dir`,
 # `-p/--profile`), less `-i/--image`, which takes several values and could swallow the trailing `-`.
 _CODEX_FORK_FLAGS = frozenset({"--strict-config", "--dangerously-bypass-approvals-and-sandbox", "--json",
@@ -68,13 +70,17 @@ def fork_store(template: ProviderTemplate) -> str:
     """The native-store mode of the CLI that forks `template`'s sessions; ProviderSessionRefusal if it cannot."""
     cli = template.command[0] if template.command else None
     if cli not in _FORKS or (cli == "codex" and template.command[1:2] != ["exec"]):
-        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude`, `codex exec` and an `agy` "
+        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude`, `codex exec`, `pi` and an `agy` "
                                 "template with a resume command can")
     if cli == "codex":
         _check_codex_fork_options(template)
     named = next((token for token in template.command if token.partition("=")[0] in _CLAUDE_SESSION_FLAGS), None)
     if cli == "claude" and named is not None:
         raise _fork_unsupported(template, f"already names a session ({named.partition('=')[0]!r}); a fork adds its own")
+    if cli == "pi":
+        flags = {"--session", "--session-id", "--fork", "--continue", "--resume", "-c", "-r"}
+        if any(token.partition("=")[0] in flags for token in template.command):
+            raise _fork_unsupported(template, "already names a Pi session")
     return _FORKS[cli]
 
 
@@ -101,19 +107,29 @@ def fork_argv(template: ProviderTemplate, command: List[str]) -> List[str]:
     fork_store(template)
     if command[0] == "claude":
         return [*command, "--resume", "${SESSION_ID}", "--fork-session"]
+    if command[0] == "pi":
+        from .native_store_pi import pi_session_root
+
+        command = [word for word in command if word != "--no-session"]
+        if not any(word.partition("=")[0] == "--session-dir" for word in command):
+            command.extend(["--session-dir", str(pi_session_root())])
+        return [*command, "--fork", "${SESSION_ID}"]
     return [*command[:2], "fork", "${SESSION_ID}", *command[2:], "-"]
 
 
 def continues_sessions(template: ProviderTemplate) -> bool:
-    """Whether `:continue-session` may append through this template: agy with a `resume_command` (design D3)."""
+    """Whether `:continue-session` can append through agy or Pi's checked native resume command."""
     session = template.session_support
-    return template.command[:1] == ["agy"] and session is not None and session.resume_command is not None
+    if session is None or session.resume_command is None:
+        return False
+    return template.command[:1] == ["agy"] or (template.command[:1] == ["pi"]
+        and session.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value)
 
 
 def forks_in_tui(template: Optional[ProviderTemplate]) -> bool:
     """Whether `:fork-session` forks through the agy TUI's `/fork` step and then resumes the fork: agy with a
     `resume_command` (design D9). Such a template is not forked by its argv (`fork_store` refuses it)."""
-    return template is not None and continues_sessions(template)
+    return template is not None and template.command[:1] == ["agy"] and continues_sessions(template)
 
 
 # The agy fork step (design D9): the TUI it opens on the source, with no model, effort or other flag and no prompt,
@@ -368,15 +384,25 @@ class ProviderRegistry:
 
         def pi_provider() -> ProviderTemplate:
             """pi print mode for calls that want its short default prompt and tools; empty system-prompt values
-            suppress auto-loaded system-prompt files, and opt-out flags suppress saved sessions and context sources.
+            suppress auto-loaded system-prompt files, and opt-out flags suppress context sources.
             It still trusts pi's global config and account state. `--provider openai-codex` selects a provider, but
             does not guarantee billing treatment. The model has no default. Ordinary calls are ephemeral; `pi_plain` selects text output
             with unknown usage, while `pi` and `pi_metered` use JSON output."""
+            from .native_store_pi import pi_session_root
+
+            flags = ["--provider", "openai-codex", "--model", "${model}",
+                     "--system-prompt", "", "--append-system-prompt", "", "--no-context-files", "--no-skills",
+                     "--no-prompt-templates", "--no-extensions", "--no-approve"]
+            persistent = ["pi", "-p", "--mode", "json", *flags, "--session-dir", str(pi_session_root())]
             return ProviderTemplate(
                 name="pi",
-                command=["pi", "-p", "--provider", "openai-codex", "--model", "${model}", "--no-session",
-                         "--system-prompt", "", "--append-system-prompt", "", "--no-context-files", "--no-skills",
-                         "--no-prompt-templates", "--no-extensions", "--no-approve"],
+                command=["pi", "-p", *flags[:4], "--no-session", *flags[4:]],
+                session_support=ProviderSessionSupport(
+                    metadata_mode=ProviderSessionMetadataMode.PI_JSON_STDOUT.value,
+                    fresh_command=persistent,
+                    resume_command=[*persistent, "--session", "${SESSION_ID}"],
+                    turn_boundary_resume=False,
+                ),
                 defaults={},
                 input_mode=InputMode.STDIN,
                 call_policy_bindings={
