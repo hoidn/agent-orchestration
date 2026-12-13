@@ -59,8 +59,17 @@ def _claude_store(root: Path, locator: str) -> Path:
     return next((root / "claude" / "projects").rglob(f"{locator}.jsonl"))
 
 
-def _foreign_append(root: Path, locator: str) -> None:
+def _foreign_append(root: Path, locator: str, provider: str = "claude") -> None:
     """An operator continues the designer's native session by hand after its draft turn committed."""
+    if provider == "codex":
+        path, = (root / "codex").rglob(f"rollout-*{locator}*.jsonl")
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows += [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": "ext"}},
+                 {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": "ext", "thread_id": locator,
+                  "item": {"id": "u-ext", "type": "UserMessage", "content": [{"text_elements": ["operator"]}]}}},
+                 {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "ext"}}]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        return
     path = _claude_store(root, locator)
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     common = {"sessionId": locator, "promptId": "ext", "isSidechain": False}

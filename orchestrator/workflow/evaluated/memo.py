@@ -279,6 +279,8 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
         _refuse_never_repeat_suffix(checked_authority, chosen, suffix)
         from .run_ref import guard_confined_invalidation
         guard_confined_invalidation(checked_authority, snapshot, chosen.offset)
+    from .memo_reducer_observer import check_snapshot_cut
+    check_snapshot_cut(snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix
     check_invalidation_suffix(snapshot, chosen, run_files)     # receipt-aware agent history, before any write
     from .resume_prefix import refuse_live_attempts

@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from orchestrator.workflow.evaluated import observer, parallel, runtime, views
+from orchestrator.workflow.evaluated import observer, parallel, runtime
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import read_memo
 from tests.agent_session_shims import install_agent_shims, shim_requests
@@ -57,10 +57,6 @@ def setup_case(tmp_path, monkeypatch, *, maximum=4, early=False, provider="codex
     if early:
         (tmp_path / 'early').touch()
     monkeypatch.setattr(observer, 'ENABLED', True)
-    # Task 5 adds observer replay; until then stub derived views only, never execution or journal authority.
-    monkeypatch.setattr(views, '_replay', lambda authority, snapshot: (
-        (snapshot.terminal.data['value'], None, True) if snapshot.terminal is not None
-        and snapshot.terminal.data['outcome'] == 'completed' else (None, None, False)))
     return build(tmp_path, text or source(SHORT.replace(':max 4', f':max {maximum}')),
         providers={'provider': provider, 'writer': 'codex'})
 
@@ -84,7 +80,11 @@ def test_writer_finishes_during_review(tmp_path, monkeypatch):
         return result
     monkeypatch.setattr(runtime, 'append_record', observe_commit)
     visits = []
-    monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', lambda self, state, visit: visits.append(visit))
+    freeze = parallel.ParallelCoordinator.observer_freeze
+    def record_visit(self, state, visit):
+        visits.append(visit)
+        freeze(self, state, visit)
+    monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', record_visit)
     with _publish(tmp_path, program) as authority, ThreadPoolExecutor(max_workers=1) as pool:
         run = pool.submit(runtime.execute_pure_run, authority, {}, run_id='run-1', workspace=tmp_path)
         try:
@@ -116,7 +116,11 @@ def test_writer_finishes_during_review(tmp_path, monkeypatch):
 def test_early_finish_has_one_final_visit(tmp_path, monkeypatch, maximum):
     program = setup_case(tmp_path, monkeypatch, maximum=maximum, early=True)
     visits = []
-    monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', lambda self, state, visit: visits.append(visit))
+    freeze = parallel.ParallelCoordinator.observer_freeze
+    def record_visit(self, state, visit):
+        visits.append(visit)
+        freeze(self, state, visit)
+    monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', record_visit)
     with _publish(tmp_path, program) as authority:
         assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (
             0, {'value': 'saved', 'reviews': ['defer']})
@@ -265,8 +269,11 @@ def test_owner_failure_drains_waiting_worker(tmp_path, monkeypatch, failure):
 def test_observer_default_timeout_and_override(tmp_path, monkeypatch):
     program = setup_case(tmp_path, monkeypatch, early=True)
     inputs = []
-    monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_input',
-        lambda self, state, visit, identity, resolved, parts: inputs.append(resolved.provider.policy))
+    save_input = parallel.ParallelCoordinator.observer_input
+    def record_input(self, state, visit, identity, resolved, parts):
+        inputs.append(resolved.provider.policy)
+        save_input(self, state, visit, identity, resolved, parts)
+    monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_input', record_input)
     with _publish(tmp_path, program) as authority:
         assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)[0] == 0
     assert inputs[0]['timeout_sec'] == observer.DEFAULT_TIMEOUT_SEC

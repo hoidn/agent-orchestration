@@ -219,21 +219,25 @@ class ParallelCoordinator:
         binding = resolve_agent_reference(self._snapshot(), reference.json_value(), run_id=machine.run_id)
         ProviderExecutor(self.context['workspace'], ProviderRegistry()).reviewer_preflight(binding.provider)
 
-    # Task 5 supplies durable transitions here; all hooks run on the publication owner thread.
+    # Durable observer transitions run on the ordinary publication owner thread.
     def observer_open(self, state, node, machine, activation, loops):
-        pass
+        from .observer import open_scope
+        open_scope(self, state, node, machine, activation, loops)
 
     def observer_freeze(self, state, visit):
-        pass
+        from .observer import freeze_scope
+        freeze_scope(self, state, visit)
 
     def observer_input(self, state, visit, identity, resolved, parts):
-        pass
+        from .observer import save_input
+        save_input(self, state, visit, identity, resolved, parts)
 
     def observer_committed(self, state, visit, result):
         state.commit(visit)
 
     def observer_close(self, state, result):
-        state.source_done, state.result = True, result
+        from .observer import close_scope
+        close_scope(self, state, result)
 
     def _observer_completed(self, state, source, review, reviews):
         if source.done() and not state.source_finished:
@@ -271,6 +275,10 @@ class ParallelCoordinator:
         interval = node['watch']['every_ms'] / 1000
         deadline = monotonic() + interval
         review = None
+        if state.active is not None:
+            review = pool.submit(evaluate, watch_item, state.watch_token, state.active)
+            futures.append(review)
+            review.add_done_callback(lambda done: self.queue.put(('wake', (), None)))
         while True:
             while not self.queue.empty():
                 self._service(self.queue.get_nowait())
@@ -431,6 +439,9 @@ class ParallelCoordinator:
         snapshot = self._snapshot()
         owned_unsettled = self.e1_owner is not None and all(
             self.active.get(identity) is self.e1_owner for identity, _attempt in snapshot.unsettled_coordinators)
+        if token in self.observers and identity in snapshot.active_commits:
+            owned_unsettled = owned_unsettled or all(
+                pending_identity == identity for pending_identity, _attempt in snapshot.unsettled_coordinators)
         siblings = self._sibling_frontiers(token)
         effect_inputs._ensure_effect_can_start(snapshot, identity,
             reached_frontiers=siblings,

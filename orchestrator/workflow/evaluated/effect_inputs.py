@@ -280,6 +280,10 @@ def _resolve_effect_input(
     `confined` takes C4 evidence from image bytes and a committed effect's clone
     inputs from its verified attempt snapshot (P1, Q2).
     """
+    from .observer import input_context
+    context = input_context(snapshot, identity)
+    observation = context.get("observation", observation)
+    observer_timeout = context.get("observer_timeout", observer_timeout)
     if launch_cwd is not None and (commit is not None or baseline is not None):
         _check_retry_cwd(identity, commit or baseline, workspace, launch_cwd)
     if node["class"] == "command":

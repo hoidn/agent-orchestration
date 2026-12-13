@@ -164,7 +164,8 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
         digested = observer_reviewer_prompt(prefix + (provider.digested_prompt or provider.prompt))
         provider = replace(provider, prompt=prompt, digested_prompt=digested, canonical_cut=None,
             input_parts={**provider.input_parts, "prompt": "sha256:" + sha256(digested.encode("utf-8")).hexdigest(),
-                         "observation": "sha256:" + sha256(observation).hexdigest()})
+                         "observation": "sha256:" + sha256(observation).hexdigest(),
+                         "observation_prompt": "sha256:" + sha256(prompt.encode("utf-8")).hexdigest()})
     provider = replace(provider, policy=turn_policy(agent.policy, provider.policy))
     predecessor = predecessor_commit(snapshot, agent.identity, before_offset=committed_offset)
     continuation = None if predecessor is None else {"turn": predecessor.data["identity"], "proof": predecessor.data["proof"]}
@@ -223,6 +224,8 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
     else:
         _check_output_slots(authority, resolved, result_path, context)
         restart_failed_turn(authority, identity, snapshot, context)
+    if context.get("observer_input") is not None:
+        context["observer_input"](identity, resolved, parts)
     check_spend_cap(authority, snapshot, node, policy=resolved.provider.policy, template=resolved.template)
     _head_or_refuse(resolved)
     started = dict(record="started", identity=identity, attempt=ordinal, input_digest=canonical_sha256(parts), input_parts=parts,

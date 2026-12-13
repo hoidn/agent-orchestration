@@ -214,9 +214,7 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
     observer.require_enabled(authority.program)
     if not has_parallel(authority.program):
         return handle
-    # Task 5 replaces this internal-only path with durable observer discovery.
-    frontiers = (() if observer.groups(authority.program) else
-        _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined))
+    frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive), frontiers=frontiers)
@@ -423,7 +421,7 @@ def prepare_effect(
     )
     if confined is not None and commit is None:  # D5 attempt snapshot of named clone files (P1, Q3, Q5)
         parts = {**parts, **confined.clone_input_parts(node, launch_cwd, operands)}
-    if observer_input is not None:
+    if observer_input is not None and (node["class"] != "agent_turn" or commit is not None):
         observer_input(identity, resolved, parts)
     input_digest = canonical_sha256(parts)
     dependencies = effect_inputs.effect_dependencies(operands, launch_workspace)
@@ -436,7 +434,8 @@ def prepare_effect(
             attempt_directory=attempt_directory, result_path=result_path, resolved=resolved, parts=parts,
             implementation_files=implementation_files, dependencies=dependencies, context=dict(run_files=run_files,
             workspace=workspace, workspace_files=workspace_files, site_classes=site_classes, reader=reader,
-            provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views))
+            provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views,
+            observer_input=observer_input))
     _check_two_turn(provider_executor, node, identity)     # before the cap: its refusal names the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
     snapshot_before(authority, snapshot, node, identity, workspace)
