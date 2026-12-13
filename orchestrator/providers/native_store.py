@@ -873,7 +873,9 @@ def codex_rollouts_created_since(
 
 def native_store_adapter(metadata_mode: str | None) -> NativeStoreAdapter | None:
     """Select the store reader structurally from the template's metadata mode."""
-    for adapter in (_Codex, _Claude):
+    from .native_store_pi import PiNativeStore
+
+    for adapter in (_Codex, _Claude, PiNativeStore):
         if metadata_mode == adapter.metadata_mode:
             return adapter()
     return None

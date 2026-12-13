@@ -187,13 +187,11 @@ class InteractiveMemberInvocation:
         if (
             not isinstance(command, tuple)
             or not command
-            or any(
-                not isinstance(token, str) or not token
-                for token in command
-            )
+            or not command[0]
+            or any(not isinstance(token, str) or "\0" in token for token in command)
         ):
             raise ValueError(
-                "resolved_command must be a non-empty tuple of non-empty strings"
+                "resolved_command must have a non-empty executable and string arguments without NUL"
             )
         self._validate_turn_queue(command)
 
@@ -209,14 +207,11 @@ class InteractiveMemberInvocation:
             if (
                 not isinstance(pre_prompt_command, tuple)
                 or not pre_prompt_command
-                or any(
-                    not isinstance(token, str) or not token
-                    for token in pre_prompt_command
-                )
+                or not pre_prompt_command[0]
+                or any(not isinstance(token, str) or "\0" in token for token in pre_prompt_command)
             ):
                 raise ValueError(
-                    "pre_prompt_command must be a non-empty tuple of "
-                    "non-empty strings"
+                    "pre_prompt_command must have a non-empty executable and string arguments without NUL"
                 )
             placeholders = tuple(
                 placeholder

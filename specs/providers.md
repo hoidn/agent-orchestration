@@ -31,7 +31,7 @@ schema notation, not authored workflow files.
   - `defaults`: map of provider parameters (e.g., `model`).
   - v2.10 session-capable templates may also declare `session_support`:
     - `metadata_mode`, one of `codex_exec_jsonl_stdout`, `omp_json_stdout`,
-      `claude_stream_json_stdout` or `agy_stream_json_stdout`.
+      `claude_stream_json_stdout`, `agy_stream_json_stdout` or `pi_json_stdout`.
       `claude_stream_json_stdout` decodes
       `claude -p --output-format stream-json --verbose` stdout: it binds
       `session_id` from the `system/init` and later events, assistant text
@@ -45,7 +45,10 @@ schema notation, not authored workflow files.
       `→ <name> <summary>` on a `tool` step's first `ACTIVE` line and nothing
       on its `DONE` line, and completion is the
       `result` line (`result_subtype` is its `status`; `is_error` is true for
-      any status but `SUCCESS`). Neither has resume-boundary observation, so
+      any status but `SUCCESS`). `pi_json_stdout` decodes print JSON or RPC, with
+      session identity from the v3 header or `get_state`, assistant text from
+      `message_end`, and completion from `agent_settled` ([Pi](#pi-transport-and-sessions)).
+      These transports have no resume-boundary observation, so
       `turn_boundary_resume` stays `false`.
     - `fresh_command`
     - optional `resume_command`
@@ -1197,9 +1200,9 @@ steps:
 | codex | `codex exec --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort}` (prompt via stdin) | stdin | Reads prompt from stdin; `${PROMPT}` must not appear in template. Built-in defaults are `model: gpt-5.5`, `reasoning_effort: high` (can be overridden in workflow/defaults/provider_params). Use only for trusted workflow workspaces because it disables Codex's own approval and sandbox layer. |
 | claude_unrestricted_workspace | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt via stdin) | stdin | Session-capable (`claude_stream_json_stdout`); used by agent sessions at 2.38. |
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
-| pi | `pi -p --provider openai-codex --model ${model} --no-context-files --no-skills --no-prompt-templates --no-extensions --no-approve` (prompt via stdin) | stdin | The pi coding agent's print mode, for calls that want a short system prompt (writing): pi's own prompt and tools (read, bash, edit, write), with no `AGENTS.md`/`CLAUDE.md`, skill, prompt template, extension or project-local setting added from the working directory or the user's pi settings. `--provider openai-codex` is pi's ChatGPT subscription login (`/login` in pi, once); the template reaches no key-billed pi provider. No default model: the call names one (`:model`), and may name an effort (`:effort`), passed as `--thinking ${effort}` (pi's levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Plain-text stdout: no `_metered` or `_plain` twin, usage `unknown`, no session commands (no agent turn, `:delivery :two-turn`, `:fork-session` or open input). Trusted workspaces only (pi asks no permission and has no sandbox). |
-| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
-| `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
+| pi | `pi --mode rpc --provider openai-codex --model ${model} --no-session` plus the context opt-outs below; under `--no-chat`, `pi -p --mode json ...` | stdin | Ephemeral, metered by default; open RPC input accepts operator follow-ups. Native sessions support agent turns, two-turn delivery, fork and continuation. See [Pi transport and sessions](#pi-transport-and-sessions). |
+| `<name>_metered` | the plain `claude*`/`codex*`/`agy`/`pi` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) or `--mode json` (Pi) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy`/`pi` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_plain` | the original text command (Pi: `pi -p` with the same flags and `--no-session`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy`/`pi` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
 | `claude_unrestricted_workspace` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call, or a two-turn call's task launch (its fresh command plus the same flags); the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
 | `agy` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
@@ -1209,9 +1212,63 @@ steps:
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 | `agy` / `agy_metered` with `:fork-session ID` | first `agy --conversation ID --settings '{"trustedWorkspaces": ["<launch directory>"]}'` in a private tmux server (the fork step, no model request; the launch directory trusted for that session only), then the template's `resume_command` on the fork's id `F` | as the template | A fork through the TUI's `/fork`; every launch of the call resumes `F`. `:continue-session ID` appends to the conversation instead. See [agy fork](#agy-fork). |
 
+## Pi transport and sessions
+
+The built-in `pi` requires an explicit `:model`; optional `:effort` becomes
+`--thinking` and accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or
+`max`. It selects `--provider openai-codex`. Every mode retains
+`--system-prompt '' --append-system-prompt '' --no-context-files --no-skills
+--no-prompt-templates --no-extensions --no-approve`. Global Pi configuration
+and account state remain trusted; provider selection alone does not establish
+billing treatment. Use trusted workspaces: Pi has no sandbox or permission prompts.
+
+- Ordinary `pi` calls are ephemeral (`--no-session`). The default input is RPC;
+  `--no-chat` uses print JSON. Explicit `pi_metered` always uses closed print JSON;
+  `pi_plain` uses closed unmetered text. Workflow overrides retain their own commands.
+- RPC replaces `-p --mode json` with `--mode rpc`. Before each prompt ORC sends
+  `{"id": "UUID/state", "type": "get_state"}`, then
+  `{"id": "UUID", "type": "prompt", "message": TEXT, "streamingBehavior": "followUp"}`.
+  A successful response accepts work; it does not complete it. ORC checks one stable
+  session UUID, matches distinct prompt responses, counts consumed user messages,
+  and waits for `agent_settled` covering every written prompt before closing stdin.
+  A message found at the closing look can start another cycle. There is no quiet
+  close for unconsumed messages. Refusal or malformed transport fails visibly;
+  EOF, timeout and cancellation close the mailbox through the ordinary cleanup.
+- Agent turns, contract/correction turns, fork and continuation keep input closed.
+  Native history is v3 JSONL under the pinned session root
+  (`PI_CODING_AGENT_SESSION_DIR`, otherwise `PI_CODING_AGENT_DIR/sessions`, otherwise
+  `~/.pi/agent/sessions`). Resume and fork use the exact checked absolute native
+  file, after identity, lineage and closed-head validation. Missing, ambiguous,
+  changed or open history refuses before another turn. `:fork-session` preserves
+  the source; `:continue-session` appends and is not repeated in a run.
+- `:delivery :two-turn` uses a persistent fresh task session and resumes the same
+  UUID/file for the contract and optional correction. Default task input is RPC;
+  `--no-chat` uses JSON. Explicit `--chat` selects Pi's native TUI in the private
+  tmux transport (also for `pi_metered` and `pi_plain`). It requires `:timeout-sec`, `tmux` and
+  an uncapped run. The TUI has no print/RPC
+  or `--no-session` flags. Only the bundled lifecycle extension is explicitly
+  loaded; ambient extensions stay disabled. Uptake requires a task-start event;
+  completion requires `agent_settled`, a closed native head, the quiet window and
+  no writable attached client. Session switches/tree navigation fail. A client
+  that never took the task may fall back once; post-uptake failure cannot.
+- Readable activity contains assistant text and bounded tool names/status, never
+  thinking, arguments or tool results. Headless usage sums each assistant
+  `message_end` once, including retries, by the actual response model and cache
+  counters. Resumed launches report their own spend, so two-turn usage sums.
+  TUI usage remains an incomplete lower bound; capped runs use headless transport.
+  Dashboard chat uses the common mailbox; live terminal attach uses the common
+  tmux reservation. Ended persistent calls offer a fork of the exact checked
+  native file; ephemeral calls have no durable continuation command.
+
+The protocol owner is Pi 0.84.2. Stand-in tests cover public run/message/report,
+resume, agent recovery, native history, and real-tmux TUI handoff; installed SDK
+checks with a synthetic model cover JSON and queued RPC events. These establish
+local mechanics, not authentication, paid-provider behavior or browser UX.
+Pi does not declare the phased interactive terminal queue capability.
+
 ## Metered templates and usage
 
-The command rows above are template data. A built-in `claude*`/`codex*`/`agy` name is launched through its
+The command rows above are template data. A built-in `claude*`/`codex*`/`agy`/`pi` name is launched through its
 metered command (next section); `<name>_plain` launches the row's command as written.
 
 A fork ([CLI](cli.md#run-fork-and-tune-prototype)) runs its calls at the parent's
@@ -1240,12 +1297,12 @@ is never zero, and `complete: false` marks a lower bound, not a total, except wi
 "includes_session_history"`, which marks an upper bound. `report` sums these files per step and
 per run ([observability](observability.md#report-usage)).
 
-- By default. A provider call without a session that names a built-in plain `claude*`, `codex*` or
-  `agy` template is launched through its built-in `<name>_metered` twin
+- By default. A provider call without a session that names a built-in plain `claude*`, `codex*`,
+  `agy` or `pi` template is launched through its built-in `<name>_metered` twin
   (`ProviderRegistry.plain_call`), so it records usage; the same resolution decides the spend cap's
   meterability check and the transport usage is read with. Each `<name>_metered` is `<name>` with its
   CLI's structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
-  `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`); defaults, input mode and call-policy
+  `codex_exec_jsonl_stdout`, `agy_stream_json_stdout` or `pi_json_stdout`); defaults, input mode and call-policy
   bindings are unchanged, and binding a step to `<name>_metered` explicitly launches the same command.
   Agent-turn attempts already use a transport and record usage from it.
 - Only built-ins are redirected: a template registered under a built-in's name is launched as
@@ -1363,12 +1420,14 @@ Under `run`, `py run` or `resume`, unless the invocation passes `--no-chat` (des
 [dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a provider call is an *open-input call* when it is a plain call (no provider session, `:fork-session` or
 `:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
 `-p ${PROMPT}` of `agy`, and whose CLI has input flags (`ProviderRegistry.opens_input`). Today those are
-`claude_unrestricted_workspace` and `agy`. The task launch (the first) of a `:delivery :two-turn` call bound to
-either, when its task turn does not run in its CLI's own terminal
+`claude_unrestricted_workspace`, `agy` and `pi`. Pi uses the RPC framing and
+settlement rules [above](#pi-transport-and-sessions); the stream-JSON rules below
+apply to Claude and agy. The task launch (the first) of a `:delivery :two-turn` call bound to
+any of these, when its task turn does not run in its CLI's own terminal
 ([Interactive task turns](#interactive-task-turns-run---chat)), is an open-input call too, by its fresh-session
 command with the same input flags; its contract and correction launches are not
 ([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
-template registered under either name, the explicit `<name>_metered` and `<name>_plain` names, and every call of an
+template registered under one of these names, the explicit `<name>_metered` and `<name>_plain` names, and every call of an
 invocation with `--no-chat` launch as described above. Agent turns, `:fork-session` and `:continue-session` calls
 and phased calls never open their input, and neither do the calls of a run-reference child run, which launch with
 their input closed. Open input needs no flag; `--chat` given explicitly keeps it and also
@@ -1439,8 +1498,9 @@ Exit code mapping:
 ## Provider calls from an existing session
 
 A `provider-result` may start from the conversation of a session named by its id
-([design](../docs/design/provider_call_fork_session.md)). `:fork-session ID` forks a Claude Code, Codex or
-`agy` session and leaves it as it was; `:continue-session ID` appends to an `agy` conversation. The two
+([design](../docs/design/provider_call_fork_session.md)). `:fork-session ID` forks a Claude Code, Codex,
+`agy` or Pi session and leaves it as it was; `:continue-session ID` appends to an `agy` or Pi conversation.
+Pi uses the checked native-file rules [above](#pi-transport-and-sessions). The two
 are mutually exclusive, take an inline `String` (a literal, a name or a field, so a workflow input
 works), and are refused at compile time on an agent turn, with `:delivery :phased`, and
 (`:continue-session`) in a parallel-map worker, also through called helpers and by the independent
@@ -1674,9 +1734,9 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
 
 - **Capability.** The template, looked up as it will be launched, needs `session_support` with a
   `fresh_command`, a `resume_command` and the metadata mode `claude_stream_json_stdout`,
-  `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`. Built-ins that have it:
+  `codex_exec_jsonl_stdout`, `agy_stream_json_stdout` or `pi_json_stdout`. Built-ins that have it:
   `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`,
-  `codex`, `codex_gpt55`, `agy` and their `_metered` and `_plain` twins (a twin keeps its template's
+  `codex`, `codex_gpt55`, `agy`, `pi` and their `_metered` and `_plain` twins (a twin keeps its template's
   session commands). Any other template (`claude`, `claude_sonnet_summary`, `claude_haiku_summary` and
   their twins, `gemini`, OMP) is refused `provider_two_turn_unsupported`, naming it, before `started`:
   no memo row, no launch, no one-turn fallback.
@@ -1693,10 +1753,10 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
   error (`is_error`, a failed turn, an agy status other than `SUCCESS`) fails the attempt
   (`provider_exit_nonzero` or `provider_timeout`) and no later launch is made.
 - **Interactive (`--chat` given).** A call bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
-  `codex_gpt55_unrestricted_workspace` or the built-in `agy` runs its task turn in its CLI's own terminal in place of
+  `codex_gpt55_unrestricted_workspace`, the built-in `agy`, or `pi` (and its twins) runs its task turn in its CLI's own terminal in place of
   launch 1 when it can ([Interactive task turns](#interactive-task-turns-run---chat)).
 - **Open input (the default; not under `--no-chat`).** Otherwise launch 1 of a call bound to
-  `claude_unrestricted_workspace` or `agy` is an [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
+  `claude_unrestricted_workspace`, `agy` or `pi` is an [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
   first input line, and the attempt has `messages/`. `messages/closed` is created when launch 1 ends,
   before launch 2, so an operator message reaches the task turn only and one sent later is refused
   `input_closed`. Launch 2 resumes the session id launch 1 printed (for `agy`, its `conversation_id`).
@@ -1793,20 +1853,21 @@ Only effects of class `provider` are retried: an agent turn, a phased provider c
 ## Interactive task turns (`run --chat`)
 
 Under `run --chat` or `resume --chat`, a `:delivery :two-turn` call bound to `claude_unrestricted_workspace`,
-`codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or the built-in `agy` runs its task turn in its
-CLI's own terminal (its TUI: Claude Code's, Codex's or Antigravity's), which a person can attach to, watch and type
+`codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`, the built-in `agy`, or `pi` (and its twins) runs its task turn in its
+CLI's own terminal (its TUI: Claude Code's, Codex's, Antigravity's or Pi's), which a person can attach to, watch and type
 into ([design](../docs/design/provider_interactive_calls.md) N1 to N12; for `agy`, "The `agy` Client", AG1 to
 AG12). The contract and correction launches stay
 two-turn's headless resumes of the same session. The program, its digests, the step's input digest, the effect, the
 memo and the committed value are those of the same call run without the flag; only the transport of the task turn
 differs. No call keyword or binding selects it, and the default of `run` and `resume` does not: the flag must be
-given ([CLI](cli.md)); without it the call keeps its task launch (Claude's and `agy`'s with open input, Codex's
+given ([CLI](cli.md)); without it the call keeps its task launch (Claude's, `agy`'s and Pi's with open input, Codex's
 headless with its input closed).
 
 - **Which calls.** A call bound to a built-in with a row in `INTERACTIVE_LAUNCH`
   (`orchestrator/providers/registry.py`: `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
-  `codex_gpt55_unrestricted_workspace` and `agy`). A template a workflow registers under one of those names, the
-  `_metered` and `_plain` names (`agy_metered` and `agy_plain` included), the built-in `codex` and `codex_gpt55`
+  `codex_gpt55_unrestricted_workspace`, `agy`, `pi`, `pi_metered` and `pi_plain`).
+  Pi follows the lifecycle and limits [above](#pi-transport-and-sessions). A template a workflow registers under one of those names, the
+  non-Pi `_metered` and `_plain` names (`agy_metered` and `agy_plain` included), the built-in `codex` and `codex_gpt55`
   templates, a plain (one-turn) call, an agent turn, a phased call and a call of any other CLI never run
   interactive. An `agy` call runs interactive only with a `:timeout-sec` (`interactive_no_timeout` otherwise: its
   end rule can stall, and only the timeout bounds it), in any directory: its launch directory is trusted for the

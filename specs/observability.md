@@ -22,6 +22,11 @@
   - Ordinary manager creation, pane allocation, append, health, finalization,
     and teardown failures are best-effort observability failures and cannot
     change provider transport, timeout, metadata, bundle, or result semantics.
+  - Pi JSON/RPC uses the same activity, message counts and usage views. Pi tool
+    notices contain bounded names/status only; thinking, arguments and results
+    are omitted. Only `agent_settled` completes Pi work; RPC prompt acceptance
+    alone does not. Headless usage sums unique assistant completions per launch;
+    TUI usage remains incomplete ([providers](providers.md#pi-transport-and-sessions)).
   - Session-aware panes mirror normalized assistant text, never raw session
     JSONL. Claude, Codex and `agy` transports additionally display bounded
     tool-activity notices as events arrive: `→ <tool> <summary>` when the call
