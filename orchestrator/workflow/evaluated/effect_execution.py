@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.workflow.workspace_files import WorkspaceFiles
@@ -44,6 +44,8 @@ class PreparedAttempt:
     phased_deadline: float | None = None
     chat: bool = False
     interactive: bool = False
+    on_progress: Callable[[str, str], None] | None = None
+    observer_reviewer: bool = False  # set only by the coordinator after checking watch ownership
 
 
 @dataclass(frozen=True)
@@ -96,7 +98,7 @@ def _dispatch_provider(attempt, logical_root):
         executor=attempt.provider_executor, attempt_files=attempt.attempt_files,
         workspace_files=attempt.workspace_files, result_path=path,
         stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
-        logical_workspace_root=logical_root, chat=attempt.chat)
+        logical_workspace_root=logical_root, chat=attempt.chat, on_progress=attempt.on_progress)
     return path
 
 

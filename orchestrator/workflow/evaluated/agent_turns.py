@@ -255,7 +255,8 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
             result_path=_result_path(attempt), stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
             logical_workspace_root=attempt.workspace if attempt.launch_cwd is not None else None,
             session_request=request, observation_handle=handle, control=control,
-            usage_baseline=_predecessor_stdout(attempt, resolved))
+            usage_baseline=_predecessor_stdout(attempt, resolved),
+            on_progress=attempt.on_progress, reviewer=attempt.observer_reviewer)
         control.attach_execution_future(future)
         return future.result()
 

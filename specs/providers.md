@@ -2100,3 +2100,35 @@ headless with its input closed).
   built turn, two clients in one directory, and the fallbacks. Not checked by either, and stated as limits above:
   an index replaced under another database's log, the agent's output quoting the trust sentence before the claim,
   a transcript rewritten in place.
+
+## Observer adapter boundary (internal)
+
+The internal observer coordinator can attach an `on_progress(kind, text)` sink
+before dispatch. For built-in Codex JSONL calls and agent turns the sink receives
+only `progress` from native `agent_message` completion items, and `tool` with the
+native tool type on its first start. It requires one observed session identity
+and, on continuation, that identity must match the requested session. Missing,
+conflicting or wrong identities do not supply evidence. Reasoning, user input,
+tool arguments and tool results are excluded. Existing readable activity displays
+retain their separate rendering. The coordinator owns activation/effect/attempt
+identity and event sequencing; a raw callback is not journal authority.
+
+Reviewer turns require an explicit coordinator-owned flag after checked watch
+ownership. `ProviderExecutor.reviewer_preflight` rejects every provider except
+an unmodified built-in Codex session template; the coordinator must call it
+before starting the source. Fresh and resumed reviewer launches remove sandbox
+bypass, put `--sandbox read-only` before the `resume` subcommand, and pass
+`--output-last-message` with the absolute attempt-private result path. The
+reviewer returns the required JSON as its final response, and the trusted CLI
+writes it. Existing typed result validation still governs settlement. Render
+`observer_reviewer_prompt` before freezing input digests; the executor does not
+rewrite the prompt. Keep the result path marker in native history for recovery.
+Reviewer turns use closed input and their own continuing session.
+
+This profile trusts the installed Codex CLI and the host. Codex tool sandboxing
+limits writes; it is not a confidentiality boundary for workspace, native stores,
+run journals or credentials. It adds no session segregation or protection against
+hostile host processes. The writer retains its usual host authority, including
+access to reviewer state: use trusted writers. Stand-in adapter checks cover the
+launch flags, live evidence, host-owned result and continuation on Linux; they do
+not independently qualify Codex's sandbox enforcement or real-provider behavior.

@@ -910,6 +910,7 @@ class ProviderInvocation:
         env_unset: Names removed from the child environment after every overlay
         live_output: Where the call's output also goes while it runs (None: only the result)
         open_input: Keep standard input open after the prompt, closed by its rule (None: the one-shot prompt)
+        on_progress: Optional scoped Codex observer evidence sink, separate from readable activity
     """
     command: List[str]
     input_mode: InputMode
@@ -932,3 +933,4 @@ class ProviderInvocation:
     env_unset: Tuple[str, ...] = ()
     live_output: Optional[LiveOutput] = None
     open_input: Optional[OpenInput] = None
+    on_progress: Optional[Callable[[str, str], None]] = None
