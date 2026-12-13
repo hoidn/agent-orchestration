@@ -1428,6 +1428,10 @@ class ProviderExecutor:
                 },
             }
         try:
+            effort = self._prepared_canonical_policy_value(provider, substituted_params, "effort")
+            if (provider_name in {"pi", "pi_metered", "pi_plain"} and self.registry.is_builtin(provider_name)
+                    and effort is not None and effort not in _PI_THINKING_LEVELS):
+                raise ValueError(f"pi effort must be one of: {', '.join(sorted(_PI_THINKING_LEVELS))}")
             prepared_provider_policy = PreparedProviderPolicy(
                 provider_name=provider_name,
                 model=self._prepared_canonical_policy_value(

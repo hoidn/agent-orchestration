@@ -5,6 +5,7 @@ Implements provider template storage, lookup, and parameter merging per specs/pr
 """
 
 import logging
+from pathlib import Path
 from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
@@ -148,9 +149,15 @@ AGY_INTERACTIVE_VERIFIED = "1.5.23"
 # shape (a canonical UUID; `agy`'s ids by the fork design's D5), and the argv. `agy`'s command appends: its fork is
 # the TUI's `/fork`, which the operator types first to leave the conversation as it was (fork design D9).
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_PI_CONTEXT_FLAGS = ("--system-prompt", "", "--append-system-prompt", "", "--no-context-files",
+                     "--no-skills", "--no-prompt-templates", "--no-extensions", "--no-approve")
+_PI_TUI = ("pi", "--provider", "openai-codex", "--model", "${model}", *_PI_CONTEXT_FLAGS,
+           "--session-id", "${SESSION_ID}", "-e", str(Path(__file__).with_name("pi_interactive_extension.mjs")),
+           "${PROMPT}")
 INTERACTIVE_CONTINUE = {
     "claude": (_TRANSPORTS["claude"][2], _UUID, ("claude", "--resume", "${SESSION_ID}", "--fork-session")),
     "codex": (_TRANSPORTS["codex"][2], _UUID, ("codex", "fork", "${SESSION_ID}")),
+    "pi": (_TRANSPORTS["pi"][2], _UUID, ("pi", "--fork", "${SESSION_ID}", *_PI_CONTEXT_FLAGS)),
     "agy": (_TRANSPORTS["agy"][2], r"[A-Za-z0-9][A-Za-z0-9_-]*", ("agy", "--conversation", "${SESSION_ID}")),
 }
 # The interactive client that runs a built-in's two-turn task turn under `run --chat` (design
@@ -161,6 +168,9 @@ _CODEX_INTERACTIVE = ("codex", "--no-daemon", "--dangerously-bypass-approvals-an
                       "--config", "model_reasoning_effort=${reasoning_effort}", "--config",
                       "check_for_update_on_startup=false", "${PROMPT}")
 INTERACTIVE_LAUNCH = {
+    "pi": _PI_TUI,
+    "pi_metered": _PI_TUI,
+    "pi_plain": _PI_TUI,
     "claude_unrestricted_workspace": ("claude", "--model", "${model}", "--effort", "${effort}", "--permission-mode",
                                       "bypassPermissions", "--session-id", "${SESSION_ID}", "${PROMPT}"),
     "codex_unrestricted_workspace": _CODEX_INTERACTIVE,
@@ -390,9 +400,7 @@ class ProviderRegistry:
             with unknown usage, while `pi` and `pi_metered` use JSON output."""
             from .native_store_pi import pi_session_root
 
-            flags = ["--provider", "openai-codex", "--model", "${model}",
-                     "--system-prompt", "", "--append-system-prompt", "", "--no-context-files", "--no-skills",
-                     "--no-prompt-templates", "--no-extensions", "--no-approve"]
+            flags = ["--provider", "openai-codex", "--model", "${model}", *_PI_CONTEXT_FLAGS]
             persistent = ["pi", "-p", "--mode", "json", *flags, "--session-dir", str(pi_session_root())]
             return ProviderTemplate(
                 name="pi",
