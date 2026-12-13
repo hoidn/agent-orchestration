@@ -7,7 +7,7 @@ defines the test against a capable agent and a script.
 
 ## One investigation, several uses
 
-Use the committed change and the relevant current text as a common brief.
+For a retrospective check, use the committed change and the relevant current text as a common brief.
 Preserve source identities. A diff alone misses older instructions, while
 a full review after every commit spends attention even on settled questions.
 Start with a bounded brief. Show omissions. A quiet result means only that
@@ -27,7 +27,51 @@ Unrelated work, silence and a failed read cannot close a question. A change
 to the evidence retires the old draft and requests a fresh look. A verified
 resolution needs current evidence. Keep questions about different choices
 separate even on the same page. Suppress duplicates across launches.
-No generated command, automatic merge or periodic launch is necessary.
+
+## A consistency observer alongside the primary agent
+
+**Proposal.** Give one inexpensive reviewer a conversation of its own.
+It follows the primary agent and decides when to run a focused pass.
+The [structured concurrency proposal](../../design/workflow_lisp_structured_concurrency.md#two-ways-to-work-together)
+shows how to run the two branches together. The reviewer's instruction fits
+in one prompt.
+
+> Run $consistency-quality-pass read-only if warranted. Defer issues the author is fixing.
+
+For example, the dashboard now accepts messages, but the guide still calls
+it read-only. The author says the guide is next. The reviewer can wait.
+At handoff, it can check the introduction against the worked example and
+flag a remaining contradiction. The primary agent owns any edits.
+
+The reviewer remembers unfinished work. ORC only needs to track which
+updates it has delivered. Since ORC cannot tell what the reviewer deferred,
+send one final update after an active task even if nothing else changed.
+Add a typed decision only if another step needs it, for example to dispatch
+a different reviewer.
+
+### What needs runtime support?
+
+The [ORC replay](../../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
+already sends supplied updates to one persistent
+[agent](../../lisp_workflow_drafting_guide.md#agent-sessions-target-238).
+The [shadow reader](../../../experiments/consistency_decisions/README.md#check-a-change-without-supplying-a-question)
+separately checks a committed range on demand.
+
+The [live design](../../design/workflow_lisp_structured_concurrency.md#what-crosses-the-boundary)
+uses selected activity from the author. A reviewer that needs to verify
+an uncommitted edit also needs read-only access to current files.
+
+Edits outside the session can go unseen. Check the current text before
+reporting a problem and recheck before editing. Compare with a fresh
+reader on the same activity to isolate the value of memory. Compare with
+one review at handoff to isolate the value of concurrency. Count premature
+passes, missed issues, operator interruptions and the cost of every turn.
+
+### More than one observer
+
+Research judgment and scope drift could use the same pattern if the first
+trial shows value. The [next-action proposal](../../design/next_action_suggestions.md#who-gets-the-next-prompt)
+discusses which decisions a worker can handle and which need the operator.
 
 ## Two ways to check the idea
 

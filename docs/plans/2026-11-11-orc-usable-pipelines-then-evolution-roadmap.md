@@ -48,7 +48,12 @@ broader question of agent quality open.
    starts with ordinary changes, including ones that touch no documentation.
    Trace a changed promise to the reader action it affects. Skip a covered
    change, investigate uncertainty, group related gaps for one correction
-   and retain unresolved questions until their evidence changes.
+   and retain unresolved questions until their evidence changes. The proposed
+   [consistency observer](../superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent)
+   would follow a task through handoff. The [concurrency design](../design/workflow_lisp_structured_concurrency.md#how-to-prove-it)
+   calls for demonstrating that the author keeps working during a review.
+   Compare with a single handoff review to see whether early attention
+   prevents mistakes or adds interruptions.
 2. Compare that decision with file rules, a capable agent using the same
    skill and a script with the same recovery options. Audit whole ranges
    independently, including work everyone skipped. Count material misses,

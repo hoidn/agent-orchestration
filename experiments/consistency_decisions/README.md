@@ -6,6 +6,7 @@ Start with an offline example. The optional live reader uses a subscription logi
 | --- | --- |
 | Can a reader still retrieve a test in the capability matrix? | [Check the example column](#check-the-example-column) and prepare a historical lookup patch offline. |
 | Could an incoming change justify a pass? | [Check a change](#check-a-change-without-supplying-a-question) with a stand-in or opt into a live reader. |
+| Can one reviewer defer a question until handoff? | [Replay three checkpoints](#replay-a-consistency-observer) in one ORC agent session. |
 | What does ORC do with an open question when the evidence changes? | [Replay seven visits](#replay-seven-visits) with scripted answers. |
 | Could the judge distinguish known good answers from unsafe ones? | [Recheck the recorded ratings](#recheck-the-blind-evaluator-without-a-provider) on eight exposed controls. |
 | What would a reviewer have seen without a list of questions? | [Export one historical range](#inspect-a-natural-change-range) for inspection. |
@@ -133,8 +134,33 @@ fresh invocation. Stop on a subscription limit and account for cut attempts.
 The [queue](followup.py) uses the reader's stable issue key. It checks the
 full cited Git files, including the paragraph before an existing citation.
 A wording change farther away or a different key for the same problem
-can fool this check. Review reports are advice. No automatic edits, hook
-or timer are installed.
+can fool this check. The launcher checks one range per invocation and
+returns advice for the writer. The [consistency observer proposal](../../docs/superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent)
+describes how a second agent could revisit deferred questions during work
+and at handoff.
+
+## Replay a consistency observer
+
+[observer.orc](observer/observer.orc) uses one agent and no command helpers.
+From the repository root, check the workflow without calling a provider.
+
+```sh
+python -m orchestrator run experiments/consistency_decisions/observer/observer.orc --dry-run
+```
+
+The [inputs](observer/inputs.json) simulate two five-minute checks and
+handoff. The author plans to fix a stale guide. An empty update skips the
+second call. “Task finished.” gives the same reviewer a chance to revisit
+the guide from memory. Try replacing the empty string with the author's
+correction. The result lists one reply per update, with an empty string
+where a check was skipped. The reviewer decides whether to run the skill.
+
+Removing `--dry-run` spends subscription calls and requires Codex and the
+local consistency skill. The prompt asks for read-only advice. The replay
+needs no Git history, runs immediately
+and starts no primary task.
+The [live design](../../docs/superpowers/specs/2026-12-12-intervention-design.md#what-needs-runtime-support)
+explains how a task could supply those events.
 
 ## Replay seven visits
 
