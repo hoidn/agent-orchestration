@@ -528,8 +528,8 @@ class ProviderExecutor:
             timeout_sec: Execution timeout
             provider_call_policy: Closed compiler-owned provider/runtime policy;
                 only model and effort are translated into the invocation
-            reviewer: Checked observer turn using trusted Codex read-only tools and CLI-owned result
-            on_progress: Scoped Codex progress/tool-name sink; the coordinator stamps event identities
+            reviewer: Checked observer turn using trusted native read-only tools and final-answer result
+            on_progress: Scoped public progress/tool-name sink; the coordinator stamps event identities
 
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
@@ -734,9 +734,12 @@ class ProviderExecutor:
             }
 
         if reviewer:
-            command = [token for token in command if token != "--dangerously-bypass-approvals-and-sandbox"]
-            command[2:2] = ["--sandbox", "read-only"]
-            command.extend(["--output-last-message", result_path])
+            if metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value:
+                command.extend(["--tools", "read,grep,find,ls"])
+            else:
+                command = [token for token in command if token != "--dangerously-bypass-approvals-and-sandbox"]
+                command[2:2] = ["--sandbox", "read-only"]
+                command.extend(["--output-last-message", result_path])
 
         # Resolve secrets and check for missing (AT-41,42,54,55)
         secrets_context = self.secrets_manager.resolve_secrets(
@@ -1228,7 +1231,7 @@ class ProviderExecutor:
     def reviewer_preflight(self, provider_name: str) -> None:
         """Reject unsupported reviewers before the coordinator starts its source branch."""
         if not self.registry.supports_observer_reviewer(provider_name):
-            raise ProviderSessionRefusal("observer_reviewer_unsupported", "observer reviewer requires a built-in Codex session provider")
+            raise ProviderSessionRefusal("observer_reviewer_unsupported", "observer reviewer requires a built-in Codex or Pi session provider")
 
     def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
                           continue_session: Optional[str] = None, two_turn: bool = False) -> Optional[_ForkSource]:

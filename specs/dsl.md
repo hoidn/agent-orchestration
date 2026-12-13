@@ -1260,7 +1260,7 @@ validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
 The source is a direct sequential spine with at least one provider or command
 effect and a pure local return; `let*` may bind intermediate results. The reviewer
 contains one direct native agent turn. Provider sources require unmodified
-built-in metered Codex profiles and independent composed delivery. One source
+built-in metered Codex or Pi profiles and independent composed delivery. One source
 clock, reviewer session, evidence cursor and visit cap span all source effects
 and attempts. Attempt starts, outcomes and superseded attempts are explicit;
 late progress from an older attempt is tagged stale. Ordinary retry policy

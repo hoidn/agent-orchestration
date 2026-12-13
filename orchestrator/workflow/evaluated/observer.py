@@ -120,7 +120,7 @@ def require_enabled(program, *, interactive=False):
         for node in _ast_nodes(group['source']['body']):
             if node.get('class') == 'provider' and not registry.supports_observer_reviewer(node['provider']):
                 from .effect_inputs import _PreflightRefusal
-                raise _PreflightRefusal('observer_source_unsupported', 'observed progress requires a built-in Codex provider')
+                raise _PreflightRefusal('observer_source_unsupported', 'observed progress requires a built-in Codex or Pi provider')
         for node in _ast_nodes(group['watch']['body']):
             if node.get('class') == 'agent_turn':
                 for provider in node['origins']:
@@ -137,8 +137,9 @@ def launch_notices(program):
         yield (f"Observation: source {source_description}; "
             f"recipient {', '.join(watch['origins'])} agent at {watch['site']}; "
             f"every {group['watch']['every_ms']}ms; cap {group['watch']['max']} visits (last reserved for completion).")
-        yield ("Shares assistant progress, tool type names, effect/attempt boundaries and validated completion; "
-            "reviewer has Codex read-only file tools on the trusted host. Progress may contain sensitive prose; "
+        yield ("Shares assistant progress, tool names, effect/attempt boundaries and validated completion; "
+            "reviewer uses trusted local read-only tools (Codex sandbox or Pi read,grep,find,ls; Pi has no OS filesystem isolation). "
+            "Progress may contain sensitive prose; "
             "files may change during review. No confidentiality guarantee.")
 
 

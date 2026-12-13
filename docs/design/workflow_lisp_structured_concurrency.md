@@ -11,8 +11,8 @@ new evidence and manages both lifetimes. The reviewer decides when to act.
 ```
 
 The implemented surface observes a direct sequential spine of noninteractive
-built-in Codex provider calls and commands returning `String`, with one
-preallocated continuing Codex agent. Both spellings
+built-in Codex or Pi provider calls and commands returning `String`, with one
+preallocated continuing Codex or Pi agent. Both spellings
 below run through the public CLI with stand-ins; no live-provider qualification
 or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
 and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
@@ -134,7 +134,8 @@ diagnostics. Keep the long form for explicit call options.
 A session ID alone can refer to different histories on retry. The
 [shared research design](shared_research_context.md#the-missing-handoff)
 explains the missing checkpoint guarantee. Keep live observation independent
-of native copying. The current monitor and author require built-in Codex profiles; cross-provider observation remains proposed.
+of native copying. The current monitor and author require built-in metered Codex
+or Pi profiles, which can be combined across the two roles.
 
 ## What crosses the boundary
 
@@ -166,7 +167,11 @@ contain sensitive material. Treat it as untrusted data. The
 
 For a consistency pass, the current monitor uses Codex native `--sandbox read-only`
 tools on the trusted host. The trusted installed CLI writes the typed final JSON
-through `--output-last-message` to the private attempt result path. This is not a
+through `--output-last-message` to the private attempt result path. Pi instead
+uses the trusted local `--tools read,grep,find,ls` allowlist with ambient extensions
+disabled; there is no OS filesystem isolation. The host writes only its settled
+last assistant text to the private result, preserving native recovery checks.
+These profiles are not a
 confidentiality or hostile-process boundary; no additional isolation backend or
 credential/session segregation is supplied. Files can change during inspection.
 Recheck cited text before editing. Other access profiles remain proposed.
@@ -288,7 +293,10 @@ The `execute-plan` example is the target for this broader capability.
 Existing [overlap](../../tests/test_workflow_evaluated_parallel.py),
 [activity](../../tests/test_attempt_activity_stream.py) and
 [agent recovery](../../tests/test_workflow_evaluated_agent_turn_recovery.py)
-tests cover separate components. [CLI integration](../../tests/test_workflow_evaluated_observer_cli.py) checks overlap, scoped evidence, session continuity and completed resume with stand-ins. Live-provider qualification and isolation beyond trusted Codex tool sandboxing remain unproven.
+tests cover separate components. [CLI integration](../../tests/test_workflow_evaluated_observer_cli.py) and
+[Pi integration](../../tests/test_provider_pi_observer.py) check overlap, scoped evidence,
+session continuity and completed resume with stand-ins. Live-provider qualification
+and isolation beyond the trusted native tool profiles remain unproven.
 
 **Usefulness.** In a [consistency trial](../superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent),
 compare incremental review with the same reviewer at handoff on equivalent

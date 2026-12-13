@@ -4071,7 +4071,12 @@ that reads `work` and `reviews`. `Observation` is lexical evidence, not a value 
 return, store or pass elsewhere. Existing procedures named `parallel`, `watch` or
 `with-observer` keep their meaning.
 
-Every provider source and the reviewer require unmodified built-in metered Codex profiles. Before launching,
+Every provider source and the reviewer require unmodified built-in metered Codex or Pi profiles;
+either can review either provider. Pi requires an explicit `:model` on its call or agent allocation.
+The example's `$consistency-quality-pass` instruction relies on Codex skill discovery.
+Pi disables ambient skills (`--no-skills`): supply review criteria in the prompt
+or give the reviewer a readable file path containing them.
+Before launching,
 `run` and `run --dry-run` disclose the source, recipient, shared data, file access
 and cap. The runtime checks the first source and reviewer timeouts before starting work;
 later data-dependent timeouts are checked when reached. Provider attempts default
@@ -4080,7 +4085,10 @@ reserves a completion-only visit. Every attempt uses ordinary metering and spend
 stops. Busy ticks coalesce; the last visit is reserved for completion. A fast
 writer may receive only that final review.
 
-Review tools use Codex native read-only sandboxing on the trusted host. Progress
+Review tools use Codex native read-only sandboxing or Pi's trusted local
+`read,grep,find,ls` allowlist with ambient extensions disabled. Pi has no OS
+filesystem isolation. The host saves only Pi's settled last assistant response
+as the typed result, excluding earlier prose. Progress
 can contain sensitive prose; current files can change during review. There is no
 confidentiality guarantee. Reports show provisional committed reviews until the
 join and preserve the writer's result on reviewer failure. An empty committed

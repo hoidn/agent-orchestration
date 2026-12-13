@@ -340,7 +340,7 @@ def launch_provider(
     `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
     by the caller) and `control` are forwarded to the executor. `usage_baseline` is the transport stdout of the
     launch that last ended the session this one resumes (an agent turn's predecessor), for the usage reader.
-    `on_progress` receives scoped Codex evidence; `reviewer` is set only after checked watch ownership and
+    `on_progress` receives scoped public evidence; `reviewer` is set only after checked watch ownership and
     reviewer preflight. Render `observer_reviewer_prompt` before freezing the reviewer's input digest.
     `chat` (open input: the default of `run`, not under `--no-chat`) launches a plain call whose template
     `opens_input` with its input kept open (design dashboard_chat I1): `messages/` (mode 0700) is created before
@@ -371,6 +371,9 @@ def launch_provider(
         raise
     _close_messages(messages)
     invocation = output.launches[-1][0]
+    if (reviewer and invocation.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+            and execution.exit_code == 0 and execution.error is None and execution.provider_session is not None):
+        attempt_files.create("result.json", execution.provider_session["last_assistant_text"].encode("utf-8"), exclusive=True)
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
             raise ProviderPerformerError(

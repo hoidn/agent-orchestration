@@ -661,11 +661,12 @@ class ProviderRegistry:
         return None if name in self._providers else INTERACTIVE_LAUNCH.get(name)
 
     def supports_observer_reviewer(self, name: str) -> bool:
-        """Only unmodified built-in Codex session commands have the trusted reviewer profile."""
+        """Only unmodified built-in Codex and Pi session commands have trusted reviewer profiles."""
         template = self._builtin_providers.get(name) if name not in self._providers else None
         return bool(template is not None and not name.endswith('_plain') and template.session_support is not None
-                    and template.session_support.metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
-                    and template.session_support.fresh_command[:2] == ["codex", "exec"]
+                    and (template.session_support.metadata_mode, template.session_support.fresh_command[:2]) in (
+                        (ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ["codex", "exec"]),
+                        (ProviderSessionMetadataMode.PI_JSON_STDOUT.value, ["pi", "-p"]))
                     and template.session_support.resume_command is not None)
 
     def opens_input(self, name: str) -> bool:

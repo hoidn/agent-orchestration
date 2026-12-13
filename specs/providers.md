@@ -2168,7 +2168,8 @@ headless with its input closed).
 The checked observer coordinator can attach an `on_progress(kind, text)` sink
 before dispatch. For built-in Codex JSONL calls and agent turns the sink receives
 only `progress` from native `agent_message` completion items, and `tool` with the
-native tool type on its first start. It requires one observed session identity
+native tool type on its first start. Pi JSON calls emit completed public assistant
+text and tool names at execution start through the same sink. It requires one observed session identity
 and, on continuation, that identity must match the requested session. Missing,
 conflicting or wrong identities do not supply evidence. Reasoning, user input,
 tool arguments and tool results are excluded. Existing readable activity displays
@@ -2180,8 +2181,8 @@ journal authority.
 
 Reviewer turns require an explicit coordinator-owned flag after checked watch
 ownership. `ProviderExecutor.reviewer_preflight` rejects every provider except
-an unmodified built-in metered Codex session template (`_plain` refuses); the coordinator must call it
-before starting the source. Fresh and resumed reviewer launches remove sandbox
+an unmodified built-in metered Codex or Pi session template (`_plain` refuses); the coordinator must call it
+before starting the source. Fresh and resumed Codex reviewer launches remove sandbox
 bypass, put `--sandbox read-only` before the `resume` subcommand, and pass
 `--output-last-message` with the absolute attempt-private result path. The
 reviewer returns the required JSON as its final response, and the trusted CLI
@@ -2190,7 +2191,17 @@ writes it. Existing typed result validation still governs settlement. Render
 rewrite the prompt. Keep the result path marker in native history for recovery.
 Reviewer turns use closed input and their own continuing session.
 
-This profile trusts the installed Codex CLI and the host. Codex tool sandboxing
+Pi reviewers retain the built-in context and ambient-extension opt-outs and add
+`--tools read,grep,find,ls`. This is the trusted installed Pi 0.84.2 tool allowlist,
+not OS filesystem isolation. Ambient skills also stay disabled; review criteria
+must be explicit in the prompt or supplied through a readable file path.
+After identity and `agent_settled` validation, the
+host exclusively writes the last assistant message to the private result path;
+earlier assistant prose remains activity, never part of the typed result. Native
+marker and successor checks still govern continuation and recovery. An interrupted
+continuation without the result fails recovery and is never silently appended again.
+
+These profiles trust the installed CLI and the host. Codex tool sandboxing
 limits writes; it is not a confidentiality boundary for workspace, native stores,
 run journals or credentials. It adds no session segregation or protection against
 hostile host processes. The writer retains its usual host authority, including

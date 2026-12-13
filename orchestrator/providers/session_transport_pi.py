@@ -48,7 +48,11 @@ class PiJsonAccumulator:
 
     def __init__(self, *, assistant_text_callback: Callable[[str], None] | None = None,
                  tool_activity_callback: Callable[[str], None] | None = None,
+                 on_progress: Callable[[str, str], None] | None = None,
+                 expected_session_id: str | None = None,
                  acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None) -> None:
+        self._on_progress = on_progress
+        self._expected_session_id = expected_session_id
         self._callbacks = {"text": assistant_text_callback, "activity": tool_activity_callback,
                            "acknowledgment": acknowledgment_callback}
         self._rpc = False
@@ -128,6 +132,7 @@ class PiJsonAccumulator:
             if self._terminal_seen and self._last_stop != "stop":
                 return None, self._error("Pi transport reported an unsuccessful final assistant message")
             return {"session_id": session_id, "normalized_stdout": self.normalized_stdout,
+                    "last_assistant_text": self._text_parts[-1] if self._text_parts else "",
                     "event_count": self._event_count, "turns_completed": self._turns_completed}, None
 
     def _consume(self, raw: bytes) -> list[tuple[str, Any]]:
@@ -246,7 +251,7 @@ class PiJsonAccumulator:
         self._last_stop = message["stopReason"]
         self._turns_completed += 1
         notice = provider_error_notice(message.get("errorMessage")) if self._last_stop in {"error", "aborted"} else None
-        return [("text", text)] + ([("activity", notice)] if notice else [])
+        return [("text", text), ("progress", text)] + ([("activity", notice)] if notice else [])
 
     def _assistant_content(self, content: list) -> str:
         parts = []
@@ -275,13 +280,19 @@ class PiJsonAccumulator:
             if sid in self._tools:
                 raise ValueError("Pi tool start is duplicated")
             self._tools[sid] = name
-            return [("activity", tool_started_notice(name[:64], None))]
+            return [("activity", tool_started_notice(name[:64], None)), ("tool", name[:64])]
         if self._tools.pop(sid, None) != name or type(event.get("isError")) is not bool:
             raise ValueError("Pi tool end has no matching start or status")
         return [("activity", tool_failed_notice(name[:64]))] if event["isError"] else []
 
     def _emit(self, events: list[tuple[str, Any]]) -> None:
         for kind, value in events:
+            if kind in {"progress", "tool"}:
+                if self._on_progress is not None and value and self.snapshot().assistant_text_is_eligible(
+                    expected_session_id=self._expected_session_id,
+                ):
+                    self._on_progress(kind, value)
+                continue
             callback = self._callbacks[kind]
             if callback is not None and (kind == "acknowledgment" or value):
                 try:

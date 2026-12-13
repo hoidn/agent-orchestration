@@ -784,6 +784,8 @@ def create_session_transport_accumulator(
         from .session_transport_pi import PiJsonAccumulator
         return PiJsonAccumulator(assistant_text_callback=assistant_text_callback,
                                  tool_activity_callback=tool_activity_callback,
+                                 on_progress=on_progress,
+                                 expected_session_id=expected_session_id,
                                  acknowledgment_callback=acknowledgment_callback)
     if metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if expectation is None:
