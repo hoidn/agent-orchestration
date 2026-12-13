@@ -123,7 +123,7 @@ def test_pi_reader_latches_session_switch_even_if_operator_returns(reader, kind,
 
 TUI = r'''import json, os, sys, time, uuid
 from pathlib import Path
-if "-p" not in sys.argv:
+if "-p" not in sys.argv and "--mode" not in sys.argv:
     argv = sys.argv[1:]
     assert sys.stdin.isatty() and sys.stdout.isatty()
     sid = argv[argv.index("--session-id") + 1]
@@ -255,6 +255,8 @@ def test_public_not_taken_tui_falls_back_once_before_result_contract(tui):
     assert process.returncode == 0, stderr
     task, fallback, correction = requests(tui.root)
     assert task["tty"] and "--session" not in fallback["argv"]
+    assert fallback["argv"][fallback["argv"].index("--mode") + 1] == "rpc"
+    assert correction["argv"][correction["argv"].index("--mode") + 1] == "json"
     assert fallback["sid"] == correction["sid"] and task["sid"] != fallback["sid"]
     assert "interactive_task_not_taken" in stdout + stderr
 

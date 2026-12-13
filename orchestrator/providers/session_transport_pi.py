@@ -1,4 +1,4 @@
-"""Pi 0.84.2 JSON stdout: terminal messages own text; agent_settled owns finality."""
+"""Pi 0.84.2 JSON/RPC stdout: terminal messages own text; agent_settled owns finality."""
 from __future__ import annotations
 
 import copy
@@ -36,12 +36,25 @@ def parse_pi_event(raw: bytes) -> dict:
     return event
 
 
+def frame_rpc_prompt(text: str, command_id: str) -> bytes:
+    """Read identity before each distinct prompt; follow-ups queue behind the active turn."""
+    return (json.dumps({"id": command_id + "/state", "type": "get_state"}) + "\n" +
+            json.dumps({"id": command_id, "type": "prompt", "message": text,
+                        "streamingBehavior": "followUp"}) + "\n").encode("utf-8")
+
+
 class PiJsonAccumulator:
-    """Incrementally validate one ephemeral or resumed Pi JSON stdout stream."""
+    """Validate one Pi JSON/RPC launch, including all queued RPC cycles."""
 
     def __init__(self, *, assistant_text_callback: Callable[[str], None] | None = None,
-                 tool_activity_callback: Callable[[str], None] | None = None) -> None:
-        self._callbacks = {"text": assistant_text_callback, "activity": tool_activity_callback}
+                 tool_activity_callback: Callable[[str], None] | None = None,
+                 acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None) -> None:
+        self._callbacks = {"text": assistant_text_callback, "activity": tool_activity_callback,
+                           "acknowledgment": acknowledgment_callback}
+        self._rpc = False
+        self._responses: set[str] = set()
+        self._accepted: list[str] = []
+        self._consumed = 0
         self._buffer = bytearray()
         self._session_ids: set[str] = set()
         self._text_parts: list[str] = []
@@ -52,6 +65,7 @@ class PiJsonAccumulator:
         self._message_role: str | None = None
         self._last_stop: str | None = None
         self._turns_completed = 0
+        self._settled_turns = 0
         self._event_count = 0
         self._invalid: dict | None = None
         self._finalized = False
@@ -116,7 +130,7 @@ class PiJsonAccumulator:
             return {"session_id": session_id, "normalized_stdout": self.normalized_stdout,
                     "event_count": self._event_count, "turns_completed": self._turns_completed}, None
 
-    def _consume(self, raw: bytes) -> list[tuple[str, str]]:
+    def _consume(self, raw: bytes) -> list[tuple[str, Any]]:
         if not raw.strip():
             return []
         self._event_count += 1
@@ -125,11 +139,13 @@ class PiJsonAccumulator:
             return self._event(event)
         except (ValueError, RecursionError) as exc:
             self._invalid = self._error(str(exc))
-            return []
+            return [("acknowledgment", None)]
 
-    def _event(self, event: dict) -> list[tuple[str, str]]:
+    def _event(self, event: dict) -> list[tuple[str, Any]]:
         kind = event["type"]
-        if self._terminal_seen:
+        if kind == "response":
+            return self._response(event)
+        if self._terminal_seen and not self._rpc:
             raise ValueError("Pi transport contains data after agent_settled")
         if kind == "session":
             self._header(event)
@@ -145,6 +161,31 @@ class PiJsonAccumulator:
         handler = handlers.get(kind)
         return (handler(event) or []) if handler else []
 
+    def _response(self, event: dict) -> list[tuple[str, Any]]:
+        command, cid = event.get("command"), event.get("id")
+        if not isinstance(cid, str) or not cid or cid in self._responses:
+            raise ValueError("Pi RPC response identity is missing or duplicated")
+        self._responses.add(cid)
+        if event.get("success") is not True:
+            raise ValueError("Pi RPC command was refused")
+        if command == "get_state":
+            data = event.get("data")
+            sid = data.get("sessionId") if isinstance(data, dict) else None
+            if not isinstance(sid, str) or not _UUID.fullmatch(sid):
+                raise ValueError("Pi RPC state has an invalid session identity")
+            if self._session_ids and (not self._rpc or sid not in self._session_ids):
+                raise ValueError("Pi RPC state changed its session identity")
+            self._rpc = True
+            self._session_ids.add(sid)
+        elif command == "prompt" and self._rpc:
+            if cid + "/state" not in self._responses:
+                raise ValueError("Pi RPC prompt has no matching state response")
+            self._accepted.append(cid)
+            self._terminal_seen = False
+        else:
+            raise ValueError("Pi RPC response has an unexpected command")
+        return []
+
     def _header(self, event: dict) -> None:
         sid = event.get("id")
         if self._session_ids or self._event_count != 1:
@@ -157,16 +198,24 @@ class PiJsonAccumulator:
         if self._agent_started or self._message_role is not None:
             raise ValueError("Pi transport repeats an active agent start")
         self._agent_started = True
+        self._terminal_seen = False
 
     def _end_agent(self, _event: dict) -> None:
         if not self._agent_started or self._message_role is not None:
             raise ValueError("Pi transport agent_end has no matching completed agent")
         self._agent_started = False
 
-    def _settled(self, _event: dict) -> None:
-        if self._agent_started or self._message_role is not None or self._tools or self._pending_tool_calls or not self._turns_completed:
+    def _settled(self, _event: dict) -> list[tuple[str, Any]]:
+        if self._agent_started or self._message_role is not None or self._tools or self._pending_tool_calls or self._turns_completed == self._settled_turns:
             raise ValueError("Pi transport settled with unfinished work")
+        self._settled_turns = self._turns_completed
+        if self._rpc:
+            if not self._consumed or self._consumed > len(self._accepted):
+                raise ValueError("Pi RPC settlement has unmatched prompt consumption")
+            self._terminal_seen = self._consumed == len(self._accepted)
+            return [("acknowledgment", tuple(self._accepted[:self._consumed]))]
         self._terminal_seen = True
+        return []
 
     def _start_message(self, event: dict) -> None:
         message = event.get("message")
@@ -175,12 +224,14 @@ class PiJsonAccumulator:
             raise ValueError("Pi transport message_start is out of order")
         self._message_role = role
 
-    def _end_message(self, event: dict) -> list[tuple[str, str]]:
+    def _end_message(self, event: dict) -> list[tuple[str, Any]]:
         message = event.get("message")
         if not isinstance(message, dict) or self._message_role is None or message.get("role") != self._message_role:
             raise ValueError("Pi transport message_end has no matching start")
         self._message_role = None
         if message["role"] != "assistant":
+            if self._rpc and message["role"] == "user":
+                self._consumed += 1
             if message["role"] == "toolResult":
                 sid = message.get("toolCallId")
                 if not isinstance(sid, str) or not sid:
@@ -214,7 +265,7 @@ class PiJsonAccumulator:
                 parts.append(block["text"])
         return "".join(parts)
 
-    def _tool_event(self, event: dict) -> list[tuple[str, str]]:
+    def _tool_event(self, event: dict) -> list[tuple[str, Any]]:
         if not self._agent_started:
             raise ValueError("Pi tool execution precedes agent_start")
         sid, name = event.get("toolCallId"), event.get("toolName")
@@ -229,10 +280,10 @@ class PiJsonAccumulator:
             raise ValueError("Pi tool end has no matching start or status")
         return [("activity", tool_failed_notice(name[:64]))] if event["isError"] else []
 
-    def _emit(self, events: list[tuple[str, str]]) -> None:
+    def _emit(self, events: list[tuple[str, Any]]) -> None:
         for kind, value in events:
             callback = self._callbacks[kind]
-            if callback is not None and value:
+            if callback is not None and (kind == "acknowledgment" or value):
                 try:
                     callback(value)
                 except Exception:

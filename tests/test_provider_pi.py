@@ -160,7 +160,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
            "PYTHONDONTWRITEBYTECODE": "1"}
     command = [sys.executable, "-B", "-m", "orchestrator", "run", str(source), "--source-root", str(tmp_path),
                "--provider-externs-file", str(providers), "--prompt-externs-file", str(prompts), "--input",
-               "topic=typed topic"]
+               "topic=typed topic", "--no-chat"]
     result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stderr

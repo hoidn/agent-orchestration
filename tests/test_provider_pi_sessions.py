@@ -168,7 +168,14 @@ def test_root_override_is_shared_by_lookup_and_launch(tmp_path, monkeypatch):
 
 STANDIN = r'''import json, os, sys, uuid
 from pathlib import Path
-argv, prompt = sys.argv[1:], sys.stdin.read()
+argv = sys.argv[1:]
+rpc = "--mode" in argv and argv[argv.index("--mode") + 1] == "rpc"
+if rpc:
+    # shortcut: one RPC prompt for session/TUI fallback tests; use fake_rpc_pi for operator queues.
+    state, request = json.loads(sys.stdin.readline()), json.loads(sys.stdin.readline())
+    prompt = request["message"]
+else:
+    prompt = sys.stdin.read()
 log = Path(os.environ["PI_LOG"])
 launches = [json.loads(row) for row in log.read_text().splitlines()] if log.exists() else []
 plan = json.loads(os.environ.get("PI_PLAN", "[]"))
@@ -196,9 +203,18 @@ def native(message):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 def emit(row):
     print(json.dumps(row), flush=True)
-emit(header)
+if rpc:
+    emit({"type": "response", "id": state["id"], "command": "get_state", "success": True,
+          "data": {"sessionId": sid, "sessionFile": str(path)}})
+    emit({"type": "response", "id": request["id"], "command": "prompt", "success": True})
+else:
+    emit(header)
 emit({"type": "agent_start"})
-native({"role": "user", "content": prompt})
+user_message = {"role": "user", "content": prompt}
+if rpc:
+    emit({"type": "message_start", "message": user_message})
+    emit({"type": "message_end", "message": user_message})
+native(user_message)
 if step.get("interrupt"):
     sys.exit(1)
 message = {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop",
@@ -208,6 +224,8 @@ native(message)
 emit({"type": "message_end", "message": message})
 emit({"type": "agent_end", "messages": [message]})
 emit({"type": "agent_settled"})
+if rpc:
+    assert not sys.stdin.read(), "unexpected additional RPC prompt"
 if not step.get("no_result"):
     Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(step.get("result", {"ok": True})))
 if step.get("fail"):

@@ -36,6 +36,7 @@ from orchestrator.providers.observation import ActivityStream, LabelledLines, te
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.session_transport_agy import frame_input_line
 from orchestrator.providers.session_transport_claude import frame_user_line
+from orchestrator.providers.session_transport_pi import frame_rpc_prompt
 from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
 from orchestrator.providers.types import (LiveOutput, OpenInput, ProviderParams, ProviderSessionMetadataMode,
                                           ProviderSessionMode, ProviderSessionRequest)
@@ -477,8 +478,9 @@ def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, sess
     return messages
 
 
-# The input line of each CLI that opens its input, and whether its `result` events acknowledge lines by count.
-_INPUT_LINES = {"claude": (frame_user_line, False), "agy": (frame_input_line, True)}
+# Open-input framing and whether settlement acknowledges consumed lines by count.
+_INPUT_LINES = {"claude": (frame_user_line, False), "agy": (frame_input_line, True),
+                "pi": (frame_rpc_prompt, True)}
 
 
 def _open_input(executor, node, messages: WorkspaceFiles | None, show) -> OpenInput | None:

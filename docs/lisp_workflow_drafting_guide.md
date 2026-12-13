@@ -258,7 +258,7 @@ What stays outside the file, and limits to know:
   `providers.<name>` to a provider template
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
   without a flag ([CLI](../specs/cli.md)). A call bound to
-  `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
+  `claude_unrestricted_workspace`, `agy` or `pi` (plain, or in the task turn of a
   two-turn call) can be messaged while it runs, unless the run is started with
   `--no-chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
@@ -2555,6 +2555,16 @@ remain excluded. Historical target-2.23 Q5 fixtures and results remain historica
 
 ### Two-Turn Contract Delivery
 
+For Pi, bind `{"providers.review": "pi"}` in `providers.json` and name an explicit
+`:model` on the call. Default calls accept `orchestrator message RUN_ID TEXT`
+through RPC; `--no-chat` uses closed JSON, and explicit `--chat` uses Pi's own
+TUI for the two-turn task. Contract/correction launches resume the same checked
+native file. Agent turns stay closed. `pi_plain` is the unmetered text opt-out;
+`pi_metered` is the closed JSON opt-out for ordinary calls. Both retain metered
+session support for two-turn delivery. See the [Pi contract](../specs/providers.md#pi-transport-and-sessions)
+for native-path validation, subscription configuration and TUI limits. Pi is
+covered by stand-ins and synthetic SDK probes, not live model qualification.
+
 To let a model work on the task without the result file's shape in view, and to have a result
 that fails validation corrected in the session that did the work, add `:delivery :two-turn`. Nothing
 else changes, in the source or in `providers.json`:
@@ -2569,7 +2579,7 @@ else changes, in the source or in `providers.json`:
 The call runs two processes in one session (three if its first result fails validation), under one
 2400-second deadline: the task, then the output contract, then at most one correction quoting the
 validator's message. The template must have session support with a resume command
-(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, their `_metered` and `_plain`
+(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, `pi`, their `_metered` and `_plain`
 twins and the built-in `codex` templates), and the call is metered on any of them; any other is refused `provider_two_turn_unsupported` before the step
 starts. The [providers contract](../specs/providers.md#two-turn-contract-delivery) and the
 [design](design/provider_two_turn_contract_delivery.md) own the details.

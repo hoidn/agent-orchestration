@@ -865,7 +865,7 @@ class OpenInput:
 
     `frame(text, uuid)` is one input line carrying `text` (the prompt first). With `by_count`, the CLI's lines carry
     no id and each runs a turn of its own: a `result` reporting `k` entries acknowledges the first `k` lines written
-    (`agy`, whose codec counts the `user_input` steps); otherwise a `result` names the uuids it acknowledges
+    (`agy`, whose codec counts `user_input` steps; Pi counts consumed prompts at `agent_settled`); otherwise a `result` names the uuids it acknowledges
     (Claude). `messages(send, closing)`, when set,
     is the source of further messages: the writer calls it while the input is open and once more, with `closing`
     true, before it closes the input; it calls `send(text)` for each message, which writes one line and raises

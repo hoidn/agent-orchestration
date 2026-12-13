@@ -721,7 +721,7 @@ def create_session_transport_accumulator(
     acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None,
 ) -> SessionTransportAccumulator | None:
     """Select a session codec structurally from the declared metadata mode. `acknowledgment_callback` is read by
-    the Claude and `agy` codecs only (`ClaudeStreamJsonAccumulator`, `AgyStreamJsonAccumulator`)."""
+    the Claude, `agy` and Pi RPC codecs."""
     if metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value:
         return CodexExecJsonlAccumulator(
             assistant_text_callback=assistant_text_callback,
@@ -744,7 +744,8 @@ def create_session_transport_accumulator(
     if metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value:
         from .session_transport_pi import PiJsonAccumulator
         return PiJsonAccumulator(assistant_text_callback=assistant_text_callback,
-                                 tool_activity_callback=tool_activity_callback)
+                                 tool_activity_callback=tool_activity_callback,
+                                 acknowledgment_callback=acknowledgment_callback)
     if metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if expectation is None:
             raise TypeError(

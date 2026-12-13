@@ -30,7 +30,7 @@ _TRANSPORTS = {
     "claude": (2, ("--output-format", "stream-json", "--verbose"),
                ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
                ("--input-format", "stream-json", "--replay-user-messages")),
-    "pi": (2, ("--mode", "json"), ProviderSessionMetadataMode.PI_JSON_STDOUT.value, ()),
+    "pi": (2, ("--mode", "json"), ProviderSessionMetadataMode.PI_JSON_STDOUT.value, ("--mode", "rpc")),
     "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ()),
     "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value,
             ("--input-format", "stream-json")),
@@ -221,6 +221,13 @@ def open_input_argv(command: List[str]) -> List[str]:
     """`command` (a metered or fresh-session command) with its CLI's input flags: appended, or for a command that
     ends in `-p ${PROMPT}` (`agy`) put before `-p ""`, since the prompt is then the first input line (design
     dashboard_chat I1, I2)."""
+    if command[0] == "pi":
+        # RPC owns stdin and must not inherit print mode.
+        command = list(command)
+        if "--mode" in command:
+            at = command.index("--mode")
+            del command[at:at + 2]
+        return [word for word in command if word != "-p"] + ["--mode", "rpc"]
     flags = list(_TRANSPORTS[command[0]][3])
     return [*command[:-2], *flags, "-p", ""] if command[-2:] == _ARGV_PROMPT else [*command, *flags]
 
