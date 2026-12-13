@@ -174,3 +174,26 @@ def test_checked_group_refuses_real_helper_ownership(tmp_path):
     group['watch']['body']['value'] = deepcopy(helper)
     with pytest.raises(ClosedProgramInvalid):
         ClosedProgram.from_artifact(json.dumps(tree))
+
+
+@pytest.mark.parametrize('branch', ['source', 'watch'])
+def test_checked_branch_result_cannot_be_shadowed(tmp_path, branch):
+    tree = deepcopy(compile_observer(tmp_path).tree)
+    group, = [node for node in _ast_nodes(tree['body']) if node['k'] == 'par-group']
+    binding = next(node for node in _ast_nodes(group[branch]['body'])
+        if node['k'] == 'let' and node['value'].get('k') == 'perform')
+    binding['body'] = {'k': 'let', 'name': binding['name'],
+        'value': {'k': 'lit', 'v': 'replacement', 'type': {'kind': 'primitive', 'name': 'String'}},
+        'body': binding['body']}
+    with pytest.raises(ClosedProgramInvalid, match='observer_body'):
+        ClosedProgram.from_artifact(json.dumps(tree))
+
+
+def test_checked_source_delivery_matches_frontend_admission(tmp_path):
+    tree = deepcopy(compile_observer(tmp_path).tree)
+    group, = [node for node in _ast_nodes(tree['body']) if node['k'] == 'par-group']
+    writer = next(node for node in _ast_nodes(group['source']['body']) if node.get('class') == 'provider')
+    writer['policy']['delivery'] = {'k': 'lit', 'v': 'two-turn',
+        'type': {'kind': 'primitive', 'name': 'String'}}
+    with pytest.raises(ClosedProgramInvalid, match='observer_source'):
+        ClosedProgram.from_artifact(json.dumps(tree))

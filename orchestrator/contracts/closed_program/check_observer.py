@@ -39,6 +39,8 @@ def _direct_turn(checker, body, kind):
     current = body
     effects = []
     while isinstance(current, Mapping) and current.get("k") == "let":
+        if effects and current["name"] == effects[0][0]:
+            checker.fail("observer_body", "observation branch cannot shadow its effect result", current)
         value = current["value"]
         if value.get("k") == "perform":
             effects.append((current["name"], value))
@@ -48,6 +50,16 @@ def _direct_turn(checker, body, kind):
         current = current["body"]
     _check_direct_result(checker, effects, current, kind, body)
     return effects[0][1]
+
+
+def _check_source_policy(checker, writer):
+    policy = writer.get("policy")
+    if not isinstance(policy, Mapping) or "continue_session" in policy:
+        checker.fail("observer_source", "source requires an independent provider call", writer)
+    delivery = policy.get("delivery")
+    if delivery is not None and (not isinstance(delivery, Mapping)
+            or delivery.get("k") != "lit" or delivery.get("v") != "composed"):
+        checker.fail("observer_source", "source requires composed delivery", writer)
 
 
 def check_group(checker, node, env, **context):
@@ -62,8 +74,7 @@ def check_group(checker, node, env, **context):
         checker._validate_descriptor(descriptor, node=node)
     writer = _direct_turn(checker, source["body"], "provider")
     reviewer = _direct_turn(checker, watch["body"], "agent_turn")
-    if "continue_session" in writer.get("policy", {}):
-        checker.fail("observer_source", "source cannot append to a native session", writer)
+    _check_source_policy(checker, writer)
     reference = {"source": source["name"], "site": source["site"]}
     if reviewer.get("observation") != reference:
         checker.fail("observer_context", "reviewer must consume this source's Observation", reviewer)
