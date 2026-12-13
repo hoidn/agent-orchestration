@@ -63,7 +63,8 @@ def _check_summary(row, by_id):
     if reference is None:
         return
     key = row.get(reference)
-    if not _identity(key) or key not in by_id or not isinstance(row.get("summary"), str):
+    root_branch = row["type"] == "branch_summary" and key == "root"
+    if not _identity(key) or (key not in by_id and not root_branch) or not isinstance(row.get("summary"), str):
         raise NativeStoreError("Pi native summary reference or content is unsupported")
 
 

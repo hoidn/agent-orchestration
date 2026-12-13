@@ -87,6 +87,32 @@ def test_native_tool_loop_retry_compaction_and_active_branch(store):
     assert store.completed_turn(path, after=after, prompt_marker="off-branch") is None
 
 
+def test_native_root_branch_summary_allows_later_completed_turns(store):
+    rows = [HEADER, user("old-user", None, "abandoned"), assistant("old-answer", "old-user"),
+            entry("summary", None, "branch_summary", fromId="root", summary="root context"),
+            user("u1", "summary", "first"), assistant("a1", "u1")]
+    path = write_native(store.home, rows)
+    first = store.completed_turn(path, after=None, prompt_marker="first")
+    assert first.position == NativePosition("a1", 6)
+    assert store.head(path).position == first.position
+    rows += [user("u2", "a1", "second"), assistant("a2", "u2")]
+    write_native(path.parent, rows)
+    assert store.completed_turn(path, after=first.position, prompt_marker="second").position == NativePosition("a2", 8)
+    assert not store.head(path).open_turn
+
+
+@pytest.mark.parametrize("summary", [
+    entry("summary", None, "compaction", firstKeptEntryId="root", summary="summary"),
+    entry("summary", None, "branch_summary", fromId="missing", summary="summary"),
+    entry("summary", None, "branch_summary", fromId="root", summary=None),
+    entry("summary", None, "branch_summary", fromId=None, summary="summary"),
+])
+def test_root_summary_exception_preserves_other_reference_and_content_checks(store, summary):
+    path = write_native(store.home, [HEADER, summary])
+    with pytest.raises(NativeStoreError, match="summary reference or content"):
+        store.head(path)
+
+
 @pytest.mark.parametrize("mutate", [
     lambda rows: rows[0].update(version=2), lambda rows: rows[0].update(version=True),
     lambda rows: rows[0].update(id="22222222-2222-4222-8222-222222222222"),
