@@ -365,6 +365,24 @@ class ProviderRegistry:
                 env_unset=AGY_ENV_UNSET,
             )
 
+        def pi_provider() -> ProviderTemplate:
+            """pi's print mode, for calls that want a short system prompt (writing): nothing discovered from the
+            working directory or the user's pi settings is added to it (context files, skills, prompt templates,
+            extensions, project-local settings). `--provider openai-codex` pins pi's ChatGPT subscription login, its
+            flat-rate one that needs no key (pi's Claude login is billed per token), so a call cannot name a
+            key-billed provider; the model has no default. Plain text out: usage is not recorded, and no session."""
+            return ProviderTemplate(
+                name="pi",
+                command=["pi", "-p", "--provider", "openai-codex", "--model", "${model}", "--no-context-files",
+                         "--no-skills", "--no-prompt-templates", "--no-extensions", "--no-approve"],
+                defaults={},
+                input_mode=InputMode.STDIN,
+                call_policy_bindings={
+                    "model": CallPolicyBinding(target_param="model"),
+                    "effort": CallPolicyBinding(target_param="effort", argv_fragment=["--thinking", "${effort}"]),
+                },
+            )
+
         builtins = {
             "claude": claude_provider("claude", "claude-opus-4-6"),
             "claude_sonnet_summary": claude_provider(
@@ -424,6 +442,7 @@ class ProviderRegistry:
                 ),
             ),
             "agy": agy_provider(),
+            "pi": pi_provider(),
             **omp_templates(),
         }
         builtins.update(metered_templates(builtins))
