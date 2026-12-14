@@ -327,12 +327,18 @@ passed 72. Sample seed 101412 passed 2,958 tests and skipped 104. On Linux,
 all 736 previous compile results and 57 digests matched `main` at
 `6d3b43336`. Both new examples compiled. The generated comparison covered
 44 cases plus two name collisions. No subscription calls were made.
+An integration check caught an interim review triggered by a start event
+alone. The scheduler now waits for actual progress or an outcome and includes
+the start in the next evidence batch. Eight regression cases cover the change.
+See the [combined suite results](2026-12-13-pi-provider-parity-plan.md#integration-evidence)
+for the Pi integration and remaining baseline failures.
+
 These checks establish scheduling and recovery behavior. The supervision
 comparison below remains open.
 
 ## Merge checks and evidence
 
-- [ ] Run the task selectors, then `pytest -q -n 16 --dist=worksteal --sample 10`.
+- [x] Run the task selectors, then `pytest -q -n 16 --dist=worksteal --sample 10`.
   Use `pytest -q -n 16 --dist=worksteal` once at line completion and at
   release or roadmap phase gates.
 - [x] For compiler changes, generate paired long and short programs covering
