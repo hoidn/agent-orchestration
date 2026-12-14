@@ -759,8 +759,8 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         provider_session_dir=None,
         provider_session_identity=None,
         open_input=open_input,
-        on_progress=on_progress,
-        reviewer=reviewer,
+        **({"on_progress": on_progress, "reviewer": reviewer}
+           if on_progress is not None or reviewer else {}),
         # a Claude or Codex fork is its argv; an agy fork's launches resume the fork by `session_request` (D9)
         **({"fork_session": resolved.policy["fork_session"]}
            if "fork_session" in resolved.policy and session_request is None else {}),

@@ -33,6 +33,7 @@ from orchestrator.workflow_lisp.expressions import (
     MatchArm,
     MatchExpr,
     NameExpr,
+    ObserverExpr,
     ProcedureCallExpr,
     ProviderResultExpr,
     RecordExpr,
@@ -733,6 +734,7 @@ def test_expression_traversal_direct_child_classification_matches_exprnode_union
         ProcRefLiteralExpr,
     }
     child_expr_types = {
+        ObserverExpr,
         RecordExpr,
         UnionVariantExpr,
         LetStarExpr,
@@ -770,6 +772,17 @@ def test_expression_traversal_direct_child_classification_matches_exprnode_union
 
     assert leaf_expr_types | child_expr_types == expr_types
     assert leaf_expr_types.isdisjoint(child_expr_types)
+
+
+@pytest.mark.parametrize("with_join", [False, True])
+def test_observer_direct_children_follow_source_reviewer_and_optional_join(with_join):
+    source, reviewer, join = _name("source"), _name("reviewer"), _name("join")
+    expr = ObserverExpr(
+        source_name="work", source_expr=source, reviews_name="reviews", context_name="ctx",
+        reviewer_expr=reviewer, join_expr=join if with_join else None,
+        every_ms=1000, max_visits=2, span=_test_span("observer"), form_path=FORM_PATH,
+    )
+    assert _traversal_module().iter_child_exprs(expr) == (source, reviewer, *((join,) if with_join else ()))
 
 
 @pytest.mark.parametrize(

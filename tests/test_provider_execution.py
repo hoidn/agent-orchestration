@@ -536,9 +536,25 @@ class TestProviderExecutor:
         assert (invocation.input_mode, invocation.prompt, "the prompt" in invocation.command) == (
             InputMode.STDIN, "the prompt", False)
 
+    def test_open_input_pi_prepares_rpc_with_the_prompt_on_standard_input(self):
+        opened = self.registry.plain_call("pi", open_input=True)
+        assert self.registry.opens_input("pi")
+        assert opened is not self.registry.plain_call("pi")
+        assert opened.command[0] == "pi" and opened.command[opened.command.index("--mode") + 1] == "rpc"
+        invocation, error = self.executor.prepare_invocation(
+            "pi", ProviderParams(params={"model": "test-model"}), {}, "the prompt",
+            open_input=OpenInput(frame=lambda text, line: b""))
+
+        assert error is None
+        assert invocation.command[0] == "pi" and invocation.command[invocation.command.index("--mode") + 1] == "rpc"
+        assert "--no-session" in invocation.command
+        assert "-p" not in invocation.command
+        assert (invocation.input_mode, invocation.prompt, "the prompt" in invocation.command) == (
+            InputMode.STDIN, "the prompt", False)
+
     def test_open_input_every_other_builtin_resolves_as_without_the_argument(self):
         others = [name for name in self.registry.list_providers()
-                  if name not in ("claude_unrestricted_workspace", "agy")]
+                  if name not in ("claude_unrestricted_workspace", "agy", "pi")]
         assert [name for name in others
                 if self.registry.plain_call(name, open_input=True) is not self.registry.plain_call(name)
                 or self.registry.opens_input(name)] == []
