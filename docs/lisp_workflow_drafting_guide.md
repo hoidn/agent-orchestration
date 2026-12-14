@@ -258,7 +258,7 @@ What stays outside the file, and limits to know:
   `providers.<name>` to a provider template
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
   without a flag ([CLI](../specs/cli.md)). A call bound to
-  `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
+  `claude_unrestricted_workspace`, `agy` or `pi` (plain, or in the task turn of a
   two-turn call) can be messaged while it runs, unless the run is started with
   `--no-chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
@@ -2555,6 +2555,16 @@ remain excluded. Historical target-2.23 Q5 fixtures and results remain historica
 
 ### Two-Turn Contract Delivery
 
+For Pi, bind `{"providers.review": "pi"}` in `providers.json` and name an explicit
+`:model` on the call. Default calls accept `orchestrator message RUN_ID TEXT`
+through RPC; `--no-chat` uses closed JSON, and explicit `--chat` uses Pi's own
+TUI for the two-turn task. Contract/correction launches resume the same checked
+native file. Agent turns stay closed. `pi_plain` is the unmetered text opt-out;
+`pi_metered` is the closed JSON opt-out for ordinary calls. Both retain metered
+session support for two-turn delivery. See the [Pi contract](../specs/providers.md#pi-transport-and-sessions)
+for native-path validation, subscription configuration and TUI limits. Pi is
+covered by stand-ins and synthetic SDK probes, not live model qualification.
+
 To let a model work on the task without the result file's shape in view, and to have a result
 that fails validation corrected in the session that did the work, add `:delivery :two-turn`. Nothing
 else changes, in the source or in `providers.json`:
@@ -2569,7 +2579,7 @@ else changes, in the source or in `providers.json`:
 The call runs two processes in one session (three if its first result fails validation), under one
 2400-second deadline: the task, then the output contract, then at most one correction quoting the
 validator's message. The template must have session support with a resume command
-(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, their `_metered` and `_plain`
+(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, `pi`, their `_metered` and `_plain`
 twins and the built-in `codex` templates), and the call is metered on any of them; any other is refused `provider_two_turn_unsupported` before the step
 starts. The [providers contract](../specs/providers.md#two-turn-contract-delivery) and the
 [design](design/provider_two_turn_contract_delivery.md) own the details.
@@ -4021,3 +4031,77 @@ Author typed compositions over admitted effects, lexical values, explicit
 outcomes and bounded control. Keep runtime bookkeeping and report parsing out
 of domain code. A helper's existence at another target does not make its
 resource, publication or session effects available on the evaluated route.
+
+<a id="observe-one-provider-call"></a>
+
+## Observe a call or sequential task
+
+Use [`live.orc`](../experiments/consistency_decisions/observer/live.orc) for one
+Codex writer with a continuing Codex consistency reviewer. Allocate the monitor
+before the group, then write `(with-observer (monitor :every "5m" :max 4)
+"Run $consistency-quality-pass if warranted. Defer work in progress." SOURCE)`.
+`SOURCE` is a composed provider call or a direct `let*` sequence of provider calls
+and commands ending in `String`; the result has
+`value` and ordered `reviews` fields. A string instruction yields string reviews;
+a typed prompt retains its review type. Provider/agent shorthand accepts one
+prompt and uses the existing provider launch defaults; use `provider-result` to
+pin per-call model, effort or timeout.
+
+Keep the one-call example for a single writer. To follow successive authors,
+use [`live-sequence.orc`](../experiments/consistency_decisions/observer/live-sequence.orc):
+
+```lisp
+(with-observer (monitor :every "5m" :max 4)
+  "Run $consistency-quality-pass if warranted. Defer work in progress."
+  (let* ((draft (providers.codex (write-guide :brief brief)))
+         (finished (providers.codex (revise-guide :draft draft))))
+    finished))
+```
+
+Direct `command-result` bindings can run between calls. The same monitor,
+clock, cursor and visit cap follow the sequence. The final visit follows the
+expression's return, including a pure suffix; the last effect alone cannot
+finish observation. Provider retries use the ordinary invocation budget;
+commands retry through `resume` after their failure is corrected. Resume reuses
+committed authors and marks any lost buffered evidence as a recovery gap.
+
+The explicit equivalent is `(parallel ((work SOURCE) (reviews (watch (ctx work)
+:every "5m" :max 4 (monitor "Review." :context ctx)))) JOIN)`, with a pure `JOIN`
+that reads `work` and `reviews`. `Observation` is lexical evidence, not a value to
+return, store or pass elsewhere. Existing procedures named `parallel`, `watch` or
+`with-observer` keep their meaning.
+
+Every provider source and the reviewer require unmodified built-in metered Codex or Pi profiles;
+either can review either provider. Pi requires an explicit `:model` on its call or agent allocation.
+The example's `$consistency-quality-pass` instruction relies on Codex skill discovery.
+Pi disables ambient skills (`--no-skills`): supply review criteria in the prompt
+or give the reviewer a readable file path containing them.
+Before launching,
+`run` and `run --dry-run` disclose the source, recipient, shared data, file access
+and cap. The runtime checks the first source and reviewer timeouts before starting work;
+later data-dependent timeouts are checked when reached. Provider attempts default
+to 600 seconds. Interim observation requires two provider slots; `:max 1`
+reserves a completion-only visit. Every attempt uses ordinary metering and spend
+stops. Busy ticks coalesce; starts alone do not trigger interim review. Progress,
+outcomes and retries do. The last visit is reserved for completion. A fast
+writer may receive only that final review.
+
+Review tools use Codex native read-only sandboxing or Pi's trusted local
+`read,grep,find,ls` allowlist with ambient extensions disabled. Pi has no OS
+filesystem isolation. The host saves only Pi's settled last assistant response
+as the typed result, excluding earlier prose. Progress
+can contain sensitive prose; current files can change during review. There is no
+confidentiality guarantee. Reports show provisional committed reviews until the
+join and preserve the writer's result on reviewer failure. An empty committed
+finding is distinct from a failed or incomplete review. Resume reuses settled
+turns, preserves frozen inputs and does not generate downtime ticks. Uncertain
+native continuations can block recovery; it never silently resets the monitor.
+
+See the [launch command](../experiments/consistency_decisions/README.md#observe-a-live-writer),
+[DSL contract](../specs/dsl.md#one-call-observation-target-240) and
+[current design and proposed extensions](design/workflow_lisp_structured_concurrency.md).
+Effects hidden in helper procedures, effectful branches or loops, agent sources,
+nested groups, host input, child runs and general fan-out are not admitted. Interactive `--chat` task
+turns refuse; use headless calls (the example uses `--no-chat`). Qualification uses stand-ins;
+the sequential [replay](../experiments/consistency_decisions/observer/observer.orc)
+remains available.

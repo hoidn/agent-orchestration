@@ -677,6 +677,12 @@ class ProcedureCallExpr:
     form_path: tuple[str, ...]
     expansion_stack: ExpansionStack = ()
     authored_callee_span: SourceSpan | None = field(default=None, compare=False)
+    operator_is_lexical_binding: bool = field(
+        default=False,
+        compare=False,
+        repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
     retained_reference_actuals: tuple[tuple[str, "ExprNode"], ...] = field(
         default=(), repr=False, compare=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True},
@@ -893,6 +899,24 @@ class SessionArtifactSpec:
 
 
 @dataclass(frozen=True)
+class ObserverExpr:
+    source_name: str
+    source_expr: "ExprNode"
+    reviews_name: str
+    context_name: str
+    reviewer_expr: "ExprNode"
+    join_expr: "ExprNode | None"
+    every_ms: int
+    max_visits: int
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+    result_type_ref: "TypeRef | None" = None
+    review_type_ref: "TypeRef | None" = None
+    reviewer_context_supplied: bool = False
+
+
+@dataclass(frozen=True)
 class AgentExpr:
     """One run-local agent allocation over a statically resolved provider extern."""
 
@@ -953,6 +977,7 @@ class ProviderResultExpr:
         default=None,
         metadata={"json_omit_if_none": True},
     )
+    observation_source: str | None = field(default=None, metadata={"json_omit_if_none": True})
     agent_origins: tuple[str, ...] | None = field(default=None, metadata={"json_omit_if_none": True})
     return_spec: ReturnSpec | None = field(
         default=None,
@@ -1139,7 +1164,8 @@ class LoopRecurExpr:
 
 
 ExprNode = (
-    NameExpr
+    ObserverExpr
+    | NameExpr
     | LiteralExpr
     | EnumMemberExpr
     | FieldAccessExpr
@@ -1434,10 +1460,18 @@ def _elaborate_list(
             form_path=form_path,
             expansion_stack=datum.expansion_stack,
         )
+    if (head.resolved_name in {"parallel", "with-observer", "watch"}
+            and head.resolved_name not in procedure_names | session_state.function_names
+            and head.resolved_name not in available_names):
+        from .observer import elaborate_observer
+        return elaborate_observer(datum, form_path=form_path, bound_names=bound_names,
+            procedure_names=procedure_names, session_state=session_state)
     form_spec = get_form_spec(
         head.resolved_name,
         target_dsl_version=session_state.target_dsl_version,
     )
+    if head.resolved_name in {"parallel", "with-observer", "watch"}:
+        form_spec = None  # The unshadowed forms returned above; keep existing lexical calls.
     if head.resolved_name in _PRIVATE_EXPANSION_FORM_OWNERS:
         if not _has_packaged_private_form_origin(head):
             _raise_error(
@@ -1529,6 +1563,7 @@ def _elaborate_list(
             bound_names=bound_names,
             procedure_names=procedure_names,
             session_state=session_state,
+            operator_is_lexical_binding=True,
         )
     if (retired := retired_form_message(head.resolved_name, head.display_name)) is not None:
         _raise_error(
@@ -1852,8 +1887,10 @@ def _route_run_ref(
 
 def _elaboration_route_handlers() -> dict[str, _ElaborationRouteHandler]:
     from .agent_forms import _elaborate_agent
+    from .observer import elaborate_observer
 
     return {
+        "observer": elaborate_observer,
         "record": _elaborate_record,
         "pure_op": _elaborate_pure_op,
         "list": _elaborate_list_constructor,
@@ -4057,6 +4094,7 @@ def _elaborate_procedure_call(
     bound_names: frozenset[str],
     procedure_names: frozenset[str],
     session_state: ElaborationSessionState,
+    operator_is_lexical_binding: bool = False,
 ) -> ProcedureCallExpr:
     callee_identifier = syntax_identifier(datum.items[0])
     assert callee_identifier is not None
@@ -4090,6 +4128,7 @@ def _elaborate_procedure_call(
             datum,
             callee_identifier,
         ),
+        operator_is_lexical_binding=operator_is_lexical_binding,
     )
 
 

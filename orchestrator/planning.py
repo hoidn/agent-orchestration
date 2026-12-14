@@ -362,6 +362,11 @@ def _select_bound(b: _Bound, node: dict) -> int:
     return b.value(node["cond"]) + max(arms)
 
 
+def _par_group_bound(b: _Bound, node: dict) -> int:
+    raise PlanRuleError("plan_effect_unsupported", _span(node),
+                        "observer groups are not supported by the plan card")
+
+
 AST_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
     "let": lambda b, n: b.value(n["value"]) + b.ast(n["body"]),
     "if": lambda b, n: b.value(n["cond"]) + max(b.ast(n["then"]), b.ast(n["else"])),
@@ -372,6 +377,7 @@ AST_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
     "jump": lambda b, n: b.values(n["args"]),
     "continue": lambda b, n: b.values(n["args"]),
     "par-map": _par_map_bound,
+    "par-group": _par_group_bound,
     "loop": _loop_bound,
 }
 VALUE_BOUND: dict[str, Callable[[_Bound, dict], int]] = {

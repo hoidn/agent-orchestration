@@ -81,6 +81,9 @@ FORMS_WRITTEN = {
 }
 
 FORMS_NOT_EXPOSED = {
+    "with-observer": "The observation group has no Python authoring surface; " + _ORC_ONLY,
+    "parallel": "Python exposes independent parallel maps, not observation groups; " + _ORC_ONLY,
+    "watch": "Observation context is currently authored in .orc only; " + _ORC_ONLY,
     "agent": "No reference workflow needs one conversation across steps (design, Agent Sessions And "
              "Procedure References); " + _ORC_ONLY,
     "cond": "Nested `when` writes the same branches",

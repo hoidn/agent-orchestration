@@ -310,6 +310,9 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
                                                    run_ref_root=run_ref_root, run_files=run_files)
         authority = replace(authority, accept_changes=bool(accept_changes), plan_accepted=token is not None)
         _warn_changed_interpreters(authority)
+        from orchestrator.workflow.evaluated.observer import launch_notices
+        for notice in launch_notices(authority.program):
+            say(notice)
         reporter.announce(lazy=True)
         planned = authority
         exit_code, _ = _execute_reported(
@@ -389,6 +392,14 @@ def run_evaluated_workflow(
     bound_inputs = _bind_launch_inputs(built.program, args, resume_request, workspace, reserved)
     if _externs_unresolved(built, request):
         return 2, None, None, {}
+    from orchestrator.workflow.evaluated.observer import require_enabled, launch_notices
+    try:
+        require_enabled(built.program, interactive=getattr(args, 'chat', False) is True)
+    except (ValueError, _PreflightRefusal) as exc:
+        logger.error("[%s] %s", getattr(exc, 'code', 'observer_preflight_failed'), exc)
+        return 2, None, None, {}
+    for notice in launch_notices(built.program):
+        say(notice)
     if getattr(args, "dry_run", False):
         if getattr(args, "terminal_lines", False):
             say(f"checked {built.program.tree['entry']}  {len(built.program.sites)} effect sites")

@@ -53,6 +53,7 @@ from ..expressions import (
     ProcedureCallExpr,
     ProviderBundlePathExpr,
     ProviderResultExpr,
+    ObserverExpr,
     RequestInputExpr,
     RecordUpdateExpr,
     RecordExpr,
@@ -151,6 +152,7 @@ from .model import (
     WccPureOp,
     WccRecJoin,
     WccParallelMap,
+    WccParallelGroup,
     WccRecordAtom,
     WccSelect,
     WccSelectArm,
@@ -667,6 +669,10 @@ def _close_provider_groups_in_body(
                 context=context,
             ),
         )
+    if isinstance(body, WccParallelGroup):
+        return replace(body, source_body=_close_provider_groups_in_body(body.source_body, context=context),
+            watch_body=_close_provider_groups_in_body(body.watch_body, context=context),
+            join_body=_close_provider_groups_in_body(body.join_body, context=context))
     if isinstance(body, WccParallelMap):
         return replace(body,
             workspace_body=_close_provider_groups_in_body(body.workspace_body, context=context),
@@ -1934,6 +1940,12 @@ def _elaborate_expr_to_body(
             compile_time_bindings=compile_time_bindings,
             active_phase_scope=active_phase_scope,
         )
+    if isinstance(expr, ObserverExpr):
+        from ..observer import elaborate_group_body
+        return elaborate_group_body(expr, scope=scope, type_env=type_env, value_env=value_env,
+            workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
+            effect_summary=effect_summary, procedure_edges_by_site=procedure_edges_by_site,
+            compile_time_bindings=compile_time_bindings, active_phase_scope=active_phase_scope)
     if isinstance(expr, ListMapEffectExpr):
         return _elaborate_parallel_map_to_body(
             expr, scope=scope, type_env=type_env, value_env=value_env,
@@ -5448,7 +5460,7 @@ def _replace_halts_with_jump(
                 scope=scope.child_scope("join-cont", authored_binding_name=body.join_name),
             ),
         )
-    if isinstance(body, (WccRecJoin, WccParallelMap)):
+    if isinstance(body, (WccRecJoin, WccParallelMap, WccParallelGroup)):
         return body
     if isinstance(body, WccHalt):
         return WccJump(
@@ -6505,6 +6517,8 @@ def _elaborate_effect_expr_to_binding_value(
         )
     if isinstance(expr, ProviderResultExpr):
         operation_payload = {"return_spec": expr.return_spec}
+        if expr.observation_source is not None:
+            operation_payload["observation_source"] = expr.observation_source
         if isinstance(expr.prompt, PromptApplicationExpr):
             from orchestrator.workflow.prompt_fragment_contract import _RENDERERS_BY_KIND
 
@@ -7407,6 +7421,8 @@ def _infer_expr_type(
             workflow_return_types=workflow_return_types,
             procedure_return_types=procedure_return_types,
         )
+    if isinstance(expr, ObserverExpr):
+        return expr.result_type_ref
     if isinstance(expr, RunRefExpr):
         return resolve_unique_run_ref_site_metadata(
             expr,

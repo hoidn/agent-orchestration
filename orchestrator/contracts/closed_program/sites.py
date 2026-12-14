@@ -152,6 +152,10 @@ def _call_nodes(value: Any):
     elif kind in {"jump", "continue"}:
         for argument in value["args"]:
             yield from _value_calls(argument)
+    elif kind == "par-group":
+        yield from _call_nodes(value["source"]["body"])
+        yield from _call_nodes(value["watch"]["body"])
+        yield from _call_nodes(value["join"])
     elif kind == "par-map":
         yield from _value_calls(value["source"])
         yield from _value_calls(value["workspace"])
@@ -243,6 +247,10 @@ class _SiteWalker:
             body_effect = self._body_has_effect(node["body"])
             cont_effect = self._body_has_effect(node["cont"])
             return body_effect or cont_effect
+        if kind == "par-group":
+            effects = [self._body_has_effect(node["source"]["body"]),
+                self._body_has_effect(node["watch"]["body"]), self._body_has_effect(node["join"])]
+            return any(effects)
         if kind == "par-map":
             self._require_pure_value(node["source"])
             self._require_pure_value(node["workspace"])
@@ -363,6 +371,17 @@ class _SiteWalker:
                     _Scope(),
                 )
             self.walk_body(definition, node["cont"], prefix, scope)
+        elif kind == "par-group":
+            label = scope.label(node["source"]["name"], node["label"])
+            group = (*prefix, f"par-group:{label}")
+            node["source"]["site"] = SEPARATOR.join((*group, "source"))
+            node["watch"]["site"] = SEPARATOR.join((*group, "watch[*]"))
+            for turn in _ast_nodes(node["watch"]["body"]):
+                if turn.get("class") == "agent_turn" and "observation" in turn:
+                    turn["observation"]["site"] = node["source"]["site"]
+            self.walk_body(definition, node["source"]["body"], (*group, "source"), _Scope())
+            self.walk_body(definition, node["watch"]["body"], (*group, "watch[*]"), _Scope())
+            self.walk_body(definition, node["join"], (*group, "join"), _Scope())
         elif kind == "par-map":
             if self._body_has_effect(node["body"]):
                 label = scope.label(node["binder"], node.get("label"))

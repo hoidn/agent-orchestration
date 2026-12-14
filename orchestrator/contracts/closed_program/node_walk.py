@@ -35,6 +35,10 @@ def _ast_nodes(body: dict[str, Any]):
     elif kind in {"jump", "continue"}:
         for argument in body["args"]:
             yield from _value_nodes(argument)
+    elif kind == "par-group":
+        yield from _ast_nodes(body["source"]["body"])
+        yield from _ast_nodes(body["watch"]["body"])
+        yield from _ast_nodes(body["join"])
     elif kind == "par-map":
         yield from _value_nodes(body["source"])
         yield from _value_nodes(body["workspace"])

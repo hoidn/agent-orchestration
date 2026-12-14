@@ -181,6 +181,8 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     view.update(updated_at=_timestamp(times[-1]) if times else header["started_at"],
                 status=_status(snapshot, halted, active), memo_offset=snapshot.complete_bytes,
                 steps=_effect_rows(snapshot), next_effect=next_effect)
+    if snapshot.observer_opens:
+        view['observations'] = _observations(snapshot, view['steps'])
     if view["status"] == "running":
         _retry_times(view["steps"], snapshot)
     if snapshot.lineage.record_offsets:
@@ -209,6 +211,34 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     if cleanup:
         view['run_ref_cleanup'] = cleanup
     return view
+
+
+def _observations(snapshot, steps):
+    """Only checked journal facts decide whether a review finished or remains provisional."""
+    rows = []
+    for group, opened in snapshot.observer_opens.items():
+        visits = []
+        for entry in snapshot.observer_visits.values():
+            row = entry.data
+            if row['group'] != group:
+                continue
+            visits.append(_observation_visit(row, steps.get(row['identity'], {})))
+        complete = bool(visits and visits[-1]['final'] and all(v['status'] == 'completed' for v in visits))
+        failed = any(v['status'] == 'failed' for v in visits)
+        for visit in visits:
+            visit['provisional'] = not complete
+        closed = snapshot.observer_closes.get(group)
+        row = dict(source=group, reviewer=opened.data['watch_site'], max_visits=opened.data['maximum'],
+            status='completed' if complete else ('failed' if failed else 'review_incomplete'), visits=visits)
+        if closed is not None:
+            row['source_result'] = closed.data['value']
+        rows.append(row)
+    return rows
+
+
+def _observation_visit(row, step):
+    return dict(ordinal=row['ordinal'], final=row['final'], status=step.get('status', 'pending'),
+        **{key: step[key] for key in ('value', 'error') if key in step})
 
 
 # The call policy a row carries: what its label names, and what decides whether it opens its input (dashboard_chat I1).

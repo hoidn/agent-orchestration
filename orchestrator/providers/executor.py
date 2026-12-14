@@ -68,6 +68,7 @@ logger = logging.getLogger(__name__)
 # Codex lookup from globbing many rollouts; an agy conversation id is a plain token.
 _SESSION_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _AGY_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_PI_THINKING_LEVELS = frozenset({"off", "minimal", "low", "medium", "high", "xhigh", "max"})
 
 
 def _require_session_id(value: Any, form: "re.Pattern[str]", what: str) -> None:
@@ -133,6 +134,22 @@ def _locate_source(cli: str, adapter: Any, session_id: str) -> _ForkSource:
         open(found.path, "rb").close()
     except OSError as exc:
         raise source.unreadable(exc) from None
+    return source
+
+
+def _pi_source(session_id: str) -> _ForkSource:
+    """Pi must resume an exact checked path; UUID lookup across workspaces may prompt to fork."""
+    from .native_store import NativeStoreError, native_store_adapter
+
+    _require_session_id(session_id, _SESSION_UUID, "a canonical session UUID")
+    adapter = native_store_adapter(ProviderSessionMetadataMode.PI_JSON_STDOUT.value)
+    try:
+        source = _locate_source("pi", adapter, session_id)
+        head = adapter.head(source.path)
+    except NativeStoreError as exc:
+        raise ProviderSessionRefusal("provider_session_not_found", "Pi native session cannot be verified") from exc
+    if head.locator != session_id or head.open_turn or head.position is None:
+        raise ProviderSessionRefusal("provider_session_not_found", "Pi native session has no safe completed head")
     return source
 
 
@@ -489,6 +506,8 @@ class ProviderExecutor:
         provider_session_identity: Optional[Tuple[int, int]] = None,
         fork_session: Optional[str] = None,
         open_input: Optional[OpenInput] = None,
+        on_progress: Optional[Callable[[str, str], None]] = None,
+        reviewer: bool = False,
     ) -> Tuple[Optional[ProviderInvocation], Optional[Dict[str, Any]]]:
         """
         Prepare a provider invocation.
@@ -509,6 +528,8 @@ class ProviderExecutor:
             timeout_sec: Execution timeout
             provider_call_policy: Closed compiler-owned provider/runtime policy;
                 only model and effort are translated into the invocation
+            reviewer: Checked observer turn using trusted native read-only tools and final-answer result
+            on_progress: Scoped public progress/tool-name sink; the coordinator stamps event identities
 
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
@@ -521,6 +542,17 @@ class ProviderExecutor:
                 "message": f"Provider '{provider_name}' not found",
                 "context": {"provider": provider_name}
             }
+
+        if reviewer:
+            try:
+                self.reviewer_preflight(provider_name)
+            except ProviderSessionRefusal as exc:
+                return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
+            if session_request is None or open_input is not None or fork_session is not None:
+                return None, {"type": "observer_reviewer_unsupported", "message": "reviewer turns require closed input and their own session", "context": {"provider": provider_name}}
+            result_path = (env or {}).get("ORCHESTRATOR_OUTPUT_BUNDLE_PATH")
+            if not result_path or not Path(result_path).is_absolute():
+                return None, {"type": "observer_reviewer_result_invalid", "message": "reviewer requires an absolute private result path", "context": {"provider": provider_name}}
 
         translated_policy: Dict[str, str] = {}
         policy_fragments: Dict[str, Tuple[str, ...]] = {}
@@ -568,6 +600,14 @@ class ProviderExecutor:
             }
 
         try:
+            effort = self._prepared_canonical_policy_value(provider, substituted_params, "effort")
+            if (
+                provider_name in {"pi", "pi_metered", "pi_plain"}
+                and self.registry.is_builtin(provider_name)
+                and effort is not None
+                and effort not in _PI_THINKING_LEVELS
+            ):
+                raise ValueError(f"pi effort must be one of: {', '.join(sorted(_PI_THINKING_LEVELS))}")
             prepared_provider_policy = PreparedProviderPolicy(
                 provider_name=provider_name,
                 model=self._prepared_canonical_policy_value(
@@ -575,11 +615,7 @@ class ProviderExecutor:
                     substituted_params,
                     "model",
                 ),
-                effort=self._prepared_canonical_policy_value(
-                    provider,
-                    substituted_params,
-                    "effort",
-                ),
+                effort=effort,
                 timeout_sec=timeout_sec,
                 input_mode=provider.input_mode.value,
             )
@@ -641,6 +677,15 @@ class ProviderExecutor:
             from .omp_launch import neutral_conf_root
             provider_conf_root = self.no_tools_conf_root or neutral_conf_root()
 
+        command_session_id = session_request.session_id if session_request is not None else fork_session
+        pi_session = metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+        pi_fork = provider.command[:1] == ["pi"] and fork_session is not None
+        if command_session_id is not None and (pi_session or pi_fork):
+            try:
+                command_session_id = str(_pi_source(command_session_id).path.absolute())
+            except ProviderSessionRefusal as exc:
+                return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
+
         # Build command with substitution
         command, missing_placeholders, invalid_prompt = self._build_command(
             command_template=command_template,
@@ -648,7 +693,7 @@ class ProviderExecutor:
             params=substituted_params,
             context=context,
             prompt=prompt_content,
-            session_id=session_request.session_id if session_request is not None else fork_session,
+            session_id=command_session_id,
             provider_session_dir=provider_session_dir,
             provider_conf_root=provider_conf_root,
         )
@@ -687,6 +732,14 @@ class ProviderExecutor:
                 "message": f"Missing placeholders: {', '.join(missing_placeholders)}",
                 "context": {"missing_placeholders": missing_placeholders}
             }
+
+        if reviewer:
+            if metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value:
+                command.extend(["--tools", "read,grep,find,ls"])
+            else:
+                command = [token for token in command if token != "--dangerously-bypass-approvals-and-sandbox"]
+                command[2:2] = ["--sandbox", "read-only"]
+                command.extend(["--output-last-message", result_path])
 
         # Resolve secrets and check for missing (AT-41,42,54,55)
         secrets_context = self.secrets_manager.resolve_secrets(
@@ -784,6 +837,7 @@ class ProviderExecutor:
                 inherited_fd_authority=attempt_authority,
                 env_unset=tuple(provider.env_unset),
                 open_input=open_input,
+                on_progress=on_progress,
             )
         except (TypeError, ValueError) as exc:
             self._remove_prepared_omp_roots(empty_cwd, attempt_authority)
@@ -1174,15 +1228,20 @@ class ProviderExecutor:
             )
         return value
 
+    def reviewer_preflight(self, provider_name: str) -> None:
+        """Reject unsupported reviewers before the coordinator starts its source branch."""
+        if not self.registry.supports_observer_reviewer(provider_name):
+            raise ProviderSessionRefusal("observer_reviewer_unsupported", "observer reviewer requires a built-in Codex or Pi session provider")
+
     def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
                           continue_session: Optional[str] = None, two_turn: bool = False) -> Optional[_ForkSource]:
         """Judge a call from an existing session before `started` (provider_call_fork_session design D5, D9).
 
         Resolves the template as `prepare_invocation` does. Returns a fork's located source (it opens; nothing is
         read), None otherwise; raises ProviderSessionRefusal. An agy fork needs `tmux` on the `PATH` and finds its
-        source by file name in `$HOME/.gemini/antigravity-cli/conversations`; a Claude or Codex fork reads the
-        native store (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` or the default homes) and cannot deliver in two turns
-        (`two_turn`).
+        source by file name in `$HOME/.gemini/antigravity-cli/conversations`; Claude, Codex and Pi forks use the
+        native store and cannot deliver in two turns (`two_turn`). Pi also checks a closed native head before
+        either a fork or an append, and resolves the UUID to an exact path at preparation.
         """
         from .native_store import native_store_adapter
 
@@ -1192,7 +1251,10 @@ class ProviderExecutor:
         if continue_session is not None:
             if not continues_sessions(template):
                 raise ProviderSessionRefusal("provider_session_continue_unsupported", f"provider {provider_name!r} "
-                    "cannot append to a session: only an `agy` template with a resume command can")
+                    "cannot append to a session: only an `agy` or `pi` template with a resume command can")
+            if template.command[:1] == ["pi"]:
+                _pi_source(continue_session)
+                return None
             _require_session_id(continue_session, _AGY_CONVERSATION_ID, "an agy conversation id")
             return None
         if forks_in_tui(template):
@@ -1204,7 +1266,10 @@ class ProviderExecutor:
         if two_turn:
             raise ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {provider_name!r} cannot "
                 "fork with two-turn delivery: only an `agy` fork delivers in two turns")
-        adapter = native_store_adapter(fork_store(template))
+        mode = fork_store(template)
+        if template.command[:1] == ["pi"]:
+            return _pi_source(fork_session)
+        adapter = native_store_adapter(mode)
         _require_session_id(fork_session, _SESSION_UUID, "a canonical session UUID")
         return _locate_source(template.command[0], adapter, fork_session)
 
@@ -1392,6 +1457,10 @@ class ProviderExecutor:
                 },
             }
         try:
+            effort = self._prepared_canonical_policy_value(provider, substituted_params, "effort")
+            if (provider_name in {"pi", "pi_metered", "pi_plain"} and self.registry.is_builtin(provider_name)
+                    and effort is not None and effort not in _PI_THINKING_LEVELS):
+                raise ValueError(f"pi effort must be one of: {', '.join(sorted(_PI_THINKING_LEVELS))}")
             prepared_provider_policy = PreparedProviderPolicy(
                 provider_name=provider_name,
                 model=self._prepared_canonical_policy_value(
@@ -1804,6 +1873,8 @@ class ProviderExecutor:
                 tool_activity_callback=_emit_tool_activity if shown else None,
                 expectation=invocation.omp_transport_expectation,
                 acknowledgment_callback=getattr(open_writer, "acknowledge", None),
+                on_progress=invocation.on_progress,
+                expected_session_id=expected_session_id,
             )
             if accumulator is not None and controlled:
                 control.publish_session_snapshot(accumulator.snapshot())
@@ -3179,6 +3250,8 @@ class ProviderExecutor:
                     else None
                 ),
                 expectation=invocation.omp_transport_expectation,
+                on_progress=invocation.on_progress,
+                expected_session_id=self._expected_session_id(invocation),
             )
         omp_mode = (
             invocation.metadata_mode

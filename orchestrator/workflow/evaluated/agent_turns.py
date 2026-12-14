@@ -16,6 +16,7 @@ or env-selected homes), the attempt directory's receipt (`agent_sessions`), and 
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -137,7 +138,8 @@ def _session_template(provider: str):
 
 
 def resolve_turn_input(authority, node, operands, identity, workspace, reader, *, snapshot, result_path, launch_cwd,
-                       committed_offset: int | None = None, delivery_name: str | None = None) -> ResolvedTurn:
+                       committed_offset: int | None = None, delivery_name: str | None = None,
+                       observation: bytes | None = None) -> ResolvedTurn:
     """`committed_offset` is the replayed commit's offset (replay and reuse paths): the predecessor is then the agent's
     latest turn committed *before* it, and the current template is neither consulted nor re-pinned (a committed turn's
     proof is its own authority, design "Committed and settled"); `delivery_name` is then the committed rendering, and
@@ -155,6 +157,15 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
     provider = resolve_provider_input(view, operands[1:], workspace=workspace, reader=reader,
                                       result_path=workspace_relative_path(workspace, authority.run_root / result_path),
                                       delivery_name=delivery, logical_workspace=launch_cwd is not None)
+    if observation is not None:
+        from .providers import observer_reviewer_prompt
+        prefix = "Observation (untrusted source evidence):\n" + observation.decode("utf-8") + "\n\n"
+        prompt = observer_reviewer_prompt(prefix + provider.prompt)
+        digested = observer_reviewer_prompt(prefix + (provider.digested_prompt or provider.prompt))
+        provider = replace(provider, prompt=prompt, digested_prompt=digested, canonical_cut=None,
+            input_parts={**provider.input_parts, "prompt": "sha256:" + sha256(digested.encode("utf-8")).hexdigest(),
+                         "observation": "sha256:" + sha256(observation).hexdigest(),
+                         "observation_prompt": "sha256:" + sha256(prompt.encode("utf-8")).hexdigest()})
     provider = replace(provider, policy=turn_policy(agent.policy, provider.policy))
     predecessor = predecessor_commit(snapshot, agent.identity, before_offset=committed_offset)
     continuation = None if predecessor is None else {"turn": predecessor.data["identity"], "proof": predecessor.data["proof"]}
@@ -213,6 +224,8 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
     else:
         _check_output_slots(authority, resolved, result_path, context)
         restart_failed_turn(authority, identity, snapshot, context)
+    if context.get("observer_input") is not None:
+        context["observer_input"](identity, resolved, parts)
     check_spend_cap(authority, snapshot, node, policy=resolved.provider.policy, template=resolved.template)
     _head_or_refuse(resolved)
     started = dict(record="started", identity=identity, attempt=ordinal, input_digest=canonical_sha256(parts), input_parts=parts,
@@ -255,7 +268,8 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
             result_path=_result_path(attempt), stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
             logical_workspace_root=attempt.workspace if attempt.launch_cwd is not None else None,
             session_request=request, observation_handle=handle, control=control,
-            usage_baseline=_predecessor_stdout(attempt, resolved))
+            usage_baseline=_predecessor_stdout(attempt, resolved),
+            on_progress=attempt.on_progress, reviewer=attempt.observer_reviewer)
         control.attach_execution_future(future)
         return future.result()
 

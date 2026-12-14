@@ -16,7 +16,8 @@ from orchestrator.workflow.evaluated.closure_evidence import validate_implementa
 if TYPE_CHECKING:
     from orchestrator.workflow.evaluated.memo_reducer_lineage import Lineage
 
-_RECORDS = {"started", "committed", "failed", "suspended", "settled", "invalidated", "terminal", "rebased"}
+_RECORDS = {"started", "committed", "failed", "suspended", "settled", "invalidated", "terminal", "rebased",
+            "observer_open", "observer_frozen", "observer_input", "observer_closed"}
 
 _CLASSES = {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}
 
@@ -57,6 +58,9 @@ class MemoSnapshot:
     terminal: JournalEntry | None
     lineage: Lineage        # the class of any row, by the program that wrote it
     suspensions: dict[str, JournalEntry] = field(default_factory=dict)
+    observer_opens: dict[str, JournalEntry] = field(default_factory=dict)
+    observer_visits: dict[str, JournalEntry] = field(default_factory=dict)
+    observer_closes: dict[str, JournalEntry] = field(default_factory=dict)
 
 
 def is_coordinator_class(name: str) -> bool:
@@ -181,6 +185,7 @@ class _Reducer:
         self.unsettled: dict[tuple[str, int], JournalEntry] = {}
         self.terminal: JournalEntry | None = None
         self.next_ordinal: dict[str, int] = {}
+        self.observer_opens, self.observer_visits, self.observer_inputs, self.observer_closes = {}, {}, {}, {}
 
     def reduce(self, raw: bytes, start: int = 0) -> MemoSnapshot:
         """Fold the complete records after ``start``, the end of the prefix already folded."""
@@ -208,6 +213,9 @@ class _Reducer:
             self.terminal,
             Lineage(self.tables, tuple(self.record_offsets)),
             dict(self.suspensions),
+            dict(self.observer_opens),
+            dict(self.observer_visits),
+            dict(self.observer_closes),
         )
 
     def accept(self, entry: JournalEntry) -> None:
@@ -215,8 +223,13 @@ class _Reducer:
         kind = row.get("record")
         if not isinstance(kind, str) or kind not in _RECORDS:
             raise _inconsistent("record kind is missing or unknown")
-        if self.terminal is not None and kind not in {"started", "invalidated", "rebased"}:
+        if self.terminal is not None and kind not in {"started", "invalidated", "rebased"} and not (
+                kind.startswith("observer_") and self.terminal.data["outcome"] == "failed"):
             raise _inconsistent("record follows a terminal without reopening it")
+        if kind.startswith("observer_"):
+            from .memo_reducer_observer import accept
+            accept(self, entry)
+            return
         handlers = {
             "started": self.started,
             "committed": self.committed,
@@ -271,6 +284,8 @@ class _Reducer:
         _implementation_files(row["implementation_files"])
         _text(row["result_path"], "result_path")
         _finite_time(row["time"])
+        from .memo_reducer_observer import check_start
+        check_start(self, row)
         self.next_ordinal[identity] = attempt + 1
         self.latest[identity] = entry
         # A new ordinal is the durable retry boundary even if the last start tore
@@ -449,6 +464,8 @@ class _Reducer:
         if any(item.offset >= anchor and is_coordinator_class(item.data["effect_class"]) for item in self.active.values()):
             raise _inconsistent("invalidation range contains a committed coordinator")
         agents.check_invalidation_cut(self, anchor)
+        from .memo_reducer_observer import check_cut
+        check_cut(self, anchor)
 
     def class_at(self, offset: int, identity: str) -> str:
         from .memo_reducer_lineage import class_at
@@ -465,6 +482,8 @@ class _Reducer:
             _shape(row, {"record", "outcome", "value"})
             if not _json_value(row["value"]):
                 raise _inconsistent("terminal value is not finite JSON")
+            from .memo_reducer_observer import check_terminal
+            check_terminal(self)
         elif outcome == "failed":
             _shape(row, {"record", "outcome", "code", "message"})
             _text(row["code"], "terminal code")
@@ -499,7 +518,7 @@ def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=()) -> Memo
 # mutated again; snapshots share its JournalEntry rows, which consumers only read.
 _LAST: tuple[_Reducer, bytes] | None = None
 _STATE = ("entries", "active", "latest", "pending", "suspensions", "settlements", "unsettled", "next_ordinal",
-          "record_offsets")
+          "record_offsets", "observer_opens", "observer_visits", "observer_inputs", "observer_closes")
 
 
 def _resume_cached_prefix(reducer: _Reducer, raw: bytes) -> int:

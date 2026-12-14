@@ -1,21 +1,27 @@
 # Structured concurrency in ORC
 
-**Design proposal.** Let a persistent reviewer follow a task while it runs.
+**Current sequential observation design and proposed extensions.** Let a persistent reviewer follow a task while it runs.
 The caller chooses the work, the reviewer and the instruction. ORC delivers
 new evidence and manages both lifetimes. The reviewer decides when to act.
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
   "Run $consistency-quality-pass if warranted."
-  (execute-plan plan))
+  (writer (write-guide :brief brief)))
 ```
 
-This is the recommended authoring surface. The examples below are proposed
-syntax. Today the [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
-feeds supplied updates to one agent sequentially. The [parallel map](workflow_lisp_evaluated_execution.md#11-parallel-effects)
-runs independent items. The [capability matrix](../capability_status_matrix.md)
-tracks availability. The [implementation plan](../plans/2026-12-13-orc-structured-concurrency-plan.md)
-starts with a single writer call and a continuing reviewer.
+The implemented surface observes a direct sequential spine of noninteractive
+built-in Codex or Pi provider calls and commands returning `String`, with one
+preallocated continuing Codex or Pi agent. Both spellings
+below run through the public CLI with stand-ins; no live-provider qualification
+or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
+and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
+
+A helper-driven `execute-plan` body, effectful branches or loops and independent
+heterogeneous branches remain proposed. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
+stays runnable. Later sections describe the broader design where they exceed
+the current contract. The [capability matrix](../capability_status_matrix.md)
+tracks availability.
 
 ## Two ways to work together
 
@@ -33,15 +39,16 @@ one long call to a writer bound as a provider role.
   (writer (write-guide :brief brief)))
 ```
 
-The same monitor can follow a whole job once the runtime can attribute
-activity across steps.
+The same monitor follows direct sequential calls and commands, through retries
+and the expression's pure return:
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
   "Run $consistency-quality-pass if warranted."
   (let* ((brief (researcher (investigate :task task)))
-         (draft (author (write-guide :brief brief))))
-    (test-and-retry draft)))
+         (draft (author (write-guide :brief brief)))
+         (finished (author (revise-guide :draft draft))))
+    finished))
 ```
 
 Suppose the author adds dashboard messaging and plans to fix the guide next.
@@ -50,7 +57,8 @@ The monitor sees the failed check and the retry, even though neither belongs
 to the author's conversation. It gets a final look when the whole job ends.
 No commit, progress report or helper script is required.
 
-The body runs once. For a body returning `T` and an observer prompt returning
+The body runs once. The current body returns `String`; the broader design considers any shareable `T`.
+For a body returning `T` and an observer prompt returning
 `R`, success yields a record with `value: T` and `reviews: List[R]` in visit
 order. A literal prompt gives `R = String`. Show each committed reply as
 provisional advice in the run view. Workflow code receives the pair only
@@ -126,7 +134,8 @@ diagnostics. Keep the long form for explicit call options.
 A session ID alone can refer to different histories on retry. The
 [shared research design](shared_research_context.md#the-missing-handoff)
 explains the missing checkpoint guarantee. Keep live observation independent
-of native copying. A monitor can use a different provider from the author.
+of native copying. The current monitor and author require built-in metered Codex
+or Pi profiles, which can be combined across the two roles.
 
 ## What crosses the boundary
 
@@ -156,12 +165,16 @@ reasoning, operator input and unrelated sessions. Shared prose can still
 contain sensitive material. Treat it as untrusted data. The
 [display stream](../../specs/observability.md) cannot serve as execution input.
 
-For a consistency pass, the monitor needs to inspect current files. Require
-an enforced read-only workspace view and private scratch for its own result.
-A text-only profile can inspect only supplied evidence. Refuse a requested
-file review if write isolation is unavailable. A prompt or separate working
-directory alone cannot enforce the [host process boundary](../../specs/security.md).
-Files can change during inspection. Recheck the cited text before editing.
+For a consistency pass, the current monitor uses Codex native `--sandbox read-only`
+tools on the trusted host. The trusted installed CLI writes the typed final JSON
+through `--output-last-message` to the private attempt result path. Pi instead
+uses the trusted local `--tools read,grep,find,ls` allowlist with ambient extensions
+disabled; there is no OS filesystem isolation. The host writes only its settled
+last assistant text to the private result, preserving native recovery checks.
+These profiles are not a
+confidentiality or hostile-process boundary; no additional isolation backend or
+credential/session segregation is supplied. Files can change during inspection.
+Recheck cited text before editing. Other access profiles remain proposed.
 
 ## Scheduling and completion
 
@@ -280,8 +293,10 @@ The `execute-plan` example is the target for this broader capability.
 Existing [overlap](../../tests/test_workflow_evaluated_parallel.py),
 [activity](../../tests/test_attempt_activity_stream.py) and
 [agent recovery](../../tests/test_workflow_evaluated_agent_turn_recovery.py)
-tests cover separate components. Their integration, live event coverage
-and enforced workspace isolation remain unproven.
+tests cover separate components. [CLI integration](../../tests/test_workflow_evaluated_observer_cli.py) and
+[Pi integration](../../tests/test_provider_pi_observer.py) check overlap, scoped evidence,
+session continuity and completed resume with stand-ins. Live-provider qualification
+and isolation beyond the trusted native tool profiles remain unproven.
 
 **Usefulness.** In a [consistency trial](../superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent),
 compare incremental review with the same reviewer at handoff on equivalent

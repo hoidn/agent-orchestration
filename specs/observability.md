@@ -22,6 +22,11 @@
   - Ordinary manager creation, pane allocation, append, health, finalization,
     and teardown failures are best-effort observability failures and cannot
     change provider transport, timeout, metadata, bundle, or result semantics.
+  - Pi JSON/RPC uses the same activity, message counts and usage views. Pi tool
+    notices contain bounded names/status only; thinking, arguments and results
+    are omitted. Only `agent_settled` completes Pi work; RPC prompt acceptance
+    alone does not. Headless usage sums unique assistant completions per launch;
+    TUI usage remains incomplete ([providers](providers.md#pi-transport-and-sessions)).
   - Session-aware panes mirror normalized assistant text, never raw session
     JSONL. Claude, Codex and `agy` transports additionally display bounded
     tool-activity notices as events arrive: `→ <tool> <summary>` when the call
@@ -448,3 +453,22 @@ answer/cancel and resume command shapes. It excludes question/evidence bodies,
 attestation strings and suspension log previews. The monitor never settles,
 expires or resumes the run and uses existing delivery configuration; there is
 no notification daemon or selected live-mail acceptance requirement.
+
+## Observation projection
+
+Evaluated views and `report` expose `observations` only for checked journal
+activations. Each row names the source/reviewer, cap, ordered visits and status
+(`review_incomplete`, `failed` or `completed`); each visit carries ordinal,
+final flag, ordinary effect status, `provisional`, and its committed `value` or
+failure `error`. Once the final visit and earlier visits settle, the group is
+completed and its reviews cease being provisional. An empty committed string
+is a valid finding, never a failure surrogate. A closed source exposes its
+`source_result` even when review fails. Markdown reports show the same data.
+These fields are derived views, not scheduling or settlement authority.
+
+Scoped Codex and Pi assistant progress and tool names, plus coordinator-owned
+source attempt boundaries and outcomes, feed observation;
+raw tool outputs/arguments, private reasoning, operator input and unrelated
+sessions do not. Evidence carries source effect/attempt and coordinator sequence,
+with explicit omissions and recovery gaps. Shared progress can contain sensitive
+prose. Current file reads can race with the writer.

@@ -29,12 +29,13 @@ from orchestrator.workflow_lisp.type_env import TypeRef, UnionTypeRef
 from orchestrator.workflow_lisp.wcc import model as w
 
 # A branch copied into several arms must not hold these: each would be emitted twice.
-_NOT_COPYABLE = (w.WccPerform, w.WccCall, w.WccProviderSupervision, w.WccProviderPeerGroup, w.WccParallelMap)
+_NOT_COPYABLE = (w.WccPerform, w.WccCall, w.WccProviderSupervision, w.WccProviderPeerGroup, w.WccParallelMap, w.WccParallelGroup)
 # The children a binder of the tested name hides; a binder not listed hides all of its children.
 _SCOPED = {
     w.WccLet: ("body",),
     w.WccCaseArm: ("body", "command_scope"),
     w.WccListMap: ("body",),
+    w.WccParallelGroup: ("join_body",),
     w.WccParallelMap: ("workspace_body", "body"),
     w.WccJoin: ("continuation",),
     w.WccRecJoin: ("body", "exhaustion"),

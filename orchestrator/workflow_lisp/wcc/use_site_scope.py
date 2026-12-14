@@ -32,6 +32,7 @@ from .model import (
     WccProviderSupervision,
     WccRecJoin,
     WccParallelMap,
+    WccParallelGroup,
     WccListMap,
     WccSelectArm,
 )
@@ -40,7 +41,7 @@ from .model import (
 # Binding values whose free names lowering resolves where they are bound (effects,
 # whose results are step outputs); it may resolve any other value where it is used.
 _EFFECTS = (WccPerform, WccCall, WccProviderSupervision, WccProviderPeerGroup)
-_RENAMED_BINDERS = (WccLet, WccCaseArm, WccJoin, WccRecJoin, WccParallelMap, WccListMap)
+_RENAMED_BINDERS = (WccLet, WccCaseArm, WccJoin, WccRecJoin, WccParallelMap, WccParallelGroup, WccListMap)
 
 
 def names_read_where_used(values: Iterable[object], environment: Mapping[str, object]) -> frozenset[str]:
@@ -167,6 +168,9 @@ def _rebound(node: WccLet | WccCaseArm | WccJoin | WccRecJoin | WccParallelMap |
         changes["bound_name"] = names[node.bound_name]
     elif isinstance(node, WccCaseArm):
         changes["binding_name"] = names[node.binding_name]
+    elif isinstance(node, WccParallelGroup):
+        changes["source_name"] = names.get(node.source_name, node.source_name)
+        changes["reviews_name"] = names.get(node.reviews_name, node.reviews_name)
     elif isinstance(node, (WccParallelMap, WccListMap)):
         changes["binder_name"] = names[node.binder_name]
     else:

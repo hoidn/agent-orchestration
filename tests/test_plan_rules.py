@@ -10,7 +10,8 @@ import pytest
 
 from orchestrator.contracts.closed_program import node_walk
 from orchestrator.planning import (
-    AST_BOUND, EXEC_PREFIX, VALUE_BOUND, bound, check_plan, load_bindings, plan_rule_refusals, write_manifests,
+    AST_BOUND, EXEC_PREFIX, VALUE_BOUND, PlanRuleError, bound, check_plan, load_bindings, plan_rule_refusals,
+    write_manifests,
 )
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
@@ -161,6 +162,16 @@ def _kinds_branched_on(function) -> set[str]:
 def test_the_bound_knows_every_node_kind_the_walker_knows():
     assert _kinds_branched_on("_ast_nodes") <= set(AST_BOUND)
     assert (_kinds_branched_on("_value_nodes") | _kinds_branched_on("_value_children")) <= set(VALUE_BOUND)
+
+
+def test_observer_groups_are_explicitly_refused_by_the_plan_bound(tmp_path):
+    from tests.test_workflow_lisp_observer import compile_observer
+
+    program = compile_observer(tmp_path)
+    with pytest.raises(PlanRuleError) as raised:
+        bound(program.tree, is_agent)
+    assert raised.value.refusal.code == "plan_effect_unsupported"
+    assert "observer groups" in raised.value.refusal.message
 
 
 def test_a_negative_loop_bound_cannot_hide_steps_from_the_limit(tmp_path):

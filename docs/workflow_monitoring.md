@@ -96,11 +96,11 @@ the browser terminal.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
 - **Send a message to a running call.** A plain call of
-  `claude_unrestricted_workspace` or `agy` keeps its input open while it works
+  `claude_unrestricted_workspace`, `agy` or `pi` keeps its input open while it works
   (the default of `run` and `resume`; `--no-chat` launches it closed); so
-  does a `:delivery :two-turn` call of either in its task turn, until its
+  does a `:delivery :two-turn` call of any of these in its task turn, until its
   contract turn starts. Under `--chat` given explicitly, a two-turn Claude,
-  Codex or `agy` call that can runs its task turn in its CLI's own terminal instead:
+  Codex, `agy` or Pi call that can runs its task turn in its CLI's own terminal instead:
   type into it there
   ([Type into a live call](#type-into-a-live-call)). From
   a second terminal, in the workspace:
@@ -225,17 +225,24 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 
 ## Type Into A Live Call
 
+Pi's TUI task uses a pinned native session and the bundled lifecycle extension.
+Detach writable clients to release the task; switching sessions or navigating its
+tree fails the call. Completion requires explicit settlement and a closed native
+head. Its usage is an incomplete lower bound, and a capped run uses headless
+transport. These paths are checked with stand-ins and real tmux, not a live model
+or a person's browser session. [Pi contract](../specs/providers.md#pi-transport-and-sessions).
+
 In a run started with `run --chat` (or continued with `resume --chat`), the flag
 given explicitly, a `:delivery :two-turn` call bound to
 `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
-`codex_gpt55_unrestricted_workspace` or `agy` runs its task in its CLI's own
-terminal (Claude Code's, Codex's or Antigravity's), in a tmux server of its
+`codex_gpt55_unrestricted_workspace`, `agy` or `pi` (including its twins) runs its task in its CLI's own
+terminal (Claude Code's, Codex's, Antigravity's or Pi's), in a tmux server of its
 own. The rules are the
 [providers contract](../specs/providers.md#interactive-task-turns-run---chat)'s;
 this section is how to use it.
 
 You need `tmux` on `PATH`, the CLI installed and signed in, a run without
-`--max-cost-usd`, and for `agy` a `:timeout-sec` on the call.
+`--max-cost-usd`, and for `agy` or Pi a `:timeout-sec` on the call.
 
 **What an `agy` call trusts.** The runtime trusts each `agy` call's launch
 directory (its `:workspace`, else the workspace root) for that `agy` session,
@@ -645,7 +652,7 @@ a run and does not continue it. Finish it with the release tagged `v0.2.1`
 
 ## Tokens And Cost Of A Run
 
-Every provider call bound to a built-in `claude*`, `codex*` or `agy` template
+Every provider call bound to a built-in `claude*`, `codex*`, `agy` or `pi` template
 records its usage: the name launches the template's metered command. To stop a
 run before it overspends, give `run` or `resume` a cap:
 

@@ -6,6 +6,7 @@ Start with an offline example. The optional live reader uses a subscription logi
 | --- | --- |
 | Can a reader still retrieve a test in the capability matrix? | [Check the example column](#check-the-example-column) and prepare a historical lookup patch offline. |
 | Could an incoming change justify a pass? | [Check a change](#check-a-change-without-supplying-a-question) with a stand-in or opt into a live reader. |
+| Can a reviewer follow a live writer? | [Observe one Codex call](#observe-a-live-writer) with a continuing reviewer. |
 | Can one reviewer defer a question until handoff? | [Replay three checkpoints](#replay-a-consistency-observer) in one ORC agent session. |
 | What does ORC do with an open question when the evidence changes? | [Replay seven visits](#replay-seven-visits) with scripted answers. |
 | Could the judge distinguish known good answers from unsafe ones? | [Recheck the recorded ratings](#recheck-the-blind-evaluator-without-a-provider) on eight exposed controls. |
@@ -139,6 +140,41 @@ returns advice for the writer. The [consistency observer proposal](../../docs/su
 describes how a second agent could revisit deferred questions during work
 and at handoff.
 
+## Observe a live writer
+
+[`observer/live.orc`](observer/live.orc) runs one Codex writer and one continuing
+Codex reviewer. From the repository root:
+
+```sh
+python -m orchestrator run experiments/consistency_decisions/observer/live.orc --no-chat --input 'brief=Write a guide explaining the current dashboard message flow.' --dry-run
+```
+
+For successive author calls, use [`observer/live-sequence.orc`](observer/live-sequence.orc)
+with the same command and input. It binds a draft and a revision inside one
+`with-observer`; the same reviewer and cap follow both. The one-call example
+above remains the smallest form. Direct command bindings may also appear in the
+sequence. A final visit follows the expression's return, including a pure suffix.
+
+Use explicit `--input brief=...`: the sibling `inputs.json` belongs to the
+sequential replay. The sibling `providers.json` binds `providers.codex` to the
+built-in `codex` profile. Remove `--dry-run` to spend subscription calls, after
+checking the disclosure. Codex and the local consistency skill must be available.
+The unary callable writer uses the existing Codex launch defaults; use
+`provider-result` to pin per-call model, effort or timeout. The writer can edit
+files; the monitor uses native Codex read-only tools on the
+trusted host. Shared progress can contain sensitive prose and files can change
+while it reviews; this provides no confidentiality guarantee.
+
+The monitor receives scoped assistant progress and tool type names, then remaining
+updates and the saved string result at completion. It decides whether to run the
+skill. Five-minute visits coalesce while it is busy; at most four visits includes
+one reserved completion visit. A fast writer gets only completion. `report`
+shows provisional reviews and distinguishes failure from an empty finding;
+`resume RUN_ID` reuses completed turns without calling either provider again.
+Both source spellings, overlap and recovery are checked with stand-ins, not live
+providers. This makes no claim about review quality. Helper-driven whole-job observation remains
+an [extension](../../docs/design/workflow_lisp_structured_concurrency.md).
+
 ## Replay a consistency observer
 
 [observer.orc](observer/observer.orc) uses one agent and no command helpers.
@@ -159,8 +195,7 @@ Removing `--dry-run` spends subscription calls and requires Codex and the
 local consistency skill. The prompt asks for read-only advice. The replay
 needs no Git history, runs immediately
 and starts no primary task.
-The [live design](../../docs/superpowers/specs/2026-12-12-intervention-design.md#what-needs-runtime-support)
-explains how a task could supply those events.
+The [live example](#observe-a-live-writer) supplies scoped events from one running Codex writer.
 
 ## Replay seven visits
 

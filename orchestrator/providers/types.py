@@ -152,6 +152,7 @@ class ProviderSessionMetadataMode(str, Enum):
     OMP_JSON_STDOUT = "omp_json_stdout"
     CLAUDE_STREAM_JSON_STDOUT = "claude_stream_json_stdout"
     AGY_STREAM_JSON_STDOUT = "agy_stream_json_stdout"
+    PI_JSON_STDOUT = "pi_json_stdout"
 
 
 @dataclass(frozen=True)
@@ -864,7 +865,7 @@ class OpenInput:
 
     `frame(text, uuid)` is one input line carrying `text` (the prompt first). With `by_count`, the CLI's lines carry
     no id and each runs a turn of its own: a `result` reporting `k` entries acknowledges the first `k` lines written
-    (`agy`, whose codec counts the `user_input` steps); otherwise a `result` names the uuids it acknowledges
+    (`agy`, whose codec counts `user_input` steps; Pi counts consumed prompts at `agent_settled`); otherwise a `result` names the uuids it acknowledges
     (Claude). `messages(send, closing)`, when set,
     is the source of further messages: the writer calls it while the input is open and once more, with `closing`
     true, before it closes the input; it calls `send(text)` for each message, which writes one line and raises
@@ -910,6 +911,7 @@ class ProviderInvocation:
         env_unset: Names removed from the child environment after every overlay
         live_output: Where the call's output also goes while it runs (None: only the result)
         open_input: Keep standard input open after the prompt, closed by its rule (None: the one-shot prompt)
+        on_progress: Optional scoped public observer evidence sink, separate from readable activity
     """
     command: List[str]
     input_mode: InputMode
@@ -932,3 +934,4 @@ class ProviderInvocation:
     env_unset: Tuple[str, ...] = ()
     live_output: Optional[LiveOutput] = None
     open_input: Optional[OpenInput] = None
+    on_progress: Optional[Callable[[str, str], None]] = None

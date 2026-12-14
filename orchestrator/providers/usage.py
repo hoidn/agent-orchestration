@@ -27,6 +27,11 @@ usage it could not read, and never raises. Sources:
   the refused shape (no `init`, an empty `conversation_id`, a status other than `SUCCESS`, all-zero
   usage: the CLI refused the call before any request) is reported, with no rows.
 
+- Pi `--mode json`: each assistant `message_end.usage` once, grouped by `responseModel ?? model`.
+  Input, output, cache reads and cache writes are disjoint. Deltas and `agent_end.messages` do not add usage.
+  Unattributed tool/compaction usage is kept under a null model and makes usage incomplete. A complete figure
+  requires a valid stream ending in `agent_settled`; resumed launches report only their own new messages.
+
 A launch with history (`continued`: a fork, an append, an agent turn's resume) reports session totals where a
 fresh one reports its own (specs/providers.md, "Launches with history"): Claude's `result.modelUsage` and
 `total_cost_usd` are the session's, so the row is `result.usage` (the launch's own) on the one model
@@ -62,6 +67,7 @@ _MODEL_USAGE_FIELDS = dict(zip(("inputTokens", "outputTokens", "cacheCreationInp
 _CLAUDE = ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value
 _CODEX = ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
 _AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value
+_PI = ProviderSessionMetadataMode.PI_JSON_STDOUT.value
 
 
 class _Malformed(ValueError):
@@ -130,14 +136,14 @@ def codex_charge_tokens(usage: dict) -> dict | str:
                 cache_write=cache_write, cache_read=cache_read)
 
 
-def _events(raw_stdout: bytes) -> list[dict]:
+def _events(raw_stdout: bytes, *, parser=None) -> list[dict]:
     lines = raw_stdout.split(b"\n")
     events = []
     for index, line in enumerate(lines):
         if not line.strip():
             continue
         try:
-            event = json.loads(line.decode("utf-8"))
+            event = parser(line) if parser is not None else json.loads(line.decode("utf-8"))
         except RecursionError:
             raise _Malformed from None
         except ValueError:
@@ -323,7 +329,70 @@ def _reported(source: str, rows: list[dict], cost: float | None, *, complete: bo
     return {"status": "reported", "source": source, "reported_cost_usd": cost, "complete": complete, "rows": rows}
 
 
-_READERS = {_CLAUDE: _claude, _CODEX: _codex, _AGY: _agy}
+def _pi_tokens(usage: Any) -> dict:
+    fields = {"input": "input", "output": "output", "cache_read": "cacheRead", "cache_write": "cacheWrite"}
+    if not isinstance(usage, dict) or not all(_is_int(usage.get(key)) for key in fields.values()):
+        raise _Malformed
+    return {key: usage[native] for key, native in fields.items()}
+
+
+def _pi_source(event: dict):
+    if event.get("type") == "message_end":
+        return event.get("message")
+    if event.get("type") == "compaction_end":
+        return event.get("result")
+    return None
+
+
+def _pi_entry(event: dict) -> tuple | None:
+    entry = _pi_source(event)
+    if not isinstance(entry, dict):
+        return None
+    assistant = event.get("type") == "message_end" and entry.get("role") == "assistant"
+    if not assistant and "usage" not in entry:
+        return None
+    usage = entry.get("usage")
+    tokens = _pi_tokens(usage)
+    name = entry.get("responseModel") if entry.get("responseModel") is not None else entry.get("model")
+    name = name if assistant and known_model(name) else None
+    cost = usage.get("cost")
+    total = cost.get("total") if isinstance(cost, dict) else None
+    if total is not None and not number(total):
+        raise _Malformed
+    return name, tokens, total
+
+
+def _pi(events: list[dict], model: str | None, continued: bool = False, baseline: bytes | None = None) -> dict | None:
+    """Only terminal messages spend once; neither deltas nor agent_end's replay charge history."""
+    from .session_transport_pi import PiJsonAccumulator
+
+    totals, costs = {}, []
+    complete = True
+    codec = PiJsonAccumulator()
+    for event in events:
+        codec.feed((json.dumps(event) + "\n").encode())
+        if codec.snapshot().status == "invalid":
+            complete = False
+            continue
+        entry = _pi_entry(event)
+        if entry is None:
+            continue
+        name, tokens, cost = entry
+        complete = complete and name is not None
+        into = totals.setdefault(name, dict.fromkeys(tokens, 0))
+        for key, value in tokens.items():
+            into[key] += value
+        costs.append(cost)
+    if not totals:
+        return None
+    reported_cost = sum(costs) if all(cost is not None for cost in costs) else None
+    if reported_cost is not None and not number(reported_cost):
+        raise _Malformed
+    return _reported("message_end.usage", [{"model": name, "tokens": tokens} for name, tokens in totals.items()],
+                     reported_cost, complete=complete)
+
+
+_READERS = {_CLAUDE: _claude, _CODEX: _codex, _AGY: _agy, _PI: _pi}
 
 
 def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: str | None, continued: bool = False,
@@ -338,7 +407,18 @@ def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: st
     if reader is None:
         return {"status": "unknown", "reason": "no_transport"}
     try:
-        usage = reader(_events(raw_stdout), model, continued, baseline)
+        if metadata_mode == _PI:
+            from .session_transport_pi import parse_pi_event
+            events = _events(raw_stdout, parser=parse_pi_event)
+        else:
+            events = _events(raw_stdout)
+        usage = reader(events, model, continued, baseline)
+        if metadata_mode == _PI and usage is not None:
+            from .session_transport_pi import PiJsonAccumulator
+            codec = PiJsonAccumulator()
+            codec.feed(raw_stdout)
+            _, error = codec.finalize(expected_session_id=None, require_terminal=True)
+            usage["complete"] = usage["complete"] and error is None
     except _Malformed:
         return {"status": "unknown", "reason": "malformed"}
     return usage or {"status": "unknown", "reason": "no_usage_event"}
@@ -351,7 +431,7 @@ def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: st
 # resumed launch's `turn.completed.usage` is the thread's total (probe T-X2, codex-cli 0.172.0). agy: `sum`,
 # since the reader sums the launch's own steps (probe T-G). `last` is right only because the attempt's first launch
 # started the session; a launch whose session has earlier history is read with `continued` instead.
-MERGE_RULES = {_CLAUDE: "last", _CODEX: "last", _AGY: "sum"}
+MERGE_RULES = {_CLAUDE: "last", _CODEX: "last", _AGY: "sum", _PI: "sum"}
 
 
 def merged_usage(usages: list[dict], rule: str) -> dict:

@@ -36,6 +36,7 @@ from orchestrator.providers.observation import ActivityStream, LabelledLines, te
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.session_transport_agy import frame_input_line
 from orchestrator.providers.session_transport_claude import frame_user_line
+from orchestrator.providers.session_transport_pi import frame_rpc_prompt
 from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
 from orchestrator.providers.types import (LiveOutput, OpenInput, ProviderParams, ProviderSessionMetadataMode,
                                           ProviderSessionMode, ProviderSessionRequest)
@@ -67,6 +68,12 @@ class ProviderPerformerError(RuntimeError):
         self.exit_info = exit_info
         self.violations = violations
         super().__init__(message)
+
+
+def observer_reviewer_prompt(prompt: str) -> str:
+    """Render before hashing observation input; retain the contract's native recovery path marker."""
+    return prompt + ("\n\nReturn the JSON value required by the output contract as your final response. "
+                     "The CLI saves it to the result path; your tools are read-only.")
 
 
 @dataclass(frozen=True)
@@ -321,6 +328,7 @@ def launch_provider(
     attempt_files: WorkspaceFiles, workspace_files: WorkspaceFiles,
     result_path: str, stream_output: bool = False, launch_cwd=None, logical_workspace_root=None,
     session_request=None, observation_handle=None, control=None, usage_baseline=None, chat=False,
+    on_progress=None, reviewer=False,
 ):
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
@@ -332,6 +340,8 @@ def launch_provider(
     `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
     by the caller) and `control` are forwarded to the executor. `usage_baseline` is the transport stdout of the
     launch that last ended the session this one resumes (an agent turn's predecessor), for the usage reader.
+    `on_progress` receives scoped public evidence; `reviewer` is set only after checked watch ownership and
+    reviewer preflight. Render `observer_reviewer_prompt` before freezing the reviewer's input digest.
     `chat` (open input: the default of `run`, not under `--no-chat`) launches a plain call whose template
     `opens_input` with its input kept open (design dashboard_chat I1): `messages/` (mode 0700) is created before
     the launch, and `messages/closed` before the input
@@ -352,7 +362,8 @@ def launch_provider(
                                      options=_launch_options(identity, logical_workspace_root, observation_handle,
                                                              control),
                                      open_input=_open_input(executor, node, messages,
-                                                            partial(_show_operator, output, stream_output)))
+                                                            partial(_show_operator, output, stream_output)),
+                                     on_progress=on_progress, reviewer=reviewer)
         finally:
             output.close()
     except BaseException:
@@ -360,6 +371,9 @@ def launch_provider(
         raise
     _close_messages(messages)
     invocation = output.launches[-1][0]
+    if (reviewer and invocation.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+            and execution.exit_code == 0 and execution.error is None and execution.provider_session is not None):
+        attempt_files.create("result.json", execution.provider_session["last_assistant_text"].encode("utf-8"), exclusive=True)
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
             raise ProviderPerformerError(
@@ -477,8 +491,9 @@ def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, sess
     return messages
 
 
-# The input line of each CLI that opens its input, and whether its `result` events acknowledge lines by count.
-_INPUT_LINES = {"claude": (frame_user_line, False), "agy": (frame_input_line, True)}
+# Open-input framing and whether settlement acknowledges consumed lines by count.
+_INPUT_LINES = {"claude": (frame_user_line, False), "agy": (frame_input_line, True),
+                "pi": (frame_rpc_prompt, True)}
 
 
 def _open_input(executor, node, messages: WorkspaceFiles | None, show) -> OpenInput | None:
@@ -522,12 +537,12 @@ def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False)
 
 
 def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options,
-                 open_input=None):
+                 open_input=None, on_progress=None, reviewer=False):
     """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
     to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
     invocation, error = _prepare_provider_invocation(
         node, resolved, str(output.attempt_files.workspace / "result.json"), executor, session_request=session_request,
-        open_input=open_input)
+        open_input=open_input, on_progress=on_progress, reviewer=reviewer)
     if error is not None or invocation is None:
         raise ProviderPerformerError(
             "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
@@ -542,7 +557,7 @@ def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, exe
 _AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
 _READABLE_TRANSPORTS = frozenset(mode.value for mode in (
     ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
-    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
+    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.PI_JSON_STDOUT))
 CORRECTION_DETAIL_LIMIT = 2000      # characters of the validator's message a correction launch quotes
 
 
@@ -556,7 +571,7 @@ def two_turn_capable(template) -> bool:
 
 def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, attempt_files: WorkspaceFiles,
                     workspace_files: WorkspaceFiles, result_path: str, stream_output: bool = False, launch_cwd=None,
-                    logical_workspace_root=None, chat=False, capped=False, interactive=False):
+                    logical_workspace_root=None, chat=False, capped=False, interactive=False, on_progress=None):
     """One two-turn attempt (design D3, D4): the task slice by the fresh session command, then the contract slice
     by the resume command of the session it printed, then, when the result does not validate, one correction (the
     validator's diagnostic and the contract again) in the same session. At most three launches, one deadline taken
@@ -581,7 +596,8 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         timeout = resolved.policy.get("timeout_sec")
         deadline = None if timeout is None else time.monotonic() + timeout
         launch = partial(_timed_launch, node, resolved, output, deadline, executor=executor, cwd=cwd,
-                         stream_output=stream_output, options=_launch_options(identity, logical_workspace_root))
+                         stream_output=stream_output, options=_launch_options(identity, logical_workspace_root),
+                         on_progress=on_progress)
         task_session = _task_session(
             node, resolved, task, launch, output, executor=executor, chat=chat, interactive=interactive, capped=capped,
             deadline=deadline,
@@ -718,7 +734,8 @@ def _provider_execution_failure(execution):
         exit_info={"exit_code": execution.exit_code, "error": execution.error})
 
 
-def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None):
+def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None,
+                                 on_progress=None, reviewer=False):
     input_file = (
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
@@ -742,6 +759,8 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         provider_session_dir=None,
         provider_session_identity=None,
         open_input=open_input,
+        **({"on_progress": on_progress, "reviewer": reviewer}
+           if on_progress is not None or reviewer else {}),
         # a Claude or Codex fork is its argv; an agy fork's launches resume the fork by `session_request` (D9)
         **({"fork_session": resolved.policy["fork_session"]}
            if "fork_session" in resolved.policy and session_request is None else {}),

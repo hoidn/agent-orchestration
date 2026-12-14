@@ -528,16 +528,17 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
-  `claude_unrestricted_workspace` or `agy`, and the task launch of a `:delivery :two-turn` call bound to either,
+  `claude_unrestricted_workspace`, `agy` or `pi`, and the task launch of a `:delivery :two-turn` call bound to any of these,
   with its standard input kept open as a stream of messages, the prompt as the first input line, and close the
-  input when the call's turn (`agy`: its last turn, one per line written) ends
+  input when the call's turn (`agy`: its last turn, one per line written; Pi: settlement after all accepted
+  prompts are consumed) ends
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
   ([state](state.md#attempt-directories)). Every other call launches with its input closed. The three states, the
   same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
   every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
   launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
   (bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`
-  or the built-in `agy`, the task turn runs in its CLI's own terminal in a private tmux server, which the line's
+  or the built-in `agy`, `pi`, `pi_metered` or `pi_plain`, the task turn runs in its CLI's own terminal in a private tmux server, which the line's
   command attaches to; [providers](providers.md#interactive-task-turns-run---chat)), else `open input` (the
   template opens its input) or `headless` (Codex's task launch, and an `agy` fork's, whose input is closed), each
   with the reason the call is not interactive, among them `interactive_task_one_word` for a task of one word on any
@@ -557,7 +558,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--no-chat` given. The Python SDK `orchestrator.py.run()` goes through the same parser: it opens input by default
   and takes the keyword `chat` (`False` for closed input, `True` for interactive task turns). The calls of a
   run-reference child run launch with their input closed. `orchestrator message` sends such a call a message while
-  it runs (above).
+  it runs (above). Pi's modes, checked native file and TUI limits are in
+  [Pi transport and sessions](providers.md#pi-transport-and-sessions).
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
   any other value as a usage error (exit `2`). The Python SDK
@@ -2167,3 +2169,23 @@ requiring a new rebuild/evidence snapshot. Suspension itself is normal exit
 `0`, leaves no terminal, and publishes `suspended` before releasing the locks.
 Expiration is an ordinary runtime `EXPIRED` value committed by resume, not a
 CLI error or a host-authored settlement.
+
+<a id="one-call-observation"></a>
+
+## Sequential observation
+
+`run` and `run --dry-run` admit the checked version-1
+[observation group](dsl.md#one-call-observation-target-240). Before launch they
+print source and reviewer provider/sites, shared data classes, file access,
+interval and visit cap. Unsupported source/reviewer profiles and interactive `--chat` task turns refuse before the
+writer launches. Runtime preflight checks the first source/reviewer provider timeouts and overlap
+capacity before dispatching the source; later data-dependent policies are checked
+when reached. Dry-run compiles and checks profile admission;
+runtime-dependent policy and capacity checks occur when the group is reached.
+
+`report` includes the [observation projection](observability.md#observation-projection),
+including provisional reviews, incomplete/failed review and the saved source
+result. `resume` uses the ordinary evaluated/native recovery path; a completed
+run dispatches no calls. The [live example](../experiments/consistency_decisions/README.md#observe-a-live-writer)
+uses explicit `--input brief=...` because the sibling `inputs.json` belongs to
+the sequential replay.

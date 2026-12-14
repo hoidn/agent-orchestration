@@ -17,7 +17,7 @@ from orchestrator.dashboard.models import RunRecord
 from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
 from orchestrator.workflow.evaluated.interactive_turns import (RECORD_LIMIT, Terminal, recorded_terminal,
                                                                recorded_turn, terminal_state)
-from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
+from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry, ProviderSessionRefusal
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
 from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
@@ -262,8 +262,19 @@ def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optiona
     session = _session_id(stdout, mode)
     if session is None or re.fullmatch(shape, session) is None:
         return None
+    source = None
+    if command[0] == "pi":
+        from orchestrator.providers.executor import _pi_source
+
+        try:
+            source = _pi_source(session)
+        except ProviderSessionRefusal:
+            return None
+        session = str(source.path.absolute())
     cwd = Path(workspace_root) / call.get("workspace", ".")
     argv = [session if word == "${SESSION_ID}" else word for word in command]
+    if source is not None:
+        argv.extend(["--session-dir", str(source.home)])
     return CommandModel(cwd=cwd, argv=argv, shell_text=f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}",
                         warnings=[_APPENDS] if command[0] == "agy" else [])
 
@@ -291,11 +302,35 @@ def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
         return None
     codec = create_session_transport_accumulator(mode)
     try:
-        codec.feed(head[:head.rfind(b"\n") + 1])
+        complete = head[:head.rfind(b"\n") + 1]
+        if mode == "pi_json_stdout":
+            return _pi_session_id(complete)
+        codec.feed(complete)
     except (RecursionError, ValueError):
         return None
     snapshot = codec.snapshot()
     return snapshot.session_ids[0] if snapshot.status == "unique" else None
+
+
+def _pi_session_id(complete: bytes) -> str | None:
+    """Two-turn stdout concatenates launches; each Pi launch keeps its own strict codec."""
+    from orchestrator.providers.session_transport_pi import parse_pi_event
+
+    codec = create_session_transport_accumulator("pi_json_stdout")
+    identities = set()
+    for line in complete.splitlines(keepends=True):
+        if not line.strip():
+            continue
+        if parse_pi_event(line)["type"] == "session" and codec.event_count:
+            if not codec.snapshot().terminal_seen:
+                return None
+            codec = create_session_transport_accumulator("pi_json_stdout")
+        codec.feed(line)
+        snapshot = codec.snapshot()
+        if snapshot.status == "invalid":
+            return None
+        identities.update(snapshot.session_ids)
+    return next(iter(identities)) if len(identities) == 1 else None
 
 
 _PHASED_TRANSPORT_ROOT = Path("/tmp")      # where a phased attempt reserves its tmux namespace (effect_inputs.py)

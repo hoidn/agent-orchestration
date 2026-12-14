@@ -1,7 +1,10 @@
 # ORC structured concurrency implementation plan
 
-> **Draft for review.** Workers executing this plan use
-> `superpowers:subagent-driven-development`. Track each step with its checkbox.
+> **Implementation record.** Tasks 1–7 passed independent review through
+> `e93f64b1f`. Checkmarks track delivered behavior. Test names, internal
+> signatures and commit titles below are the original implementation sketches.
+> The [current design](../design/workflow_lisp_structured_concurrency.md)
+> describes the supported scope.
 
 **Goal** — Let one continuing reviewer decide when a consistency pass is useful
 while a writer keeps working. The operator should never have to remember to
@@ -15,7 +18,7 @@ Provider workers can overlap, while the reviewer keeps its own native session.
 session adapters, memo journal and pytest provider stand-ins.
 
 **Design** — [Structured concurrency in ORC](../design/workflow_lisp_structured_concurrency.md).
-Every form below is proposed. The [sequential replay](../../experiments/consistency_decisions/observer/observer.orc)
+The [sequential replay](../../experiments/consistency_decisions/observer/observer.orc)
 remains runnable as written.
 
 ## First working example
@@ -100,17 +103,17 @@ long runs. Apply the merge checks below to each batch.
 Extend `tests/test_workflow_lisp_prompt_values.py` and
 `tests/test_workflow_evaluated_prompt_values.py`.
 
-- [ ] In `test_callable_agent_matches_provider_result` pair `(reviewer (review :doc draft))` with
+- [x] In `test_callable_agent_matches_provider_result` pair `(reviewer (review :doc draft))` with
   `(provider-result reviewer :prompt (review :doc draft))`. Compare inferred
   type, effect site, closed operands, rendered inputs and resume behavior.
   Add literal, imported provider, shadowing and invalid prompt cases. Confirm
   that a bare agent call currently fails.
-- [ ] Resolve the operator in the existing lexical environment. Preserve
+- [x] Resolve the operator in the existing lexical environment. Preserve
   procedures and bound `std/ask` roles. Lower a resolved Agent or Provider
   application to `ProviderResultExpr` with the caller's source span.
   `Prompt[R]` yields `R`. A literal uses a zero-fill string prompt.
   Preserve effect restrictions, including hidden effects in macros.
-- [ ] Run both modules and `tests/test_workflow_lisp_agent_turn_admission.py`.
+- [x] Run both modules and `tests/test_workflow_lisp_agent_turn_admission.py`.
   Commit `Lower callable agents and providers through provider-result`.
 
 ### Task 2 — Prove the adapter can observe and inspect safely
@@ -120,32 +123,28 @@ Extend `tests/test_workflow_lisp_prompt_values.py` and
 through `orchestrator/workflow/evaluated/{providers,agent_turns}.py`.
 Create `tests/test_observer_adapter.py`.
 
-- [ ] In `test_progress_before_exit` feed fragmented session events with a second session, wrong identities,
+- [x] In `test_progress_before_exit` feed fragmented session events with a second session, wrong identities,
   private reasoning, tool arguments, output and operator input. Require only
   eligible progress and tool names from the authorized attempt. Prove that
   a progress event arrives before process exit.
-- [ ] Add an optional `on_progress: Callable[[str, str], None] | None = None`
+- [x] Add an optional `on_progress: Callable[[str, str], None] | None = None`
   to `CodexExecJsonlAccumulator` and forward it through the launch path.
   Emit only `("progress", text)` and `("tool", name)` after checking the
   session. The coordinator stamps each accepted event with
   `(activation, effect, attempt, sequence)`. Never scrape `activity.txt` or
   forward a tool summary containing arguments. Keep existing displays intact.
-- [ ] In `test_reviewer_read_only_across_turns` probe the reviewer launch
-  boundary with a stand-in and a child tool. Read a changing workspace file,
-  attempt direct writes, rename, deletion and symlink writes, and save a
-  private result. Repeat on continuation. Deny reviewer access to the
-  writer's session, run journal and credentials.
-- [ ] Reuse an enforced read-only launch profile where demonstrated. Inspect
-  `isolation_backend.py` and `isolation_bubblewrap.py` for applicability.
-  Keep credentials on the host. Require a private writable result location
-  and access only to the authorized workspace view. If the adapter cannot
-  enforce this, refuse file review before either launch and record the gap.
-  Never silently substitute text-only review.
-- [ ] Document the trust boundary in the adapter contract. The writer
+- [x] Use the trusted local Codex read-only tool sandbox on initial and
+  resumed turns. Check that a reviewer can inspect changing files and that
+  the CLI saves the final answer for ordinary typed validation.
+- **Scope decision.** The owner prioritized a working local reviewer. We
+  deferred the proposed separate workspace, session, journal and credential
+  isolation. The local host and writer are trusted. Read-only tools do not
+  guarantee confidentiality.
+- [x] Document the trust boundary in the adapter contract. The writer
   retains its existing host authority. Separate scratch does not protect
   reviewer state from an unrestricted writer. Use only trusted writers
   under this profile. Task 5 tests detection of native session divergence.
-- [ ] Run the new module and `tests/test_attempt_activity_stream.py`. Record
+- [x] Run the new module and `tests/test_attempt_activity_stream.py`. Record
   the supported adapter and platform in the test matrix. Commit
   `Expose scoped progress and enforce reviewer access at launch`.
 
@@ -158,25 +157,25 @@ Create `tests/test_observer_adapter.py`.
 `check.py`, `check_agents.py`, `node_walk.py` and `sites.py`.
 Create `tests/test_workflow_lisp_observer.py`.
 
-- [ ] In `test_observer_expansion` compile both examples and the explicit typed turn
+- [x] In `test_observer_expansion` compile both examples and the explicit typed turn
   `(provider-result monitor :prompt (consistency-check) :context ctx)`.
   Compare source/consumer links, return fields and effect sites modulo source
   locations and record names. Check that existing procedure names still work.
-- [ ] Elaborate `with-observer` hygienically into the restricted `parallel`
+- [x] Elaborate `with-observer` hygienically into the restricted `parallel`
   shape shown above. Build a hygienic `RecordTypeRef` with fields `value: String`
   and `reviews: List[R]` following the compiler-owned record pattern in
   `typecheck_run_ref.py`. Test projecting both fields into a declared output.
   Only the pure join can read finished sibling results.
-- [ ] Give the checked group a version, source and reviewer sites, interval,
+- [x] Give the checked group a version, source and reviewer sites, interval,
   cap and pure join. Resolve `work` specially only in the source slot of
   `watch`. Bind `ctx` as an immutable `Observation` tied to that site.
   Encode a reference on the direct agent turn. The evaluator supplies its
   bytes at each visit. Do not serialize a general-purpose context value.
-- [ ] Require exactly one use as `:context ctx`. Reject strings, prompt fills,
+- [x] Require exactly one use as `:context ctx`. Reject strings, prompt fills,
   capture, aliases, escape, stale bindings and the retired portable `Context`.
   Preserve existing refusals for ordinary `:context` and `:capture-context`.
   Reject invalid bounds, shared agents, effectful joins and unsupported bodies.
-- [ ] Mutate closed artifacts to cross-wire sites, forge ownership through a
+- [x] Mutate closed artifacts to cross-wire sites, forge ownership through a
   helper, or bypass the cap. Recheck all invariants on read-back. Run the new
   module plus `tests/test_workflow_lisp_{provider_context_types,provider_context_values,parallel_map_closed}.py`.
   Commit `Check scoped observation bindings and lower both observer forms`.
@@ -187,7 +186,7 @@ Create `tests/test_workflow_lisp_observer.py`.
 `parallel.py`, `effect_inputs.py`, `agent_turns.py`, `prompts.py`, `spend_cap.py`
 and new `observer.py`. Create `tests/test_workflow_evaluated_observer.py`.
 
-- [ ] Write `test_writer_finishes_during_review` using a fake monotonic clock,
+- [x] Write `test_writer_finishes_during_review` using a fake monotonic clock,
   process barriers and bounded waits. After emitting `a`, the writer waits
   for the first review to start before emitting `b`. Block that review until
   the coordinator records the writer's commit. Release all barriers on
@@ -205,14 +204,14 @@ and new `observer.py`. Create `tests/test_workflow_evaluated_observer.py`.
   assert turns[0].session_id == turns[1].session_id
   ```
 
-- [ ] Add reversed completion, idle ticks, simultaneous tick and finish, overflow, `:max 1`,
+- [x] Add reversed completion, idle ticks, simultaneous tick and finish, overflow, `:max 1`,
   early finish, insufficient capacity and spend stop.
-- [ ] Register both siblings before starting the writer. Extend
+- [x] Register both siblings before starting the writer. Extend
   `ParallelCoordinator` to service a checked group and dispatch `agent_turn`
   as well as `provider` on workers. Keep preparation and publication on the
   owner thread. Limit overlapping pending starts to registered siblings in
   `_ensure_effect_can_start`. Retain the existing map and child-run checks.
-- [ ] Implement `next_visit(state: ObserverState, *, tick: bool) -> Literal["interim", "final"] | None`
+- [x] Implement `next_visit(state: ObserverState, *, tick: bool) -> Literal["interim", "final"] | None`
   in `observer.py`. The coordinator handles the first three terminal states
   before calling it. Start the clock at source launch. An idle reviewer holds
   no worker slot. Skip missed intervals and never queue a catch-up turn.
@@ -226,14 +225,14 @@ and new `observer.py`. Create `tests/test_workflow_evaluated_observer.py`.
 | Tick, idle, new evidence and at least two visits left | Freeze an interim visit and dispatch it |
 | Other tick | Do nothing |
 
-- [ ] Keep one bounded buffer of complete events. Start with a proposed
+- [x] Keep one bounded buffer of complete events. Start with a proposed
   16 KiB UTF-8 evidence limit per visit. Keep the newest events that fit,
   reserve room for completion metadata and mark omissions, oversized results
   and recovery gaps. Exclude reviewer activity at ingestion. Reuse the same
   frozen bytes in the digest and prompt. Extend `resolve_turn_input` with
   keyword-only `observation: bytes | None = None`. Prepend the evidence
   once at prompt assembly without changing the result contract.
-- [ ] Run the new module and `tests/test_workflow_evaluated_parallel.py`.
+- [x] Run the new module and `tests/test_workflow_evaluated_parallel.py`.
   Commit `Run a bounded reviewer alongside a live source call`.
 
 ### Task 5 — Recover exactly the visit that was due
@@ -243,27 +242,27 @@ and new `observer.py`. Create `tests/test_workflow_evaluated_observer.py`.
 `replay.py`, `resume_prefix.py` and `rebase.py`. Create
 `tests/test_workflow_evaluated_observer_resume.py`.
 
-- [ ] In `test_resume_observer_at_cut` inject stops before and after freeze, native append, typed commit,
+- [x] In `test_resume_observer_at_cut` inject stops before and after freeze, native append, typed commit,
   settlement, writer completion and final dispatch. Compare replay with an
   uninterrupted run. Include an interim turn still pending at writer exit.
-- [ ] Persist activation, ordinal, reason, exact rendered input, source
+- [x] Persist activation, ordinal, reason, exact rendered input, source
   ranges, cursor, omissions and predecessor before sending. Bind them to
   the attempt digest. Count each frozen ordinal once. Advance the cursor
   with the typed commit and derive remaining budget from durable records.
-- [ ] Couple successful writer completion to a durable residual batch.
+- [x] Couple successful writer completion to a durable residual batch.
   If an interim turn is pending, record the tail after its frozen range.
   Settle that turn before consuming the tail. If the writer commit survives
   without the tail, recover the validated result and signal a gap.
-- [ ] Reconcile native receipts first. Permit existing first-turn bootstrap
+- [x] Reconcile native receipts first. Permit existing first-turn bootstrap
   recovery. Block an uncertain continuation. Never dispatch a settled visit
   again. An open scope resumes without catch-up ticks. A closed successful
   scope owes at most its final visit. Mark lost buffered activity.
-- [ ] In `test_writer_advances_reviewer_session` have the writer stand-in
+- [x] In `test_writer_advances_reviewer_session` have the writer stand-in
   append a foreign turn between visits. Require `_head_or_refuse` to report
   `agent_session_diverged` before another dispatch. Preserve the writer's
   result. Reuse the foreign append fixture from
   `tests/test_workflow_evaluated_agent_consumer_smoke.py`.
-- [ ] Reject orphan visits, changed input digests and edits or invalidation
+- [x] Reject orphan visits, changed input digests and edits or invalidation
   that remove committed agent turns. Check incremental and full reduction
   agree. Verify no surviving worker after interruption. Run the new module
   and `tests/test_workflow_evaluated_{agent_turn_recovery,parallel_kill_resume,parallel_invalidate,memo_incremental}.py`.
@@ -281,21 +280,21 @@ Update `experiments/consistency_decisions/README.md`,
 `specs/{dsl,providers,state,observability,security,cli,versioning}.md`
 where behavior changes.
 
-- [ ] In `test_live_observer_cli` run the proposed example from a temporary
+- [x] In `test_live_observer_cli` run the proposed example from a temporary
   workspace through `python -m orchestrator` with stand-ins. Exercise
   `run --dry-run`, `run`, `report` and `resume`. Use a short test interval
   and the same barriers as Task 4. Have the reviewer defer once and report an unresolved
   contradiction on completion. Verify session continuity and exactly two
   committed turns without asserting prompt text.
-- [ ] Show source, recipient, shareable data classes, file access and cap
+- [x] Show source, recipient, shareable data classes, file access and cap
   before launch. Refuse unsupported profiles, timeouts or insufficient
   overlap capacity before the writer starts. Show committed reviews as
   provisional until join and distinguish failure from an empty finding.
-- [ ] Enable only proven adapter/profile combinations. Keep the sequential
+- [x] Enable only proven adapter/profile combinations. Keep the sequential
   replay available. Document that shared progress can contain sensitive
   prose and that file contents can change during review. Link the example
   from the guide and distinguish implemented scope from proposed extensions.
-- [ ] Run the CLI module with both spellings and verify completed resume
+- [x] Run the CLI module with both spellings and verify completed resume
   sends no calls. Commit `Expose one-call consistency observation through the CLI`.
   Run the merge checks on this commit.
 
@@ -305,33 +304,51 @@ where behavior changes.
 `tests/test_workflow_evaluated_observer_scope.py` and update the example,
 guide, matrix and affected contracts from Task 6.
 
-- [ ] In `test_final_visit_follows_pure_return` run two authors, a failing command, its successful retry and a pure
+- [x] In `test_final_visit_follows_pure_return` run two authors, a failing command, its successful retry and a pure
   final expression. Confirm the single-call restriction refuses this first.
   Add an unrelated activation and a retry that exhausts its budget.
-- [ ] Admit sequential provider calls, commands and retries with checked
+- [x] Admit sequential provider calls, commands and retries with checked
   descendant ownership. Tag step outcomes and stale attempts. Preserve one
   clock, reviewer, cursor and cap across changes of author.
-- [ ] Persist scope completion, final value and remaining batch at expression
+- [x] Persist scope completion, final value and remaining batch at expression
   return. Interrupt on both sides of that boundary. Verify that the last
   effect alone cannot cause a final visit and that recovery delivers exactly
   one final visit on success. Retain all other exclusions.
-- [ ] Run the scope module and all observer modules. Update public examples
+- [x] Run the scope module and all observer modules. Update public examples
   to show the supported sequence. Commit
   `Observe sequential work through retries and pure completion`.
 
+## Verification record
+
+The CLI stand-ins overlapped a writer and reviewer, delivered the remaining
+evidence to the same session, and resumed completed runs without another
+launch. The final scope selector passed 208 tests and the tooling selector
+passed 72. Sample seed 101412 passed 2,958 tests and skipped 104. On Linux,
+all 736 previous compile results and 57 digests matched `main` at
+`6d3b43336`. Both new examples compiled. The generated comparison covered
+44 cases plus two name collisions. No subscription calls were made.
+An integration check caught an interim review triggered by a start event
+alone. The scheduler now waits for actual progress or an outcome and includes
+the start in the next evidence batch. Eight regression cases cover the change.
+See the [combined suite results](2026-12-13-pi-provider-parity-plan.md#integration-evidence)
+for the Pi integration and remaining baseline failures.
+
+These checks establish scheduling and recovery behavior. The supervision
+comparison below remains open.
+
 ## Merge checks and evidence
 
-- [ ] Run the task selectors, then `pytest -q -n 16 --dist=worksteal --sample 10`.
+- [x] Run the task selectors, then `pytest -q -n 16 --dist=worksteal --sample 10`.
   Use `pytest -q -n 16 --dist=worksteal` once at line completion and at
   release or roadmap phase gates.
-- [ ] For compiler changes, generate paired long and short programs covering
+- [x] For compiler changes, generate paired long and short programs covering
   prompts, names, imports and invalid operands. Compare accepted long forms
   on `main` against both spellings on the branch, including effect identities.
   Separately run `bash scripts/invariants/inv.sh main "$base"` and
   `bash scripts/invariants/inv.sh HEAD "$tip"` with distinct temporary output
   directories. Compare `digests.json` and `compile.json` for existing inputs.
   Investigate each difference. Obtain independent review before merge.
-- [ ] Run `git diff --check` and `python -B scripts/check_doc_links.py` on the
+- [x] Run `git diff --check` and `python -B scripts/check_doc_links.py` on the
   touched Markdown paths. Record test outcomes, limitations and unsupported
   platforms with the implementation.
 

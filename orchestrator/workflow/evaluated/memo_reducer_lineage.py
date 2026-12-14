@@ -99,6 +99,8 @@ def _check_cut(reducer, cut) -> None:
     if any(item.offset >= cut and is_coordinator_class(item.data["effect_class"]) for item in reducer.active.values()):
         raise _inconsistent("rebased cut covers a committed coordinator")
     agents.check_invalidation_cut(reducer, cut)
+    from .memo_reducer_observer import check_cut
+    check_cut(reducer, cut)
 
 
 def rebased_records(raw: bytes, start: int = 0) -> list[tuple[int, str]]:

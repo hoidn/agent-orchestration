@@ -389,9 +389,14 @@ class CodexExecJsonlAccumulator:
         *,
         assistant_text_callback: Callable[[str], None] | None = None,
         tool_activity_callback: Callable[[str], None] | None = None,
+        on_progress: Callable[[str, str], None] | None = None,
+        expected_session_id: str | None = None,
     ) -> None:
         self._assistant_text_callback = assistant_text_callback
         self._tool_activity_callback = tool_activity_callback
+        self._on_progress = on_progress
+        self._expected_session_id = expected_session_id
+        self._progress_events: list[tuple[str, str]] = []
         self._buffer = bytearray()
         self._session_ids: set[str] = set()
         self._text_parts: list[str] = []
@@ -435,6 +440,7 @@ class CodexExecJsonlAccumulator:
                     emitted.append(("activity", tool_activity))
 
         self._emit_events(emitted)
+        self._emit_progress()
         self._invalidate_failed_turn()
 
     def snapshot(self) -> SessionIdentitySnapshot:
@@ -489,6 +495,7 @@ class CodexExecJsonlAccumulator:
                         emitted.append(("activity", tool_activity))
 
         self._emit_events(emitted)
+        self._emit_progress()
         self._invalidate_failed_turn()
 
         snapshot = self.snapshot()
@@ -621,7 +628,35 @@ class CodexExecJsonlAccumulator:
                 )
                 return None, None
             self._text_parts.append(assistant_text)
-        return assistant_text, self._tool_activity(event)
+        tool_activity = self._tool_activity(event)
+        self._collect_progress(event, tool_activity is not None)
+        return assistant_text, tool_activity
+
+    def _collect_progress(self, event: Mapping[str, Any], tool_notice: bool) -> None:
+        """Only public native messages and tool names enter an observer's evidence."""
+        if self._on_progress is None or self.snapshot().status != "unique":
+            return
+        item = event.get("item")
+        if not isinstance(item, Mapping):
+            return
+        item_type = item.get("type")
+        if event.get("type") == "item.completed" and item_type == "agent_message":
+            text = item.get("text")
+            if isinstance(text, str):
+                self._progress_events.append(("progress", text))
+        elif event.get("type") == "item.started" and tool_notice:
+            self._progress_events.append(("tool", item_type))
+
+    def _emit_progress(self) -> None:
+        with self._lock:
+            events, self._progress_events = self._progress_events, []
+            snapshot = self.snapshot()
+        if snapshot.status != "unique" or not snapshot.assistant_text_is_eligible(
+            expected_session_id=self._expected_session_id,
+        ):
+            return
+        for kind, text in events:
+            self._on_progress(kind, text)
 
     def _tool_activity(self, event: Mapping[str, Any]) -> str | None:
         event_type = event.get("type")
@@ -717,15 +752,19 @@ def create_session_transport_accumulator(
     *,
     assistant_text_callback: Callable[[str], None] | None = None,
     tool_activity_callback: Callable[[str], None] | None = None,
+    on_progress: Callable[[str, str], None] | None = None,
+    expected_session_id: str | None = None,
     expectation: OmpTransportExpectation | None = None,
     acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None,
 ) -> SessionTransportAccumulator | None:
     """Select a session codec structurally from the declared metadata mode. `acknowledgment_callback` is read by
-    the Claude and `agy` codecs only (`ClaudeStreamJsonAccumulator`, `AgyStreamJsonAccumulator`)."""
+    the Claude, `agy` and Pi RPC codecs."""
     if metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value:
         return CodexExecJsonlAccumulator(
             assistant_text_callback=assistant_text_callback,
             tool_activity_callback=tool_activity_callback,
+            on_progress=on_progress,
+            expected_session_id=expected_session_id,
         )
     if metadata_mode == ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value:
         from .session_transport_claude import ClaudeStreamJsonAccumulator
@@ -741,6 +780,13 @@ def create_session_transport_accumulator(
             tool_activity_callback=tool_activity_callback,
             acknowledgment_callback=acknowledgment_callback,
         )
+    if metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value:
+        from .session_transport_pi import PiJsonAccumulator
+        return PiJsonAccumulator(assistant_text_callback=assistant_text_callback,
+                                 tool_activity_callback=tool_activity_callback,
+                                 on_progress=on_progress,
+                                 expected_session_id=expected_session_id,
+                                 acknowledgment_callback=acknowledgment_callback)
     if metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if expectation is None:
             raise TypeError(
@@ -760,10 +806,11 @@ def transport_error_fails_call(
     metadata_mode: str | ProviderSessionMetadataMode | None,
     session_request: Any,
 ) -> bool:
-    """A session turn and an OMP call need their transport; a plain metered call only reads usage from it."""
+    """Session, OMP and Pi calls need valid transport; other plain metered calls only read usage from it."""
     return (
         session_request is not None
-        or metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value
+        or metadata_mode in {ProviderSessionMetadataMode.OMP_JSON_STDOUT.value,
+                             ProviderSessionMetadataMode.PI_JSON_STDOUT.value}
     )
 
 

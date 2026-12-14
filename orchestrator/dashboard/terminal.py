@@ -52,7 +52,8 @@ CLAUDE_SESSION_PREFIX = "CLAUDE_CODE_"
 SESSION_UNSET = (LOCATOR, *CLAUDE_SESSION_NAMES)
 REQUEST_VALUE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 DIGEST = re.compile(r"[0-9a-f]{32}")
-MEANING = {"claude": "a new fork of the call's conversation; the call's own conversation stays as it was",
+MEANING = {"pi": "a new fork of the call's conversation; the call's own conversation stays as it was",
+           "claude": "a new fork of the call's conversation; the call's own conversation stays as it was",
            "codex": "a new fork of the call's conversation; the call's own conversation stays as it was",
            "agy": "the call's own conversation, continued: what you send is appended to it"}
 
@@ -63,7 +64,7 @@ def step_digest(identity: str) -> str:
 
 
 def session_id(argv: Sequence[str]) -> str:
-    """The session id of a continue command, at the place its CLI's row of `INTERACTIVE_CONTINUE` puts it."""
+    """The native session locator (Pi's checked file), at its CLI's `INTERACTIVE_CONTINUE` position."""
     return argv[INTERACTIVE_CONTINUE[argv[0]][2].index("${SESSION_ID}")]
 
 
