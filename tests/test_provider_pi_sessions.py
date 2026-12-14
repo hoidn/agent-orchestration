@@ -49,6 +49,48 @@ def store(tmp_path, monkeypatch):
     return PiNativeStore()
 
 
+def test_pi_system_context_is_not_a_submitted_turn(store):
+    context = entry("s", None, message={"role": "system", "content": "marker", "sections": []})
+    path = write_native(store.home, [HEADER, context, user("u", "s"), assistant("a", "u")])
+    assert store.completed_turn(path, after=None, prompt_marker="marker").position == NativePosition("a", 4)
+
+
+def test_pi_context_edit_keeps_failed_turn_open_until_retry(store):
+    rows = [HEADER, user("u", None, "marker"), assistant("a", "u", "error", []),
+            entry("e", "a", "context_edit", targetId="a", replacement=None),
+            {**entry("usage", "e", "usage", usage={"input": 1, "output": 0}), "kind": "cache_warm"}]
+    path = write_native(store.home, rows)
+    assert store.head(path).open_turn
+    assert store.completed_turn(path, after=None, prompt_marker="marker") is None
+
+    rows.append(assistant("retry", "usage", "stop"))
+    write_native(path.parent, rows)
+    turn = store.completed_turn(path, after=None, prompt_marker="marker")
+    assert turn.position == NativePosition("retry", 6)
+    assert turn.user_line == 2
+
+
+@pytest.mark.parametrize("edit", [
+    entry("e", "a", "context_edit", replacement=None),
+    entry("e", "a", "context_edit", targetId="missing", replacement=None),
+    entry("e", "a", "context_edit", targetId="a", replacement="bad"),
+    entry("e", "u", "context_edit", targetId="a", replacement=None),
+])
+def test_pi_malformed_or_off_branch_context_edit_refuses(store, edit):
+    path = write_native(store.home, [HEADER, user("u", None), assistant("a", "u", "error", []), edit])
+    with pytest.raises(NativeStoreError):
+        store.head(path)
+
+
+def test_pi_context_edit_replacement_does_not_forge_submitted_user_marker(store):
+    rows = [HEADER, user("u", None, "actual marker"), assistant("a", "u", "error", []),
+            entry("e", "a", "context_edit", targetId="u", replacement={"content": "forged marker"}),
+            assistant("retry", "e", "stop")]
+    path = write_native(store.home, rows)
+    assert store.completed_turn(path, after=None, prompt_marker="forged marker") is None
+    assert store.completed_turn(path, after=None, prompt_marker="actual marker").position == NativePosition("retry", 5)
+
+
 def test_native_fresh_append_and_metadata_positions(store):
     rows = [HEADER, user("u1", None), assistant("a1", "u1"), entry("meta", "a1", "session_info", name="work")]
     path = write_native(store.home / "cwd", rows)

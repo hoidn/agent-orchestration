@@ -10,7 +10,8 @@ from .native_store import (NativeHead, NativeLocate, NativePosition, NativeStore
 from .types import ProviderSessionMetadataMode
 
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-_METADATA = {"thinking_level_change", "model_change", "compaction", "branch_summary", "custom", "label", "session_info"}
+_METADATA = {"thinking_level_change", "model_change", "compaction", "branch_summary", "custom", "label",
+             "session_info", "context_edit", "usage"}
 
 
 def pi_session_root() -> Path:
@@ -52,10 +53,31 @@ def _entries(records):
             raise NativeStoreError("Pi native entry parent is missing or out of order")
         kind = row.get("type")
         if not isinstance(kind, str) or kind not in _METADATA | {"message", "custom_message"}:
-            raise NativeStoreError("Pi native entry type is unsupported")
+            name = kind[:64] if isinstance(kind, str) else type(kind).__name__
+            raise NativeStoreError(f"Pi native entry type {name!r} is unsupported at line {line}")
+        if kind == "context_edit":
+            _check_context_edit(row, by_id)
         _check_summary(row, by_id)
         by_id[key] = (line, row)
     return by_id
+
+
+def _check_context_edit(row, by_id):
+    """Check the edit while preserving the original turn and tool evidence."""
+    target = row.get("targetId")
+    key = row["parentId"]
+    while key is not None and key != target:
+        key = by_id[key][1]["parentId"]
+    if key is None:
+        raise NativeStoreError("Pi context edit target is not on its branch")
+    source = by_id[key][1]
+    if source["type"] != "custom_message" and _message(source)["role"] not in ("user", "assistant", "toolResult"):
+        raise NativeStoreError("Pi context edit target is not editable")
+    if "replacement" in row and row["replacement"] is None:
+        return
+    replacement = row.get("replacement")
+    if not isinstance(replacement, dict) or not isinstance(replacement.get("content"), (str, list)):
+        raise NativeStoreError("Pi context edit replacement is missing or invalid")
 
 
 def _check_summary(row, by_id):
@@ -85,7 +107,7 @@ def _message(row):
     message = row.get("message")
     if row["type"] != "message" or not isinstance(message, dict):
         raise NativeStoreError("Pi native message is unsupported")
-    if message.get("role") not in ("user", "assistant", "toolResult"):
+    if message.get("role") not in ("system", "user", "assistant", "toolResult"):
         raise NativeStoreError("Pi native message role is unsupported")
     return message
 
@@ -121,6 +143,8 @@ def _turns(active):
                 turns[-1].append((line, row))
             continue
         message = _message(row)
+        if message["role"] == "system":
+            continue
         if message["role"] == "user":
             turns.append([])
         if not turns:
