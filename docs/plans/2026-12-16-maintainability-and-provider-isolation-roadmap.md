@@ -26,10 +26,10 @@ warning and enforcement releases. Neither release has shipped.
 | Gate | Evidence and remaining work |
 | --- | --- |
 | M1 | [Local checks and rollback evidence](../reports/2026-12-16-release-readiness.md), [public CI](../../.github/workflows/ci.yml) and [compiler review](../../.github/workflows/compiler-review.yml). Full-suite and hosted results are still required. |
-| M2 | Pilot Pi. Verify command-only recovery with core alone, then compare the installed Pi component with the full install. |
+| M2 | The [Pi pilot](../reports/2026-12-16-release-readiness.md#combined-packaging-pilot) passed installed-package checks in all three layouts. Keep the split gated on the full suite. |
 | M3 | [Release runbook](../release_runbook.md). The prior-wheel rehearsal passed on copied runs. An independent maintainer still needs to ship and verify a patch. |
 | I1 | Independent review accepted the access design and [host warnings](../../specs/cli.md#provider-access-migration). The checkout warns before dispatch. Publication and enforcement remain separate steps. |
-| I2 | Review the proposed [3.1 header and attempt recovery](../../specs/state.md#evaluated-provider-access-and-recovery) and [result delivery](../../specs/io.md#evaluated-isolated-result-delivery). Exercise the production CLI with a credential-free stand-in. |
+| I2 | Review accepted the proposed [3.1 header and attempt recovery](../../specs/state.md#evaluated-provider-access-and-recovery) and [result delivery](../../specs/io.md#evaluated-isolated-result-delivery). A separate prototype exercised host consent and prior-wheel refusal. Isolated CLI dispatch and recovery remain open. |
 | I3 | No isolated provider is qualified. Keep the public profiles closed pending independent review and a live qualification. |
 
 ## Delivery sequence

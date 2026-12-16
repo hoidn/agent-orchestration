@@ -94,7 +94,7 @@ still governs which runs can resume.
 | `--provider-isolation-policy PATH` | Require a valid external policy and a qualified isolated profile. |
 | `--allow-unrestricted-providers` | Permit host dispatch within this invocation only. Keep the warning and record the mode. |
 | Isolated resume | Reopen the recorded inputs and revalidate the [isolated run](providers.md#provider-access-decision) before replay. Refuse changed or missing evidence and host requests. |
-| Host or legacy provider resume | A validated completed replay needs no consent and writes nothing. Continuing requires fresh host consent before any new effect, journal repair or plan acceptance. |
+| Host or legacy provider resume | A validated completed replay needs no consent and preserves saved run state. Continuing requires fresh host consent before any new effect, journal repair or plan acceptance. |
 | Inspection or command-only execution | Read-only inspection needs no consent. Ordinary commands retain host permissions, even when they invoke tools themselves. An explicit isolation request rejects commands. |
 
 **Consent.** Accept access options only at the trusted outer `run` or
@@ -124,7 +124,14 @@ An isolated resume uses the recorded canonical absolute policy path, never
 a newly discovered default. A supplied policy must match it.
 
 Access preflight refusals exit 2, identify the unmet condition and leave
-saved runs unchanged. `run --dry-run` checks the same rules, reports the
+saved runs unchanged. Completed replay and access checks still require
+the [execution locks](#workspace-execution-ownership) in
+[preflight order](#resume-preflight-precedence). Their reserved files
+must be writable. The workspace owner ID may change and a missing
+`run.lock` may be created. Neither operation changes the run's authority,
+journal, attempts or views.
+
+`run --dry-run` checks the same rules, reports the
 mode or refusal and identifies host commands separately without dispatch
 or saved consent. Isolation closes input by default and rejects `--chat`,
 including on dry runs.
