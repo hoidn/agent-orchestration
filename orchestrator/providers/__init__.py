@@ -19,12 +19,10 @@ from .types import (
 )
 from .registry import ProviderRegistry
 from .session_transport import (
-    CodexExecJsonlAccumulator,
     SessionIdentitySnapshot,
     SessionTransportAccumulator,
     create_session_transport_accumulator,
 )
-from .omp_transport import OmpJsonStdoutAccumulator
 from .control import ProviderCancellationResult, ProviderExecutionControl
 from .observation import (
     ProviderObservationError,
@@ -85,3 +83,15 @@ __all__ = [
     "load_provider_phase_isolation_policy",
     "validate_provider_phase_isolation_policy",
 ]
+
+
+def __getattr__(name: str):
+    if name == "CodexExecJsonlAccumulator":
+        from .bundled.codec import CodexExecJsonlAccumulator
+
+        return CodexExecJsonlAccumulator
+    if name == "OmpJsonStdoutAccumulator":
+        from .omp_transport import OmpJsonStdoutAccumulator
+
+        return OmpJsonStdoutAccumulator
+    raise AttributeError(name)

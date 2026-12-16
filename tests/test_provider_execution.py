@@ -326,28 +326,20 @@ class TestProviderRegistry:
         assert retrieved.name == "custom"
         assert retrieved.defaults["timeout"] == "30"
 
-    def test_invalid_monkeypatched_builtin_fails_registry_initialization(
-        self,
-        monkeypatch,
-    ):
+    def test_invalid_builtin_fails_registry_resolution(self, monkeypatch):
         """Built-ins pass the same validation boundary as custom templates."""
-        def invalid_builtins(_registry):
-            return {
-                "invalid_builtin": ProviderTemplate(
-                    name="invalid_builtin",
-                    command=[],
-                    input_mode=InputMode.STDIN,
-                )
-            }
+        from orchestrator.providers.bundled import adapter
 
-        monkeypatch.setattr(
-            ProviderRegistry,
-            "_load_builtin_providers",
-            invalid_builtins,
-        )
+        original = adapter.make_templates
 
-        with pytest.raises(ValueError, match="invalid_builtin"):
-            ProviderRegistry()
+        def invalid_builtins():
+            templates = original()
+            templates["codex"] = ProviderTemplate(name="codex", command=[], input_mode=InputMode.STDIN)
+            return templates
+
+        monkeypatch.setattr(adapter, "make_templates", invalid_builtins)
+        with pytest.raises(ValueError, match="codex"):
+            ProviderRegistry().get("codex")
 
     def test_at49_stdin_mode_prompt_validation(self):
         """AT-49: Provider with stdin mode cannot have ${PROMPT} in command."""

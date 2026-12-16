@@ -38,7 +38,7 @@ from orchestrator.workflow.type_descriptor import transport_schema_for_descripto
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import (
     ConfinedRunRefUnavailable, build_closed_program_bundle, prepare_closed_program_bundle,
-    refuse_confined_run_ref_sites, require_extern_targets,
+    refuse_confined_run_ref_sites, require_extern_targets, require_provider_adapters,
 )
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, render_diagnostic
 from orchestrator.workflow_lisp.reader import SourceReadTrace
@@ -349,6 +349,7 @@ def _prepared(run_root, workspace, token, reporter, *, run_files, **options):
         if token is None or getattr(exc, "code", None) != "resume_program_changed" or not hasattr(exc, "fresh_program"):
             raise
         authority, candidate, inputs, provider_io = candidate_preflight(exc, run_root, workspace, run_files)
+    require_provider_adapters(candidate)
     if token is None:
         return authority, inputs, provider_io
     try:

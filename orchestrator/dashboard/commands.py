@@ -17,7 +17,8 @@ from orchestrator.dashboard.models import RunRecord
 from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
 from orchestrator.workflow.evaluated.interactive_turns import (RECORD_LIMIT, Terminal, recorded_terminal,
                                                                recorded_turn, terminal_state)
-from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry, ProviderSessionRefusal
+from orchestrator.providers.adapters import PI
+from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal, interactive_continue
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
 from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
@@ -221,7 +222,7 @@ def _live_reason(call: Mapping, attempt: Path) -> Optional[str]:
     template = _template(call.get("provider"))
     cli = template.command[0] if template is not None else None
     policy = call.get("policy", {})
-    if cli not in INTERACTIVE_CONTINUE or _from_session(policy):
+    if interactive_continue(cli) is None or _from_session(policy):
         return "no_open_input"
     if not _builtins().opens_input(call.get("provider")):
         return _closed_reason(template, policy)
@@ -254,7 +255,7 @@ def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optiona
     agent can write), shown only when the id has its CLI's shape. None otherwise; `agy`'s carries a note."""
     call = payload.get("call", {})
     template = _template(call.get("provider"))
-    entry = INTERACTIVE_CONTINUE.get(template.command[0]) if template is not None else None
+    entry = interactive_continue(template.command[0]) if template is not None else None
     if entry is None:
         return None
     mode, shape, command = entry
@@ -262,19 +263,12 @@ def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optiona
     session = _session_id(stdout, mode)
     if session is None or re.fullmatch(shape, session) is None:
         return None
-    source = None
-    if command[0] == "pi":
-        from orchestrator.providers.executor import _pi_source
-
-        try:
-            source = _pi_source(session)
-        except ProviderSessionRefusal:
-            return None
-        session = str(source.path.absolute())
     cwd = Path(workspace_root) / call.get("workspace", ".")
-    argv = [session if word == "${SESSION_ID}" else word for word in command]
-    if source is not None:
-        argv.extend(["--session-dir", str(source.home)])
+    try:
+        argv = (PI.require().continue_argv(command, session) if command[0] == "pi"
+                else [session if word == "${SESSION_ID}" else word for word in command])
+    except ProviderSessionRefusal:
+        return None
     return CommandModel(cwd=cwd, argv=argv, shell_text=f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}",
                         warnings=[_APPENDS] if command[0] == "agy" else [])
 
@@ -300,37 +294,16 @@ def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
     a line the codec's JSON reader raises on (nested too deeply, an integer of more than 4,300 digits)."""
     if not head:
         return None
-    codec = create_session_transport_accumulator(mode)
     try:
         complete = head[:head.rfind(b"\n") + 1]
         if mode == "pi_json_stdout":
-            return _pi_session_id(complete)
+            return PI.require().joined_session_id(complete)
+        codec = create_session_transport_accumulator(mode)
         codec.feed(complete)
     except (RecursionError, ValueError):
         return None
     snapshot = codec.snapshot()
     return snapshot.session_ids[0] if snapshot.status == "unique" else None
-
-
-def _pi_session_id(complete: bytes) -> str | None:
-    """Two-turn stdout concatenates launches; each Pi launch keeps its own strict codec."""
-    from orchestrator.providers.session_transport_pi import parse_pi_event
-
-    codec = create_session_transport_accumulator("pi_json_stdout")
-    identities = set()
-    for line in complete.splitlines(keepends=True):
-        if not line.strip():
-            continue
-        if parse_pi_event(line)["type"] == "session" and codec.event_count:
-            if not codec.snapshot().terminal_seen:
-                return None
-            codec = create_session_transport_accumulator("pi_json_stdout")
-        codec.feed(line)
-        snapshot = codec.snapshot()
-        if snapshot.status == "invalid":
-            return None
-        identities.update(snapshot.session_ids)
-    return next(iter(identities)) if len(identities) == 1 else None
 
 
 _PHASED_TRANSPORT_ROOT = Path("/tmp")      # where a phased attempt reserves its tmux namespace (effect_inputs.py)

@@ -138,23 +138,45 @@ def _missing_prompts(built: ClosedProgramBuildResult, request: FrontendBuildRequ
     return diagnostics
 
 
+def _provider_templates(program: ClosedProgram) -> list[str]:
+    """Provider templates referenced anywhere in the checked program."""
+    return sorted({node["provider"] for node in _perform_nodes(program.tree)
+                   if isinstance(node.get("provider"), str)})
+
+
 def _unknown_templates(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
-    """One diagnostic per provider template a provider site uses that `ProviderRegistry()` does not know, naming the
-    provider externs bound to it in the entry's program and the programs it imports."""
+    """Diagnose unknown templates and missing integrations for provider externs used by a run."""
+    from orchestrator.providers.adapters import ProviderAdapterError
     from orchestrator.providers.registry import ProviderRegistry
 
+    templates = _provider_templates(built.program)
+    if not templates:
+        return []
     registry = ProviderRegistry()
-    templates = {node["provider"] for node in _perform_nodes(built.program.tree)
-                 if isinstance(node.get("provider"), str)}
     externs = [extern for program in built.builder._programs() for extern in program.externs.values()
                if isinstance(extern, ProviderExtern)]
     diagnostics = []
-    for template in sorted(template for template in templates if not registry.exists(template)):
+    for template in templates:
+        try:
+            if registry.require_available(template):
+                continue
+            code, message = "provider_template_unknown", f"{template} is not a provider template"
+        except ProviderAdapterError as exc:
+            code, message = exc.code, str(exc)
         names = sorted({extern.name for extern in externs if extern.provider_id == template})
         diagnostics.append(_cli_request_diagnostic(
-            code="provider_template_unknown", path=request.provider_externs_path or request.source_path,
-            message=f"provider{' extern ' + ', '.join(names) if names else ''}: {template} is not a provider template"))
+            code=code, path=request.provider_externs_path or request.source_path,
+            message=f"provider{' extern ' + ', '.join(names) if names else ''}: {message}"))
     return diagnostics
+
+
+def require_provider_adapters(program: ClosedProgram) -> None:
+    """Check availability for resume without rechecking prompt assets or unknown template names."""
+    from orchestrator.providers.registry import ProviderRegistry
+
+    registry = ProviderRegistry()
+    for template in _provider_templates(program):
+        registry.require_available(template)
 
 
 def require_extern_targets(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> None:
