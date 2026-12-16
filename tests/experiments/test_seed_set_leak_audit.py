@@ -9,6 +9,7 @@ import pytest
 
 from experiments.compare import repos
 from experiments.seed_set import build_tasks as b, leak_audit
+from tests.experiments.seed_set_test_helpers import evaluate_with_fixture_disk_space
 
 BUGGY = "def add(a, b):\n    return a - b\n"
 FIXED = "def add(a, b):\n    total_of_both_operands = a + b\n    return total_of_both_operands\n"
@@ -37,7 +38,7 @@ def package(tmp_path_factory):
     fix = commit(repo, {"orchestrator/calc.py": FIXED, "tests/test_calc.py": NEW_TEST}, MESSAGE,
                  "2026-08-01T00:00:00+0000")
     work = tmp_path_factory.mktemp("work")
-    row = b.evaluate(b.mine(repo, "HEAD")[0][0], work, runs=1)
+    row = evaluate_with_fixture_disk_space(b, b.mine(repo, "HEAD")[0][0], work, runs=1)
     assert row["reason"] is None
     return repo, fix, work / "pkgs" / fix[:10]
 
