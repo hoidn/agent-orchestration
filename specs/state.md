@@ -1754,6 +1754,58 @@ whole runtime is commit `08cdd59b`. See the
   Persistence is additive under state schema `2.1`; it adds no state field,
   attempt ledger, routing input, checkpoint input, or resume authority.
 
+## Evaluated provider access and recovery
+
+**Proposed for enforcement.** The warning release still writes the
+[3.0 header](#run-header-runjson). The [access decision](providers.md#provider-access-decision)
+changes authority, never program identity. The design keeps command-only
+headers at 3.0 and uses 3.1 for new provider-capable runs. Both use
+`evaluated_execution.v1`. Never rewrite a legacy header or infer a grant
+from a recorded mode. A reader that does not understand 3.1 must refuse it.
+
+The 3.1 header requires exactly one additional field, `provider_access`.
+Its closed object carries `schema_version` equal to `provider_access.v1`
+and `mode` equal to `unrestricted` or `isolated`. Only the isolated variant
+also requires the following bindings.
+
+- Record the canonical policy, deployment and network inventory locators
+  and digests, the backend name and identity digest, and the sealed
+  environment digest. Keep locators private. Reopen the recorded authorities
+  on resume and check them before any repair or replay.
+- Record the [product and runtime identity](security.md#isolated-product-and-inputs)
+  from `ProviderIsolationRuntimeAuthority`. A different product, mount,
+  runtime directory or ancestry is a refusal. A completed replay must also
+  pass these checks, without recreating an absent authority.
+
+### Isolated attempts
+
+The synchronized `started` row reserves the ordinal before any scratch
+allocation. Keep one controller-private, versioned attempt record beside
+that attempt's logs. Bind it to the run, checked effect identity, ordinal,
+input digest and digest of `provider_access`. Persist exact containment
+ownership before releasing a child. Record the network decision, launch
+outcome, quiescence proof, [broker disposition](#provider-isolation-bundle-transfer-journal),
+result digest and validation outcome, including explicit absence when a
+stage was never reached. Record refusals and timeouts even without a bundle.
+
+Finalize this attestation durably before authorizing scratch removal.
+Record cleanup separately, bound to its attestation digest. A commit
+requires a successful launch, proven process exit, a validated target
+and successful cleanup. Bind the attestation and cleanup evidence to the
+committed effect. Public summaries expose mode, identifiers, digests and
+dispositions only. Keep raw inventory, paths, argv, prompts and credentials
+out of summaries.
+
+Before writing a recovery record, validate the full original sequence of
+ordinals and reject invalidation or rebase. If only the reservation exists
+and release was impossible, close it as never launched. If ownership
+or evidence is ambiguous, stop for reconciliation. Otherwise prove the
+slot empty and follow the transfer journal to completion. Finish a valid
+published result at its original ordinal without relaunch. A retry needs
+a new ordinal and may repeat external actions. Never dispatch a committed
+effect or update a completed replay. The derived view cannot substitute
+for the header, memo or attestation.
+
 ## Provider-Isolation Bundle-Transfer Journal
 
 - Every published isolated workflow-provider bundle has one controller-owned,

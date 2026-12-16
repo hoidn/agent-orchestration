@@ -658,6 +658,25 @@ and the rest) and the rendered prompts are the same strings as in the parent, an
 workspace file that holds the workspace's absolute path points into the fork.
 Continuations launch every call with its input closed (`--no-chat`).
 
+## Evaluated isolated result delivery
+
+**Proposed for enforcement.** The pilot uses the
+[restricted input and product layout](security.md#isolated-product-and-inputs)
+and the [attempt protocol](state.md#isolated-attempts). For each ordinal,
+render the same absolute product result path into the prompt used for
+hashing, the delivered prompt and the bundle environment variable. Expose
+only a fresh scratch directory at that path's parent in the child. Keep
+the product runtime masked everywhere else. The provider sees no controller
+attempt directory. Standard input is closed.
+
+After quiescence, capture only the active basename. Publish through the
+broker relative to the held product runtime descriptor. Validate and
+replay the same identified bytes against the checked scalar return type.
+Never consult a sibling result, a provider-selected path or a controller
+copy as fallback. A missing, oversized or invalid bundle supplies no
+workflow value. The next prompt receives the declared typed value of a
+committed predecessor. Edits to the product can persist independently.
+
 ## Provider-Phase-Isolated Bundle Brokerage
 
 - An isolated `workflow_provider` attempt with a typed-bundle result channel

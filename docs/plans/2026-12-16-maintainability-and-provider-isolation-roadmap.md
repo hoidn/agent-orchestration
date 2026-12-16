@@ -29,7 +29,7 @@ warning and enforcement releases. Neither release has shipped.
 | M2 | Pilot Pi. Verify command-only recovery with core alone, then compare the installed Pi component with the full install. |
 | M3 | [Release runbook](../release_runbook.md). The prior-wheel rehearsal passed on copied runs. An independent maintainer still needs to ship and verify a patch. |
 | I1 | The access design passed independent review after the consent, recovery and product layout changes. Implement and test the warning release. |
-| I2 | Exercise the production launch and recovery path with a credential-free stand-in. |
+| I2 | Review the proposed [3.1 header and attempt recovery](../../specs/state.md#evaluated-provider-access-and-recovery) and [result delivery](../../specs/io.md#evaluated-isolated-result-delivery). Exercise the production CLI with a credential-free stand-in. |
 | I3 | No isolated provider is qualified. Keep the public profiles closed pending independent review and a live qualification. |
 
 ## Delivery sequence
