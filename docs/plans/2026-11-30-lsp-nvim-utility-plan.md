@@ -313,6 +313,32 @@ which every new header element must also fill to get hover; H4 is the one
 place a link comes from a type environment lookup rather than a row, so it
 must keep to the names the environment itself resolves.
 
+## Sixth round: hover text that says what this form does here
+
+Selected 2026-12-15 after the owner's report "some forms, like continue, dont
+have any useful hover text" and the goal "improve the hover text coverage and
+utility". A probe recording each hover's text over the same 33 files showed
+that `done`, `continue` and `loop-state` (95 places) showed only the generic
+form text, the `let*`, `if` and `match` that end a loop body had no type
+line (60), and the loop's state binder answered nothing (20): the
+loop-control type and the generated state record were dropped on purpose.
+
+- **L1, loop types**: a `loop-state` record is shown as its fields; `done`,
+  `continue` and a loop body form show what they hand the loop (`loop result
+  R`, `next state {…}`, both only when a `continue` of that loop is in the
+  form).
+- **L2, type parameters**: a `:forall` parameter of a `defproc` or
+  `defunion` shows its owner and `:where` clauses wherever the definition
+  names it, alone or inside a written type.
+- **L3, prelude path types**: `Path.state-root` and `Path.artifact-root`
+  show their prelude definition; a link to a prelude span (a file that does
+  not exist) is no longer made.
+
+What this makes harder: L1 reads the compiler's `%loop-state.` record prefix,
+so a rename there drops the field rendering back to no type line; L2 reads
+`:forall` and `:where` from the original syntax, so a new generic definition
+form must be added to its head list.
+
 ## Not selected
 
 - Answers in an unsaved buffer (definition, hover, completion of callables

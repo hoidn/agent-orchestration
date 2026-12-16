@@ -55,6 +55,19 @@ ON_EXHAUSTED_CASES = {
 }
 
 
+GD_GENERIC = "lsp_gd/generic.orc"
+T_LINE = "**type parameter** `T` · `keep-root`"
+
+# a `:forall` type parameter, wherever its definition names it; a prelude path type
+TYPE_PARAMETER_CASES = {
+    "in-the-forall-list": ((GD_GENERIC, 20, 13), ((20, 13, 20, 14), T_LINE)),
+    "as-a-parameter-type": ((GD_GENERIC, 21, 12), ((21, 12, 21, 13), T_LINE)),
+    "in-a-where-clause": ((GD_GENERIC, 22, 13), ((22, 13, 22, 14), T_LINE)),
+    "constrained-by-where-clauses": ((GD_GENERIC, 10, 13), ((10, 13, 10, 23), "**type parameter** `SelectionT` · `note-of`")),
+    "prelude-path-type": ((GD_GENERIC, 21, 23), ((21, 21, 21, 36), "**type** `Path.state-root`")),
+}
+
+
 def _heading(result: dict[str, object] | None) -> tuple[tuple[int, int, int, int], str] | None:
     answer = _answer(result)
     if answer is None:
@@ -132,3 +145,15 @@ def test_a_type_after_returns_shows_no_keyword_text(tmp_path: Path) -> None:
         assert workspace.hover(PROPOSAL.name, 56, 30) is None
     finally:
         workspace.close()
+
+
+@pytest.mark.parametrize("case", TYPE_PARAMETER_CASES)
+def test_hover_on_a_type_parameter_and_a_prelude_path_type(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = TYPE_PARAMETER_CASES[case]
+    assert _heading(coverage_server.hover(*cursor)) == expected
+
+
+def test_a_written_type_lists_the_type_parameters_inside_it(coverage_server: _HoverWorkspace) -> None:
+    answer = _answer(coverage_server.hover(GD_GENERIC, 21, 54))
+    assert answer is not None and answer[0] == (21, 45, 21, 65)
+    assert f"{T_LINE} — `:where` `(T is-record)`" in answer[1].split("\n\n")

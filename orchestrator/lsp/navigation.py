@@ -19,14 +19,13 @@ from orchestrator.workflow_lisp.compiler import (
 from orchestrator.workflow_lisp.definitions import EnumDef, PathDef, RecordDef, UnionDef
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.effects import render_effect_set
-from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
+from orchestrator.workflow_lisp.expression_traversal import iter_child_exprs, map_expr, walk_expr
 from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT, FormKind, get_form_spec
 from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
     CallExpr,
     CommandResultExpr,
     ContinueExpr,
-    DoneExpr,
     EnumMemberExpr,
     LetStarExpr,
     ListMapEffectExpr,
@@ -71,6 +70,7 @@ from orchestrator.workflow_lisp.syntax import (
     ensure_syntax_datum,
 )
 from orchestrator.workflow_lisp.type_env import (
+    PRELUDE_PATH_TYPES,
     ListTypeRef,
     MapTypeRef,
     OptionalTypeRef,
@@ -619,20 +619,39 @@ _LOOP_STATE_RECORD = "%loop-state."
 
 
 def _hover_type(type_ref: object, node: object) -> str:
-    """A type as a hover shows it: a `loop-state` record as its fields; a `done`, a `continue` or a loop body
-    form by what it hands the loop (the loop's result, the next state, or both).
+    """A type as a hover shows it: a `loop-state` record as its fields; the loop-control type of a `done`, a
+    `continue` or a loop body form by what that form can hand the loop (`_loop_control_text`).
 
     Any other generated name stays in the rendering, so `_span_type_lines` drops it."""
 
     if isinstance(type_ref, LoopControlTypeRef):
-        state = f"next state {_hover_type(type_ref.state_type_ref, None)}"
-        result = None if type_ref.result_type_ref is None else f"loop result {_hover_type(type_ref.result_type_ref, None)}"
-        if type(node) is ContinueExpr or result is None:
-            return state
-        return result if type(node) is DoneExpr else f"{result}, or {state}"
+        return _loop_control_text(type_ref, node)
     if isinstance(type_ref, RecordTypeRef) and type_ref.name.startswith(_LOOP_STATE_RECORD):
-        return "{" + ", ".join(f"{item.name}: {item.type_name}" for item in type_ref.definition.fields) + "}"
+        return "{" + ", ".join(f"{name}: {_hover_type(field, None)}" for name, field in type_ref.field_types.items()) + "}"
     return render_type_ref(type_ref)
+
+
+def _loop_control_text(type_ref: LoopControlTypeRef, node: object) -> str:
+    """`loop result R`, `next state {…}`, or both when the form can do either.
+
+    The type carries the state even where only `done` can be reached and a result wherever some arm is `done`,
+    so whether a form can continue is read from the form: a `continue` in it outside a nested `loop/recur`. A
+    name has no form to read and shows both parts of the type."""
+
+    state = f"next state {_hover_type(type_ref.state_type_ref, None)}"
+    if type_ref.result_type_ref is None:
+        return state
+    result = f"loop result {_hover_type(type_ref.result_type_ref, None)}"
+    if type(node) is NameExpr:
+        return f"loop control ({result}; {state})"
+    return f"{result}, or {state}" if _continues(node) else result
+
+
+def _continues(node: object) -> bool:
+    """Whether a `continue` of the loop around `node` is in it: one not inside a nested `loop/recur`."""
+
+    return type(node) is ContinueExpr or any(
+        _continues(child) for child in iter_child_exprs(node) if type(child) is not LoopRecurExpr)
 
 
 def _type_label(node: object, item: object) -> str | None:
@@ -901,6 +920,9 @@ def _builtin_hovers(
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_header_rows(source.syntax_module))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
+        for form in source.syntax_module.forms:
+            for span, text in _type_parameter_rows(syntax_node_datum(form)):
+                rows[span] = f"{rows[span]}\n\n{text}" if span in rows else text
     taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
     return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
 
@@ -1067,6 +1089,78 @@ def _header_rows(syntax_module: WorkflowLispSyntaxModule) -> Iterator[tuple[Sour
             yield span, _keyword_markdown(token, form, line)
 
 
+def _type_parameter_rows(form: object) -> Iterator[tuple[SourceSpan, str]]:
+    """Each token of a generic `defproc` or `defunion` that names its `:forall` type parameters (alone, or inside
+    a written type such as `ProcRef[(S) -> Decision[F B]]`): one line per parameter, with its `:where` clauses."""
+
+    generic = _generic_parameters(form)
+    if generic is None:
+        return
+    owner, clauses = generic
+    for token in _identifiers(form):
+        found = dict.fromkeys(part for part in _TYPE_NAME_PART.findall(token.resolved_name) if part in clauses)
+        if found:
+            yield token.span, "\n\n".join(_type_parameter_line(param, owner, clauses[param]) for param in found)
+
+
+def _generic_parameters(form: object) -> tuple[str, dict[str, list[str]]] | None:
+    """A generic `defproc` or `defunion`'s name and its `:forall` names, each with its `:where` clauses as written."""
+
+    head, name = (_identifier_at(form, 0), _identifier_at(form, 1)) if type(form) is SyntaxList else (None, None)
+    if head is None or name is None or head.resolved_name not in ("defproc", "defunion"):
+        return None
+    params = _keyword_value(form, ":forall")
+    names = [item.resolved_name for item in params.items if type(item) is SyntaxIdentifier] if type(params) is SyntaxList else []
+    return (name.resolved_name, _where_clauses(form, names)) if names else None
+
+
+def _where_clauses(form: SyntaxList, names: list[str]) -> dict[str, list[str]]:
+    """Each type parameter's `:where` clauses, as written."""
+
+    clauses: dict[str, list[str]] = {param: [] for param in names}
+    where = _keyword_value(form, ":where")
+    for clause in where.items if type(where) is SyntaxList else ():
+        first = _identifier_at(clause, 0) if type(clause) is SyntaxList else None
+        if first is not None and first.resolved_name in clauses:
+            clauses[first.resolved_name].append(" ".join(_token_text(item) for item in clause.items))
+    return clauses
+
+
+def _type_parameter_line(param: str, owner: str, clauses: list[str]) -> str:
+    """`**type parameter** T · owner`, then its `:where` clauses as written."""
+
+    where = "" if not clauses else " — `:where` " + ", ".join(_code_span(f"({text})") for text in clauses)
+    return f"**type parameter** {_code_span(param)} · {_code_span(owner)}{where}"
+
+
+def _keyword_value(form: SyntaxList, keyword: str) -> object | None:
+    """The item after `keyword` among a list's items, if any."""
+
+    items = form.items
+    return next((items[index + 1] for index, item in enumerate(items[:-1])
+                 if type(item) is SyntaxKeyword and item.value == keyword), None)
+
+
+def _identifiers(datum: object) -> Iterator[SyntaxIdentifier]:
+    """Every identifier of a list and the lists inside it, in written order."""
+
+    if type(datum) is SyntaxIdentifier:
+        yield datum
+    elif type(datum) is SyntaxList:
+        for item in datum.items:
+            yield from _identifiers(item)
+
+
+def _token_text(item: object) -> str:
+    """An identifier, keyword or list as written (a list's items joined by spaces); any other atom by its value."""
+
+    if type(item) is SyntaxIdentifier:
+        return item.resolved_name
+    if type(item) is SyntaxList:
+        return "(" + " ".join(_token_text(child) for child in item.items) + ")"
+    return str(getattr(item, "value", ""))
+
+
 def _keyword_markdown(keyword: str, form: str, line: str) -> str:
     """`**keyword** :name · form`, then the keyword's line."""
 
@@ -1083,7 +1177,18 @@ def _form_markdown(name: str, text: object) -> str:
     return "\n\n".join(parts)
 
 
-_TYPE_NAME_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_TYPE_NAME_PART = re.compile(r"Path\.[A-Za-z-]+|[A-Za-z_][A-Za-z0-9_]*")  # a prelude path type is one name
+
+
+def _builtin_type_text(name: str) -> str | None:
+    """The hover line of a built-in type name: the registry's text, or a prelude path type's definition."""
+
+    if name in BUILTIN_TYPE_TEXT:
+        return f"**type** {_code_span(BUILTIN_TYPE_TEXT[name][0])} — {BUILTIN_TYPE_TEXT[name][1]}"
+    path = PRELUDE_PATH_TYPES.get(name)
+    return None if path is None else (
+        f"**type** {_code_span(name)} — a prelude path type: a relative path under `{path.under}`, "
+        f"`:must-exist {str(path.must_exist).lower()}`.")
 
 
 def _builtin_type_rows(
@@ -1097,11 +1202,10 @@ def _builtin_type_rows(
         identifier = _type_identifier(syntax, span, type_name)
         if identifier is None or Path(span.start.path).resolve(strict=False) != path.resolve(strict=False):
             continue
-        names = dict.fromkeys(part for part in _TYPE_NAME_PART.findall(type_name)
-                              if part in BUILTIN_TYPE_TEXT and part not in type_params)
-        if names:
-            yield identifier.span, "\n\n".join(
-                f"**type** {_code_span(BUILTIN_TYPE_TEXT[name][0])} — {BUILTIN_TYPE_TEXT[name][1]}" for name in names)
+        lines = dict.fromkeys(line for line in (_builtin_type_text(part) for part in _TYPE_NAME_PART.findall(type_name)
+                                                if part not in type_params) if line is not None)
+        if lines:
+            yield identifier.span, "\n\n".join(lines)
 
 
 def hover_at_lsp_position(
@@ -3078,6 +3182,8 @@ def _insert_unique_reference_link(
     reference_kinds_by_span: dict[tuple[str, int, int], str],
     link: DefinitionLink,
 ) -> None:
+    if link.definition_span.start.path.startswith("<prelude:"):  # a prelude type has no file to go to
+        return
     canonical_path = (
         Path(link.reference_span.start.path)
         .resolve(strict=False)

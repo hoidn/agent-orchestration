@@ -643,6 +643,8 @@ TYPE_CASES = {
     # `done`, `continue` and a loop body form: what they hand the loop
     "done-head": ((GD_ENTRY, 38, 37), ((38, 37, 38, 41), _typed(("(done …): loop result Int",), _form("done")))),
     "continue-head": ((GD_ENTRY, 38, 52), ((38, 52, 38, 60), _typed(("(continue …): next state {i: Int}",), _form("continue")))),
+    # a body form with no `continue` in it can only end the loop
+    "loop-body-that-only-ends": ((GD_FIELDS, 59, 15), ((59, 15, 59, 17), _typed(("(if …): loop result Int",), _form("if")))),
     "loop-body-head": (
         (GD_ENTRY, 38, 19),
         ((38, 19, 38, 21), _typed(("(if …): loop result Int, or next state {i: Int}",), _form("if"))),

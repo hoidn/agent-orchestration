@@ -1097,7 +1097,8 @@ original syntax; the answer's `range` is that token.
 | a variant or enum member and its declaration | `Union.MEMBER` and the member's line | C5 |
 | the head of a built-in form | after the form's type, when it has one: the form's syntax line, one sentence of what it does and one line per keyword it takes, from `FORM_TEXT` in the form registry | H4 |
 | a built-in form's keyword (`:max`), a slot's kind (`:text` inside `:fills`) | the keyword's line and the form it belongs to | H4 |
-| a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type name it holds, from `BUILTIN_TYPE_TEXT` | H4 |
+| a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type name it holds, from `BUILTIN_TYPE_TEXT`; a prelude path type (`Path.state-root`) from its `PRELUDE_PATH_TYPES` definition (`under`, `must_exist`). A link whose definition is a prelude span (`<prelude:…>`) is never made: there is no file to go to | H4; utility plan, sixth round (L3) |
+| a `:forall` type parameter: each identifier of a generic `defproc` or `defunion` (original syntax) whose type-name parts name one of its `:forall` names, unless the token has a link or is a definition's own name | `**type parameter** S · owner`, with the parameter's `:where` clauses as written; inside a written type, after that type's built-in lines | utility plan, sixth round (L2) |
 | the module header and directives: the root `workflow-lisp`, `:language`, `:target-dsl`, the `defmodule`, `import` and `export` heads, `:as`, `:only` | the form's or keyword's text, as above; the reader keeps their spans as the syntax module's tooling-only `header_tokens` | utility plan, fifth round |
 | a built-in symbol as a keyword's value: `relpath` after `:kind` in `defpath` (an allowlist; an author's name after a keyword gets no keyword text) | that keyword's text | utility plan, fifth round |
 | a type in a `loop-state` seed field (`Doc` in `(outline Doc first)`); a keyword or variant name of a `record` or `variant` with no typechecker row | what a type name, a field or a member shows elsewhere | utility plan, fifth round |
@@ -1145,10 +1146,13 @@ wrong fact: a name node at a list's span is one the compiler made for the
 form (inside `list/map` a call is lowered to a generated argument name at the
 call's span), so it labels nothing; a type whose rendering holds a generated
 name is not shown, except a `loop/recur` state record, which is shown as
-its fields (`{round: Int, notes: String}`, from the generated record's
-written field types); a `done`, a `continue` and a loop body form whose type
-is the loop-control type show what they hand the loop: `loop result R`,
-`next state {…}`, or `loop result R, or next state {…}`. A binding name answers with the type its name has at every
+its fields (`{round: Int, notes: String}`, each field type rendered like any
+other type line, so an imported one reads `common::DocPath`); a `done`, a
+`continue` and a loop body form whose type is the loop-control type show what
+they hand the loop: `loop result R`, `next state {…}`, or `loop result R, or
+next state {…}` only when a `continue` of that loop (not of a nested one) is
+in the form, since the type carries a state even where only `done` can be
+reached (utility plan, sixth round, L1). A binding name answers with the type its name has at every
 use (the local-name links reversed), and an extern name with its binding.
 `recurse` is not the only typing path: record and variant field values and
 two other forms in `typecheck_dispatch`, and the operands `provider-result`

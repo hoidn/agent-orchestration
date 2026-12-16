@@ -417,6 +417,8 @@ characters is itself cut there and ends in `…`.
 | a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`), a header keyword (`:language`, `:target-dsl`), `import`'s `:as` and `:only` | `**keyword** :model · provider-result` and that keyword's line |
 | a built-in symbol written as a keyword's value: `relpath` after `:kind` in `defpath` (an author's name after a keyword, such as a schema after `:include` or a type after `:returns`, shows no keyword text) | that keyword's text, as at the keyword |
 | a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type it names (`List[T]` and `String`) |
+| a prelude path type (`Path.state-root`, `Path.artifact-root`) | `**type** Path.state-root — a prelude path type: a relative path under state, :must-exist false` (go-to-definition answers nothing: the prelude has no file) |
+| a `:forall` type parameter anywhere in its generic `defproc` or `defunion`: in the `:forall` list, as a parameter, field or result type, in a `:where` clause, inside a written type (`ProcRef[(S) -> Decision[F B]]`, below that type's built-in lines) | `**type parameter** S · improve — :where (S is-record)`, one line per parameter the token names, with its `:where` clauses as written |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
@@ -452,7 +454,8 @@ the same text disagree, or where the type has a compiler-generated name; a
 `loop/recur` state record is shown as its fields (`state: {round: Int, notes:
 String}`), and `done`, `continue` and a loop body form show what they hand the
 loop (`(done …): loop result String`, `(continue …): next state {round: Int,
-notes: String}`, `(if …): loop result String, or next state {…}`). A
+notes: String}`, `(if …): loop result String, or next state {…}`, the
+second part only when the form holds a `continue` of that loop). A
 generic body shows its type parameters
 (`T`), a call site the caller's types. Known gaps: a field access written as a
 `record` field value (`:text note.text`) has no type of its own (its part

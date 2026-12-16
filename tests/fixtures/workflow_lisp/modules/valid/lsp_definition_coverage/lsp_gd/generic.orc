@@ -15,4 +15,12 @@
     (match selection
       ((EMPTY e) "none")
       ((PROGRESS p) p.note)))
+
+  ;; a type parameter alone and inside a written type; a prelude path type
+  (defproc keep-root
+    :forall (T)
+    ((value T) (root Path.state-root) (check ProcRef[(T) -> Bool]))
+    :where ((T is-record))
+    -> T
+    value)
 )

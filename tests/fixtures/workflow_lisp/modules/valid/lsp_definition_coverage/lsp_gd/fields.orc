@@ -53,4 +53,9 @@
   (defproc pair-or ((limit Int)) -> Pair
     (loop/recur :max 2 :state (loop-state (n Int 0)) :on-exhausted (record Pair :left "l" :right "r")
       (fn (s) (if (> s.n limit) (done (record Pair :left "a" :right "b")) (continue (loop-state :like s :n (+ s.n 1)))))))
+
+  ;; a body form that can only end the loop
+  (defproc only-done ((limit Int)) -> Int
+    (loop/recur :max 2 :state (loop-state (n Int 0)) :on-exhausted 0
+      (fn (s) (if (> s.n limit) (done 1) (done 2)))))
 )
