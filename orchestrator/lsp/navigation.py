@@ -1135,6 +1135,8 @@ def _type_parameter_rows(form: object) -> Iterator[tuple[SourceSpan, str]]:
         return
     owner, clauses = generic
     for token in _identifiers(form):
+        if "." in token.resolved_name:  # a field access (`r.T`), never a written type with a parameter in it
+            continue
         found = dict.fromkeys(part for part in _TYPE_NAME_PART.findall(token.resolved_name) if part in clauses)
         if found:
             yield token.span, "\n\n".join(_type_parameter_line(param, owner, clauses[param]) for param in found)
