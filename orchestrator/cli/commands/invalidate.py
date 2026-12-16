@@ -30,6 +30,8 @@ from orchestrator.state import DERIVED_PURE_REPLAY_PROFILE
 
 def invalidate_run(run_id: str, identity: str, state_dir: str | None = None) -> dict[str, Any]:
     """Validate stored evaluated authority and append one invalidation row under its lock."""
+    from orchestrator.planning import applied_run_refusal
+
     workspace = Path.cwd()
     if state_dir is None:
         from orchestrator.cli.commands.fork import refuse_fork_workspace
@@ -45,6 +47,8 @@ def invalidate_run(run_id: str, identity: str, state_dir: str | None = None) -> 
     else:
         runs_root = workspace / ".orchestrate" / "runs"
     run_root = runs_root / run_id
+    if why := applied_run_refusal(run_root, "invalidate"):
+        raise MemoError("plan_applied_run_refused", why)
     if not run_root.exists():
         raise MemoError("memo_inconsistent", f"run directory not found: {run_root}")
     _refuse_without_authority(run_root)
@@ -113,11 +117,6 @@ def invalidate_command(
     state_dir: str | None = None,
 ) -> int:
     """Run public invalidation and print its one-row JSON result or refusal diagnostic."""
-    from orchestrator.planning import applied_run_refusal
-    runs = Path(state_dir).expanduser().resolve() if state_dir else Path.cwd() / ".orchestrate" / "runs"
-    if why := applied_run_refusal(runs / run_id, "invalidate"):
-        print(f"[plan_applied_run_refused] {why}", file=sys.stderr)
-        return 2
     try:
         record = invalidate_run(run_id, identity, state_dir=state_dir)
     except (OSError, UnicodeError, ValueError, ReservedRunRootError, _PreflightRefusal) as exc:

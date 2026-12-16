@@ -5,3 +5,5 @@ wheel
 # Research modules collected by the unsampled suite and the random tenth.
 numpy
 pandas
+# The MLE-bench stand-in grades constant columns with scipy.stats.pearsonr.
+scipy
