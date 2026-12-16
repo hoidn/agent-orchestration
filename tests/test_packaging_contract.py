@@ -204,7 +204,7 @@ def _assert_adapter_refusal(result: subprocess.CompletedProcess[str], version: s
 
 
 def test_core_refuses_unavailable_pi_before_any_effect(
-    installed_core: Path, installed_orchestrator_python: tuple[Path, Path], tmp_path: Path,
+    installed_core: Path, installed_pi: Path, installed_orchestrator_python: tuple[Path, Path], tmp_path: Path,
 ) -> None:
     from tests.test_provider_pi_sessions import HEAD, CALL
     from tests.test_release_recovery import _snapshot
@@ -244,6 +244,14 @@ def test_core_refuses_unavailable_pi_before_any_effect(
     result = _run(["orchestrator", "resume", run_root.name], tmp_path, core_env, code=2)
     _assert_adapter_refusal(result, version)
     assert _snapshot(tmp_path, ignore_workspace_locks=True) == before
+    component_env = {**_environment(installed_pi, tmp_path / "bin"), **pi_env,
+                     "PI_LOG": str(tmp_path / "component-requests.jsonl")}
+    _run(run, tmp_path, component_env, code=1)
+    terminal_codes = [
+        row["code"] for memo in (tmp_path / ".orchestrate/runs").glob("*/memo.jsonl")
+        for row in map(json.loads, memo.read_text().splitlines()) if row["record"] == "terminal"
+    ]
+    assert terminal_codes == ["provider_result_invalid", "provider_result_invalid"]
 
 
 def _pi_templates(root: Path, workspace: Path, env: dict[str, str]) -> dict:
