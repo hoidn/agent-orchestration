@@ -305,9 +305,10 @@ statuses follow the
   `--max-cost-usd` needs before its calls can take a terminal. See the
   [guide](docs/workflow_monitoring.md#type-into-a-live-call)
   and [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
-- **Provider isolation** (partial). Ordinary `run` and `resume` still give
-  providers host access. The standalone Bubblewrap backend masks runtime
-  state and shares the host network. Read the
+- **Provider isolation** (partial). Ordinary evaluated runs give providers
+  host access and warn on stderr before dispatch. `run --dry-run` shows
+  provider and ordinary command access separately. The standalone Bubblewrap
+  backend masks runtime state and shares the host network. Read the
   [threat model](specs/security.md#provider-access-threat-model) and the
   [proposed change of default](specs/cli.md#provider-access-migration)
   before choosing a workspace or automating provider runs.

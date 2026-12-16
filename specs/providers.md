@@ -12,7 +12,9 @@ schema notation, not authored workflow files.
 
 ## Provider access decision
 
-**Current behavior.** Ordinary evaluated provider calls inherit host access.
+**Current behavior.** Ordinary evaluated provider calls inherit host access
+and warn on stderr before launching each template for the first time in an
+invocation. See the [CLI migration](cli.md#provider-access-migration).
 The built-in `codex` and `codex_gpt55` templates and their plain and metered
 aliases bypass Codex's approval and sandbox checks. The `agy` defaults also
 skip permission checks. Use trusted inputs and workspaces only. See the

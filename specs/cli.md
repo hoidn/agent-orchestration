@@ -64,20 +64,23 @@ guarantee ([retirement policy](../docs/design/workflow_lisp_executor_retirement.
 
 ## Provider access migration
 
-**Current behavior.** Ordinary evaluated `run` and `resume` give providers
-host access. The [threat model](security.md#provider-access-threat-model)
-explains what they can read and change. The options below are proposed.
-The environment-manifest command alone enables no isolated launches.
+**Warning phase.** Ordinary evaluated provider dispatch gives the provider
+host access and prints a `[provider_host_access]` notice to stderr before first
+launch of each template in the invocation, including under `--quiet`. The
+notice also covers agent turns, observers, session forks and interactive turns.
+`run`, `resume`, `py run`, REPL `:run`, `plan`, `apply`, reviews, run forks and
+tuning use the same warning. Replay and inspection that launch no provider emit
+no warning. Ordinary shell commands retain host access. `run --dry-run` and
+`py run --dry-run` list potential provider templates in the checked entry and
+describe ordinary command access on a separate stderr line, without launching
+effects. A provider launched inside an ordinary command is outside this
+warning, as are trusted Python authoring imports and native `prompt resume`.
+The [threat model](security.md#provider-access-threat-model) explains what
+providers can read and change. The environment-manifest command prepares
+evidence for isolated launches.
 
-**Designed rollout.** The proposed 0.5.0 warning release preserves host
-execution by default. Warn on stderr before host dispatch even under
-`--quiet`, naming all affected providers, including agents and observers.
-Cover run, resume, review, planning, application, Python, REPL, forks and
-tuning. Announce the change without requiring a new flag. Never satisfy an
-explicit isolation request by launching on the host.
-
-The proposed 0.6.0 release enforces the following rules even if no live
-provider has qualified. [Versioning](versioning.md#targets-and-identity)
+**Designed enforcement.** The proposed 0.6.0 release enforces the following
+rules even if no live provider has qualified. [Versioning](versioning.md#targets-and-identity)
 still governs which runs can resume.
 
 | Request at enforcement | Operator decision |

@@ -48,6 +48,7 @@ from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, li
                                             provider_attempts, remove_tree, require_same_path, role_edit,
                                             site_role, snapshot_row,
                                             source_text, usage_of, bound_roles, within)
+from orchestrator.providers.host_access import HostProviderWarnings
 from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
@@ -102,6 +103,7 @@ class Tune:
     rows: list[dict] = field(default_factory=list)
     screened: list[str] = field(default_factory=list)   # sites whose screen ran to its end
     stopped: str | None = None                          # the code that stopped the screen or the confirmation
+    host_provider_warnings: HostProviderWarnings = field(default_factory=HostProviderWarnings)
 
     @property
     def tunable(self) -> list[Site]:
@@ -359,7 +361,8 @@ def preflight(tune: Tune) -> None:
     for site in tune.tunable:
         for index, setting in enumerate(settings_to_try(tune, site)):
             into = tune.out / "preflight" / f"{site.order}-{index}"
-            done = _orc(tune, _fork_argv(tune, site, setting, into, "--no-run"), capture=True)
+            done = subprocess.run(_orc_argv(_fork_argv(tune, site, setting, into, "--no-run")),
+                                  cwd=tune.workspace, text=True, capture_output=True, preexec_fn=_die_with_parent)
             if os.path.lexists(into):
                 remove_tree(into)
             if done.returncode:
@@ -394,7 +397,7 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     into.parent.mkdir(exist_ok=True)
     try:
         with open(tune.out / "forks" / f"{number:03d}.log", "w", encoding="utf-8") as log:
-            status = _orc(tune, _fork_argv(tune, site, setting, into), stdout=log).returncode
+            status = _logged_run(tune, _orc_argv(_fork_argv(tune, site, setting, into)), cwd=tune.workspace, log=log)
     except KeyboardInterrupt:
         _remove_stopped(into / "workspace")
         raise
@@ -494,12 +497,23 @@ def _fork_argv(tune: Tune, site: Site, setting, into: Path, *extra: str) -> list
             "--into", str(into), "--hide", str(tune.out), *extra]
 
 
-def _orc(tune: Tune, argv: list[str], *, capture: bool = False, stdout=None):
-    """`python -m orchestrator ARGV` in the parent's workspace, killed when `tune` dies by any signal; on an
-    interrupt `subprocess.run` kills it before re-raising."""
-    output = {"capture_output": True} if capture else {"stdout": stdout, "stderr": subprocess.STDOUT}
-    return subprocess.run([sys.executable, "-m", "orchestrator", *argv], cwd=tune.workspace, text=True,
-                          preexec_fn=_die_with_parent, **output)
+def _orc_argv(argv):
+    return [sys.executable, "-m", "orchestrator", *argv]
+
+
+def _logged_run(tune, argv, *, log, cwd=None):
+    """Retain the child output and surface its access warnings as they arrive."""
+    with subprocess.Popen(argv, cwd=cwd, stdout=log, stderr=subprocess.PIPE,
+                          text=True, errors="replace", preexec_fn=_die_with_parent) as process:
+        try:
+            for line in process.stderr:
+                log.write(line)
+                log.flush()
+                tune.host_provider_warnings.relay(line)
+            return process.wait()
+        except BaseException:
+            process.kill()
+            raise
 
 
 def _die_with_parent() -> None:
@@ -576,8 +590,8 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
     recipe = shlex.split(run_command(tune.header, launcher="", state_dir=None))
     with open(tune.out / f"confirm-{number}.log", "w", encoding="utf-8") as log:
         hidden = [str(tune.args.snapshots), str(tune.out)]
-        status = subprocess.run(namespace(tune.workspace, into, binds, (), hidden) + [
-            sys.executable, "-m", "orchestrator", *recipe, "--no-chat"], stdout=log, stderr=subprocess.STDOUT).returncode
+        status = _logged_run(tune, namespace(tune.workspace, into, binds, (), hidden) +
+                             _orc_argv([*recipe, "--no-chat"]), log=log)
     (run_root,) = (into / "workspace" / ".orchestrate" / "runs").iterdir()
     own = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
     passed, reached, verified = answers(tune, into, run_root.relative_to(into / "workspace"), binds)

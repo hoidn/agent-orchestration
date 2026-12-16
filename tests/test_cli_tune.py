@@ -91,6 +91,7 @@ def test_tune_chooses_per_site_the_cheapest_setting_that_passes(tmp_path):
     kit, run_id = _parent(tmp_path, flaws=P7_FLAWS)
     parent_calls, before = len(kit.calls()), (tree_digest(kit.ws), tree_digest(tmp_path / "snaps"))
     result = _tune(kit, run_id, tmp_path, [HAIKU, LUNA])
+    assert result.stderr.count("[provider_host_access]") == 2 and "[provider_host_access]" not in result.stdout
     rows = _log(tmp_path)
     assert (tree_digest(kit.ws), tree_digest(tmp_path / "snaps")) == before
     choices = {site: decide(rows, site, 1)[1] for site in (SITE.format(name) for name in ("plan", "change", "docs"))}

@@ -43,6 +43,7 @@ from .interactive_terminal import InteractiveMemberInvocation
 from .registry import (AGY_FORK_TUI, CLAUDE_SESSION_NAMES, ProviderRegistry, ProviderSessionRefusal,
                        continues_sessions, fork_argv, fork_store, forks_in_tui, open_input_argv)
 from .control import ProviderExecutionControl, live_invocation
+from .host_access import HostProviderWarnings
 from .observation import (
     ProviderObservationHandle,
     ProviderObservationManager,
@@ -399,6 +400,7 @@ class ProviderExecutor:
         no_tools_conf_identity: Optional[Tuple[int, int]] = None,
         no_tools_conf_manifest_sha256: Optional[str] = None,
         profile_conf_fd: Optional[int] = None,
+        host_provider_warnings: Optional[HostProviderWarnings] = None,
     ):
         """
         Initialize provider executor.
@@ -417,6 +419,7 @@ class ProviderExecutor:
         self.no_tools_conf_identity = no_tools_conf_identity
         self.no_tools_conf_manifest_sha256 = no_tools_conf_manifest_sha256
         self.profile_conf_fd = profile_conf_fd
+        self.host_provider_warnings = host_provider_warnings or HostProviderWarnings()
 
     def _acquire_observation_handle(
         self,
@@ -1292,6 +1295,7 @@ class ProviderExecutor:
         tui = ProviderInvocation(command=[fork_session if word == "${SESSION_ID}" else word for word in AGY_FORK_TUI],
                                  input_mode=InputMode.ARGV, env=dict(env), env_unset=tuple(template.env_unset))
         process_env = self._build_process_environment(tui, dict(overlay), logical_workspace_root)
+        self.host_provider_warnings.before_launch(provider_name)
         return agy_fork.fork(fork_session, home=source.home, cwd=cwd, env=process_env, transport_root=transport_root)
 
     def prepare_interactive_invocation(
@@ -1587,6 +1591,8 @@ class ProviderExecutor:
 
     def _start_process(self, invocation: ProviderInvocation, **kwargs):
         try:
+            policy = invocation.prepared_provider_policy
+            self.host_provider_warnings.before_launch(policy.provider_name if policy is not None else None)
             process = subprocess.Popen(
                 invocation.command,
                 pass_fds=invocation.inherited_fds,

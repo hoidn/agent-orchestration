@@ -25,7 +25,7 @@ from orchestrator.workflow.evaluated.commands import workspace_relative_path
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow.evaluated.machine import site_classes
+from orchestrator.workflow.evaluated.machine import site_classes, site_nodes
 from orchestrator.workflow.evaluated.memo import current_digest, read_memo, remember_tables
 from orchestrator.workflow.evaluated.runtime import execute_pure_resume, execute_pure_run
 from orchestrator.workflow.evaluated.spend_cap import pending_attempts
@@ -401,6 +401,7 @@ def run_evaluated_workflow(
     for notice in launch_notices(built.program):
         say(notice)
     if getattr(args, "dry_run", False):
+        _describe_dry_run_access(built.program)
         if getattr(args, "terminal_lines", False):
             say(f"checked {built.program.tree['entry']}  {len(built.program.sites)} effect sites")
         return 0, None, None, {}
@@ -449,6 +450,17 @@ def run_evaluated_workflow(
         return 2, None, None, {}
     finally:
         state_manager.close()
+
+
+def _describe_dry_run_access(program) -> None:
+    sites = site_nodes(program).values()
+    providers = {node['provider'] for node in sites if node['class'] in {'provider', 'provider_phased'}}
+    providers.update(name for node in sites if node['class'] == 'agent_turn' for name in node['origins'])
+    if providers:
+        say("[provider_dry_run_access] Host access for provider templates " +
+            ", ".join(repr(name) for name in sorted(providers)))
+    if any(node['class'] == 'command' for node in sites):
+        say("[command_dry_run_access] Ordinary commands retain host access.")
 
 
 def _notice_earlier_run(reporter, args, state_manager, workflow_file, resume_request, program_digest) -> None:

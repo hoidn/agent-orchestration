@@ -200,6 +200,7 @@ def test_launch_interactive_task_turn_pins_the_session_its_contract_launch_resum
     record = _interactive(kit)
 
     assert code == 0, stderr
+    assert stderr.count("[provider_host_access]") == 1 and "[provider_host_access]" not in stdout
     assert _codes(stdout + stderr) == [("interactive", "interactive")]
     tui, contract = _argvs(kit, "item0")
     assert tui[tui.index("--session-id") + 1] == record["session_id"]

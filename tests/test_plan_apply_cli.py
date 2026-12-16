@@ -100,6 +100,7 @@ def test_plan_then_apply_with_a_stand_in_planner(tmp_path):
     planned = cli(tmp_path, env, "plan", JOB)
 
     assert planned.returncode == 0, planned.stderr
+    assert planned.stderr.count("[provider_host_access]") == 1 and "[provider_host_access]" not in planned.stdout
     lines = planned.stdout.strip().splitlines()
     match = APPLY_LINE.match(lines[-1].strip())
     assert match, planned.stdout
@@ -113,6 +114,7 @@ def test_plan_then_apply_with_a_stand_in_planner(tmp_path):
     applied = cli(tmp_path, env, *lines[-1].strip().split()[1:])
 
     assert applied.returncode == 0, applied.stderr
+    assert applied.stderr.count("[provider_host_access]") == 2 and "[provider_host_access]" not in applied.stdout
     assert json.loads(applied.stdout.strip().splitlines()[-1])["done"] is True
     assert len(runs(tmp_path)) == 2
 

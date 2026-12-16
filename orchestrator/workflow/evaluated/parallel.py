@@ -147,8 +147,9 @@ def _durably_failed(snapshot, attempt):
 
 
 class ParallelCoordinator:
-    def __init__(self, serial, authority, context, *, frontiers=()):
+    def __init__(self, serial, authority, context, *, frontiers=(), host_provider_warnings=None):
         self.serial, self.authority, self.context = serial, authority, context
+        self.host_provider_warnings = host_provider_warnings
         self.thread = get_ident()
         self.queue = Queue()
         self.items = {}
@@ -447,7 +448,8 @@ class ParallelCoordinator:
         context = dict(self.context, owner=owner, reader=reader, **kwargs)
         context.pop('provider_capacity', None)
         context['provider_executor'] = (ProviderExecutor(context['workspace'], ProviderRegistry(),
-            provider_observation_enabled=False) if node['class'] in {'provider', 'agent_turn'} else None)
+            provider_observation_enabled=False, host_provider_warnings=self.host_provider_warnings)
+            if node['class'] in {'provider', 'agent_turn'} else None)
         snapshot = self._snapshot()
         owned_unsettled = self.e1_owner is not None and all(
             self.active.get(identity) is self.e1_owner for identity, _attempt in snapshot.unsettled_coordinators)

@@ -132,6 +132,7 @@ def _assert_cli_resumes_unchanged(root, run_id, snapshot, request_bytes, count=1
     for _ in range(count):
         result = _resume_cli(root, run_id)
         assert result.returncode == 0, result.stderr
+        assert "[provider_host_access]" not in result.stderr
         assert _orchestrate_snapshot(root) == snapshot
         assert (root / "requests.jsonl").read_bytes() == request_bytes
 
@@ -470,5 +471,32 @@ def test_provider_output_streams_to_the_terminal_unless_quiet(tmp_path, extra, s
     (stdout_file,) = run_root.glob("effects/*/attempt-1/stdout.txt")
 
     assert result.returncode == 0, result.stderr
+    warning, = [line for line in result.stderr.splitlines() if line.startswith("[provider_host_access]")]
+    assert "'codex_plain'" in warning and "[provider_host_access]" not in result.stdout
+    assert "ASSET SOURCE" not in warning and "typed input" not in warning
     assert ("complete stdout\n" in result.stdout, "complete stderr\n" in result.stderr) == (streamed, streamed)
+    if streamed:
+        assert result.stderr.index(warning) < result.stderr.index("complete stderr\n")
     assert stdout_file.read_bytes() == b"complete stdout\n"
+
+
+def test_provider_dry_run_and_quiet_resume_report_access_at_dispatch(tmp_path):
+    fixture = _fixture(tmp_path)
+    dry = _cli(tmp_path, fixture, extra=("--dry-run", "--quiet"))
+    assert dry.returncode == 0, dry.stderr
+    assert "[provider_dry_run_access]" in dry.stderr and "'codex'" in dry.stderr
+    assert "[provider_host_access]" not in dry.stderr and "[command_dry_run_access]" not in dry.stderr
+    assert "[provider_dry_run_access]" not in dry.stdout
+    assert not _requests(tmp_path) and not (tmp_path / ".orchestrate" / "runs").exists()
+
+    failed = _cli(tmp_path, fixture, mode="nonzero", extra=("--quiet",))
+    assert failed.returncode == 1, failed.stderr
+    (run_root,) = (tmp_path / ".orchestrate" / "runs").iterdir()
+    continued = subprocess.run([sys.executable, "-B", "-m", "orchestrator", "resume", run_root.name,
+                               "--no-chat", "--quiet"], cwd=tmp_path, capture_output=True, text=True,
+                               env={**os.environ, "PATH": closed_path(tmp_path / "bin"),
+                                    "PYTHONPATH": str(Path(__file__).parents[1])})
+    assert continued.returncode == 0, continued.stderr
+    assert continued.stderr.count("[provider_host_access]") == 1 and "'codex'" in continued.stderr
+    assert "[provider_host_access]" not in continued.stdout
+    assert len(_requests(tmp_path)) == 2
