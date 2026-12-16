@@ -48,7 +48,9 @@ from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, li
                                             provider_attempts, remove_tree, require_same_path, role_edit,
                                             site_role, snapshot_row,
                                             source_text, usage_of, bound_roles, within)
+from orchestrator.providers.host_access import HostProviderWarnings
 from orchestrator.providers.pricing import load_price_table, prices_model
+from orchestrator.workflow.evaluated.machine import site_nodes
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
 BOOL = {"kind": "primitive", "name": "Bool"}
@@ -102,6 +104,7 @@ class Tune:
     rows: list[dict] = field(default_factory=list)
     screened: list[str] = field(default_factory=list)   # sites whose screen ran to its end
     stopped: str | None = None                          # the code that stopped the screen or the confirmation
+    host_provider_warnings: HostProviderWarnings = field(default_factory=HostProviderWarnings)
 
     @property
     def tunable(self) -> list[Site]:
@@ -202,8 +205,6 @@ def prepare(args, workspace: Path) -> Tune:
 
 def find_check(program, flag: str | None) -> tuple[str, str]:
     """T2: (site, field) of the check, by the type of a command site's result and not by its name."""
-    from orchestrator.workflow.evaluated.machine import site_nodes
-
     checks = {key: [entry["name"] for entry in node["result"]["fields"] if entry["type"] == BOOL]
               for key, node in site_nodes(program).items()
               if node["class"] == "command" and (node.get("result") or {}).get("kind") == "record"}
@@ -283,8 +284,6 @@ def load_candidates(path: Path, roles: set[str]) -> list[dict]:
 def reached_sites(authority, run_root: Path, snapshots: Path, workspace: Path) -> list[Site]:
     """T3: every provider site the parent reached, with its costs and setting, or the code that makes it not
     tunable."""
-    from orchestrator.workflow.evaluated.machine import site_nodes
-
     journal = (run_root / "memo.jsonl").read_bytes()
     rows = _offsets(journal)
     attempts = provider_attempts(run_root)
@@ -359,7 +358,8 @@ def preflight(tune: Tune) -> None:
     for site in tune.tunable:
         for index, setting in enumerate(settings_to_try(tune, site)):
             into = tune.out / "preflight" / f"{site.order}-{index}"
-            done = _orc(tune, _fork_argv(tune, site, setting, into, "--no-run"), capture=True)
+            done = subprocess.run(_orc_argv(_fork_argv(tune, site, setting, into, "--no-run")),
+                                  cwd=tune.workspace, text=True, capture_output=True, preexec_fn=_die_with_parent)
             if os.path.lexists(into):
                 remove_tree(into)
             if done.returncode:
@@ -393,8 +393,11 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     into = tune.out / "forks" / f"{number:03d}"
     into.parent.mkdir(exist_ok=True)
     try:
-        with open(tune.out / "forks" / f"{number:03d}.log", "w", encoding="utf-8") as log:
-            status = _orc(tune, _fork_argv(tune, site, setting, into), stdout=log).returncode
+        snapshot = Path(tune.args.snapshots) / tune.run_root.name / str(site.row["seq"])
+        roles = () if setting == "control" else (setting["provider"],)
+        _warn_before_tuning(tune, snapshot, roles)
+        with open(tune.out / "forks" / f"{number:03d}.log", "wb") as log:
+            status = _logged_run(_orc_argv(_fork_argv(tune, site, setting, into)), cwd=tune.workspace, log=log)
     except KeyboardInterrupt:
         _remove_stopped(into / "workspace")
         raise
@@ -494,12 +497,30 @@ def _fork_argv(tune: Tune, site: Site, setting, into: Path, *extra: str) -> list
             "--into", str(into), "--hide", str(tune.out), *extra]
 
 
-def _orc(tune: Tune, argv: list[str], *, capture: bool = False, stdout=None):
-    """`python -m orchestrator ARGV` in the parent's workspace, killed when `tune` dies by any signal; on an
-    interrupt `subprocess.run` kills it before re-raising."""
-    output = {"capture_output": True} if capture else {"stdout": stdout, "stderr": subprocess.STDOUT}
-    return subprocess.run([sys.executable, "-m", "orchestrator", *argv], cwd=tune.workspace, text=True,
-                          preexec_fn=_die_with_parent, **output)
+def _orc_argv(argv):
+    return [sys.executable, "-m", "orchestrator", *argv]
+
+
+def _logged_run(argv, *, log, cwd=None):
+    """Give both child streams the same output descriptor to preserve bytes and write order."""
+    return subprocess.run(argv, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                          preexec_fn=_die_with_parent).returncode
+
+
+def _warn_before_tuning(tune, snapshot, roles):
+    """Describe potential dispatch before the child whose own warnings go to its log."""
+    providers = {node['provider'] for node in site_nodes(tune.program).values()
+                 if node['class'] in {'provider', 'provider_phased'}}
+    locator = tune.header['resume_request']['provider_externs_path']
+    if roles and locator:
+        try:
+            bindings = json.loads(source_text(tune.workspace / locator, tune.workspace, snapshot))
+        except (OSError, ValueError):
+            bindings = {}  # the child's ordinary preflight diagnoses a missing or invalid manifest
+        if isinstance(bindings, dict):
+            providers.update(bindings[role] for role in roles if isinstance(bindings.get(role), str))
+    for provider in sorted(providers):
+        tune.host_provider_warnings.before_tuning(provider)
 
 
 def _die_with_parent() -> None:
@@ -574,10 +595,11 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
         _made(copy.parent).joinpath(copy.name).write_text(after, encoding="utf-8")
         binds += [] if inside else [[str(copy), str(path)]]
     recipe = shlex.split(run_command(tune.header, launcher="", state_dir=None))
-    with open(tune.out / f"confirm-{number}.log", "w", encoding="utf-8") as log:
+    _warn_before_tuning(tune, tune.first, tuple(setting['provider'] for setting in choices(tune).values()))
+    with open(tune.out / f"confirm-{number}.log", "wb") as log:
         hidden = [str(tune.args.snapshots), str(tune.out)]
-        status = subprocess.run(namespace(tune.workspace, into, binds, (), hidden) + [
-            sys.executable, "-m", "orchestrator", *recipe, "--no-chat"], stdout=log, stderr=subprocess.STDOUT).returncode
+        status = _logged_run(namespace(tune.workspace, into, binds, (), hidden) +
+                             _orc_argv([*recipe, "--no-chat"]), log=log)
     (run_root,) = (into / "workspace" / ".orchestrate" / "runs").iterdir()
     own = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
     passed, reached, verified = answers(tune, into, run_root.relative_to(into / "workspace"), binds)

@@ -414,7 +414,8 @@ class EvaluatedPhasedBindings:
                 raise ValueError("trusted transport root is too long")
         self.reservation = InteractiveTerminalTurnQueueAdapter.reserve_recoverable(self.transport_root)
         self.adapter = InteractiveTerminalTurnQueueAdapter(attempt.attempt_files.workspace,
-            socket_root=self.transport_root, reservation=self.reservation)
+            socket_root=self.transport_root, reservation=self.reservation,
+            host_provider_warnings=attempt.provider_executor.host_provider_warnings)
         binding, locator = derive_submit_binding_and_locator(
             attempt_scope_sha256=allocation.scope.key, socket_root=self.reservation.path,
             nonce=self.reservation.adapter_token, deadline=deadline)

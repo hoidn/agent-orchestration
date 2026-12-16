@@ -359,8 +359,9 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
 def create_parser() -> argparse.ArgumentParser:
     """Create the argument parser for the orchestrator CLI."""
     access_help = (
-        "Providers and shell commands run with host access. Check the workspace and provider templates "
-        "before running untrusted tasks. See specs/security.md#provider-access-threat-model."
+        "Provider dispatch warns on stderr about host access, even with --quiet. "
+        "A future release will require an operator access decision. Shell commands retain host access. "
+        "See specs/security.md#provider-access-threat-model."
     )
     parser = argparse.ArgumentParser(
         prog='orchestrator',

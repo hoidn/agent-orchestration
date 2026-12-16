@@ -244,8 +244,10 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         return TaskTurn(None, "interactive_task_too_long")
     # Before the reservation: making it reads the store (`agy --version`, a listing), and a run's signal meanwhile
     # leaves nothing to clean. `time.time()` is then a little before the client's start, on the store's clock.
+    if invocation.resolved_command[0] == "agy":
+        executor.host_provider_warnings.before_launch(node["provider"])
     reader = make_reader(invocation.env, session_id, cwd, time.time())
-    transport = _transport(attempt_files.workspace)
+    transport = _transport(attempt_files.workspace, executor.host_provider_warnings)
     if transport is None:
         return TaskTurn(None, "interactive_tmux_unavailable")
     reservation, adapter = transport
@@ -273,7 +275,7 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         else TaskTurn(None, "interactive_task_not_taken", reader.not_taken_detail())
 
 
-def _transport(workspace: Path):
+def _transport(workspace: Path, host_provider_warnings):
     """A tmux reservation and its adapter, or None when either cannot be set up: nothing has launched, so the call
     runs headless (N1), and a reservation already made is removed."""
     try:
@@ -283,7 +285,7 @@ def _transport(workspace: Path):
         return None
     try:
         return reservation, InteractiveTerminalTurnQueueAdapter(workspace, socket_root=TRANSPORT_ROOT,
-                                                                reservation=reservation)
+            reservation=reservation, host_provider_warnings=host_provider_warnings)
     except InteractiveTerminalError as error:
         logger.warning("[interactive_tmux_unavailable] no adapter: %s", error)
         _remove_reservation(reservation)

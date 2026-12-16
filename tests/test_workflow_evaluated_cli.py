@@ -277,9 +277,15 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_bytes(b'{"ok":true}')
         "stable_command": ["python", "probe.py"], "closure": ["probe.py"]
     }}), encoding="utf-8")
 
+    dry = _run_cli(tmp_path, str(source), "--command-boundaries-file", str(boundary_file), "--dry-run")
+    assert dry.returncode == 0, dry.stderr
+    assert "[command_dry_run_access]" in dry.stderr and "[provider_dry_run_access]" not in dry.stderr
+    assert not (tmp_path / "dispatches.txt").exists()
+
     result = _run_cli(tmp_path, str(source), "--command-boundaries-file", str(boundary_file))
 
     assert result.returncode == 0, result.stderr
+    assert "[provider_host_access]" not in result.stderr
     assert (tmp_path / "dispatches.txt").read_text(encoding="utf-8").splitlines() == ["emit"]
     (run_root,) = (tmp_path / ".orchestrate" / "runs").iterdir()
     memo_path = run_root / "memo.jsonl"

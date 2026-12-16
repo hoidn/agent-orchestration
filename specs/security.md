@@ -17,7 +17,7 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
 ## Provider access threat model
 
 **Current behavior.** Ordinary evaluated `run` and `resume` trust providers
-with host access. A provider can read or change the operator's files,
+with host access and warn on stderr before dispatch. A provider can read or change the operator's files,
 including run evidence. Some templates bypass their CLI's permission checks.
 The standalone isolation backend and result broker do not protect these runs.
 See the [proposed change of default](cli.md#provider-access-migration).
