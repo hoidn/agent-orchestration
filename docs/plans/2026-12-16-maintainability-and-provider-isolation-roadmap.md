@@ -28,7 +28,7 @@ warning and enforcement releases. Neither release has shipped.
 | M1 | [Local checks and rollback evidence](../reports/2026-12-16-release-readiness.md), [public CI](../../.github/workflows/ci.yml) and [compiler review](../../.github/workflows/compiler-review.yml). Full-suite and hosted results are still required. |
 | M2 | Pilot Pi. Verify command-only recovery with core alone, then compare the installed Pi component with the full install. |
 | M3 | [Release runbook](../release_runbook.md). The prior-wheel rehearsal passed on copied runs. An independent maintainer still needs to ship and verify a patch. |
-| I1 | The access design passed independent review after the consent, recovery and product layout changes. Implement and test the warning release. |
+| I1 | Independent review accepted the access design and [host warnings](../../specs/cli.md#provider-access-migration). The checkout warns before dispatch. Publication and enforcement remain separate steps. |
 | I2 | Review the proposed [3.1 header and attempt recovery](../../specs/state.md#evaluated-provider-access-and-recovery) and [result delivery](../../specs/io.md#evaluated-isolated-result-delivery). Exercise the production CLI with a credential-free stand-in. |
 | I3 | No isolated provider is qualified. Keep the public profiles closed pending independent review and a live qualification. |
 

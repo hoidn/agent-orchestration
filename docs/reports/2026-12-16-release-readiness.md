@@ -28,6 +28,12 @@ The prior wheel passed the same ten recovery checks in a clean environment.
 The development wheel and the tag both use version 0.4.0. Match the
 source revision and checksum when choosing between them.
 
+The prior wheel also refused two **synthetic** 3.1 headers on interrupted
+run copies, one per proposed access mode. Both returned 2 without changing
+the run or dispatch count. Repeat with a real isolated attempt once the
+[new writer](../../specs/state.md#evaluated-provider-access-and-recovery)
+exists.
+
 ## Provider boundary
 
 The [earlier backend experiment](provider-isolation-backend-feasibility/README.md)
@@ -37,6 +43,11 @@ manifest digest is `sha256:0906b6012d5647554ab58655a08ab465ef3d410b66e14829b3bbe
 With a credential-free stand-in on the shared host, real Bubblewrap projection
 and timeout cleanup passed. The certified-check probe refused to launch when
 the live listener inventory changed. No real provider was called.
+
+The warning implementation at `416459bd1` passed independent review after
+three fixes. The agy version probe now follows the warning, closed stderr
+leaves successful quiet runs at exit 0, and tuning preserves mixed output
+bytes and order. The warnings leave the default execution mode unchanged.
 
 ## Open gates
 
