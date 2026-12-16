@@ -18,6 +18,7 @@ import socket
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -3345,11 +3346,13 @@ def test_cgroup_root_revalidation_binds_complete_descriptor_identity(
             return 78
         return 77
 
-    monkeypatch.setattr(api.os, "open", open_directory)
-    monkeypatch.setattr(api.os, "fstat", fstat_directory)
-    monkeypatch.setattr(api.os, "close", closed.append)
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(api.os, "access", lambda *_args: True)
+    patched_os = SimpleNamespace(**vars(api.os))
+    patched_os.open = open_directory
+    patched_os.fstat = fstat_directory
+    patched_os.close = closed.append
+    patched_os.geteuid = lambda: 1000
+    patched_os.access = lambda *_args: True
+    monkeypatch.setattr(api, "os", patched_os)
     monkeypatch.setattr(api, "_expected_cgroup2_mount", lambda _path: True)
     monkeypatch.setattr(api._environment, "_statx_mount_id", mount_id)
 

@@ -16,6 +16,7 @@ import stat
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -831,18 +832,18 @@ def test_boundary_readiness_signal_is_exact_and_closes_descriptor(
     api = _api()
     events: list[object] = []
 
-    monkeypatch.setattr(
-        api.os,
-        "write",
-        lambda fd, payload: events.append(("write", fd, payload)) or len(payload),
+    patched_os = SimpleNamespace(**vars(api.os))
+    patched_os.write = (
+        lambda fd, payload: events.append(("write", fd, payload)) or len(payload)
     )
-    monkeypatch.setattr(api.os, "close", lambda fd: events.append(("close", fd)))
+    patched_os.close = lambda fd: events.append(("close", fd))
 
     def closed_fstat(fd: int):
         events.append(("fstat", fd))
         raise OSError(errno.EBADF, "closed")
 
-    monkeypatch.setattr(api.os, "fstat", closed_fstat)
+    patched_os.fstat = closed_fstat
+    monkeypatch.setattr(api, "os", patched_os)
 
     api._signal_boundary_ready(api.BOUNDARY_READY_FD)
 
@@ -864,11 +865,11 @@ def test_close_fds_except_sweeps_before_rejecting_missing_preserved_fd(
         "_close_fd_range",
         lambda start, end: closed_ranges.append((start, end)),
     )
-    monkeypatch.setattr(
-        api.os,
-        "fstat",
-        lambda _fd: (_ for _ in ()).throw(OSError(errno.EBADF, "missing")),
+    patched_os = SimpleNamespace(**vars(api.os))
+    patched_os.fstat = lambda _fd: (_ for _ in ()).throw(
+        OSError(errno.EBADF, "missing")
     )
+    monkeypatch.setattr(api, "os", patched_os)
 
     with pytest.raises(OSError) as exc_info:
         api._close_fds_from_except(4, api.BOUNDARY_READY_FD)
