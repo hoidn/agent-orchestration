@@ -434,6 +434,8 @@ and without checking that file, also for a path type declared `:must-exist true`
 what the effect was given (`input_parts`), not what a provider read on its own. Target-2.40 request rows additionally validate
 their frozen payload, semantic parts, canonical inline reply and provenance
 under the [host-input rules](#evaluated-durable-host-input-target-240).
+The proposed [isolated replay exception](io.md#evaluated-isolated-result-delivery)
+checks the retained provider target before returning the memo value.
 
 An `invalidated` record also removes the pending obligation of each
 uncommitted `started` record whose byte offset is at or after `from_commit`
@@ -1758,15 +1760,16 @@ whole runtime is commit `08cdd59b`. See the
 
 **Proposed for enforcement.** The warning release still writes the
 [3.0 header](#run-header-runjson). The [access decision](providers.md#provider-access-decision)
-changes authority, never program identity. The design keeps command-only
-headers at 3.0 and uses 3.1 for new provider-capable runs. Both use
-`evaluated_execution.v1`. Never rewrite a legacy header or infer a grant
-from a recorded mode. A reader that does not understand 3.1 must refuse it.
+changes authority, never program identity. Enforcement has two closed
+`evaluated_execution.v1` header variants. Version 3.0 retains its existing
+shape for legacy and new provider-free runs. New provider-capable runs use
+3.1, which adds exactly one required field, `provider_access`. Never rewrite
+a legacy header. Readers that do not understand 3.1 must refuse it.
 
-The 3.1 header requires exactly one additional field, `provider_access`.
-Its closed object carries `schema_version` equal to `provider_access.v1`
-and `mode` equal to `unrestricted` or `isolated`. Only the isolated variant
-also requires the following bindings.
+The closed `provider_access` object carries `schema_version` equal to
+`provider_access.v1` and `mode` equal to `unrestricted` or `isolated`.
+The unrestricted variant has only those fields. The isolated variant
+additionally requires the following bindings.
 
 - Record the canonical policy, deployment and network inventory locators
   and digests, the backend name and identity digest, and the sealed
@@ -1777,34 +1780,68 @@ also requires the following bindings.
   runtime directory or ancestry is a refusal. A completed replay must also
   pass these checks, without recreating an absent authority.
 
+On 3.0 resume, inspect the original and every accepted program for provider
+history. Any provider-capable program makes the lineage a host provider
+lineage. Check the proposed program too and refuse a provider-free lineage's
+first provider. Reject isolated edits and forbidden
+[input locators](security.md#isolated-product-and-inputs) before binding inputs
+or computing an edit plan.
+
+Apply the [CLI consent rules](cli.md#provider-access-migration) before any host
+provider continuation, including plan acceptance, memo tail repair, pending
+cleanup and new work. A recorded mode grants no consent. Only validated,
+write-free completed replay is exempt. Isolated replay always rechecks
+recorded authority. Access preflight refusal exits 2 and leaves saved evidence
+unchanged. A refusal after durable attempt allocation requires an attempt
+outcome under the rules below. Acceptance checks cover both refusal boundaries.
+
 ### Isolated attempts
 
-The synchronized `started` row reserves the ordinal before any scratch
-allocation. Keep one controller-private, versioned attempt record beside
-that attempt's logs. Bind it to the run, checked effect identity, ordinal,
-input digest and digest of `provider_access`. Persist exact containment
-ownership before releasing a child. Record the network decision, launch
-outcome, quiescence proof, [broker disposition](#provider-isolation-bundle-transfer-journal),
-result digest and validation outcome, including explicit absence when a
-stage was never reached. Record refusals and timeouts even without a bundle.
+The synchronized `started` row reserves the ordinal before exclusive attempt
+directory creation or scratch allocation. Keep a controller-private, versioned
+attestation for each attempt, beside its logs when allocated. Bind it to the
+run, checked effect identity, ordinal, input digest and digest of
+`provider_access`. Record the network decision, launch outcome, quiescence
+proof, [broker disposition](#provider-isolation-bundle-transfer-journal), result
+digest and validation outcome, with explicit absence for stages never reached.
+Record refusals and timeouts even without a bundle. Close a start interrupted
+before exclusive directory creation with explicit never-allocated evidence
+only when absence of allocation is proved.
 
-Finalize this attestation durably before authorizing scratch removal.
-Record cleanup separately, bound to its attestation digest. A commit
-requires a successful launch, proven process exit, a validated target
-and successful cleanup. Bind the attestation and cleanup evidence to the
-committed effect. Public summaries expose mode, identifiers, digests and
-dispositions only. Keep raw inventory, paths, argv, prompts and credentials
-out of summaries.
+Before spawn, durably bind the slot name and identity digest, release gate
+and its slot binding, and the scratch relative path and device, inode and
+mount identity. Record the exit classification and proof of quiescence
+durably before removing the slot, including during error teardown. On restart,
+terminate and drain only an exactly owned surviving slot. Missing ownership
+or a vanished slot without durable exit and quiescence evidence blocks
+recovery. Release alone is insufficient evidence of exit. Only proved zero
+exit and quiescence permit publication.
 
-Before writing a recovery record, validate the full original sequence of
-ordinals and reject invalidation or rebase. If only the reservation exists
-and release was impossible, close it as never launched. If ownership
-or evidence is ambiguous, stop for reconciliation. Otherwise prove the
-slot empty and follow the transfer journal to completion. Finish a valid
-published result at its original ordinal without relaunch. A retry needs
-a new ordinal and may repeat external actions. Never dispatch a committed
-effect or update a completed replay. The derived view cannot substitute
-for the header, memo or attestation.
+Finalize the attestation durably to authorize removal of the exact scratch
+tree. Persist a separate cleanup receipt bound to its attestation digest.
+After a crash between removal and receipt, prior durable authorization and
+verified absence allow idempotent receipt completion. A changed identity or
+unexplained absence blocks recovery. For a proved never-allocated attempt,
+the receipt records that no cleanup was needed. Public summaries expose only
+mode, identifiers, digests and dispositions.
+
+The isolated [memo](#memo-records) requires the closed field
+`isolation: {attestation_digest, cleanup_digest}` with two canonical SHA-256
+digests on every provider
+`committed` and `failed` row. Both digests must match the final durable
+records. The field is forbidden in other rows and modes. Commit requires a
+proved zero exit, quiescence, a validated target and completed cleanup.
+Reduction permits only one pending start across the run, requires its
+closure before retry and rejects `invalidated` and `rebased`. Any reduction
+cache must distinguish access modes.
+
+Before recovery writes, validate the entire original sequence, including all
+failed attempts and their evidence. At the reached site, recompute the
+pending attempt's result path, inputs and dependencies at its original ordinal.
+Leave ambiguous ownership or inconsistent evidence pending for operator
+reconciliation. Follow the [isolated transfer rules](io.md#evaluated-isolated-result-delivery)
+at the original ordinal. A retry uses a new ordinal and may repeat external
+actions. Recovery authority is the header, memo and their bound evidence.
 
 ## Provider-Isolation Bundle-Transfer Journal
 

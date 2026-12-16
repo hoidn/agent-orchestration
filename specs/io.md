@@ -664,18 +664,41 @@ Continuations launch every call with its input closed (`--no-chat`).
 [restricted input and product layout](security.md#isolated-product-and-inputs)
 and the [attempt protocol](state.md#isolated-attempts). For each ordinal,
 render the same absolute product result path into the prompt used for
-hashing, the delivered prompt and the bundle environment variable. Expose
-only a fresh scratch directory at that path's parent in the child. Keep
-the product runtime masked everywhere else. The provider sees no controller
-attempt directory. Standard input is closed.
+hashing, the delivered prompt and the bundle environment variable. Before
+launch the controller creates the masked canonical target parent. The
+broker opens that parent with `create=False`. In the child, mount fresh
+scratch at the same parent and keep the rest of the product runtime masked.
+The provider sees no controller attempt directory. Standard input is closed.
 
-After quiescence, capture only the active basename. Publish through the
-broker relative to the held product runtime descriptor. Validate and
-replay the same identified bytes against the checked scalar return type.
-Never consult a sibling result, a provider-selected path or a controller
-copy as fallback. A missing, oversized or invalid bundle supplies no
-workflow value. The next prompt receives the declared typed value of a
-committed predecessor. Edits to the product can persist independently.
+For publication, capture only the active basename after proved zero exit and
+quiescence. Before staging, bind the backend's bounded scope, template digest,
+invocation identity, ordinal, target path, capture digest and size to the
+attempt. Publication uses the original prelaunch scratch descriptor and the
+held product runtime descriptor under the [broker contract](#provider-phase-isolated-bundle-brokerage).
+
+After restart, reconstruct only `ProviderIsolationBundleTransferIdentity`
+from checked evidence. Check all evidence read-only before invoking
+reconciliation, which may move files and advance the journal. Complete
+`prepared` or `published` transfers at the original ordinal under the
+[transfer journal](state.md#provider-isolation-bundle-transfer-journal).
+Without a journal, unexplained staged or canonical data blocks recovery.
+A cleanly interrupted unpublished attempt can close without a value after
+proved cleanup. Rotate invalid targets before retry.
+
+Validate only the exact canonical target against the checked scalar return type.
+Compare the raw bundle digest to the journal, the validator's possibly
+[surrogate-repaired](providers.md#result-repair) result digest to the memo's
+`result_digest`, and the canonical typed value digest to the journal's
+`normalized_value_digest` and the canonical digest of the memo value.
+Apply the same checks before publishing the commit using the proposed memo
+fields. As an exception to [ordinary attempt replay](state.md#attempt-directories),
+isolated replay revalidates the exact retained target and requires its
+checked value to match the memo. Return the memo value without writes or
+dispatch.
+
+Missing, oversized or invalid bundles supply no workflow value. The next
+prompt receives the declared typed value of a committed predecessor. Edits
+to the product can persist independently.
 
 ## Provider-Phase-Isolated Bundle Brokerage
 
