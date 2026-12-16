@@ -1213,6 +1213,39 @@ The checker's readable labels (`READABLE_PROGRAM_TARGET_DSL_VERSIONS`) and the
 source admission set (`SUPPORTED_TARGET_DSL_VERSIONS`) are both in
 `orchestrator/contracts/closed_program/targets.py`.
 
+### Release support and ownership
+
+Use the last tagged build (`v0.4.0`) as the release baseline. A checkout
+that still carries its package version can include unreleased changes.
+The release maintainer records the exact commit, supported inputs, changed
+identities, last compatible tag and end of support in each release note.
+Patch support lasts until the next minor release. Retained tags remain
+available for recovery under the rules above.
+
+| Surface | Responsible maintainer | Commitment and migration | Blocking checks |
+| --- | --- | --- | --- |
+| Workflow Lisp, typed Python and CLI | Frontend maintainer | Preserve documented inputs, outputs, diagnostics and exit codes within the patch line. Both frontends produce target 2.40. Announce any replacement and migrate all source together under rule 2. | [Equivalent command loops and refusal](../tests/test_release_frontends.py), [all entry points](../tests/test_one_target_admission.py) |
+| Saved runs | Runtime maintainer | Read and resume compatible 2.40 runs. Publish each exception below under rule 3. Read 2.35–2.39 until the removal condition above. Use `v0.2.1` to continue them. | [Frozen runs](../tests/test_release_recovery.py) on copies, including refusals without mutation |
+| Providers | Adapter maintainer | Preserve the documented manifest names and result protocols within the patch line. Publish transport or access changes before enforcing them. | [Provider execution](../tests/test_workflow_evaluated_providers.py), [isolation policy](../tests/test_provider_isolation_policy.py) and the transport checks below |
+| Distribution | Release maintainer | Ship the CLI, the public [Python authoring API](../docs/python_workflow_drafting_guide.md) and their resources together. Internal modules are private unless explicitly exported. | [Package and installed CLI](../tests/test_packaging_contract.py) |
+
+#### Provider coverage
+
+The following versions identify protocol evidence, not a promise about every
+combination of client and mode. The tests use stand-ins. All ordinary calls
+below use the **host**. No version in this table qualifies an isolated profile.
+See the [provider contract](providers.md) for the limits on each template,
+including [existing sessions](providers.md#provider-calls-from-an-existing-session).
+
+| Adapter | Transport and session scope | Version evidence | Blocking check |
+| --- | --- | --- | --- |
+| Claude Code | Text or stream JSON, fresh calls, session turns and forks | 2.1.332 for messages and fork | [Claude transport](../tests/test_provider_session_transport_claude.py) |
+| Codex | Text or JSONL, fresh calls, session turns and forks | 0.172.0 for fork | [Session transport](../tests/test_provider_session_transport.py), [fork](../tests/test_provider_fork_session.py) |
+| Antigravity (`agy`) | Stream JSON or plain, sessions, fork and continue | 1.5.20 and 1.5.23 for fork | [Antigravity](../tests/test_provider_agy_stand_in.py) |
+| Pi | RPC, JSON or plain, sessions, fork and continue | [0.84.2 protocol](providers.md#pi-transport-and-sessions) | [Pi transport](../tests/test_provider_pi_transport.py), [sessions](../tests/test_provider_pi_sessions.py) |
+| OMP | JSON stdout, fresh evaluated calls. [Native continuation](../docs/design/omp_provider_and_native_continuation.md) has separate constraints. | [17.3.4 pin](../orchestrator/providers/omp_pin.py) | [OMP transport](../tests/test_provider_omp_transport.py) |
+| Gemini CLI (`gemini`) | Plain text, one shot | No live version qualified here | [Template policy](../tests/test_provider_call_policy.py) |
+
 ### Compatibility table
 
 One row for each change that moved a program digest and broke resume of recorded runs (rule 3).
