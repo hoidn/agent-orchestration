@@ -106,7 +106,7 @@ def _environment(root: Path, *bins: Path) -> dict[str, str]:
 
 def _run(command, cwd: Path, env: dict[str, str], *, code: int = 0) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=TIMEOUT)
-    assert result.returncode == code, (command, result.stdout, result.stderr)
+    assert result.returncode == code, f"{command!r}\n{result.stdout}{result.stderr}"
     return result
 
 
@@ -192,7 +192,8 @@ def _run_args(workspace: Path, source: str, *, pi_plan: tuple = ()) -> tuple[lis
     shim = bin_dir / "pi"
     shim.write_text(f"#!{sys.executable}\n{STANDIN}")
     shim.chmod(0o700)
-    paths = {"PI_CODING_AGENT_SESSION_DIR": str(workspace / "sessions"),
+    paths = {"PI_CODING_AGENT_DIR": str(workspace / "agent-home"),
+             "PI_CODING_AGENT_SESSION_DIR": str(workspace / "sessions"),
              "PI_LOG": str(workspace / "requests.jsonl"), "PI_PLAN": json.dumps(pi_plan)}
     return ["main.orc", "--provider-externs-file", "providers.json"], paths
 
@@ -206,6 +207,7 @@ def test_core_refuses_unavailable_pi_before_any_effect(
     installed_core: Path, installed_orchestrator_python: tuple[Path, Path], tmp_path: Path,
 ) -> None:
     from tests.test_provider_pi_sessions import HEAD, CALL
+    from tests.test_release_recovery import _snapshot
 
     source = HEAD + """(defworkflow run ((task String)) -> Result
       (let* ((first (command-result marker :argv ("python" "marker.py") :returns Int)))
@@ -238,10 +240,10 @@ def test_core_refuses_unavailable_pi_before_any_effect(
     backup = tmp_path / "saved-run"
     run_root.rename(backup)
     shutil.copytree(backup, run_root)
-    before = _workspace_snapshot(tmp_path)
+    before = _snapshot(tmp_path, ignore_workspace_locks=True)
     result = _run(["orchestrator", "resume", run_root.name], tmp_path, core_env, code=2)
     _assert_adapter_refusal(result, version)
-    assert _workspace_snapshot(tmp_path) == before
+    assert _snapshot(tmp_path, ignore_workspace_locks=True) == before
 
 
 def _pi_templates(root: Path, workspace: Path, env: dict[str, str]) -> dict:
