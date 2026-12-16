@@ -41,8 +41,8 @@ Experiment rules (owner directives; apply to every experiment that spends provid
 - **No uncalibrated experiments.** Before any provider spend on a quality comparison (candidate evaluation runs or judge calls), the task family must be qualified under its own frozen qualification rule (difficulty calibration for review/planning families, the oracle check for oracle-scored families) and the quality measure must pass its separate predeclared evaluator check on known controls (the criterion's `calibration` margin and error rate); see `docs/design/orc_structural_search_driver.md`, "Task Family And Evaluator". Without both, report only measure-free figures (compile, execution outcomes, cost) and no quality claim.
 - **Better** means Pareto dominance over quality and model-aware deployed compute cost (metered tokens times a frozen per-model price table; provider calls are a cost proxy only when every compared candidate uses one and the same model and effort). Authority: `docs/design/orc_structural_search_driver.md`, "Objective, Selection And Local Observations" and "Task Family And Evaluator".
 - **No Fable in experiments** (owner, 2026-10-15): never use a Fable model in any experiment call (candidates, workers, authors, reviewers, judges, or nested subagents).
-- **Cost default and model selection** (owner, 2026-11-11; 2026-11-23; 2026-12-09): run repeated worker and candidate calls on cheap models by default — `claude-haiku-5-5` (default) or `gpt-6-luna` via Codex CLI (no ordering assumed among tiers; always declare reasoning effort). Use stronger non-Fable models (e.g., `claude-sonnet-5-5`, `claude-opus-5-5`, `gpt-6.2-astra`, strongest Gemini) wherever the design needs them: stronger arms, judges, workflow authoring, or benchmark/leaderboard lines (such as harness evolution and Terminal-Bench). Keep cheap-model arms beside strong ones when the comparison is informative.
-- **Who writes a workflow** (owner, 2026-12-09): where an experiment or product path has a model write, repair or mutate a workflow program (a planner drafting `.orc`, a program-search/harness-evolution mutator, etc.), use a strong non-Fable model (`claude-opus-5-5`, `gpt-6.2-astra`, strongest Gemini), never the cost default. A cheap model may write a workflow only as an explicit comparison arm beside a strong author.
+- **Cost default and model selection** (owner, 2026-11-11; 2026-11-23; 2026-12-09): run repeated worker and candidate calls on cheap models by default — `claude-haiku-5-5` (default) or `gpt-6-luna` via Codex CLI (no ordering assumed among tiers; always declare reasoning effort). Use stronger non-Fable models (e.g., `claude-sonnet-5-5`, `claude-opus-5-5`, `gpt-6.3-astra`, strongest Gemini) wherever the design needs them: stronger arms, judges, workflow authoring, or benchmark/leaderboard lines (such as harness evolution and Terminal-Bench). Keep cheap-model arms beside strong ones when the comparison is informative.
+- **Who writes a workflow** (owner, 2026-12-09): where an experiment or product path has a model write, repair or mutate a workflow program (a planner drafting `.orc`, a program-search/harness-evolution mutator, etc.), use a strong non-Fable model (`claude-opus-5-5`, `gpt-6.3-astra`, strongest Gemini), never the cost default. A cheap model may write a workflow only as an explicit comparison arm beside a strong author.
 - **Credential** (owner, 2026-11-13): subscription logins only (`claude`, ChatGPT login on `codex login status`, `agy`). No API key is created, requested or used. Dollar figures in plans and ledgers are priced-token caps (metered tokens times the frozen price table), not bills. A subscription token is a secret: it stays in one host process and enters no container. Because subscription usage limits are shared with the owner's and coordinator's sessions, runs must pause cleanly at a limit and state how cut-off attempts are counted.
 - **Spend and experiments** (owner, 2026-12-09: carte blanche): the coordinating session approves provider spend and opens, redirects or closes experiment lines itself without asking the owner, and reports spend and results afterwards. Record each experiment's models, caps and actual spend in its own plan ledger under `docs/plans/` — do not add per-experiment tranche paragraphs to `AGENTS.md`. A subagent spends only when its brief authorizes the tranche. Keep spends proportionate, avoid unnecessary ceremony (do not invent mandatory smoke/freeze/rehearsal gates where a simpler check suffices), and respect the credential, no-Fable and calibration rules above. Per-experiment tranche records (including closed historical studies and active plans) live in their respective plans under `docs/plans/`.
 
@@ -67,13 +67,13 @@ You are the primary coordinator and final integrator. Use subagent driven develo
 If you are Codex, use these default models for the respective subagent roles:
 - Implementation (of code): luna 6 xhigh
 - Revision (of code): luna 6 xhigh
-- Revision (of specs, designs, or plans): Sol 6.1 high
-- Review (of code or plans): Sol 6.1 high
-- Review (of specs or designs): Astra 6 xhigh
-- Design: Astra 6 xhigh
-- planning: Astra 6 high
+- Revision (of specs, designs, or plans): Sol 6.2 high
+- Review (of code or plans): Sol 6.2 high
+- Review (of specs or designs): Astra 6.3 xhigh
+- Design: Astra 6.3 xhigh
+- planning: Astra 6.3 high
 
-For Codex, escalate code implementation or revision from Luna to Sol 6.1 high when the work exceeds a bounded implementation task or the same issue persists after corrections. Route unresolved architectural decisions to Design with Astra 6 xhigh. The coordinator may make these escalations within the approved scope and briefly state why.
+For Codex, escalate code implementation or revision from Luna to Sol 6.2 high when the work exceeds a bounded implementation task or the same issue persists after corrections. Route unresolved architectural decisions to Design with Astra 6.3 xhigh. The coordinator may make these escalations within the approved scope and briefly state why.
 
 If you are Claude, use the following default models for the respective subagent roles:
 - Implementation: Opus 5.5 high
