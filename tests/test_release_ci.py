@@ -108,6 +108,9 @@ def test_compiler_checks_share_paths_with_the_metadata_only_review():
     assert all(path.startswith(paths) for path in (
         "orchestrator/workflow/type_descriptor.py", "orchestrator/workflow/pure_expr.py",
         "orchestrator/workflow/run_ref/contracts.py", "orchestrator/_common/safe_tree.py",
+        "orchestrator/workflow/run_ref/confined_config.py", "orchestrator/workflow/agent_value.py",
+        "orchestrator/workflow/workspace_files.py", "orchestrator/_common/io_text.py",
+        ".github/workflows/ci.yml", "scripts/ci/checks.py",
     ))
     assert not "orchestrator/providers/omp.py".startswith(paths)
     workflow = yaml.load(checks.COMPILER_REVIEW_WORKFLOW.read_text(), Loader=yaml.BaseLoader)
