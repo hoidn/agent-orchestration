@@ -1,15 +1,15 @@
 # AGENTS.md
 
-Read `docs/index.md` before making changes.
+Read [docs/index.md](docs/index.md) before making changes.
 
 Documentation routing:
-- Start at `docs/index.md` for current docs/spec routing.
+- Start at [docs/index.md](docs/index.md) for current docs/spec routing.
 - Follow each document's stated role: current contracts/guides govern work; historical records preserve evidence and do not select new work. Keep delivery chronology out of maintained guidance; follow [documentation conventions](docs/documentation_conventions.md#current-guidance-and-historical-records).
-- Use `docs/capability_status_matrix.md` to check whether a surface is implemented, partial, library-provided, designed, future, or legacy before copying it.
-- Use `docs/design/README.md` to choose the relevant design doc; `MIND_MAP.md` is a secondary orientation map, not the agent entry point.
+- Use [docs/capability_status_matrix.md](docs/capability_status_matrix.md) to check whether a surface is implemented, partial, library-provided, designed, future, or legacy before copying it.
+- Use [docs/design/README.md](docs/design/README.md) to choose the relevant design doc; [MIND_MAP.md](MIND_MAP.md) is a secondary orientation map, not the agent entry point.
 
 Repo expectations:
-- Read `docs/index.md` before deciding what docs or specs govern the task.
+- Read [docs/index.md](docs/index.md) before deciding what docs or specs govern the task.
 - Use the `tmux` skill when launching long-running commands.
 - After narrow selectors, run the broad check as a random tenth of the suite by
   default: `pytest -q -n 16 --dist=worksteal --sample 10` (about two minutes). A run
@@ -22,9 +22,9 @@ Repo expectations:
   changes, a generated differential against `main` and an independent review
   (owner, 2026-12-01: the whole suite before each merge was mostly confirmation).
 - When executing plans, use Subagent-Driven execution without asking for confirmation
-- When launching workflows for EasySpin, `/home/ollie/Documents/PtychoPINN`, or its paper repo `/home/ollie/Documents/ptychopinnpaper2`, run the workflow process in the `ptycho311` environment, including tmux-launched workflows.
-- For tmux-launched EasySpin, PtychoPINN, or paper workflows, prefer sourcing conda, activating `ptycho311`, and then invoking `python -m orchestrator` directly so tmux shows live output; if you use `conda run`, include `--no-capture-output`.
-- Write plans under `docs/plans/` before large edits.
+- When launching workflows for `/home/ollie/Documents/PtychoPINN` or its paper repo `/home/ollie/Documents/ptychopinnpaper2`, run the workflow process in the `ptycho311` environment, including tmux-launched workflows.
+- For tmux-launched PtychoPINN or paper workflows, prefer sourcing conda, activating `ptycho311`, and then invoking `python -m orchestrator` directly so tmux shows live output. If you use `conda run`, include `--no-capture-output`.
+- Write plans under [docs/plans/](docs/plans/) before large edits.
 - Keep changes scoped to the task; avoid unrelated refactors.
 - No module line limit (owner, 2026-11-12): the 500-line module cap of the general guidelines does not apply in this repository. Split a module when it holds more than one responsibility, not at a line count; do not move code out of a module only to stay under a number. The function complexity limit (12) still applies.
 - Run commands from the repo root so imports, relative paths, and fixture layout stay stable.
@@ -38,13 +38,13 @@ Repo expectations:
 
 Experiment rules (owner directives; apply to every experiment that spends provider calls):
 - **Task-difficulty calibration** compares fresh, naturally produced solutions under the same task, tools and execution limits, varying only the declared agent model or reasoning effort and using a predeclared quality gap. The stronger arm's advantage must be observed, not assumed. Never add deliberate flaws to establish difficulty. Synthetic controls validate the evaluator only and cannot replace this comparison. Use the blind quality rubric as primary; hidden tests are optional secondary evidence.
-- **No uncalibrated experiments.** Before any provider spend on a quality comparison (candidate evaluation runs or judge calls), the task family must be qualified under its own frozen qualification rule (difficulty calibration for review/planning families, the oracle check for oracle-scored families) and the quality measure must pass its separate predeclared evaluator check on known controls (the criterion's `calibration` margin and error rate); see `docs/design/orc_structural_search_driver.md`, "Task Family And Evaluator". Without both, report only measure-free figures (compile, execution outcomes, cost) and no quality claim.
-- **Better** means Pareto dominance over quality and model-aware deployed compute cost (metered tokens times a frozen per-model price table; provider calls are a cost proxy only when every compared candidate uses one and the same model and effort). Authority: `docs/design/orc_structural_search_driver.md`, "Objective, Selection And Local Observations" and "Task Family And Evaluator".
+- **No uncalibrated experiments.** Before any provider spend on a quality comparison (candidate evaluation runs or judge calls), the task family must be qualified under its own frozen qualification rule (difficulty calibration for review/planning families, the oracle check for oracle-scored families) and the quality measure must pass its separate predeclared evaluator check on known controls (the criterion's `calibration` margin and error rate); see [docs/design/orc_structural_search_driver.md](docs/design/orc_structural_search_driver.md), "Task Family And Evaluator". Without both, report only measure-free figures (compile, execution outcomes, cost) and no quality claim.
+- **Better** means Pareto dominance over quality and model-aware deployed compute cost (metered tokens times a frozen per-model price table; provider calls are a cost proxy only when every compared candidate uses one and the same model and effort). Authority: [docs/design/orc_structural_search_driver.md](docs/design/orc_structural_search_driver.md), "Objective, Selection And Local Observations" and "Task Family And Evaluator".
 - **No Fable in experiments** (owner, 2026-10-15): never use a Fable model in any experiment call (candidates, workers, authors, reviewers, judges, or nested subagents).
 - **Cost default and model selection** (owner, 2026-11-11; 2026-11-23; 2026-12-09): run repeated worker and candidate calls on cheap models by default — `claude-haiku-5-5` (default) or `gpt-6-luna` via Codex CLI (no ordering assumed among tiers; always declare reasoning effort). Use stronger non-Fable models (e.g., `claude-sonnet-5-5`, `claude-opus-5-5`, `gpt-6.3-astra`, strongest Gemini) wherever the design needs them: stronger arms, judges, workflow authoring, or benchmark/leaderboard lines (such as harness evolution and Terminal-Bench). Keep cheap-model arms beside strong ones when the comparison is informative.
 - **Who writes a workflow** (owner, 2026-12-09): where an experiment or product path has a model write, repair or mutate a workflow program (a planner drafting `.orc`, a program-search/harness-evolution mutator, etc.), use a strong non-Fable model (`claude-opus-5-5`, `gpt-6.3-astra`, strongest Gemini), never the cost default. A cheap model may write a workflow only as an explicit comparison arm beside a strong author.
 - **Credential** (owner, 2026-11-13): subscription logins only (`claude`, ChatGPT login on `codex login status`, `agy`). No API key is created, requested or used. Dollar figures in plans and ledgers are priced-token caps (metered tokens times the frozen price table), not bills. A subscription token is a secret: it stays in one host process and enters no container. Because subscription usage limits are shared with the owner's and coordinator's sessions, runs must pause cleanly at a limit and state how cut-off attempts are counted.
-- **Spend and experiments** (owner, 2026-12-09: carte blanche): the coordinating session approves provider spend and opens, redirects or closes experiment lines itself without asking the owner, and reports spend and results afterwards. Record each experiment's models, caps and actual spend in its own plan ledger under `docs/plans/` — do not add per-experiment tranche paragraphs to `AGENTS.md`. A subagent spends only when its brief authorizes the tranche. Keep spends proportionate, avoid unnecessary ceremony (do not invent mandatory smoke/freeze/rehearsal gates where a simpler check suffices), and respect the credential, no-Fable and calibration rules above. Per-experiment tranche records (including closed historical studies and active plans) live in their respective plans under `docs/plans/`.
+- **Spend and experiments** (owner, 2026-12-09: carte blanche): the coordinating session approves provider spend and opens, redirects or closes experiment lines itself without asking the owner, and reports spend and results afterwards. Record each experiment's models, caps and actual spend in its own plan ledger under [docs/plans/](docs/plans/) — do not add per-experiment tranche paragraphs to [AGENTS.md](AGENTS.md). A subagent spends only when its brief authorizes the tranche. Keep spends proportionate, avoid unnecessary ceremony (do not invent mandatory smoke/freeze/rehearsal gates where a simpler check suffices), and respect the credential, no-Fable and calibration rules above. Per-experiment tranche records (including closed historical studies and active plans) live in their respective plans under [docs/plans/](docs/plans/).
 
 Do not assume success from inspection alone when runnable checks are available.
 Do not weaken verification just to make a failure disappear.
