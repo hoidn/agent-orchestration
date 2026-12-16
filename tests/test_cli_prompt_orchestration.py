@@ -42,7 +42,7 @@ def test_historical_verification_capture_rejects_swapped_live_scaffold(tmp_path,
 
 def test_scaffold_identity_explicit_model_wins_over_template_default(monkeypatch):
     from orchestrator.providers import omp_templates as templates_source
-    from orchestrator.providers import registry as registry_module
+    from orchestrator.providers.bundled import adapter
 
     original = templates_source.omp_templates
 
@@ -52,14 +52,14 @@ def test_scaffold_identity_explicit_model_wins_over_template_default(monkeypatch
         return templates
 
     monkeypatch.setattr(templates_source, "omp_templates", tracking_templates)
-    monkeypatch.setattr(registry_module, "omp_templates", tracking_templates)
+    monkeypatch.setattr(adapter, "omp_templates", tracking_templates)
     inputs = _inputs(b"p", provider="omp_no_tools", model="explicit-model")
     assert inputs.model == "explicit-model"
 
 
 def test_scaffold_inputs_reject_installed_template_drift(monkeypatch):
     from orchestrator.providers import omp_templates as templates_source
-    from orchestrator.providers import registry as registry_module
+    from orchestrator.providers.bundled import adapter
 
     original = templates_source.omp_templates
 
@@ -68,6 +68,6 @@ def test_scaffold_inputs_reject_installed_template_drift(monkeypatch):
         templates["omp_no_tools"].defaults["model"] = "drifted-model"
         return templates
 
-    monkeypatch.setattr(registry_module, "omp_templates", drifting_templates)
+    monkeypatch.setattr(adapter, "omp_templates", drifting_templates)
     with pytest.raises(ValueError, match="does not match"):
         _inputs(b"p", provider="omp_no_tools")
