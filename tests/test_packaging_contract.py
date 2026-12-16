@@ -175,6 +175,11 @@ try:
     entry()
 except SystemExit as exc:
     assert exc.code == 0
+from orchestrator.providers import *
+from orchestrator.providers.session_transport import *
+assert ProviderRegistry and SessionTransportAccumulator
+assert "CodexExecJsonlAccumulator" not in globals()
+assert "OmpJsonStdoutAccumulator" not in globals()
 assert not any(name.startswith(("orchestrator.providers.pi.", "orchestrator.providers.bundled."))
                for name in sys.modules)
 print(orchestrator.__file__)
@@ -201,6 +206,23 @@ def _run_args(workspace: Path, source: str, *, pi_plan: tuple = ()) -> tuple[lis
 def _assert_adapter_refusal(result: subprocess.CompletedProcess[str], version: str) -> None:
     assert "provider_adapter_missing" in result.stderr
     assert f"orchestrator-pi=={version}" in result.stderr
+
+
+def test_core_refuses_pi_in_an_untaken_branch(installed_core: Path, tmp_path: Path) -> None:
+    from tests.test_provider_pi_sessions import CALL, HEAD
+
+    provider = CALL.replace("OPTIONS", "")
+    source = HEAD + f"""(defworkflow run ((task String) (use_provider Bool)) -> Result
+      (if use_provider {provider} (record Result :ok true))))"""
+    sources, _ = _run_args(tmp_path, source)
+    env = _environment(installed_core)
+    result = _run(
+        ["orchestrator", "run", *sources, "--input", "task=stand-in", "--input", "use_provider=false"],
+        tmp_path, env, code=2,
+    )
+    assert "[provider_adapter_missing]" in result.stderr
+    assert "providers.review" in result.stderr
+    assert not (tmp_path / ".orchestrate/runs").exists()
 
 
 def test_core_refuses_unavailable_pi_before_any_effect(
@@ -256,11 +278,15 @@ def test_core_refuses_unavailable_pi_before_any_effect(
 
 def _pi_templates(root: Path, workspace: Path, env: dict[str, str]) -> dict:
     template_output = _probe(root, workspace, r"""
+import importlib.util
 import json
 from pathlib import Path
-from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers import *
 from orchestrator.workflow.evaluated.agent_sessions import pinned_config_digest
 
+full = importlib.util.find_spec("orchestrator.providers.bundled") is not None
+assert ("CodexExecJsonlAccumulator" in globals()) == full
+assert ("OmpJsonStdoutAccumulator" in globals()) == full
 registry = ProviderRegistry()
 command = list(registry.interactive_call("pi"))
 extension = Path(command[command.index("-e") + 1]).resolve()
@@ -340,27 +366,56 @@ for name in ("bundled", "omp_launch", "native_store_agy", "native_store_claude",
 """)
 
 
-def test_installed_pi_refuses_a_missing_launch_resource(installed_pi: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("provider", "owner", "member"),
+    [
+        ("pi", "pi", "pi_interactive_extension.mjs"),
+        ("pi", "pi", "store.py"),
+        ("pi", "pi", "transport.py"),
+        ("pi", "pi", "usage.py"),
+        ("pi", "pi", "interactive.py"),
+        ("codex", "bundled", "codec.py"),
+        ("codex", "bundled", "store.py"),
+        ("codex", "bundled", "usage.py"),
+        ("codex", "bundled", "interactive.py"),
+    ],
+)
+def test_installed_run_refuses_incomplete_adapter(
+    provider: str, owner: str, member: str, request: pytest.FixtureRequest, tmp_path: Path,
+) -> None:
     from tests.test_provider_pi_sessions import AGENTS
 
+    if provider == "pi":
+        installed = request.getfixturevalue("installed_pi")
+    else:
+        installed, _ = request.getfixturevalue("installed_orchestrator_python")
     sources, pi_env = _run_args(tmp_path, AGENTS)
-    env = {**_environment(installed_pi, tmp_path / "bin"), **pi_env}
-    extension = Path(_probe(installed_pi, tmp_path, """
-from pathlib import Path
-from orchestrator.providers.pi import adapter
-print(Path(adapter.__file__).with_name("pi_interactive_extension.mjs"))
-""").strip())
-    assert extension.resolve().is_relative_to(installed_pi)
-    hidden = extension.with_suffix(".missing")
-    extension.rename(hidden)
+    (tmp_path / "providers.json").write_text(json.dumps({"providers.review": provider}))
+    env = {**_environment(installed, tmp_path / "bin"), **pi_env}
+    package, version = _probe(installed, tmp_path, """
+import sysconfig
+import orchestrator
+print(sysconfig.get_path("purelib"))
+print(orchestrator.__version__)
+""").splitlines()
+    resource = Path(package) / "orchestrator/providers" / owner / member
+    assert resource.resolve().is_relative_to(installed)
+    hidden = resource.with_suffix(".missing")
+    resource.rename(hidden)
+    run = ["orchestrator", "run", *sources, "--input", "task=stand-in"]
     try:
-        result = _run(["orchestrator", "run", *sources, "--input", "task=stand-in", "--dry-run"], tmp_path, env, code=2)
-        assert "provider_adapter_incomplete" in result.stderr
-        assert extension.name in result.stderr
-        assert not (tmp_path / ".orchestrate/runs").exists()
-        assert not (tmp_path / "requests.jsonl").exists()
+        for argv in ([*run, "--dry-run"], run):
+            result = _run(argv, tmp_path, env, code=2)
+            missing = f"orchestrator.providers.{owner}.{resource.stem}" if resource.suffix == ".py" else member
+            assert "provider_adapter_incomplete" in result.stderr
+            assert missing in result.stderr
+            install_hint = (f"install orchestrator-pi=={version}" if provider == "pi"
+                            else f"install the full orchestrator=={version} distribution in a separate environment")
+            assert install_hint in result.stderr
+            assert not (tmp_path / ".orchestrate/runs").exists()
+            assert not (tmp_path / "requests.jsonl").exists()
     finally:
-        hidden.rename(extension)
+        hidden.rename(resource)
 
 
 def test_installed_wheel_uses_packaged_std_improve_and_lsp_keeps_evaluated_boundary(

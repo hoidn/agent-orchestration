@@ -31,6 +31,7 @@ from ..reader import SourceReadTrace
 from .build import Builder, build_closed_program
 from .effects import require_command_closures
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
+from orchestrator.contracts.closed_program.check_agents import _tree_nodes
 from orchestrator.contracts.closed_program.program import ClosedProgram, REPRESENTATION, SCHEMA
 from .frontend import (
     TypedProgram,
@@ -60,16 +61,6 @@ class ConfinedRunRefUnavailable(ValueError):
     code = "run_ref_provider_transport_unavailable"
 
 
-def _performs_provider(value: object) -> bool:
-    if isinstance(value, Mapping):
-        if value.get("k") == "perform" and value.get("class") in {"provider", "provider_phased"}:
-            return True
-        return any(_performs_provider(item) for item in value.values())
-    if isinstance(value, list):
-        return any(_performs_provider(item) for item in value)
-    return False
-
-
 def refuse_confined_run_ref_sites(program: ClosedProgram) -> None:
     """Refuse execution before any run state or child provisioning (Rulings P11, P33).
 
@@ -79,7 +70,7 @@ def refuse_confined_run_ref_sites(program: ClosedProgram) -> None:
 
     children = program.tree.get("children", {})
     names = sorted(child["entry"].removeprefix("workflow:") for child in children.values()
-                   if _performs_provider(child))
+                   if any(node["class"] in {"provider", "provider_phased"} for node in _perform_nodes(child)))
     if names:
         raise ConfinedRunRefUnavailable(
             "confined run-ref children with provider effects have no qualified transport yet: "
@@ -87,15 +78,11 @@ def refuse_confined_run_ref_sites(program: ClosedProgram) -> None:
         )
 
 
-def _perform_nodes(value: object):
-    if isinstance(value, Mapping):
-        if value.get("k") == "perform":
-            yield value
-        for item in value.values():
-            yield from _perform_nodes(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _perform_nodes(item)
+def _perform_nodes(tree):
+    """Walk checked effect nodes, including embedded closed child programs."""
+    yield from (node for node in _tree_nodes(tree) if node.get("k") == "perform")
+    for child in tree.get("children", {}).values():
+        yield from _perform_nodes(child)
 
 
 SEARCHED_DIRECTORIES_SHOWN = 5     # a refusal lists at most this many of the directories it searched

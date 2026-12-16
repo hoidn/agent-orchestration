@@ -1,10 +1,13 @@
-"""CLI recipes for integrations shipped in the full install."""
+"""Templates and runtime entry points for the full-only providers."""
 
 from dataclasses import replace
 from typing import Dict, List
 
 from ..omp_templates import omp_templates
+from ..omp_transport import OmpJsonStdoutAccumulator
 from ..registry import AGY_ENV_UNSET, _fork_unsupported
+from ..session_transport_agy import AgyStreamJsonAccumulator, frame_input_line
+from ..session_transport_claude import ClaudeStreamJsonAccumulator, frame_user_line
 from ..types import (
     CallPolicyBinding,
     InputMode,
@@ -13,6 +16,10 @@ from ..types import (
     ProviderSessionSupport,
     ProviderTemplate,
 )
+from .codec import CodexExecJsonlAccumulator
+from .interactive import _AgyReader, _ClaudeReader, _CodexReader
+from .store import _Claude, _Codex
+from .usage import read_usage as read_usage
 
 
 # Structured-output flags per CLI, inserted at an index of the plain command: after the subcommand prefix
@@ -349,8 +356,6 @@ def fork_argv(command: List[str]) -> List[str]:
 def create_codec(metadata_mode, *, assistant_text_callback, tool_activity_callback, on_progress,
                  expected_session_id, expectation, acknowledgment_callback):
     if metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value:
-        from .codec import CodexExecJsonlAccumulator
-
         return CodexExecJsonlAccumulator(
             assistant_text_callback=assistant_text_callback,
             tool_activity_callback=tool_activity_callback,
@@ -358,52 +363,34 @@ def create_codec(metadata_mode, *, assistant_text_callback, tool_activity_callba
             expected_session_id=expected_session_id,
         )
     if metadata_mode == ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value:
-        from ..session_transport_claude import ClaudeStreamJsonAccumulator
         return ClaudeStreamJsonAccumulator(
             assistant_text_callback=assistant_text_callback,
             tool_activity_callback=tool_activity_callback,
             acknowledgment_callback=acknowledgment_callback,
         )
     if metadata_mode == ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value:
-        from ..session_transport_agy import AgyStreamJsonAccumulator
         return AgyStreamJsonAccumulator(
             assistant_text_callback=assistant_text_callback,
             tool_activity_callback=tool_activity_callback,
             acknowledgment_callback=acknowledgment_callback,
         )
 
-    from ..omp_transport import OmpJsonStdoutAccumulator
-
     return OmpJsonStdoutAccumulator(expectation=expectation, assistant_text_callback=assistant_text_callback)
 
 
 def native_store(metadata_mode):
-    from .store import _Claude, _Codex
-
     return _Codex() if metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value else _Claude()
 
 
 def input_framing(cli: str):
     if cli == "claude":
-        from ..session_transport_claude import frame_user_line
-
         return frame_user_line, False
     if cli == "agy":
-        from ..session_transport_agy import frame_input_line
-
         return frame_input_line, True
     raise KeyError(cli)
 
 
-def read_usage(metadata_mode, raw_stdout, model, continued, baseline):
-    from .usage import read_usage as read
-
-    return read(metadata_mode, raw_stdout, model, continued, baseline)
-
-
 def interactive_reader(cli: str):
-    from .interactive import _AgyReader, _ClaudeReader, _CodexReader
-
     return {"agy": _AgyReader, "claude": _ClaudeReader, "codex": _CodexReader}[cli]
 
 

@@ -4,6 +4,8 @@ Provider management module for the orchestrator.
 Provides registry, executor, and types for managing and executing provider templates.
 """
 
+from importlib.util import find_spec
+
 from .types import (
     CallPolicyBinding,
     InteractiveSessionSupport,
@@ -60,11 +62,9 @@ __all__ = [
     "ProviderSessionSupport",
     "InputMode",
     "ProviderRegistry",
-    "CodexExecJsonlAccumulator",
     "SessionIdentitySnapshot",
     "SessionTransportAccumulator",
     "create_session_transport_accumulator",
-    "OmpJsonStdoutAccumulator",
     "ProviderCancellationResult",
     "ProviderExecutionControl",
     "ProviderObservationError",
@@ -83,6 +83,10 @@ __all__ = [
     "load_provider_phase_isolation_policy",
     "validate_provider_phase_isolation_policy",
 ]
+
+
+if find_spec(f"{__name__}.bundled") is not None:
+    __all__.extend(["CodexExecJsonlAccumulator", "OmpJsonStdoutAccumulator"])
 
 
 def __getattr__(name: str):

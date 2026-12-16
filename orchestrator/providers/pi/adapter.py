@@ -1,4 +1,4 @@
-"""Pi template recipes and command transforms."""
+"""Pi templates and runtime entry points."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -6,8 +6,10 @@ from pathlib import Path
 from ..adapters import PI, ProviderAdapterIncomplete
 from ..registry import ProviderSessionRefusal, _fork_unsupported
 from ..types import CallPolicyBinding, InputMode, ProviderSessionMetadataMode, ProviderSessionSupport, ProviderTemplate
+from .interactive import _PiReader
 from .store import PiNativeStore, pi_session_root
 from .transport import PiJsonAccumulator, frame_rpc_prompt, parse_pi_event
+from .usage import read_usage as read_usage
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _PI_CONTEXT_FLAGS = ("--system-prompt", "", "--append-system-prompt", "", "--no-context-files",
@@ -46,6 +48,7 @@ def pi_provider() -> ProviderTemplate:
             "effort": CallPolicyBinding(target_param="effort", argv_fragment=["--thinking", "${effort}"]),
         },
     )
+
 
 def metered_templates(builtins: dict[str, ProviderTemplate]) -> dict[str, ProviderTemplate]:
     metered = {}
@@ -114,15 +117,7 @@ def input_framing(cli: str):
     return frame_rpc_prompt, True
 
 
-def read_usage(metadata_mode, raw_stdout, model, continued, baseline):
-    from .usage import read_usage as read
-
-    return read(metadata_mode, raw_stdout, model, continued, baseline)
-
-
 def interactive_reader(cli: str):
-    from .interactive import _PiReader
-
     return _PiReader
 
 
