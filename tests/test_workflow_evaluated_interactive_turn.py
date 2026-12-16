@@ -29,6 +29,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from orchestrator.providers.bundled import interactive as bundled_interactive
 from orchestrator.workflow.evaluated import interactive_turns
 from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import (RUN, build_kit, call_processes, kill_call_processes, resume_args, resume_lines,
@@ -1385,7 +1386,7 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
         time.sleep(0.3)
         planted["id"], path = _plant_rollout(codex, kit.ws / "reviews" / "item0")
         if holder == "claimed":
-            interactive_turns._CLAIMED.add(planted["id"])
+            bundled_interactive._CLAIMED.add(planted["id"])
         if holder == "pty":
             master, slave = os.openpty()
             pty_holder.append((subprocess.Popen(
@@ -1400,7 +1401,7 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
         code = _in_process(kit, monkeypatch, "--chat")
     finally:
         thread.join(timeout=30)
-        interactive_turns._CLAIMED.discard(planted.get("id"))
+        bundled_interactive._CLAIMED.discard(planted.get("id"))
         for process, master, slave in pty_holder:
             process.kill()
             process.wait(timeout=10)
@@ -1794,7 +1795,7 @@ def reader(tmp_path):
     home = tmp_path / "codex"
     made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(home)}, None, tmp_path, 0.0)
     yield home, made
-    interactive_turns._CLAIMED.discard(made.session_id)
+    bundled_interactive._CLAIMED.discard(made.session_id)
 
 
 def _poll(made, group: int, now: float) -> bool:
@@ -1810,7 +1811,7 @@ def test_codex_reader_claims_the_one_root_rollout_its_session_holds(reader, hold
     holder.hold(path)
     made.read(holder.pid)
 
-    assert (made.taken(), made.session_id, made.switched(), root in interactive_turns._CLAIMED) == (
+    assert (made.taken(), made.session_id, made.switched(), root in bundled_interactive._CLAIMED) == (
         True, root, False, True)
 
 
@@ -2186,13 +2187,13 @@ def test_record_of_a_store_file_gone_or_unreadable_at_the_copy_fails_store_unrea
     from orchestrator.workflow.workspace_files import WorkspaceFiles
     if cli == "claude":
         made, path = _claude_reader_of(tmp_path)
-        monkeypatch.setattr(interactive_turns, "claude_transcript", lambda env, session_id: path)  # found, then gone
+        monkeypatch.setattr(bundled_interactive, "claude_transcript", lambda env, session_id: path)  # found, then gone
     else:
         made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(tmp_path / "codex")}, None, tmp_path, 0.0)
         _root, path = _codex_rollout(tmp_path / "codex")
         holder.hold(path)
         made.read(holder.pid)
-        interactive_turns._CLAIMED.discard(made.session_id)
+        bundled_interactive._CLAIMED.discard(made.session_id)
     if change == "removed":
         path.unlink()
     else:
@@ -2620,7 +2621,7 @@ def test_agy_reader_a_transcript_rewritten_without_the_input_stays_taken(tmp_pat
     transcript.write_text("".join(json.dumps(row) + "\n" for row in (
         {"type": "USER_INPUT", "status": "DONE", "source": "USER_EXPLICIT"},
         {"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "run_command", "args": {}}]})))
-    reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
+    reader.session_id, reader.index = conversation, bundled_interactive.AgyIndex(home)
     reader.status_path = tmp_path / "interactive-status.jsonl"
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])     # holds no lock
     try:
@@ -2663,7 +2664,7 @@ def _agy_reader_at_rest(tmp_path: Path, statuses: list[dict], last: tuple[dict, 
     transcript.write_text("".join(json.dumps(row) + "\n" for row in (*first, *last)))
     reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
                                                tmp_path, 0.0)
-    reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
+    reader.session_id, reader.index = conversation, bundled_interactive.AgyIndex(home)
     reader.status_path = tmp_path / "interactive-status.jsonl"
     reader.status_path.write_text("".join(json.dumps({"time": 0, **line}) + "\n" for line in statuses))
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -2709,7 +2710,7 @@ def test_agy_reader_an_index_replaced_under_a_stale_log_does_not_end_the_turn(tm
     a witness, so such a read does not end the turn while the status or the transcript objects."""
     reader = _agy_reader_at_rest(tmp_path, statuses, last)
     index = reader.home / "conversation_summaries.db"
-    reader.index = interactive_turns.AgyIndex(reader.home)
+    reader.index = bundled_interactive.AgyIndex(reader.home)
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         _agy_set_row(index, reader.session_id, ("CASCADE_RUN_STATUS_RUNNING", 1))
@@ -2750,7 +2751,7 @@ def _agy_read_again(reader, rows: tuple[dict, ...]) -> None:
     """Rewrite the claimed transcript shorter, as the CLI's compaction does, and read once more."""
     transcript = reader.home / "brain" / reader.session_id / ".system_generated" / "logs" / "transcript.jsonl"
     transcript.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    reader.index = interactive_turns.AgyIndex(reader.home)
+    reader.index = bundled_interactive.AgyIndex(reader.home)
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         reader.read(childless.pid)

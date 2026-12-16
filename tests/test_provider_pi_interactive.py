@@ -342,7 +342,9 @@ def test_packaged_pi_extension_emits_only_bounded_lifecycle(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("node unavailable")
-    extension = Path(__file__).parents[1] / "orchestrator/providers/pi_interactive_extension.mjs"
+    from importlib.resources import files
+
+    extension = files("orchestrator.providers.pi") / "pi_interactive_extension.mjs"
     events = tmp_path / "events.jsonl"
     script = '''
       const {default: install} = await import(process.argv[1]);

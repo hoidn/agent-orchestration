@@ -1,6 +1,5 @@
 """Provider executor for running provider commands."""
 
-import hashlib
 import logging
 import os
 import re
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
 from dataclasses import dataclass, replace
 
+from .adapters import PI, BUILTIN_OWNERS, owner_for_mode
 from .types import (
     CALL_POLICY_OPTION_ORDER,
     InputMode,
@@ -51,12 +51,11 @@ from .observation import (
     terminal_safe_line,
     terminal_safe_text,
 )
+from .session_source import _SESSION_UUID, _ForkSource, _locate_source, _require_session_id
 from .session_transport import (
-    CodexExecJsonlAccumulator,
     SessionIdentitySnapshot,
     SessionTransportAccumulator,
     create_session_transport_accumulator,
-    extract_codex_assistant_text,
     transport_error_fails_call,
 )
 from ..security.secrets import SecretsManager
@@ -67,39 +66,7 @@ logger = logging.getLogger(__name__)
 
 # Session ids a call from an existing session accepts (design D5): a UUID cannot be read as a flag and keeps the
 # Codex lookup from globbing many rollouts; an agy conversation id is a plain token.
-_SESSION_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _AGY_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-_PI_THINKING_LEVELS = frozenset({"off", "minimal", "low", "medium", "high", "xhigh", "max"})
-
-
-def _require_session_id(value: Any, form: "re.Pattern[str]", what: str) -> None:
-    if not isinstance(value, str) or not form.fullmatch(value):
-        raise ProviderSessionRefusal("provider_session_id_invalid", f"session id {value!r} is not {what}")
-
-
-@dataclass(frozen=True)
-class _ForkSource:
-    """A located source session: its CLI, the home searched and the file (never shown: a refusal names the home)."""
-
-    cli: str
-    session_id: str
-    home: Path
-    path: Path
-
-    def unreadable(self, exc: OSError) -> ProviderSessionRefusal:
-        return ProviderSessionRefusal("provider_session_not_found", f"{self.cli} session {self.session_id} under "
-                                      f"{self.home} cannot be read ({exc.strerror or type(exc).__name__})")
-
-    def evidence(self) -> Dict[str, Any]:
-        """The file's size and SHA-256, read once at launch (design D4)."""
-        try:
-            with open(self.path, "rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                size = stream.tell()
-        except OSError as exc:
-            raise self.unreadable(exc) from None
-        return {"cli": self.cli, "session_id": self.session_id, "home": str(self.home), "size": size,
-                "sha256": "sha256:" + digest}
 
 
 def _locate_agy_source(session_id: str) -> _ForkSource:
@@ -119,39 +86,8 @@ def _locate_agy_source(session_id: str) -> _ForkSource:
     return source
 
 
-def _locate_source(cli: str, adapter: Any, session_id: str) -> _ForkSource:
-    """Locate the source with the native-store adapter and check it opens; nothing is read."""
-    try:
-        found = adapter.locate(session_id)
-    except OSError as exc:
-        raise _ForkSource(cli, session_id, adapter.home, adapter.home).unreadable(exc) from None
-    if found.ambiguous:
-        raise ProviderSessionRefusal("provider_session_ambiguous",
-                                     f"{cli} session {session_id} matches more than one file under {adapter.home}")
-    if found.path is None:
-        raise ProviderSessionRefusal("provider_session_not_found", f"no {cli} session {session_id} under {adapter.home}")
-    source = _ForkSource(cli, session_id, adapter.home, found.path)
-    try:
-        open(found.path, "rb").close()
-    except OSError as exc:
-        raise source.unreadable(exc) from None
-    return source
-
-
 def _pi_source(session_id: str) -> _ForkSource:
-    """Pi must resume an exact checked path; UUID lookup across workspaces may prompt to fork."""
-    from .native_store import NativeStoreError, native_store_adapter
-
-    _require_session_id(session_id, _SESSION_UUID, "a canonical session UUID")
-    adapter = native_store_adapter(ProviderSessionMetadataMode.PI_JSON_STDOUT.value)
-    try:
-        source = _locate_source("pi", adapter, session_id)
-        head = adapter.head(source.path)
-    except NativeStoreError as exc:
-        raise ProviderSessionRefusal("provider_session_not_found", "Pi native session cannot be verified") from exc
-    if head.locator != session_id or head.open_turn or head.position is None:
-        raise ProviderSessionRefusal("provider_session_not_found", "Pi native session has no safe completed head")
-    return source
+    return PI.require().checked_source(session_id)
 
 
 ProviderExecutionClassification = Literal[
@@ -604,13 +540,8 @@ class ProviderExecutor:
 
         try:
             effort = self._prepared_canonical_policy_value(provider, substituted_params, "effort")
-            if (
-                provider_name in {"pi", "pi_metered", "pi_plain"}
-                and self.registry.is_builtin(provider_name)
-                and effort is not None
-                and effort not in _PI_THINKING_LEVELS
-            ):
-                raise ValueError(f"pi effort must be one of: {', '.join(sorted(_PI_THINKING_LEVELS))}")
+            if BUILTIN_OWNERS.get(provider_name) == PI and self.registry.is_builtin(provider_name):
+                PI.require().validate_effort(effort)
             prepared_provider_policy = PreparedProviderPolicy(
                 provider_name=provider_name,
                 model=self._prepared_canonical_policy_value(
@@ -737,12 +668,7 @@ class ProviderExecutor:
             }
 
         if reviewer:
-            if metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value:
-                command.extend(["--tools", "read,grep,find,ls"])
-            else:
-                command = [token for token in command if token != "--dangerously-bypass-approvals-and-sandbox"]
-                command[2:2] = ["--sandbox", "read-only"]
-                command.extend(["--output-last-message", result_path])
+            command = owner_for_mode(metadata_mode).require().reviewer_argv(command, result_path)
 
         # Resolve secrets and check for missing (AT-41,42,54,55)
         secrets_context = self.secrets_manager.resolve_secrets(
@@ -1462,9 +1388,8 @@ class ProviderExecutor:
             }
         try:
             effort = self._prepared_canonical_policy_value(provider, substituted_params, "effort")
-            if (provider_name in {"pi", "pi_metered", "pi_plain"} and self.registry.is_builtin(provider_name)
-                    and effort is not None and effort not in _PI_THINKING_LEVELS):
-                raise ValueError(f"pi effort must be one of: {', '.join(sorted(_PI_THINKING_LEVELS))}")
+            if BUILTIN_OWNERS.get(provider_name) == PI and self.registry.is_builtin(provider_name):
+                PI.require().validate_effort(effort)
             prepared_provider_policy = PreparedProviderPolicy(
                 provider_name=provider_name,
                 model=self._prepared_canonical_policy_value(
@@ -3301,6 +3226,8 @@ class ProviderExecutor:
         stream_state: Dict[str, Any],
     ) -> None:
         """Compatibility wrapper around the shared incremental JSONL codec."""
+        from .bundled.codec import CodexExecJsonlAccumulator
+
         if stream_state.get("blocked"):
             return
 
@@ -3594,6 +3521,8 @@ class ProviderExecutor:
         expected_session_id: Optional[str] = None,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Compatibility delegator for callers of the former final parser."""
+        from .bundled.codec import CodexExecJsonlAccumulator
+
         accumulator = CodexExecJsonlAccumulator()
         accumulator.feed(raw_stdout)
         provider_session, error = accumulator.finalize(
@@ -3607,6 +3536,8 @@ class ProviderExecutor:
 
     def _extract_assistant_text(self, event: Dict[str, Any]) -> Optional[str]:
         """Compatibility delegator for assistant-text extraction."""
+        from .bundled.codec import extract_codex_assistant_text
+
         return extract_codex_assistant_text(event)
 
     @staticmethod

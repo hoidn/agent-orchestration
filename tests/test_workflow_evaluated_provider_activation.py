@@ -95,14 +95,13 @@ def test_supplied_staged_provider_selection_reaches_real_performer(tmp_path, mon
     _, imports = _stages(tmp_path)
     _reader_path(imports["right"]).with_name("prompt.md").write_text("TARGET RIGHT\n")
     checked, provider_io = _checked(_typed(tmp_path, WREF, imports))
-    original = ProviderRegistry._load_builtin_providers
+    original = ProviderRegistry.__init__
 
-    def templates(registry):
-        providers = original(registry)
-        providers["provider-id"] = replace(providers["codex"], name="provider-id")
-        return providers
+    def registry_with_override(registry):
+        original(registry)
+        registry.register(replace(registry.get("codex"), name="provider-id"))
 
-    monkeypatch.setattr(ProviderRegistry, "_load_builtin_providers", templates)
+    monkeypatch.setattr(ProviderRegistry, "__init__", registry_with_override)
     monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
     monkeypatch.setenv("PROVIDER_SHIM_RESULT", '{"n":7}')
     built = SimpleNamespace(program=checked, provider_io=provider_io)

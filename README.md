@@ -330,6 +330,33 @@ provider-free Python check and local command run, follow the
 [typed Python guide](docs/python_workflow_drafting_guide.md#run-the-local-example).
 Both authoring routes use the same compiler and evaluated runtime.
 
+### Try the smaller installation
+
+The full install above includes all adapters. To try the local packaging
+pilot, build the [release artifacts](docs/release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback)
+from a clean checkout with the development dependencies installed. Use a
+fresh environment outside the checkout so the source tree cannot supply
+missing modules.
+
+```bash
+trial=$(mktemp -d)
+python -m scripts.ci.distributions . "$trial/dist"
+python -m venv "$trial/core"
+(
+  cd "$trial" || exit 1
+  core/bin/python -m pip install dist/orchestrator_core-*.whl
+  core/bin/orchestrator --help
+)
+```
+
+The core can compile workflows and run the command-only tutorial.
+For Pi, add the matching adapter with
+`"$trial/core/bin/python" -m pip install "$trial"/dist/orchestrator_pi-*.whl`.
+The adapter still needs a separately installed Pi CLI for live calls.
+Use a separate environment for the full package because the layouts share
+files. These component names describe local builds. No public package
+registry is required to supply ORC.
+
 ### First compile check
 
 Compile a workflow without running any provider:

@@ -126,11 +126,18 @@ gh run download "$id" -n "release-candidate-$sha-$attempt" -D "$candidate"
 (cd "$candidate" && sha256sum -c SHA256SUMS)
 ```
 
-## Verify the installed wheel and rehearse rollback
+## Verify the installed wheels and rehearse rollback
+
+The [release builder](../scripts/ci/distributions.py) produces a wheel and
+source archive for each of three distributions. Check all six hashes.
+Keep the full `orchestrator` installation in its own environment. The
+component installation uses `orchestrator-core` alone for command workflows
+or adds `orchestrator-pi` of the same version for Pi. The full package and
+components own overlapping paths, so switch layouts in a fresh environment.
 
 Use separate environments and fresh copies of the [frozen command runs](../tests/fixtures/release_recovery/README.md).
 This keeps the checkout off the import path and each saved original intact.
-Run this function with the candidate wheel, then with a verified prior wheel
+Run this function for each candidate layout, then with a verified prior wheel
 permitted by the compatibility table. Use absolute paths. For the 2.40
 fixtures use the prior `v0.4.0` wheel. Reserve `v0.2.1` for continuing
 retired targets in a separate environment.
@@ -138,7 +145,6 @@ retired targets in a separate environment.
 ```sh
 verify_wheel() (
   set -eu
-  wheel=$1
   check=$(mktemp -d)
   git archive HEAD tests/__init__.py tests/conftest.py tests/sampling.py \
     tests/agent_session_shims.py tests/test_release_recovery.py \
@@ -146,12 +152,14 @@ verify_wheel() (
   cd "$check"
   unset PYTHONPATH ORC_TEST_ALLOW_REAL_PROVIDERS
   python -m venv clean
-  clean/bin/python -m pip install "$wheel" pytest
+  clean/bin/python -m pip install "$@" pytest
   clean/bin/python -m pip check
   clean/bin/python -c 'import orchestrator; print(orchestrator.__file__)'
   clean/bin/python -m pytest -q tests/test_release_recovery.py
 )
-verify_wheel "$candidate"/*.whl
+verify_wheel "$candidate"/orchestrator-*.whl
+verify_wheel "$candidate"/orchestrator_core-*.whl
+verify_wheel "$candidate"/orchestrator_core-*.whl "$candidate"/orchestrator_pi-*.whl
 verify_wheel "$prior_wheel"
 ```
 
@@ -165,7 +173,7 @@ profile, record the versions and retain the refusal until requalified.
 Only the designated publisher performs these steps after approval. Run
 `python -m scripts.ci.release_tag "$sha"` on the verified checkout. Confirm the
 local annotated tag points to `sha`, then push only that tag. Publish the
-downloaded wheel, sdist, checksum file and reviewed notes through the project's
+verified distributions, checksum file and reviewed notes through the project's
 release channel. Do not rebuild on the publisher's machine.
 
 Download the published assets to a new directory, compare their hashes with
