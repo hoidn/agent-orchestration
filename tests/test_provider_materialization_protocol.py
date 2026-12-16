@@ -1312,6 +1312,19 @@ def test_shutdown_waits_for_active_receipt_flush_and_worker_exit(
         assert closing.result(timeout=1).endpoint_zero_survivor_proven is True
 
 
+def test_idle_listener_stops_at_the_attempt_deadline(tmp_path: Path) -> None:
+    binding, locator = _binding(tmp_path, deadline=time.monotonic() + 0.5)
+    endpoint = PhasedSubmitEndpoint(binding=binding, locator=locator, configured_total=2)
+    endpoint.start()
+    try:
+        listener = endpoint._accept_thread
+        assert listener is not None
+        listener.join(timeout=2)
+        assert not listener.is_alive()
+    finally:
+        endpoint.shutdown()
+
+
 def test_all_client_and_owner_waits_fail_at_the_shared_attempt_deadline(
     tmp_path: Path,
 ) -> None:
@@ -1462,14 +1475,13 @@ def test_request_wire_rejects_oversize_and_trailing_frames(
 ) -> None:
     binding, _locator, endpoint = _open_endpoint(tmp_path)
 
-    # Stop at the first byte over the limit. The endpoint may close immediately
-    # after that byte, while a longer sendall is still writing.
-    assert _raw_exchange(binding, (b"x" * (256 * 1024) + b"\n",)) == b""
-    request = _canonical_wire(
-        _request(binding, "request-trailing-wire").to_dict()
-    )
-    assert _raw_exchange(binding, (request + request,)) == b""
-    endpoint.shutdown()
+    try:
+        # The endpoint may close immediately at the first byte over the limit.
+        assert _raw_exchange(binding, (b"x" * (256 * 1024) + b"\n",)) == b""
+        request = _canonical_wire(_request(binding, "request-trailing-wire").to_dict())
+        assert _raw_exchange(binding, (request + request,)) == b""
+    finally:
+        endpoint.shutdown()
 
 
 def test_read_frame_rejects_trailing_frame_arriving_after_first_packet(

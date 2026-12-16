@@ -838,7 +838,8 @@ class PhasedSubmitEndpoint:
         return event
 
     def _accept_loop(self) -> None:
-        while True:
+        # socket.timeout also catches the attempt deadline's TimeoutError.
+        while time.monotonic() < self._binding.deadline:
             with self._lock:
                 listener = self._listener
                 closed = self._closed
@@ -854,7 +855,7 @@ class PhasedSubmitEndpoint:
                 connection, _address = listener.accept()
             except socket.timeout:
                 continue
-            except (OSError, TimeoutError):
+            except OSError:
                 return
             worker = Thread(
                 target=self._handle_connection,
