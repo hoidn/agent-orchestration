@@ -3420,6 +3420,7 @@ def test_create_slot_propagates_unproven_failure_cleanup(
     )
     real_rmdir = api.os.rmdir
     if cleanup_fails:
+        monkeypatch.setattr(api, "os", SimpleNamespace(**vars(api.os)))
         monkeypatch.setattr(
             api.os,
             "rmdir",
@@ -3993,6 +3994,7 @@ def test_backend_preflight_failure_proves_complete_cleanup(
             slot_path.mkdir(mode=0o700)
             return slot
 
+    monkeypatch.setattr(api, "os", SimpleNamespace(**vars(api.os)))
     real_rmdir = api.os.rmdir
     if cleanup_failure == "absence":
         monkeypatch.setattr(
