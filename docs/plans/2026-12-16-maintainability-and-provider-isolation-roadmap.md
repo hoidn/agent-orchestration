@@ -1,19 +1,36 @@
 # Technical roadmap for ORC maintainability and provider isolation
 
-**Draft for review · 16 December 2026 · [Baseline c19ec14725](https://github.com/hoidn/agent-orchestration/commit/c19ec147259a57534e4c0550fae243d150cb6536)**
+**Active implementation plan · 16 December 2026 · [Reviewed baseline](https://github.com/hoidn/agent-orchestration/commit/c19ec147259a57534e4c0550fae243d150cb6536)**
 
 Two outcomes define success. A second maintainer can diagnose a real defect,
 ship the fix and demonstrate recovery without the author's help. An operator
 can run a supported provider in isolation and resume it without ever silently
 granting host access.
 
-This proposal changes no contract or default. The [selected roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#dispositions)
-shelved provider-phase isolation. Reopen only ordinary provider execution in
-`run` and `resume` if this proposal is adopted. Keep confined provider children
+The [selected roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#dispositions)
+reopens only ordinary provider execution in evaluated
+`run` and `resume`. Keep confined provider children
 and the rest of the archived work out of scope. The [capability matrix](../capability_status_matrix.md)
 records current support. Use the [CLI contract](../../specs/cli.md) and
 [provider contract](../../specs/providers.md) today. The proposed host-access
 flag below is a design sketch and cannot be used in the current release.
+
+## Implementation record
+
+Work starts from `430af599c` on the 0.4.0 development line. The
+[support table](../../specs/versioning.md#release-support-and-ownership)
+distinguishes this checkout from the earlier tag. The [threat model](../../specs/security.md#provider-access-threat-model)
+and [access migration](../../specs/cli.md#provider-access-migration) describe the
+warning and enforcement releases. Neither release has shipped.
+
+| Gate | Evidence and remaining work |
+| --- | --- |
+| M1 | [Frontend checks](../../tests/test_release_frontends.py) and [frozen runs](../../tests/fixtures/release_recovery/README.md). Reproduce public checks before declaring a release candidate. |
+| M2 | Inspect the artifacts, exercise the minimal install and compare the pilot adapter with the full install. |
+| M3 | An independent maintainer must ship and verify a patch. |
+| I1 | Review access decisions and apply the warning release changes. |
+| I2 | Exercise the production launch and recovery path with a credential-free stand-in. |
+| I3 | No isolated provider is qualified. Keep the public profiles closed pending independent review and a live qualification. |
 
 ## Delivery sequence
 
