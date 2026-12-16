@@ -10,6 +10,51 @@ descriptions below are historical, not an evaluated port. Native
 The mapping snippets describe validated Core/provider shapes; YAML fences are
 schema notation, not authored workflow files.
 
+## Provider access decision
+
+**Current behavior.** Ordinary evaluated provider calls inherit host access.
+The built-in `codex` and `codex_gpt55` templates and their plain and metered
+aliases bypass Codex's approval and sandbox checks. Use trusted inputs and
+workspaces only. See the [threat model](security.md#provider-access-threat-model).
+
+**Designed change for evaluated run and resume.** Before choosing a launcher,
+the controller resolves [operator authority](cli.md#provider-access-migration)
+into `provider_access.v1` for any program that can invoke a provider. Its
+modes are `isolated` and `unrestricted`. It is separate from both the closed
+`provider_phase_isolation.v1` policy and the workflow's call policy for model,
+effort and delivery. Neither an alias nor a provider adapter grants access.
+
+- Preflight the whole checked program, including untaken branches, before
+  the first effect. Check an edited program before accepting the change.
+  Pass the decision through preparation to the executor and verify it against
+  the resolved template and actual launch on each dispatch and retry.
+  Reject missing or contradictory authority. Never retry isolation on the host.
+- For `isolated`, admit only qualified combinations of host, backend, sealed
+  environment, adapter, CLI and transport. Start with serial, fresh,
+  single-turn calls with closed input and one typed result bundle. Reject
+  commands, nested workflows, parallel calls, open input, agent or persistent
+  sessions, phased or two-turn delivery and unsupported wrappers anywhere in
+  the program. The first qualification uses a credential-free stand-in.
+  Evaluated preparation supplies no step secrets. A policy list alone grants
+  none, and subscription tokens must stay in the host process.
+- Bind the mode to a new version of the immutable
+  [run header](state.md#run-header-runjson). An isolated run also binds
+  policy, backend, environment and network review identities. Allocate a
+  durable attempt before scratch creation. Once the provider and all
+  descendants have exited, use the [broker](io.md#provider-phase-isolated-bundle-brokerage)
+  and [transfer journal](state.md#provider-isolation-bundle-transfer-journal).
+  Only complete attempt evidence and a valid typed result permit a commit
+  in `memo.jsonl`. Reconcile outstanding attempts before redispatch, finish
+  a provable transfer without relaunch and stop on ambiguous ownership or
+  inconsistent evidence. Never replay a committed call. The derived
+  `state.json` cannot authorize recovery.
+- At enforcement, ordinary defaults and aliases must omit approval and
+  sandbox bypasses, including generated plain, metered, fresh, resume and
+  interactive variants. Any retained bypass template requires explicit
+  `unrestricted` consent.
+
+## Provider execution
+
 - Provider attempt lifecycle
   - At-least-once recovery applies to a validated interrupted in-flight
     ordinary, session, or phased provider visit.
@@ -453,11 +498,11 @@ schema notation, not authored workflow files.
     closure. Provider entrypoints receive the same non-executing shebang/ELF
     closure validation before launch; discovery never runs `ldd` or executes
     the target in the controller namespace.
-  - Omitting the policy preserves the current unrestricted provider launcher,
-    environment inheritance, and security claim. Once public run/resume
-    integration is present, a required policy must fail before provider launch
-    whenever its environment, backend, or requested capability cannot be
-    enforced; it may never warn and fall back to the unrestricted launcher.
+  - This policy has no optional or unrestricted mode. Today, omitting it
+    preserves the host launcher's environment inheritance. Under the staged
+    [access decision](#provider-access-decision), omission cannot authorize
+    that launcher. A required policy whose environment, backend or requested
+    capability cannot be enforced must stop execution before launch.
   - Direct provider credentials are exactly the intersection of
     `process_environment.credential_env` and the provider step's declared
     `secrets`. A policy-listed name that the step did not declare is not
@@ -1035,7 +1080,8 @@ schema notation, not authored workflow files.
 - Examples
 - Claude: `command: ["claude","-p","${PROMPT}","--model","${model}"]`, defaults `{ model: "claude-opus-4-6" }`.
 - Claude summary alias: `command: ["claude","-p","${PROMPT}","--model","${model}"]`, defaults `{ model: "claude-sonnet-4-6" }`.
-- Codex CLI: `command: ["codex","exec","--dangerously-bypass-approvals-and-sandbox","--model","${model}","--config","model_reasoning_effort=${reasoning_effort}"]`, `input_mode: 'stdin'` (prompt via stdin).
+- Codex reads the prompt from stdin. The [template reference](#provider-templates--quick-reference)
+  documents which built-ins bypass the CLI's permission checks.
 - Canonical Codex session-capable CLI (v2.10/v2.16):
   `session_support.fresh_command: ["codex","exec","--json",...]`,
   `session_support.resume_command:
@@ -1131,12 +1177,6 @@ providers:
       model: "claude-opus-4-6"
   gemini:
     command: ["gemini", "-p", "${PROMPT}"]
-  codex:
-    command: ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--model", "${model}", "--config", "model_reasoning_effort=${reasoning_effort}"]
-    input_mode: "stdin"
-    defaults:
-      model: "gpt-5.5"
-      reasoning_effort: "high"
 ```
 
 Core provider-step mapping (schema notation, not authored workflow source):
@@ -1152,10 +1192,10 @@ steps:
   - name: ManualCommand
     command: ["claude", "-p", "Special prompt", "--model", "claude-opus-4-1-20250805"]
 
-  - name: PingWithCodex
-    provider: "codex"
+  - name: Ping
+    provider: "gemini"
     input_file: "prompts/ping.md"
-    output_file: "artifacts/codex/ping_output.txt"
+    output_file: "artifacts/ping_output.txt"
 ```
 
 Parameter handling: If a provider template does not reference a given `provider_params` key, the parameter is ignored with a debug log entry; not a validation error.

@@ -305,12 +305,12 @@ statuses follow the
   `--max-cost-usd` needs before its calls can take a terminal. See the
   [guide](docs/workflow_monitoring.md#type-into-a-live-call)
   and [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
-- **Provider isolation** (partial; integration not scheduled). A backend
-  launches agents under `bubblewrap` from a sealed, digest-verified root
-  filesystem snapshot, with the runtime's own state masked and every mismatch
-  failing closed. `run` and `resume` do not use it, and the current roadmap
-  does not schedule that integration. See
-  [`specs/providers.md`](specs/providers.md).
+- **Provider isolation** (partial). Ordinary `run` and `resume` still give
+  providers host access. The standalone Bubblewrap backend masks runtime
+  state and shares the host network. Read the
+  [threat model](specs/security.md#provider-access-threat-model) and the
+  [proposed change of default](specs/cli.md#provider-access-migration)
+  before choosing a workspace or automating provider runs.
 
 ## Try it
 

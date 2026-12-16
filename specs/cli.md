@@ -62,6 +62,45 @@ requires the exact complete release/environment qualified for the particular
 family; preserved source or a package pin alone is no universal recovery
 guarantee ([retirement policy](../docs/design/workflow_lisp_executor_retirement.md#7-recovery-policy-and-one-deletion-gate)).
 
+## Provider access migration
+
+**Current behavior.** Ordinary evaluated `run` and `resume` give providers
+host access. The [threat model](security.md#provider-access-threat-model)
+explains what they can read and change. The options below are proposed.
+The environment-manifest command alone enables no isolated launches.
+
+**Designed rollout.** The proposed 0.5.0 warning release would preserve
+host execution by default, identify affected providers before dispatch and
+announce the new requirement. The proposed 0.6.0 enforcement release would
+apply these rules even if no live provider had qualified. The
+[versioning rules](versioning.md#targets-and-identity) still govern which
+saved runs can resume.
+
+| Request at enforcement | Operator decision |
+| --- | --- |
+| New provider run, no flag | Use the operator's required isolation policy outside the workspace. If none is configured, exit 2 before any effect and explain both options. |
+| `--provider-isolation-policy PATH` | Load a complete external policy from an absolute path. Require a matching qualified profile. Refuse any mismatch, unsupported effect or unavailable capability. |
+| `--allow-unrestricted-providers` | Permit host access for this invocation only. Warn on stderr before dispatch, name the affected providers and record the mode. |
+| Isolated resume | Before replay, revalidate the recorded policy, backend, environment, network review and attempt evidence. Missing or changed evidence or a request for host access stops recovery. |
+| Host or legacy provider resume | Require fresh explicit host consent before new dispatch. Preserve prior trust history. Changing modes requires a new run. |
+| Inspection or command-only execution | Read-only inspection needs no consent. Ordinary commands retain host permissions, even when they invoke tools themselves. |
+
+Supplying both options is an error. A mandatory machine policy comes from a fixed,
+administrator-controlled location independent of the workspace and
+environment. It forbids host consent and conflicting isolation policies.
+An unreadable or invalid policy fails closed. Access preflight refusals
+exit 2, identify the unmet condition and leave saved runs unchanged.
+`run --dry-run` reports the resolved mode or refusal and identifies host
+commands separately, without launching providers or commands or saving consent.
+
+Automation that reaches evaluated execution must carry the
+[decision](providers.md#provider-access-decision) or refuse provider work.
+This includes scripts and CI, Python and REPL launches, plan application,
+forks, tuning and retries. A workflow, alias, local config, saved command
+line, `--accept-changes` token or dashboard request cannot grant host access.
+Unqualified isolated profiles stay closed. A failed isolation request never
+selects host execution.
+
 <a id="python-authoring"></a>
 
 ## Python authoring frontend
