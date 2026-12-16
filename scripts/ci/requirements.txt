@@ -1,0 +1,7 @@
+# Build and packaging checks, including backend imports with build isolation disabled.
+build
+setuptools
+wheel
+# Research modules collected by the unsampled suite and the random tenth.
+numpy
+pandas

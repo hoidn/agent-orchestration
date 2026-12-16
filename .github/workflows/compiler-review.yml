@@ -1,0 +1,74 @@
+name: Compiler review
+
+on:
+  pull_request:
+    branches: [main]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  compiler-review:
+    name: Compiler independent review
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      COMPILER_PATHS: |
+        .github/workflows/compiler-review.yml
+        orchestrator/_common/io_atomic.py
+        orchestrator/_common/safe_tree.py
+        orchestrator/cli/commands/compile.py
+        orchestrator/cli/commands/python.py
+        orchestrator/contracts/
+        orchestrator/exceptions.py
+        orchestrator/py/
+        orchestrator/workflow_lisp/
+        orchestrator/workflow/assets.py
+        orchestrator/workflow/evaluated/capture.py
+        orchestrator/workflow/evaluated/machine.py
+        orchestrator/workflow/evaluated/provider_io.py
+        orchestrator/workflow/evaluated/values.py
+        orchestrator/workflow/prompt_fragment_contract.py
+        orchestrator/workflow/provider_phased_delivery/diagnostics.py
+        orchestrator/workflow/provider_phased_delivery/protocol.py
+        orchestrator/workflow/pure_expr.py
+        orchestrator/workflow/run_ref/config.py
+        orchestrator/workflow/run_ref/contracts.py
+        orchestrator/workflow/run_ref/result_contract.py
+        orchestrator/workflow/run_ref/source.py
+        orchestrator/workflow/type_descriptor.py
+        orchestrator/workflow/typed_prompt_inputs.py
+        orchestrator/workflow/view_renderer.py
+        scripts/ci/expected_compiler_delta.json
+        scripts/invariants/
+        tests/test_frozen_closure_differential.py
+    steps:
+      - name: Require approval of the current compiler change by an independent maintainer
+        run: |
+          pull="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          gh api --paginate --slurp "$pull/files?per_page=100" > "$RUNNER_TEMP/pr-files.json"
+          if jq -e --arg paths "$COMPILER_PATHS" '
+            ($paths | split("\n") | map(select(length > 0))) as $prefixes |
+            def compiler: . as $path | any($prefixes[]; . as $prefix | $path | startswith($prefix));
+            flatten | length < 3000 and
+              (all(.[]; (.filename | compiler | not) and
+                        ((.previous_filename // "") | compiler | not)))
+          ' "$RUNNER_TEMP/pr-files.json" >/dev/null; then
+            echo 'No compiler changes detected.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --paginate --slurp "$pull/reviews?per_page=100" |
+            jq -e --arg head "$PR_HEAD" --arg author "$PR_AUTHOR" '
+              flatten | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))
+              | group_by(.user.login) | map(max_by(.id))
+              | any(.[]; .user.login != $author and .user.type == "User" and .commit_id == $head and
+                  .state == "APPROVED" and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))
+            ' >/dev/null || { echo 'The current compiler change needs independent approval.'; exit 1; }
+          echo "Approved compiler change at $PR_HEAD." >> "$GITHUB_STEP_SUMMARY"
