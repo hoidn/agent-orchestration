@@ -271,30 +271,27 @@ def test_request_worker_start_failure_closes_connection_and_cleans_sets(
     from orchestrator.workflow.provider_phased_delivery import endpoint as owner
 
     original_start = owner.Thread.start
+    attempted = Event()
 
     def fail_request_worker(thread: Thread) -> None:
         if thread.name == "provider-phased-submit-request":
+            attempted.set()
             raise RuntimeError("worker start failed")
         original_start(thread)
 
     monkeypatch.setattr(owner.Thread, "start", fail_request_worker)
-    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    connection.connect(str(binding.socket_path))
-    connection.sendall(
-        _canonical_wire(
-            _request(binding, "request-worker-start-fail").to_dict()
-        )
-    )
-    connection.shutdown(socket.SHUT_WR)
-    deadline = time.monotonic() + 1
-    while endpoint._connections or endpoint._workers:
-        assert time.monotonic() < deadline
-        time.sleep(0.001)
-    connection.close()
-
-    assert endpoint._connections == set()
-    assert endpoint._workers == set()
-    endpoint.shutdown()
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(2)
+            connection.connect(str(binding.socket_path))
+            # Starting the worker precedes reading any request bytes.
+            assert attempted.wait(2)
+            assert connection.recv(1) == b""
+            with endpoint._lock:
+                assert endpoint._connections == set()
+                assert endpoint._workers == set()
+    finally:
+        endpoint.shutdown()
 
 
 def test_submit_round_trip_binds_request_and_flushes_exact_receipt(
