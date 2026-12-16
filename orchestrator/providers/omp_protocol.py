@@ -102,16 +102,20 @@ def _parse_finite_float(value: str) -> float:
 
 def _reject_excessive_json_depth(value: Any) -> None:
     """Bound JSON nesting with an iterative walk over the decoded tree."""
-    stack = [(value, 1)]
+    stack = [iter((value,))]
     while stack:
-        current, depth = stack.pop()
+        try:
+            current = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
         current_type = type(current)
         if current_type not in {dict, list}:
             continue
-        if depth > _MAX_JSON_DEPTH:
+        if len(stack) > _MAX_JSON_DEPTH:
             raise ValueError(f"JSON nesting depth exceeds {_MAX_JSON_DEPTH}")
         children = current.values() if current_type is dict else current
-        stack.extend((child, depth + 1) for child in children)
+        stack.append(iter(children))
 
 
 def loads_strict(text: str) -> dict[str, Any]:
