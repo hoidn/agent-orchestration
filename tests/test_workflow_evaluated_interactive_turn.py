@@ -8,6 +8,7 @@ argv, records and files, never wording.
 """
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -410,7 +411,19 @@ def _attach(record: dict, read_only: bool, session: str | None = None):
     client = subprocess.Popen(argv, stdin=secondary, stdout=secondary, stderr=secondary,
                               env={**os.environ, "TERM": "xterm"}, start_new_session=True)
     os.close(secondary)
+    threading.Thread(target=_drain_terminal, args=(os.dup(primary),), daemon=True).start()
     return client, primary
+
+
+def _drain_terminal(fd: int) -> None:
+    """Read screen updates like a terminal so tmux cannot block on a full pty during detach."""
+    with os.fdopen(fd, "rb", buffering=0) as terminal:
+        try:
+            while terminal.read(65536):
+                pass
+        except OSError as error:
+            if error.errno != errno.EIO:  # Linux reports EIO when the last slave closes.
+                raise
 
 
 def _tmux(record: dict, *args: str) -> str:
@@ -3597,9 +3610,8 @@ class _Person(threading.Thread):
         record = _interactive(self.kit)
         _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
         client, primary = _attach(record, read_only=self.read_only)
-        os.set_blocking(primary, False)
         try:
-            _wait(lambda: _drained(primary) and _tmux(record, "list-clients", "-F", "#{client_readonly}").split()
+            _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split()
                   == ["1" if self.read_only else "0"])
             self.attached = time.time()
             typed = self.typed
@@ -3607,23 +3619,12 @@ class _Person(threading.Thread):
                 if typed is not None and time.time() - self.attached >= self.type_at:
                     _send(record, typed, "Enter")
                     typed = None
-                _drained(primary)
                 time.sleep(0.1)
         finally:
             client.terminate()
             client.wait(timeout=10)
             os.close(primary)
             self.detached = time.time()
-
-
-def _drained(primary: int) -> bool:
-    """Read what the attached terminal was sent, so tmux never waits on a full terminal; always true."""
-    try:
-        while os.read(primary, 65536):
-            pass
-    except OSError:         # nothing more to read now (or the terminal closed)
-        pass
-    return True
 
 
 def _held_run(kits, monkeypatch, cli: str, mode: str, person_options: dict, timeout: int = 60):
