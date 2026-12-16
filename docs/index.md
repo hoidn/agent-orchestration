@@ -24,7 +24,7 @@ use the capability matrix to determine what is implemented and qualified.
 
 | Need | Start here | Scope |
 | --- | --- | --- |
-| Understand the system | [Architecture overview](architecture_overview.md) and [orchestration model](orchestration_start_here.md) | Concepts, authority and component boundaries |
+| Understand the system | [Workflow map](../MIND_MAP.md), [architecture overview](architecture_overview.md) and [orchestration model](orchestration_start_here.md) | Follow a review panel through the runtime, then explore component boundaries and authority |
 | Check available behavior | [Capability matrix](capability_status_matrix.md) | Implemented, partial, library, designed, future and historical surfaces; implementation does not imply public qualification |
 | Author a workflow | [Workflow Lisp drafting guide](lisp_workflow_drafting_guide.md) or [typed Python guide](python_workflow_drafting_guide.md) | Direct `.orc` authoring, by default [one file with inline prompts and literal data](lisp_workflow_drafting_guide.md#default-style-one-file) launched with its manifests found beside it, or Python generation into the same compiler/runtime; prerequisites and admitted shapes at each destination |
 | Ask for a durable decision | [Host-input recipe](lisp_workflow_drafting_guide.md#durable-host-input) and [approval example](../workflows/examples/durable_host_input/README.md) | Target 2.40 typed settlement, evidence and explicit resume |
@@ -466,6 +466,6 @@ reusing instructions. Plans can contain active obligations as well as history.
 [Reports](reports/), [closed plans and decision records](plans/),
 [extracted design history](reports/documentation-history/), the
 [historical YAML guide](workflow_drafting_guide.md), [YAML estate](workflow_yaml_estate_triage.md)
-and [orientation map](../MIND_MAP.md) preserve provenance. Their captured
+and [YAML orientation map](reports/documentation-history/yaml-era-mind-map.md) preserve provenance. Their captured
 commands, status and results do not override current contracts or select work.
 Frozen inputs, fixture documents and generated run evidence remain unchanged.

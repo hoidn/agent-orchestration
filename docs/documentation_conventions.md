@@ -51,7 +51,7 @@ into current guidance by omission.
   `docs/workflow_drafting_guide.md`; the retired frontend cannot execute it.
 - Design routing: `docs/design/README.md`.
 - Surface status: `docs/capability_status_matrix.md`.
-- Historical orientation: `MIND_MAP.md`.
+- Workflow orientation uses the [project map](../MIND_MAP.md). The [YAML map](reports/documentation-history/yaml-era-mind-map.md) preserves the retired runtime's architecture.
 
 If two docs disagree, fix the lower-authority or stale doc rather than copying
 the disagreement forward.
