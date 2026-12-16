@@ -1779,6 +1779,10 @@ def test_a_single_start_after_a_reset_that_ends_with_no_answer_pauses_the_tranch
     now = time.time()
     ctx = ladder.Ctx({"HOME": str(short / "home"), "LH_REHEARSAL": str(short / "reh")})
     ladder.ensure_state(ctx.root)
+    # A real disk stop takes precedence over the unanswered-start gate.
+    host = short / "reh" / "host"
+    host.mkdir(parents=True, exist_ok=True)
+    (host / "free_gb").write_text("100")
     _events_file(ctx.root, *_sequence(now, ("limit",), now - 3600))
     attempt = ladder.reserve(ctx.root, _entry(), STANDING, 0.0)
     ladder.settle(ctx.root, attempt, {"class": "pre_session_failure", "usd": 0.0, "row": 1}, STANDING)
