@@ -1,0 +1,16 @@
+prune .github
+prune .superpowers
+prune artifacts
+prune docs
+prune editors
+prune examples
+prune experiments
+prune orchestrator/demo
+prune prompts
+prune screenshots
+prune scripts
+prune specs
+prune state
+prune tests
+prune workflows
+global-exclude *.pt *.pyc
