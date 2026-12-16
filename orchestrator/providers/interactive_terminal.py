@@ -1225,7 +1225,8 @@ class InteractiveTerminalTurnQueueAdapter:
                     timeout_sec=start_server_timeout,
                 )
                 policy = invocation.prepared_provider_policy
-                self._host_provider_warnings.before_launch(policy.provider_name if policy is not None else None)
+                if policy is not None:
+                    self._host_provider_warnings.before_launch(policy.provider_name)
                 target = self._backend.start_pane(
                     self._socket_path,
                     self._session_name,

@@ -11,10 +11,8 @@ _MIGRATION = ("A future release will require an operator access decision. "
               "See specs/cli.md#provider-access-migration.")
 
 
-def _warning(provider_name: str | None) -> str:
-    # An unprepared invocation has no template identity. Its argv can carry prompt data.
-    provider = f"Provider template {provider_name!r}" if provider_name is not None else "Provider invocation"
-    return f"{HOST_PROVIDER_ACCESS} {provider} runs with host access. {_MIGRATION}"
+def _warning(provider_name: str) -> str:
+    return f"{HOST_PROVIDER_ACCESS} Provider template {provider_name!r} runs with host access. {_MIGRATION}"
 
 
 @cache
@@ -31,7 +29,7 @@ class HostProviderWarnings:
         self._seen: set[str] = set()
         self._lock = Lock()
 
-    def before_launch(self, provider_name: str | None) -> None:
+    def before_launch(self, provider_name: str) -> None:
         self._print_once(_warning(provider_name))
 
     def before_tuning(self, provider_name: str) -> None:

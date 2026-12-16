@@ -15,6 +15,8 @@ schema notation, not authored workflow files.
 **Current behavior.** Ordinary evaluated provider calls inherit host access
 and warn on stderr before launching each template for the first time in an
 invocation. See the [CLI migration](cli.md#provider-access-migration).
+The low-level launch helpers issue this warning for prepared provider templates.
+Raw invocations preserve their existing diagnostic streams.
 The built-in `codex` and `codex_gpt55` templates and their plain and metered
 aliases bypass Codex's approval and sandbox checks. The `agy` defaults also
 skip permission checks. Use trusted inputs and workspaces only. See the

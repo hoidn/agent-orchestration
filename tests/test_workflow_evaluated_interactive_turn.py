@@ -1359,14 +1359,16 @@ def test_codex_headless_when_the_client_does_not_take_the_task(kits, codex, monk
 
 def _plant_rollout(codex: Path, cwd: Path, later: float = 0.0) -> tuple[str, Path]:
     """A root TUI rollout of `cwd`, timestamped now (or `later` seconds from now), held by nobody."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
     session = str(uuid.uuid4())
     path = codex / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T00-00-00-{session}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = (datetime.now(timezone.utc) + timedelta(seconds=later)).isoformat()
+    written = time.time() + later
+    stamp = datetime.fromtimestamp(written, timezone.utc).isoformat()
     meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": stamp, "source": "cli",
             "originator": "codex-tui"}
     path.write_text(json.dumps({"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta}) + "\n")
+    os.utime(path, (written, written))
     return session, path
 
 
@@ -1445,15 +1447,23 @@ def test_codex_headless_check_steps_over_unrelated_rollouts(kits, codex, monkeyp
         (1, ["interactive_client_exited"], 1) if candidate else (0, [], 3))
 
 
+def _plant_recent_unknown_header(codex: Path) -> None:
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True, exist_ok=True)
+    path = day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl"
+    path.write_text('{"type": "something_else"}\n')
+    # Keep the file in the launch window even when startup takes more than two seconds.
+    written = time.time() + 60
+    os.utime(path, (written, written))
+
+
 def test_codex_headless_check_fails_closed_on_a_header_it_does_not_recognise(kits, codex, monkeypatch, capsys,
                                                                             transport_root):
     """A recent rollout whose first line is not a `session_meta` of its own id (a changed format) fails a `dialog`
     call that did not take its task, rather than letting it run the task headless."""
     kit = kits("dialog", clis=("codex",))
     monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
-    day = codex / "sessions" / "2026" / "12" / "02"
-    day.mkdir(parents=True)
-    (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+    _plant_recent_unknown_header(codex)
 
     code = _in_process(kit, monkeypatch, "--chat")
     capsys.readouterr()
@@ -2223,9 +2233,7 @@ def test_codex_signal_during_the_client_start_leaves_no_server_and_its_records_b
 
     monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
     if store == "unrecognised_header":
-        day = codex / "sessions" / "2026" / "12" / "02"
-        day.mkdir(parents=True)
-        (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+        _plant_recent_unknown_header(codex)
     kit = kits("block", clis=("codex",))
     with caplog.at_level("WARNING", logger=interactive_turns.__name__):
         code = _in_process(kit, monkeypatch, "--chat")

@@ -1517,7 +1517,8 @@ class ProviderExecutor:
     def _start_process(self, invocation: ProviderInvocation, **kwargs):
         try:
             policy = invocation.prepared_provider_policy
-            self.host_provider_warnings.before_launch(policy.provider_name if policy is not None else None)
+            if policy is not None:
+                self.host_provider_warnings.before_launch(policy.provider_name)
             process = subprocess.Popen(
                 invocation.command,
                 pass_fds=invocation.inherited_fds,
