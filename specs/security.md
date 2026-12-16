@@ -47,6 +47,37 @@ every returned file as untrusted.
   denied data disqualifies the host. Checks cannot guarantee prevention of
   disclosure, network isolation or denial of remote history retrieval.
 
+### Isolated product and inputs
+
+**Designed for ordinary evaluated run and resume.** The trusted workspace
+holds workflow sources, locks and run state. Keep controller startup, imports
+and config lookup outside the writable product on both paths. Moving
+`--state-dir` alone is insufficient.
+
+- Require an external `deployment.json` beside the selected
+  [policy](cli.md#provider-access-migration). It names the independent
+  product directory and the actual denied roots for workflow, source,
+  externs, controller state, environment source and snapshot, scratch,
+  control, evaluator, peer and parent. Verify these against controller
+  locations. Require trusted canonical absolute paths without symlink or
+  hardlink aliases. Keep the policy, deployment and reviewed inventory
+  outside the workspace and product. Bind their private locators and
+  SHA-256 digests of canonical isolation JSON to the run and recheck them
+  before replay and dispatch.
+- Before creating the run, reject a product that overlaps the workspace
+  or any denied root, or already contains `.orchestrate`. Lease the product
+  and create its masked `.orchestrate` with mode `0700`. Record and revalidate
+  path, device, inode and mount ID for the product, its ancestry and the
+  runtime directory. The product is the provider's working directory.
+- Accept inline prompts and only `String`, `Bool`, `Int` and finite `Float`
+  inputs and results. Treat strings as data. Before binding or reading
+  operands, including during replay, reject file-based inputs and prompts,
+  `:doc`, dependencies, path types, file outputs, explicit `:workspace` and any
+  other file-bearing shape. Never let a value direct a controller read,
+  including through an alias of masked state. Only the
+  [active result channel](providers.md#provider-access-decision) crosses
+  from provider files to typed validation.
+
 ## Runtime security controls
 
 - Provider-phase isolation boundary (versioned contract; runtime integration pending)

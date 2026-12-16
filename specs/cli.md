@@ -69,37 +69,57 @@ host access. The [threat model](security.md#provider-access-threat-model)
 explains what they can read and change. The options below are proposed.
 The environment-manifest command alone enables no isolated launches.
 
-**Designed rollout.** The proposed 0.5.0 warning release would preserve
-host execution by default, identify affected providers before dispatch and
-announce the new requirement. The proposed 0.6.0 enforcement release would
-apply these rules even if no live provider had qualified. The
-[versioning rules](versioning.md#targets-and-identity) still govern which
-saved runs can resume.
+**Designed rollout.** The proposed 0.5.0 warning release preserves host
+execution by default. Warn on stderr before host dispatch even under
+`--quiet`, naming all affected providers, including agents and observers.
+Cover run, resume, review, planning, application, Python, REPL, forks and
+tuning. Announce the change without requiring a new flag. Never satisfy an
+explicit isolation request by launching on the host.
+
+The proposed 0.6.0 release enforces the following rules even if no live
+provider has qualified. [Versioning](versioning.md#targets-and-identity)
+still governs which runs can resume.
 
 | Request at enforcement | Operator decision |
 | --- | --- |
-| New provider run, no flag | Use the operator's required isolation policy outside the workspace. If none is configured, exit 2 before any effect and explain both options. |
-| `--provider-isolation-policy PATH` | Load a complete external policy from an absolute path. Require a matching qualified profile. Refuse any mismatch, unsupported effect or unavailable capability. |
-| `--allow-unrestricted-providers` | Permit host access for this invocation only. Warn on stderr before dispatch, name the affected providers and record the mode. |
-| Isolated resume | Before replay, revalidate the recorded policy, backend, environment, network review and attempt evidence. Missing or changed evidence or a request for host access stops recovery. |
-| Host or legacy provider resume | Require fresh explicit host consent before new dispatch. Preserve prior trust history. Changing modes requires a new run. |
-| Inspection or command-only execution | Read-only inspection needs no consent. Ordinary commands retain host permissions, even when they invoke tools themselves. |
+| New provider run, no flag | Require the machine policy or the user's default isolation policy. If neither exists, refuse before any effect and explain both options. |
+| `--provider-isolation-policy PATH` | Require a valid external policy and a qualified isolated profile. |
+| `--allow-unrestricted-providers` | Permit host dispatch within this invocation only. Keep the warning and record the mode. |
+| Isolated resume | Reopen the recorded inputs and revalidate the [isolated run](providers.md#provider-access-decision) before replay. Refuse changed or missing evidence and host requests. |
+| Host or legacy provider resume | A validated completed replay needs no consent and writes nothing. Continuing requires fresh host consent before any new effect, journal repair or plan acceptance. |
+| Inspection or command-only execution | Read-only inspection needs no consent. Ordinary commands retain host permissions, even when they invoke tools themselves. An explicit isolation request rejects commands. |
 
-Supplying both options is an error. A mandatory machine policy comes from a fixed,
-administrator-controlled location independent of the workspace and
-environment. It forbids host consent and conflicting isolation policies.
-An unreadable or invalid policy fails closed. Access preflight refusals
-exit 2, identify the unmet condition and leave saved runs unchanged.
-`run --dry-run` reports the resolved mode or refusal and identifies host
-commands separately, without launching providers or commands or saving consent.
+**Consent.** Accept access options only at the trusted outer `run` or
+`resume` entry. Refuse abbreviations, repetitions and conflicts. Scope
+host consent in memory to that run and its checked program, including
+retries within this invocation. Repeating a previously invalidated host
+effect needs fresh consent.
 
-Automation that reaches evaluated execution must carry the
-[decision](providers.md#provider-access-decision) or refuse provider work.
-This includes scripts and CI, Python and REPL launches, plan application,
-forks, tuning and retries. A workflow, alias, local config, saved command
-line, `--accept-changes` token or dashboard request cannot grant host access.
-Unqualified isolated profiles stay closed. A failed isolation request never
-selects host execution.
+Never insert the flag into saved recipes, executable logs or recovery
+suggestions. A workflow, provider alias, local config, dashboard request or
+`--accept-changes` token cannot grant access. Refuse indirect provider
+dispatch until separately qualified, including automatic resume in a new
+process. Trusted Python imports and native `prompt resume` remain outside
+the evaluated boundary.
+
+**Lookup.** For provider execution check the administrator-controlled
+`/etc/orchestrator/provider-isolation.json` first, including on resume and
+before each dispatch. If present it is mandatory and forbids host provider
+dispatch or any other policy. Otherwise an explicit option wins even over a broken
+unused user default. For a new provider run with neither option, look up
+`.config/orchestrator/provider-isolation.json` under the effective user's
+account database home. Ignore inherited home and config variables.
+Only confirmed absence permits skipping the machine policy. Refuse any
+invalid selected configuration.
+
+An isolated resume uses the recorded canonical absolute policy path, never
+a newly discovered default. A supplied policy must match it.
+
+Access preflight refusals exit 2, identify the unmet condition and leave
+saved runs unchanged. `run --dry-run` checks the same rules, reports the
+mode or refusal and identifies host commands separately without dispatch
+or saved consent. Isolation closes input by default and rejects `--chat`,
+including on dry runs.
 
 <a id="python-authoring"></a>
 

@@ -14,44 +14,62 @@ schema notation, not authored workflow files.
 
 **Current behavior.** Ordinary evaluated provider calls inherit host access.
 The built-in `codex` and `codex_gpt55` templates and their plain and metered
-aliases bypass Codex's approval and sandbox checks. Use trusted inputs and
-workspaces only. See the [threat model](security.md#provider-access-threat-model).
+aliases bypass Codex's approval and sandbox checks. The `agy` defaults also
+skip permission checks. Use trusted inputs and workspaces only. See the
+[threat model](security.md#provider-access-threat-model).
 
 **Designed change for evaluated run and resume.** Before choosing a launcher,
-the controller resolves [operator authority](cli.md#provider-access-migration)
-into `provider_access.v1` for any program that can invoke a provider. Its
-modes are `isolated` and `unrestricted`. It is separate from both the closed
-`provider_phase_isolation.v1` policy and the workflow's call policy for model,
-effort and delivery. Neither an alias nor a provider adapter grants access.
+resolve [operator authority](cli.md#provider-access-migration) into
+`provider_access.v1` for programs that can invoke a provider. Its modes are
+`isolated` and `unrestricted`. The closed `provider_phase_isolation.v1`
+policy and the workflow's model, effort and delivery settings remain separate.
 
-- Preflight the whole checked program, including untaken branches, before
-  the first effect. Check an edited program before accepting the change.
-  Pass the decision through preparation to the executor and verify it against
-  the resolved template and actual launch on each dispatch and retry.
-  Reject missing or contradictory authority. Never retry isolation on the host.
-- For `isolated`, admit only qualified combinations of host, backend, sealed
-  environment, adapter, CLI and transport. Start with serial, fresh,
-  single-turn calls with closed input and one typed result bundle. Reject
-  commands, nested workflows, parallel calls, open input, agent or persistent
-  sessions, phased or two-turn delivery and unsupported wrappers anywhere in
-  the program. The first qualification uses a credential-free stand-in.
-  Evaluated preparation supplies no step secrets. A policy list alone grants
-  none, and subscription tokens must stay in the host process.
-- Bind the mode to a new version of the immutable
-  [run header](state.md#run-header-runjson). An isolated run also binds
-  policy, backend, environment and network review identities. Allocate a
-  durable attempt before scratch creation. Once the provider and all
-  descendants have exited, use the [broker](io.md#provider-phase-isolated-bundle-brokerage)
-  and [transfer journal](state.md#provider-isolation-bundle-transfer-journal).
-  Only complete attempt evidence and a valid typed result permit a commit
-  in `memo.jsonl`. Reconcile outstanding attempts before redispatch, finish
-  a provable transfer without relaunch and stop on ambiguous ownership or
-  inconsistent evidence. Never replay a committed call. The derived
-  `state.json` cannot authorize recovery.
-- At enforcement, ordinary defaults and aliases must omit approval and
-  sandbox bypasses, including generated plain, metered, fresh, resume and
-  interactive variants. Any retained bypass template requires explicit
-  `unrestricted` consent.
+- Check the entire program including untaken branches before any effect.
+  On resume check the original program, all accepted revisions and the
+  proposed program against the recorded mode before accepting a plan or
+  repairing the journal. A command-only run has no provider mode and cannot
+  add its first provider. Any provider-capable program in a legacy run's
+  lineage counts as host history, even after removal of the last provider
+  site. A mandatory policy may block continuation. Changing modes requires
+  a new run. Record mode in a new [run header](state.md#run-header-runjson)
+  version that older binaries reject before writing.
+- Carry the decision through preparation to every dispatch and retry.
+  Check the resolved template and actual launch, including direct,
+  interactive and fork helpers. Reject missing or conflicting authority.
+  At enforcement remove approval and sandbox bypasses from ordinary defaults
+  and all aliases, including plain, metered, fresh, resume and interactive
+  variants. Retained bypass templates require explicit host consent.
+
+**Initial isolated profile.** Admit only qualified combinations of host,
+backend, sealed environment, adapter, CLI and transport. Allow only serial,
+fresh, single-turn provider effects with closed input and a typed scalar
+bundle under the [product and input rules](security.md#isolated-product-and-inputs).
+Reject commands, nested workflows, parallel calls, observers, agent or
+persistent sessions, phased or two-turn delivery and unsupported wrappers.
+Begin with a credential-free stand-in. Evaluated preparation supplies no step
+secrets. A policy list alone grants none. Subscription tokens stay on the host.
+
+- Bind backend, environment, product, deployment, policy and network review
+  identities to the header. Allocate the attempt durably before scratch
+  creation.
+- For the evaluated attempt's `result_path` (`effects/<hash>/attempt-<n>/result.json`),
+  use `<product>/.orchestrate/<result_path>` in the digested and delivered
+  prompt, `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` and replay. Mount fresh scratch
+  at its parent in the child. After proving process quiescence,
+  the [broker](io.md#provider-phase-isolated-bundle-brokerage) publishes to
+  `result_path` relative to the held product runtime descriptor. Validate
+  those bytes. Bind the [transfer journal](state.md#provider-isolation-bundle-transfer-journal),
+  target identity, digest and disposition to that effect and ordinal in the
+  controller's attempt evidence. Never read a second host result by name.
+- Refuse program edits, plan acceptance, invalidation, snapshots, forks and
+  tuning of isolated runs. Reject `invalidated` and `rebased` records
+  during journal reduction before they can retire any attempt. Reconcile
+  launch, quiescence and transfer evidence for every original ordinal
+  before redispatch. Finish a provable transfer without relaunch,
+  rotate invalid results before retry and stop on ambiguity. Only
+  complete evidence and a valid typed result permit a commit in
+  `memo.jsonl`. Reuse active commits without dispatch and leave a completed
+  replay unchanged. The derived `state.json` cannot authorize recovery.
 
 ## Provider execution
 
