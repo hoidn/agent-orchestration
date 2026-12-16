@@ -588,6 +588,8 @@ def test_hover_after_definition_reuses_the_index_of_the_same_snapshot(
 # H2: expression types recorded during typecheck.
 
 
+STATE_FN = ("lisp", "(fn (state) (if (> state.i 1) (done state.i) (continue (loop-state :like state :i (+ state.i 1)))))))")
+
 TYPE_CASES = {
     "parameter-use": (
         (GD_ENTRY, 26, 59),
@@ -627,12 +629,23 @@ TYPE_CASES = {
         ((26, 21, 26, 37), _typed(("providers.review: Provider",), "**provider** `providers.review`\n\n```text\nclaude\n```")),
     ),
     "binder-with-no-use": ((GD_ENTRY, 13, 12), None),
-    # a loop-state record's name is generated: `state` gets no type, its field does
-    "generated-type-not-shown": (
+    # a loop-state record's name is generated: it is shown as its fields
+    "loop-state-record-shown-as-its-fields": (
         (GD_ENTRY, 38, 25),
-        ((38, 25, 38, 30), _typed(("state.i: Int",), _hover(
-            "**binding** `state` · `lsp_gd/entry.orc:39`",
-            ("lisp", "(fn (state) (if (> state.i 1) (done state.i) (continue (loop-state :like state :i (+ state.i 1)))))))")))),
+        ((38, 25, 38, 30), _typed(("state.i: Int", "state: {i: Int}"), _hover("**binding** `state` · `lsp_gd/entry.orc:39`", STATE_FN))),
+    ),
+    "loop-state-binder": (
+        (GD_ENTRY, 38, 11),
+        ((38, 11, 38, 16), _typed(("state: {i: Int}",), _hover("**binding** `state` · `lsp_gd/entry.orc:39`", STATE_FN))),
+    ),
+    "loop-state-seed-head": ((GD_ENTRY, 37, 31), ((37, 31, 37, 41), _typed(("(loop-state …): {i: Int}",), _form("loop-state")))),
+    "loop-state-update-head": ((GD_ENTRY, 38, 62), ((38, 62, 38, 72), _typed(("(loop-state …): {i: Int}",), _form("loop-state")))),
+    # `done`, `continue` and a loop body form: what they hand the loop
+    "done-head": ((GD_ENTRY, 38, 37), ((38, 37, 38, 41), _typed(("(done …): loop result Int",), _form("done")))),
+    "continue-head": ((GD_ENTRY, 38, 52), ((38, 52, 38, 60), _typed(("(continue …): next state {i: Int}",), _form("continue")))),
+    "loop-body-head": (
+        (GD_ENTRY, 38, 19),
+        ((38, 19, 38, 21), _typed(("(if …): loop result Int, or next state {i: Int}",), _form("if"))),
     ),
 }
 

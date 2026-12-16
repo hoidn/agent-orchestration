@@ -34,8 +34,8 @@ HEADER_CASES = {
 KEYWORD_VALUE_CASES = {
     "defpath-kind": ((GD_TWINS, 11, 24), ((11, 23, 11, 30), "**keyword** `:kind` · `defpath`")),
     "binder-after-on-exhausted": ((GD_FIELDS, 18, 95), ((18, 94, 18, 99), "**binding** `state` · `lsp_gd/fields.orc:20`")),
-    # the dot of that dotted binder: no link starts there, and no keyword text either
-    "dot-of-a-binder-after-on-exhausted": ((GD_FIELDS, 18, 99), None),
+    # the dot of that dotted binder: no link starts there and no keyword text, only the binder's type
+    "dot-of-a-binder-after-on-exhausted": ((GD_FIELDS, 18, 99), ((18, 94, 18, 105), "```text")),
 }
 
 

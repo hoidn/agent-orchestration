@@ -448,8 +448,12 @@ input keyword (of `record`, `record-update`, `variant`, a `(loop-state :like
 parameter: such a keyword never shows keyword text.
 A type is not shown where the
 compiler typed the text twice with two results, where two procedures typing
-the same text disagree, or where the type has a compiler-generated name (a
-`loop/recur` `:state` record); a generic body shows its type parameters
+the same text disagree, or where the type has a compiler-generated name; a
+`loop/recur` state record is shown as its fields (`state: {round: Int, notes:
+String}`), and `done`, `continue` and a loop body form show what they hand the
+loop (`(done …): loop result String`, `(continue …): next state {round: Int,
+notes: String}`, `(if …): loop result String, or next state {…}`). A
+generic body shows its type parameters
 (`T`), a call site the caller's types. Known gaps: a field access written as a
 `record` field value (`:text note.text`) has no type of its own (its part
 after the dot shows the field, its root the root's type), and a

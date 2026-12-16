@@ -25,6 +25,8 @@ from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
     CallExpr,
     CommandResultExpr,
+    ContinueExpr,
+    DoneExpr,
     EnumMemberExpr,
     LetStarExpr,
     ListMapEffectExpr,
@@ -592,7 +594,7 @@ def _type_lines_by_span(
     for rows in tables:
         by_span: dict[SourceSpan, list[tuple[int, object, object, int]]] = {}
         for index, (node, type_ref, mark) in enumerate(rows):
-            if node.span in syntax and not isinstance(type_ref, LoopControlTypeRef):  # `done`, `continue`: no type
+            if node.span in syntax:
                 by_span.setdefault(node.span, []).append((index, node, type_ref, mark))
         for span, at_span in by_span.items():
             found.setdefault(span, set()).add(_span_type_lines(at_span, syntax[span]))
@@ -604,13 +606,33 @@ def _span_type_lines(rows: list[tuple[int, object, object, int]], item: object) 
 
     *inner, (_, node, type_ref, mark) = rows
     label = _type_label(node, item) if all(mark <= index for index, *_ in inner) else None
-    lines = {} if label is None else {label: render_type_ref(type_ref)}
+    lines = {} if label is None else {label: _hover_type(type_ref, node)}
     names: dict[str, set[str]] = {}
     for _, row_node, row_type, _ in rows:
         if type(row_node) is NameExpr and _type_label(row_node, item) is not None:
-            names.setdefault(row_node.name, set()).add(render_type_ref(row_type))
+            names.setdefault(row_node.name, set()).add(_hover_type(row_type, row_node))
     lines.update((name, types.pop()) for name, types in names.items() if len(types) == 1 and name not in lines)
     return tuple(f"{name}: {rendered}" for name, rendered in lines.items() if "%" not in rendered)  # no generated type
+
+
+_LOOP_STATE_RECORD = "%loop-state."
+
+
+def _hover_type(type_ref: object, node: object) -> str:
+    """A type as a hover shows it: a `loop-state` record as its fields; a `done`, a `continue` or a loop body
+    form by what it hands the loop (the loop's result, the next state, or both).
+
+    Any other generated name stays in the rendering, so `_span_type_lines` drops it."""
+
+    if isinstance(type_ref, LoopControlTypeRef):
+        state = f"next state {_hover_type(type_ref.state_type_ref, None)}"
+        result = None if type_ref.result_type_ref is None else f"loop result {_hover_type(type_ref.result_type_ref, None)}"
+        if type(node) is ContinueExpr or result is None:
+            return state
+        return result if type(node) is DoneExpr else f"{result}, or {state}"
+    if isinstance(type_ref, RecordTypeRef) and type_ref.name.startswith(_LOOP_STATE_RECORD):
+        return "{" + ", ".join(f"{item.name}: {item.type_name}" for item in type_ref.definition.fields) + "}"
+    return render_type_ref(type_ref)
 
 
 def _type_label(node: object, item: object) -> str | None:

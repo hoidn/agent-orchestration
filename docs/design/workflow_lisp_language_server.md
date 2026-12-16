@@ -1144,8 +1144,11 @@ As built (2026-11-29), three refinements keep these rules from showing a
 wrong fact: a name node at a list's span is one the compiler made for the
 form (inside `list/map` a call is lowered to a generated argument name at the
 call's span), so it labels nothing; a type whose rendering holds a generated
-name (a `loop/recur` `:state` record) is not shown; a `done` or `continue`
-form has no type. A binding name answers with the type its name has at every
+name is not shown, except a `loop/recur` state record, which is shown as
+its fields (`{round: Int, notes: String}`, from the generated record's
+written field types); a `done`, a `continue` and a loop body form whose type
+is the loop-control type show what they hand the loop: `loop result R`,
+`next state {…}`, or `loop result R, or next state {…}`. A binding name answers with the type its name has at every
 use (the local-name links reversed), and an extern name with its binding.
 `recurse` is not the only typing path: record and variant field values and
 two other forms in `typecheck_dispatch`, and the operands `provider-result`
