@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Local Pi launcher. The orchestrator's built-in `pi` template always passes --provider openai-codex;
+# Gemini models go to google-ai-ultra instead (the plain `google` route returns 403 on this machine).
+# Every other argument passes through unchanged.
+self_dir=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self_dir" | paste -sd:) command -v pi)
+[ -n "$real" ] || { echo "pi launcher: no pi on PATH besides $self_dir" >&2; exit 127; }
+args=("$@"); model=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in --model) model="${args[i+1]}" ;; --model=*) model="${args[i]#--model=}" ;; esac
+done
+if [[ "$model" == gemini-* ]]; then
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in --provider) args[i+1]=google-ai-ultra ;; --provider=*) args[i]=--provider=google-ai-ultra ;; esac
+  done
+fi
+exec "$real" "${args[@]}"

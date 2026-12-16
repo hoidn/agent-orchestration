@@ -3295,6 +3295,8 @@ reviewers to judge them separately and cite the decisive change. A pure
 `defun` can require a gain on one criterion and no loss on either, keeping
 the current version on a tie. A repair that restores eligibility may tie
 on both. If tradeoffs are acceptable, state which criterion takes priority.
+The [abstract example](#comparing-two-abstracts) shows how to turn these
+judgments into a decision.
 
 ### Result Guidance
 
@@ -3790,7 +3792,109 @@ The original YAML/Core translation map, migration stages and resource/drain exam
 
 ## 26. Prompt Examples
 
-Good implementation prompt framing:
+### Trimming an approved abstract
+
+An author needs to cut a 152-word abstract to 150 words. Asking several
+writers for fresh drafts reopens decisions the author already made. Give
+one editor the paragraph and a narrow task.
+
+```text
+Cut this paragraph to at most 150 words. Preserve the claims, qualifications
+and sentence order. Return the paragraph alone.
+```
+
+Changing “In this study we introduce” to “Here we introduce” saves two
+words. Check the length using the submission system's counting rule.
+Once the text fits and preserves the claims, stop.
+
+### Checking a claim before revision
+
+Suppose a draft claims “The system processes 2,900 diffraction patterns
+per second from acquisition to display.” The table times only reconstruction
+after training. Passing every timing detail to the editor can turn a short
+result into a list of exclusions. An abstract editing workflow gives its
+verifier separate `evidence` and `correction` fields and this instruction.
+
+> Only for CORRECTABLE, put the offending words and smallest necessary
+> replacement in correction. Otherwise leave correction empty. Keep
+> methodological detail and optional precision in evidence.
+
+| Field | Example result |
+| --- | --- |
+| `evidence` | The table times reconstruction on one GPU with known illumination. It excludes training, acquisition and display. |
+| `correction` | Replace the claim with “Once trained with known illumination, the system processes 2,900 diffraction patterns per second on one GPU.” |
+
+Pass the correction alongside the draft, retain the evidence for inspection
+and check the revised claim. If the original already states the measured
+scope, the empty correction saves a rewrite.
+
+### Comparing two abstracts
+
+In the [complete abstract workflow](../workflows/examples/abstract_loop/abstract_loop.orc),
+a draft that beats a previous revision must also beat the author's original.
+The [offline examples](../workflows/examples/abstract_loop/README.md#try-it-offline)
+show what happens when the editors disagree or a draft exceeds 150 words.
+
+An editor shortens “fits a smooth correction by maximizing the likelihood”
+to “fits a smooth correction”. The sentence reads more easily but loses
+the link to the maximum-likelihood baseline. A single overall vote can hide
+that loss. The same workflow asks editors to judge each quality separately.
+
+> For prose choose the one that reads more naturally in a single pass.
+
+> For argument judge the explanatory insight, evidence, practical consequence
+> and close as a whole.
+
+> On each axis use A or B for a material advantage and TIE otherwise. In
+> reason quote the decisive wording and explain the tradeoff.
+
+This excerpt applies the rule to one editor's vote. `wanted` is the letter
+assigned to the proposed revision in that editor's copy.
+
+```lisp
+(defenum Choice A B TIE)
+(defrecord Vote (argument Choice) (prose Choice) (reason String))
+
+(defun approves ((v Vote) (wanted Choice) (repairOnly Bool)) -> Bool
+  (and (or (= v.prose wanted) (= v.prose Choice.TIE))
+       (or (= v.argument wanted) (= v.argument Choice.TIE))
+       (or repairOnly (= v.prose wanted) (= v.argument wanted))))
+```
+
+Suppose this editor sees the original as A and the revision as B.
+
+| Argument | Prose | Decision |
+| --- | --- | --- |
+| A | B | Keep A. The shorter version omits the fitting objective. |
+| TIE | B | Approve B. The same argument is easier to follow. |
+| TIE | TIE | Keep A unless B fixes a submission constraint that A fails. |
+
+Check the revision's eligibility first. Set `repairOnly` to true for a
+minimal repair that restores eligibility and false for discretionary edits.
+The two editors see opposite orders, so `wanted` is B for one and A for the other.
+Both must approve. A task that permits sacrificing detail for brevity
+needs a different rule.
+
+### Keeping the best draft across rounds
+
+Draft A explains the method clearly. Draft B separates a speed comparison
+against one baseline from an accuracy comparison against another. If B
+also preserves the explanation, return B. If it loses the explanation,
+try borrowing just its comparison sentences. The writer's prompt includes
+this instruction.
+
+> If a coauthor offers an alternative, borrow only what makes the whole
+> paragraph stronger. Retain the starting text if you see no improvement.
+
+Check the combined draft and compare it with the current winner. If it
+wins, compare it with the author's original too. This catches a qualification
+lost over several small edits. Bound the search. For example, allow up to
+six rounds and stop after two consecutive rounds without an accepted change.
+If round two improves the draft and rounds three and four do not, return
+the exact text from round two. If no draft meets the submission constraints,
+report what still needs editing.
+
+### Implementing a plan
 
 ```text
 Implement the approved plan in the current checkout. Check the result
