@@ -42,28 +42,44 @@ fixtures. In particular, tests now inject descriptor failures only in the
 module under test. The release checkout needs full history for the historical
 scoring tasks. A depth-one clone could not resolve their base revision.
 
-At `25491a548` the compiler differential against `430af599c` reported zero
-changed generated cases, compilation outcomes or digests. All six archives
-installed outside the checkout, passed
-dependency and import checks and compiled a workflow. The Pi component was
-installed with the matching core. These are local SHA-256 values.
+Independent review caught three issues. An incomplete adapter could fail
+only after work had started, literal JSON could select an adapter, and
+core advertised unavailable exports. The reviewer verified the corrections
+through `932cfbb25`.
+
+At `2106ca818`, all six archives installed outside the checkout, passed
+dependency and import checks and compiled a workflow. The Pi component
+was installed with the matching core. These are the SHA-256 values of the
+Python 3.11.18 builds.
 
 | Distribution | Wheel | Source archive |
 | --- | --- | --- |
-| Full | `20a787c328e71a666f2c609e8afe180423bf22d029ebf4c8e606a1794df228ff` | `1ec3da6ceee93ceed7cdd7e598bb7f2495b3c778704a727f023ef16c66f9e34c` |
-| Core | `880615f7567bd03d3b11649e485c9950eaac6a8190f0d5dd0c91234974ad8453` | `9210abc1734fa261e0b1e797c0a016dd80faf2b0478fe9458d89ec8f6d5662c7` |
-| Pi | `a8a960a41455fb94be7f0ae17eba07070cae7f2da064c0005f3627ac28f2ec72` | `965bff041e3761d4efacafe35a64b18d3ed06583071041daed256ced9db5940e` |
+| Full | `b223042554edf6e38917254baa3854abb34d22e7d26b5a755bf6d7ab15cafe38` | `df62b0c990f7f0820313c8a63dd6f5ff654b728315ee9de7cd8193b964cbc396` |
+| Core | `286168b8580fbf5fbe318fb7699b06fb2b2deba266f9fc449b839acba0efeb27` | `4a7dfc34816b7a31e7556ce92d8d9e8ba636daa10278e2002592d28de6321907` |
+| Pi | `df5397fe7f27b0b664d7a45b6ead8d7cf97c22a3885def52b127e4b37c4ae5a2` | `5dfe4f9397f2011eb63dc71b9b7a049a1ee636b46232a5184be319df7c0f6dbb` |
 
-Each of the three wheel layouts at `25491a548` passed all ten saved-run
-checks outside the checkout. Independent review of the split caught three issues. An incomplete
-adapter could fail only after work had started, literal JSON could select
-an adapter, and core advertised unavailable exports. The reviewer verified
-the corrections through `932cfbb25`.
+Python 3.15.3 produced byte-identical wheels. Its source archives had
+different hashes, with identical file names and contents in each pair.
+Each of the three installed Python 3.11 wheel layouts passed the ten
+saved-run checks on fresh copies. Retain the exact archives tested by
+the release job.
 
-At `33dbf65c1` Python 3.11.18 and 3.15.3 each passed 470 release checks.
-All three pairs of wheels were byte-identical. Source archives had different
-hashes, with identical file names and contents in each pair. Retain the
-exact archives tested by the release job.
+The first Python 3.15 run exposed two portability defects. A warning from
+the packed Landlock structure reached the version probe's stderr, and the
+decoder could accept a 20,000-level OMP message. The corrected probe
+preserves the packed layout. The OMP check now rejects excessive nesting
+without copying an entire level of a wide message onto its stack.
+
+The full run also exposed a listener that continued polling after its
+attempt expired. The new deadline regression failed on the old listener.
+All 82 [protocol](../../tests/test_provider_materialization_protocol.py)
+and [ownership](../../tests/test_provider_phased_endpoint_ownership.py)
+cases then passed together on both Python versions.
+
+The Neovim fixture started a second language server when the plugin
+started its own. With one client in that fixture, the editor and plugin
+suites passed all 11 checks on the pinned Neovim 0.12.7. The separate
+plugin tests still exercise automatic startup.
 
 ## Open defect for the second maintainer
 
@@ -112,6 +128,37 @@ The warning implementation at `416459bd1` passed independent review after
 three fixes. The agy version probe now follows the warning, closed stderr
 leaves successful quiet runs at exit 0, and tuning preserves mixed output
 bytes and order. The warnings leave the default execution mode unchanged.
+
+## Separate enforcement prototype
+
+The local branch `feat/provider-enforcement` contains the work for the
+[enforcement release](../../specs/cli.md#provider-access-migration).
+Keep it separate until after the warning release. Ordinary clients and
+older tests still rely on implicit host access. They need migration before
+enforcement can ship.
+
+At `fac8e9cac`, 455 focused tests passed. Three sealed-environment cases
+were skipped and one fixture needed permission to create a device node.
+The tests cover invocation-scoped host consent, preflight, the proposed
+3.1 header, isolated replay refusals, and launch and publication checks.
+In the separate kernel run at `34ce95e18`, projection passed. The certified
+check and timeout cleanup refused on listener drift. No credentials entered
+the sandbox.
+
+Independent review reproduced a way to use one invocation's launch
+record with another invocation. The controller now launches only the
+request bound to the checked record. Changing the record stopped the
+launch. A test with simulated process operations and real files verified
+that exit evidence was durable before the sole attempt to remove the
+containment slot. A nonzero exit blocked result publication. Missing proof
+of exit or a failed checkpoint left the slot available for inspection.
+
+Public isolated dispatch remains closed. The next test must go through
+the installed CLI, bind the checked effect and inputs to that launch,
+interrupt it and recover on a disposable host. Reconcile scratch cleanup,
+the transfer journal and typed validation before permitting another call.
+The [acceptance cases](../plans/2026-12-16-maintainability-and-provider-isolation-roadmap.md#blocking-acceptance-tests)
+also require a real isolated run that the prior wheel refuses unchanged.
 
 ## Open gates
 

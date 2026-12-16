@@ -29,7 +29,7 @@ warning and enforcement releases. Neither release has shipped.
 | M2 | The [Pi pilot](../reports/2026-12-16-release-readiness.md#combined-packaging-pilot) passed installed-package checks in all three layouts. Keep the split gated on the full suite. |
 | M3 | The prior-wheel rehearsal passed on copies. An independent maintainer still needs to take the [open input-file defect](../reports/2026-12-16-release-readiness.md#open-defect-for-the-second-maintainer) through the [release runbook](../release_runbook.md). |
 | I1 | Independent review accepted the access design and [host warnings](../../specs/cli.md#provider-access-migration). The checkout warns before dispatch. Publication and enforcement remain separate steps. |
-| I2 | Review accepted the proposed [3.1 header and attempt recovery](../../specs/state.md#evaluated-provider-access-and-recovery) and [result delivery](../../specs/io.md#evaluated-isolated-result-delivery). A separate prototype exercised host consent and prior-wheel refusal. Isolated CLI dispatch and recovery remain open. |
+| I2 | The [separate enforcement prototype](../reports/2026-12-16-release-readiness.md#separate-enforcement-prototype) exercises explicit host consent, the [3.1 header](../../specs/state.md#evaluated-provider-access-and-recovery), launch evidence and [result publication](../../specs/io.md#evaluated-isolated-result-delivery). Installed CLI dispatch and interrupted-run recovery remain open. |
 | I3 | No isolated provider is qualified. Keep the public profiles closed pending independent review and a live qualification. |
 
 ## Delivery sequence

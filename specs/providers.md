@@ -258,7 +258,10 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     binding. They emit one validated final assistant JSON value, and the parent
     materializes it only into an absent leaf using descriptor-relative
     no-follow traversal and exclusive creation; an existing or
-    provider-planted leaf fails closed.
+    provider-planted leaf fails closed. The [OMP decoder](../orchestrator/providers/omp_protocol.py)
+    rejects JSON with more than 1,000 nested arrays and objects, including
+    inside unknown events. The Python decoder can reject shallower input
+    when it reaches its own recursion limit.
   - On the target-2.35 evaluated route (rule R2 of the
     [evaluated-execution design](../docs/design/workflow_lisp_evaluated_execution.md#94-the-request-contract))
     a provider receives `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the absolute,
