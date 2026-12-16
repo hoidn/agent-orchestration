@@ -263,7 +263,7 @@ def test_public_not_taken_tui_falls_back_once_before_result_contract(tui):
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux unavailable")
 def test_public_tui_writable_hold_typed_activity_browser_discovery_and_cancellation(tui):
-    from tests.test_workflow_evaluated_interactive_turn import _attach, _drained
+    from tests.test_workflow_evaluated_interactive_turn import _attach
     from tests.test_dashboard_chat_tab import _tab, chat
     from orchestrator.workflow.evaluated.views import load_evaluated_view
     process = tui.start()
@@ -273,9 +273,8 @@ def test_public_tui_writable_hold_typed_activity_browser_discovery_and_cancellat
     wait_for(lambda: turns.WINDOW in subprocess.run(["tmux", "-S", str(socket), "list-windows", "-F", "#{window_name}"],
                                                    capture_output=True, text=True).stdout)
     client, primary = _attach(record, read_only=False)
-    os.set_blocking(primary, False)
     try:
-        wait_for(lambda: _drained(primary) and turns.HELD_NOTE in (directory / "activity.txt").read_text())
+        wait_for(lambda: turns.HELD_NOTE in (directory / "activity.txt").read_text())
         root = next(tui.root.glob(".orchestrate/runs/*"))
         identity = next(iter(load_evaluated_view(root)["steps"]))
         panel = chat(_tab(tui.root, root, identity))
@@ -284,11 +283,8 @@ def test_public_tui_writable_hold_typed_activity_browser_discovery_and_cancellat
         subprocess.run(["tmux", "-S", str(socket), "send-keys", "-t", record["reservation"]["namespace"],
                         "-l", "--", "operator followup"], check=True)
         subprocess.run(["tmux", "-S", str(socket), "send-keys", "-t", record["reservation"]["namespace"], "Enter"], check=True)
-        wait_for(lambda: _drained(primary) and "Operator (terminal): operator followup" in (directory / "activity.txt").read_text())
-        until = time.monotonic() + 4
-        while time.monotonic() < until:
-            _drained(primary)
-            time.sleep(.1)
+        wait_for(lambda: "Operator (terminal): operator followup" in (directory / "activity.txt").read_text())
+        time.sleep(4)
         assert process.poll() is None and len(requests(tui.root)) == 1
     finally:
         client.terminate()
