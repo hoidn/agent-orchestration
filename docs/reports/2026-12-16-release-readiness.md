@@ -28,11 +28,37 @@ The prior wheel passed the same ten recovery checks in a clean environment.
 The development wheel and the tag both use version 0.4.0. Match the
 source revision and checksum when choosing between them.
 
-The prior wheel also refused two **synthetic** 3.1 headers on interrupted
-run copies, one per proposed access mode. Both returned 2 without changing
-the run or dispatch count. Repeat with a real isolated attempt once the
-[new writer](../../specs/state.md#evaluated-provider-access-and-recovery)
-exists.
+The prior wheel refused two synthetic 3.1 headers on interrupted run copies,
+one per proposed access mode. A separate enforcement prototype then wrote a
+real 3.1 unrestricted run after a stand-in failed. The prior wheel refused
+its copy as well. All three probes returned 2 without changing the saved
+bytes or dispatch count. A real isolated attempt remains outstanding.
+
+## Combined packaging pilot
+
+Replaying seed `87043` on Python 3.11.18 at `151362603` passed 2,977 tests
+with 111 skips. This followed fixes to the stand-in environments and test
+fixtures. In particular, tests now inject descriptor failures only in the
+module under test. The release checkout needs full history for the historical
+scoring tasks. A depth-one clone could not resolve their base revision.
+
+At `25491a548` the compiler differential against `430af599c` reported zero
+changed generated cases, compilation outcomes or digests. All six archives
+installed outside the checkout, passed
+dependency and import checks and compiled a workflow. The Pi component was
+installed with the matching core. These are local SHA-256 values.
+
+| Distribution | Wheel | Source archive |
+| --- | --- | --- |
+| Full | `20a787c328e71a666f2c609e8afe180423bf22d029ebf4c8e606a1794df228ff` | `1ec3da6ceee93ceed7cdd7e598bb7f2495b3c778704a727f023ef16c66f9e34c` |
+| Core | `880615f7567bd03d3b11649e485c9950eaac6a8190f0d5dd0c91234974ad8453` | `9210abc1734fa261e0b1e797c0a016dd80faf2b0478fe9458d89ec8f6d5662c7` |
+| Pi | `a8a960a41455fb94be7f0ae17eba07070cae7f2da064c0005f3627ac28f2ec72` | `965bff041e3761d4efacafe35a64b18d3ed06583071041daed256ced9db5940e` |
+
+The three installed layouts passed the ten saved-run checks in an earlier
+rehearsal. Independent review of the split caught three issues. An incomplete
+adapter could fail only after work had started, literal JSON could select
+an adapter, and core advertised unavailable exports. The reviewer verified
+the corrections through `932cfbb25`.
 
 ## Provider boundary
 
@@ -42,7 +68,9 @@ manifest entries, only the runtime-supplied launch shim changed. The current
 manifest digest is `sha256:0906b6012d5647554ab58655a08ab465ef3d410b66e14829b3bbee24cdefa956`.
 With a credential-free stand-in on the shared host, real Bubblewrap projection
 and timeout cleanup passed. The certified-check probe refused to launch when
-the live listener inventory changed. No real provider was called.
+the live listener inventory changed. In a separate serial run the certified
+check passed, but inventory changes blocked the other two cases. Neither
+run passed all three checks. No real provider was called.
 
 The warning implementation at `416459bd1` passed independent review after
 three fixes. The agy version probe now follows the warning, closed stderr
