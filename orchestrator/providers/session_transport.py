@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from importlib.util import find_spec
 from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping, Protocol, runtime_checkable
 
@@ -176,7 +177,6 @@ def supports_resume_boundary_observation(
 
 
 __all__ = [
-    "CodexExecJsonlAccumulator",
     "SessionIdentitySnapshot",
     "SessionTransportAccumulator",
     "create_session_transport_accumulator",
@@ -185,3 +185,6 @@ __all__ = [
     "tool_started_notice",
     "transport_error_fails_call",
 ]
+
+if find_spec(f"{__package__}.bundled") is not None:
+    __all__.append("CodexExecJsonlAccumulator")
