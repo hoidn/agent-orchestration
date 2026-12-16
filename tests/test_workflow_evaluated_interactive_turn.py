@@ -3509,9 +3509,20 @@ def test_agy_trust_dialog_ends_the_turn_through_the_shared_hang_up(kits, agy, mo
 def test_agy_signal_during_the_version_probe_leaves_no_reservation(kits, agy, monkeypatch, capsys, transport_root):
     """The probe runs before the reservation is made, so a run's signal during it leaves nothing to clean."""
     kit = _agy_serial_kit(kits, "ok", serial="signal_at_version")
-    code = _in_process(kit, monkeypatch, "--chat")
-    capsys.readouterr()
+    original_version = interactive_turns._version
+    seen = []
 
+    def version(*args):
+        seen.append(capsys.readouterr().err)
+        return original_version(*args)
+
+    monkeypatch.setattr(interactive_turns, "_version", version)
+    code = _in_process(kit, monkeypatch, "--chat")
+
+    first_probe, *later_probes = seen
+    warning, = [line for line in first_probe.splitlines() if line.startswith("[provider_host_access]")]
+    assert "'agy'" in warning
+    assert "[provider_host_access]" not in "".join([*later_probes, capsys.readouterr().err])
     assert (kit.control / "version-serial").exists()
     assert (code, sorted(path.name for path in transport_root.iterdir())) == (130, [])
 

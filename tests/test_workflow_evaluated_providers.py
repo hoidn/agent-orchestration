@@ -82,7 +82,7 @@ def _fixture(root: Path, source: str = SOURCE, *, prompt_kind: str = "asset_file
     return path, providers, prompts, request
 
 
-def _cli(root: Path, fixture, *, mode="success", extra=(), payload='{"ok":true,"extra":7}'):
+def _cli(root: Path, fixture, *, mode="success", extra=(), payload='{"ok":true,"extra":7}', stderr=subprocess.PIPE):
     source, providers, prompts, _request = fixture
     return subprocess.run([sys.executable, "-B", "-m", "orchestrator", "run", str(source),
         "--source-root", str(source.parent),
@@ -91,7 +91,7 @@ def _cli(root: Path, fixture, *, mode="success", extra=(), payload='{"ok":true,"
         env={**os.environ, "PATH": closed_path(root / "bin"),
              "PYTHONPATH": str(Path(__file__).parents[1]), "PYTHONDONTWRITEBYTECODE": "1",
              "PROVIDER_SHIM_MODE": mode, "PROVIDER_SHIM_RESULT": payload},
-        capture_output=True, text=True, check=False)
+        stdout=subprocess.PIPE, stderr=stderr, text=True, check=False)
 
 
 def _requests(root):
@@ -500,3 +500,17 @@ def test_provider_dry_run_and_quiet_resume_report_access_at_dispatch(tmp_path):
     assert continued.stderr.count("[provider_host_access]") == 1 and "'codex'" in continued.stderr
     assert "[provider_host_access]" not in continued.stdout
     assert len(_requests(tmp_path)) == 2
+
+
+def test_quiet_provider_run_can_exit_with_no_stderr_reader(tmp_path):
+    fixture = _fixture(tmp_path)
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        result = _cli(tmp_path, fixture, extra=("--quiet",), stderr=write_fd)
+    finally:
+        os.close(write_fd)
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {"ok": True}
+    assert len(_requests(tmp_path)) == 1

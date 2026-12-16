@@ -67,6 +67,7 @@ def test_the_check_is_found_by_type_and_refused_when_ambiguous(tmp_path):
     found = _tune(kit, run_id, tmp_path / "renamed", [HAIKU], "--max-calls", "0")
     assert (found.returncode, [line.split()[1:] for line in _lines(found, "check")][0][:4]) == (
         1, ["workflow:pipe::run", "/", "gate", ".passed"]), found.stderr
+    assert "[tune_provider_host_access]" not in found.stderr
     kit, run_id = _parent(tmp_path / "two", fork_tune_kit.TWO_CHECKS)
     ambiguous = _tune(kit, run_id, tmp_path / "two", [HAIKU])
     named = _tune(kit, run_id, tmp_path / "two", [HAIKU], "--max-calls", "0", "--check", SITE.format("again"))
@@ -81,6 +82,8 @@ def test_sites_are_ordered_by_the_parents_priced_cost(tmp_path):
     """Equal costs would order `docs`, `change`, `plan` (later first); these token counts order them the other way."""
     kit, run_id = _parent(tmp_path, tokens={"plan": (9000, 900), "change": (5000, 500), "docs": (1000, 100)})
     result = _tune(kit, run_id, tmp_path, [])
+    notice, = [line for line in result.stderr.splitlines() if line.startswith("[tune_provider_host_access]")]
+    assert "'claude_unrestricted_workspace'" in notice
     assert [row["site"] for row in _log(tmp_path) if row["tag"] == "inherited"] == [
         SITE.format("plan"), SITE.format("change"), SITE.format("docs")], result.stderr
 
@@ -91,7 +94,11 @@ def test_tune_chooses_per_site_the_cheapest_setting_that_passes(tmp_path):
     kit, run_id = _parent(tmp_path, flaws=P7_FLAWS)
     parent_calls, before = len(kit.calls()), (tree_digest(kit.ws), tree_digest(tmp_path / "snaps"))
     result = _tune(kit, run_id, tmp_path, [HAIKU, LUNA])
-    assert result.stderr.count("[provider_host_access]") == 2 and "[provider_host_access]" not in result.stdout
+    notices = [line for line in result.stderr.splitlines() if line.startswith("[tune_provider_host_access]")]
+    names = ("claude_unrestricted_workspace", "codex_unrestricted_workspace")
+    assert len(notices) == 2 and all(any(repr(name) in line for line in notices) for name in names)
+    assert "[provider_host_access]" not in result.stderr and "[tune_provider_host_access]" not in result.stdout
+    assert any(b"[provider_host_access]" in log.read_bytes() for log in (tmp_path / "out" / "forks").glob("*.log"))
     rows = _log(tmp_path)
     assert (tree_digest(kit.ws), tree_digest(tmp_path / "snaps")) == before
     choices = {site: decide(rows, site, 1)[1] for site in (SITE.format(name) for name in ("plan", "change", "docs"))}
@@ -102,6 +109,21 @@ def test_tune_chooses_per_site_the_cheapest_setting_that_passes(tmp_path):
     # The cross-vendor candidate ran on the other CLI, like any other candidate.
     assert ("codex", "change", "gpt-6-luna") in [(call["tool"], call["role"], call["model"])
                                                 for call in kit.calls()[parent_calls:]]
+
+
+def test_tune_child_log_preserves_raw_merged_streams(tmp_path, capsys):
+    from orchestrator.cli.commands.tune import _logged_run
+    from orchestrator.providers.host_access import HostProviderWarnings
+
+    HostProviderWarnings().before_launch("codex")
+    warning = capsys.readouterr().err.encode()
+    program = f"import os; os.write(2, bytes([255, 13, 10])); os.write(1, {warning!r}); os.write(2, b'end\\r')"
+    path = tmp_path / "merged.log"
+    with path.open("wb") as log:
+        assert _logged_run([sys.executable, "-c", program], log=log) == 0
+
+    assert path.read_bytes() == b"\xff\r\n" + warning + b"end\r"
+    assert capsys.readouterr() == ("", "")
 
 
 def test_a_failing_control_keeps_the_parents_setting_and_tries_no_candidate(tmp_path):

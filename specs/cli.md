@@ -68,9 +68,14 @@ guarantee ([retirement policy](../docs/design/workflow_lisp_executor_retirement.
 host access and prints a `[provider_host_access]` notice to stderr before first
 launch of each template in the invocation, including under `--quiet`. The
 notice also covers agent turns, observers, session forks and interactive turns.
+For an interactive `agy` turn, it precedes the provider CLI's version probe.
 `run`, `resume`, `py run`, REPL `:run`, `plan`, `apply`, reviews, run forks and
-tuning use the same warning. Replay and inspection that launch no provider emit
-no warning. Ordinary shell commands retain host access. `run --dry-run` and
+tuning use the same dispatch warning. Review and fork children emit it before
+launch and their parent relays it as it reads the child's stderr. Tuning prints
+`[tune_provider_host_access]` with potential templates before starting a trial
+or confirmation and keeps the child's dispatch warnings in its merged log.
+Replay and inspection that launch no provider emit no warning. Ordinary shell
+commands retain host access. `run --dry-run` and
 `py run --dry-run` list potential provider templates in the checked entry and
 describe ordinary command access on a separate stderr line, without launching
 effects. A provider launched inside an ordinary command is outside this

@@ -244,6 +244,8 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         return TaskTurn(None, "interactive_task_too_long")
     # Before the reservation: making it reads the store (`agy --version`, a listing), and a run's signal meanwhile
     # leaves nothing to clean. `time.time()` is then a little before the client's start, on the store's clock.
+    if invocation.resolved_command[0] == "agy":
+        executor.host_provider_warnings.before_launch(node["provider"])
     reader = make_reader(invocation.env, session_id, cwd, time.time())
     transport = _transport(attempt_files.workspace, executor.host_provider_warnings)
     if transport is None:
