@@ -61,12 +61,39 @@ with `python -m scripts.ci.checks release --output "$evidence"` in tmux.
 Request the corresponding public run on main with
 `gh workflow run ci.yml --ref main -f gate=completed-plan` or `-f gate=phase-gate`.
 
-For an isolation candidate, additionally run
-`python -m scripts.ci.checks qualify --reviewed-commit "$sha" --output "$evidence"`
-on a disposable, independently reviewed Linux host. Supply the sealed
-environment source, run root and digest via the three `ORCHESTRATOR_I0_ENVIRONMENT_*`
-variables in the [backend tests](../tests/test_provider_isolation_backend.py).
-Check actual launch, timeout and denial evidence. A skipped case leaves
+## Check the isolation backend
+
+Use a disposable Linux host with a delegated cgroup v2 scope, Bubblewrap
+and a stable, reviewed listener inventory. Run as an ordinary user. Set
+`sha` to the reviewed commit, `source_root` to an absolute, credential-free
+[provider environment](../specs/cli.md) with the required CPython 3.12
+bootstrap under `/opt/orchestrator-provider`, and `reviewed_digest` to the
+independently approved manifest digest for this revision. The manifest
+includes the launch shim, so a shim change requires a new review.
+
+```sh
+(
+  set -eu
+  export ORCHESTRATOR_I0_ENVIRONMENT_SOURCE="$source_root"
+  export ORCHESTRATOR_I0_ENVIRONMENT_DIGEST="$reviewed_digest"
+  ORCHESTRATOR_I0_ENVIRONMENT_RUN_ROOT=$(mktemp -d)
+  export ORCHESTRATOR_I0_ENVIRONMENT_RUN_ROOT
+  python - <<'PY'
+from os import environ
+from orchestrator.providers.isolation_environment import assemble_provider_environment_snapshot
+
+assemble_provider_environment_snapshot(
+    environ["ORCHESTRATOR_I0_ENVIRONMENT_SOURCE"], "/opt/orchestrator-provider",
+    environ["ORCHESTRATOR_I0_ENVIRONMENT_RUN_ROOT"],
+    expected_digest=environ["ORCHESTRATOR_I0_ENVIRONMENT_DIGEST"],
+)
+PY
+  python -m scripts.ci.checks qualify --reviewed-commit "$sha" --output "$evidence"
+)
+```
+
+Check actual [launch, timeout and denial evidence](../tests/test_provider_isolation_backend.py).
+Keep the snapshot and inventory private. A skipped case leaves
 qualification open. This backend check alone cannot qualify an isolated
 CLI run or a live adapter. See the [access migration](../specs/cli.md#provider-access-migration).
 
@@ -104,7 +131,9 @@ gh run download "$id" -n "release-candidate-$sha-$attempt" -D "$candidate"
 Use separate environments and fresh copies of the [frozen command runs](../tests/fixtures/release_recovery/README.md).
 This keeps the checkout off the import path and each saved original intact.
 Run this function with the candidate wheel, then with a verified prior wheel
-permitted by the compatibility table. Use absolute paths.
+permitted by the compatibility table. Use absolute paths. For the 2.40
+fixtures use the prior `v0.4.0` wheel. Reserve `v0.2.1` for continuing
+retired targets in a separate environment.
 
 ```sh
 verify_wheel() (
