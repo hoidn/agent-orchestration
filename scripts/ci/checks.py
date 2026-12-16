@@ -18,7 +18,9 @@ from xml.etree import ElementTree
 
 import yaml
 
+from scripts.ci.distributions import CORE, FLAVORS, FULL, PI, artifacts
 from scripts.ci.public_pytest import BACKEND, HOST_REASON, IDENTITY, REAL_LAUNCHES
+from tests.agent_session_shims import closed_path
 from tests.sampling import choose_seed, record_outcome
 
 
@@ -213,20 +215,15 @@ def package(scratch: Path, output: Path, *, install: bool = False) -> int:
     env = dict(environment(), SOURCE_DATE_EPOCH=git("show", "-s", "--format=%ct", "HEAD"))
     distribution = scratch / "dist"
     source = export_revision("HEAD", scratch)
-    status = run([sys.executable, "-m", "build", "--outdir", str(distribution)],
-                 scratch / "build.log", cwd=source, env=env)
-    announce(f"Distribution build returned exit {status}.")
+    status = run([sys.executable, "-m", "scripts.ci.distributions", str(source), str(distribution)],
+                 scratch / "build.log", env=env)
+    announce(f"Full, core and Pi distribution build and archive validation returned exit {status}.")
     if status:
         return status
-    wheels = list(distribution.glob("*.whl"))
-    sdists = list(distribution.glob("*.tar.gz"))
-    if len(wheels) != 1 or len(sdists) != 1:
-        announce("Expected one wheel and one source distribution.")
-        return 1
-    artifacts = [*wheels, *sdists]
+    pairs = {flavor: artifacts(distribution, flavor) for flavor in FLAVORS}
     output.mkdir(parents=True, exist_ok=True)
     with (output / "SHA256SUMS").open("w", encoding="utf-8") as hashes:
-        for artifact in sorted(artifacts):
+        for artifact in sorted(artifact for pair in pairs.values() for artifact in pair):
             with artifact.open("rb") as content:
                 entry = f"{hashlib.file_digest(content, 'sha256').hexdigest()}  {artifact.name}"
             print(entry, file=hashes)
@@ -234,33 +231,46 @@ def package(scratch: Path, output: Path, *, install: bool = False) -> int:
     status = run(["sha256sum", "--check", str((output / "SHA256SUMS").resolve())],
                  scratch / "hashes.log", cwd=distribution)
     if install and not status:
-        for artifact in artifacts:
-            status |= clean_install(artifact, scratch)
+        for flavor, pair in pairs.items():
+            for artifact, core in zip(pair, pairs[CORE], strict=True):
+                status |= clean_install(flavor, artifact, scratch, core=core if flavor == PI else None)
     return bool(status)
 
 
-def clean_install(artifact: Path, scratch: Path) -> int:
+def clean_install(flavor: str, artifact: Path, scratch: Path, *, core: Path | None = None) -> int:
     kind = "wheel" if artifact.suffix == ".whl" else "sdist"
-    venv = scratch / f"install-{kind}"
+    label = f"{flavor}-{kind}"
+    venv = scratch / f"install-{label}"
     python = venv / "bin/python"
-    env = dict(environment(), PYTHONPATH="", PYTHONNOUSERSITE="1")
-    workspace = scratch / f"smoke-{kind}"
+    env = dict(environment(), PYTHONPATH="", PYTHONNOUSERSITE="1", PATH=closed_path(venv / "bin"))
+    workspace = scratch / f"smoke-{label}"
     workspace.mkdir()
     source = workspace / "smoke.orc"
     source.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n'
                       '  (defmodule smoke) (export run) (defworkflow run () -> Int 17))\n')
+    packages = [str(core), str(artifact)] if core is not None else [str(artifact)]
+    probe = f"""
+from importlib.util import find_spec
+from pathlib import Path
+import sys
+import orchestrator
+assert Path(orchestrator.__file__).resolve().is_relative_to(sys.prefix)
+assert (find_spec("orchestrator.providers.pi") is not None) == {flavor != CORE}
+assert (find_spec("orchestrator.providers.bundled") is not None) == {flavor == FULL}
+"""
     commands = (
         [sys.executable, "-m", "venv", str(venv)],
-        [str(python), "-m", "pip", "install", str(artifact)],
+        [str(python), "-m", "pip", "install", *packages],
         [str(python), "-m", "pip", "check"],
+        [str(python), "-I", "-c", probe],
         [str(venv / "bin/orchestrator"), "compile", source.name, "--entry-workflow", "smoke::run"],
     )
     for i, command in enumerate(commands):
-        status = run(command, scratch / f"{kind}-{i}.log", cwd=workspace, env=env)
+        status = run(command, scratch / f"{label}-{i}.log", cwd=workspace, env=env)
         if status:
-            announce(f"Clean {kind} verification failed at step {i + 1}, exit {status}.")
+            announce(f"Clean {label} verification failed at step {i + 1}, exit {status}.")
             return status
-    announce(f"Clean {kind} install, dependency check and CLI compile passed.")
+    announce(f"Clean {label} install, dependency check, import check and CLI compile passed.")
     return 0
 
 
