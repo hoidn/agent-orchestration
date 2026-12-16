@@ -1522,7 +1522,8 @@ class TestProviderExecutor:
         assert result_box["result"].exit_code == 0
         assert stdout_recorder.getvalue() == b"hello"
 
-    def test_session_stream_output_does_not_duplicate_stderr(self):
+    @pytest.mark.parametrize("template", [None, "codex"], ids=["raw", "prepared"])
+    def test_session_stream_output_does_not_duplicate_stderr(self, template):
         """Session-enabled streaming should emit provider stderr exactly once."""
         script = (
             "import sys; "
@@ -1532,6 +1533,7 @@ class TestProviderExecutor:
             "sys.stdout.write('{\"type\":\"response.completed\",\"session_id\":\"sess-123\"}\\n'); "
             "sys.stdout.flush()"
         )
+        policy = None if template is None else PreparedProviderPolicy(template, None, None, None, InputMode.STDIN.value)
         invocation = ProviderInvocation(
             command=["python", "-c", script],
             input_mode=InputMode.STDIN,
@@ -1539,6 +1541,7 @@ class TestProviderExecutor:
             command_variant="fresh_command",
             metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
             session_request=ProviderSessionRequest(mode=ProviderSessionMode.FRESH),
+            prepared_provider_policy=policy,
         )
         stdout_recorder = _RecordingBinaryStream()
         stderr_recorder = _RecordingBinaryStream()
@@ -1548,7 +1551,11 @@ class TestProviderExecutor:
 
         assert result.exit_code == 0
         assert stdout_recorder.getvalue() == b"hello"
-        assert stderr_recorder.getvalue() == b"ERR\n"
+        streamed_stderr = stderr_recorder.getvalue()
+        if template is not None:
+            notice, _, streamed_stderr = streamed_stderr.partition(b"\n")
+            assert notice.startswith(b"[provider_host_access]") and repr(template).encode() in notice
+        assert streamed_stderr == result.stderr == b"ERR\n"
 
     @pytest.mark.parametrize("spool_delay", (0, 0.3))
     def test_session_execution_writes_masked_transport_spool(self, spool_delay):
