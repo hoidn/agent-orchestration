@@ -101,6 +101,7 @@ def test_public_jobs_have_read_only_tokens_and_ephemeral_hosts():
                 assert re.fullmatch(r"actions/[a-z-]+@[a-f0-9]{40}", step["uses"])
             if step.get("uses", "").startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] == "false"
+                assert step["with"]["fetch-depth"] == "0"  # historical fixtures and compiler baselines
 
 
 def test_compiler_checks_share_paths_with_the_metadata_only_review():
