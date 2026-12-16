@@ -60,6 +60,42 @@ adapter could fail only after work had started, literal JSON could select
 an adapter, and core advertised unavailable exports. The reviewer verified
 the corrections through `932cfbb25`.
 
+At `33dbf65c1` Python 3.11.18 and 3.15.3 each passed 470 release checks.
+All three pairs of wheels were byte-identical. Source archives had different
+hashes, with identical file names and contents in each pair. Retain the
+exact archives tested by the release job.
+
+## Open defect for the second maintainer
+
+On the wheel built from `v0.4.0`, a dry run given a directory as its input
+file prints a Python traceback. The three pilot wheel layouts at `25491a548`
+also reproduce the failure. No patch has been prepared. Use the
+[release procedure](../release_runbook.md#assign-authority) for the independent
+diagnosis, regression test, review, release and rollback.
+
+With the affected wheel installed, run these commands in an empty directory.
+The workflow has no effects and needs no provider.
+
+```sh
+cat >example.orc <<'ORC'
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule example)
+  (export run)
+  (defworkflow run ((name String)) -> String name))
+ORC
+printf '%s\n' '{"name":"control"}' >input.json
+mkdir input-directory
+python -I -m orchestrator run example.orc --dry-run --input-file input.json
+python -I -m orchestrator run example.orc --dry-run --input-file missing.json
+python -I -m orchestrator run example.orc --dry-run --input-file input-directory
+```
+
+The first command exits 0. The missing file exits 1 with a path diagnostic.
+The directory exits 1 with an `IsADirectoryError` traceback. All three leave
+the runs directory absent. The directory should produce a concise diagnostic
+identifying the invalid argument and path. Preserve the valid and missing-file
+behaviors and the dry run's lack of execution.
+
 ## Provider boundary
 
 The [earlier backend experiment](provider-isolation-backend-feasibility/README.md)
