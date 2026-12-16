@@ -27,8 +27,8 @@ warning and enforcement releases. Neither release has shipped.
 | --- | --- |
 | M1 | [Frontend checks](../../tests/test_release_frontends.py) and [frozen runs](../../tests/fixtures/release_recovery/README.md). Reproduce public checks before declaring a release candidate. |
 | M2 | Inspect the artifacts, exercise the minimal install and compare the pilot adapter with the full install. |
-| M3 | An independent maintainer must ship and verify a patch. |
-| I1 | Review access decisions and apply the warning release changes. |
+| M3 | [Release runbook](../release_runbook.md). The prior-wheel rehearsal passed on copied runs. An independent maintainer still needs to ship and verify a patch. |
+| I1 | The access design passed independent review after the consent, recovery and product layout changes. Implement and test the warning release. |
 | I2 | Exercise the production launch and recovery path with a credential-free stand-in. |
 | I3 | No isolated provider is qualified. Keep the public profiles closed pending independent review and a live qualification. |
 
