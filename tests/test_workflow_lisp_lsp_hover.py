@@ -628,7 +628,8 @@ TYPE_CASES = {
         (GD_ENTRY, 26, 21),
         ((26, 21, 26, 37), _typed(("providers.review: Provider",), "**provider** `providers.review`\n\n```text\nclaude\n```")),
     ),
-    "binder-with-no-use": ((GD_ENTRY, 13, 12), None),
+    # a `let*` name with no use: the type of its value
+    "binder-with-no-use-shows-its-value-type": ((GD_ENTRY, 13, 12), ((13, 12, 13, 17), _types("count: Int"))),
     # a loop-state record's name is generated: it is shown as its fields
     "loop-state-record-shown-as-its-fields": (
         (GD_ENTRY, 38, 25),

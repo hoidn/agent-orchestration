@@ -1153,7 +1153,10 @@ they hand the loop: `loop result R`, `next state {…}`, or `loop result R, or
 next state {…}` only when a `continue` of that loop (not of a nested one) is
 in the form, since the type carries a state even where only `done` can be
 reached (utility plan, sixth round, L1). A binding name answers with the type its name has at every
-use (the local-name links reversed), and an extern name with its binding.
+use (the local-name links reversed); a `let*` name with no such type (no use)
+answers with its value's line, read from the original `(NAME VALUE)` list, since
+the compiled `let*` keeps no span for a name (sixth round, L4). An extern name
+answers with its binding.
 `recurse` is not the only typing path: record and variant field values and
 two other forms in `typecheck_dispatch`, and the operands `provider-result`
 types itself, call the typecheck directly and record nothing, so a field

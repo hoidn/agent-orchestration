@@ -172,7 +172,7 @@ C2_ROWS = {
     "Notes": (CLASS, "path"),
     "task": (VARIABLE, "task: String"),
     "outline": (VARIABLE, "outline: Plan"),
-    "reviewer": (VARIABLE, "local"),
+    "reviewer": (VARIABLE, "reviewer: ProcRef[Prompt[T] -> T]"),
 }
 
 

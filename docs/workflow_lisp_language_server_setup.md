@@ -411,7 +411,7 @@ characters is itself cut there and ends in `…`.
 | a fill keyword, or a slot where it is declared | the slot's name, kind and type as written (`steps :value List[String]`) and its line |
 | a `bind-proc` or `call` keyword | the parameter's type (`task: String`, when its uses in the callee have one type) and the line that binds it |
 | a variant or enum member where go-to-definition answers, or where it is declared | `**member** Outcome.DONE` and the member's line with its fields |
-| a binding name | its type, when all its uses have the same one, and its line |
+| a binding name | its type, when all its uses have the same one, and its line; a `let*` name with no use shows its value's type (`change: Change`) |
 | the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]`; for a built-in form, then its text below |
 | the head of a built-in form (`defprompt`, `let*`, `provider-result`), the file's root `workflow-lisp` and the `defmodule`, `import` and `export` heads | `**form** name`, its syntax line as a `lisp` block, one sentence of what it does, and one line per keyword it takes |
 | a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`), a header keyword (`:language`, `:target-dsl`), `import`'s `:as` and `:only` | `**keyword** :model · provider-result` and that keyword's line |

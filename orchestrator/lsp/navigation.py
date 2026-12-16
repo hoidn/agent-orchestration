@@ -577,7 +577,8 @@ def _typed_hover_views(
     lines = _type_lines_by_span(tables, syntax)
     return {
         "hover_targets": tuple((span, targets.pop()) for span, targets in found.items() if len(targets) == 1),
-        "expression_types": tuple({**_binder_type_lines(links, lines), **_by_token(lines, syntax)}.items()),
+        "expression_types": tuple({**_bound_value_lines(compile_result, lines), **_binder_type_lines(links, lines),
+                                   **_by_token(lines, syntax)}.items()),
     }
 
 
@@ -686,6 +687,42 @@ def _by_token(
         if head is not None:
             by_token[head.span] = (*by_token.get(head.span, ()), *rows)
     return by_token
+
+
+def _bound_value_lines(
+    compile_result: LinkedStage3CompileResult,
+    lines: Mapping[SourceSpan, tuple[str, ...]],
+) -> dict[SourceSpan, tuple[str, ...]]:
+    """A `let*` name's type read from its value: the line its value's list or name has (`change: Change`).
+
+    It answers where `_binder_type_lines` has nothing, a binding with no use; the original `let*` lists are read,
+    since the compiled form keeps no span for a binding's name."""
+
+    found: dict[SourceSpan, tuple[str, ...]] = {}
+    for source in compile_result.graph.modules_by_name.values():
+        for form in source.syntax_module.forms:
+            for name, value in _let_bindings(syntax_node_datum(form)):
+                label = f"({_identifier_at(value, 0).display_name} …): " if _identifier_at(value, 0) is not None else (
+                    f"{value.resolved_name}: " if type(value) is SyntaxIdentifier else None)
+                line = next((row for row in lines.get(value.span, ()) if label and row.startswith(label)), None)
+                if line is not None:
+                    found[name.span] = (f"{name.resolved_name}: {line[len(label):]}",)
+    return found
+
+
+def _let_bindings(datum: object) -> Iterator[tuple[SyntaxIdentifier, object]]:
+    """Each `(NAME VALUE)` binding of every `let*` list in an original list and the lists inside it."""
+
+    if type(datum) is not SyntaxList:
+        return
+    head = _identifier_at(datum, 0)
+    if head is not None and head.resolved_name == "let*" and len(datum.items) > 1 and type(datum.items[1]) is SyntaxList:
+        for binding in datum.items[1].items:
+            name = _identifier_at(binding, 0) if type(binding) is SyntaxList and len(binding.items) == 2 else None
+            if name is not None:
+                yield name, binding.items[1]
+    for item in datum.items:
+        yield from _let_bindings(item)
 
 
 def _binder_type_lines(

@@ -333,6 +333,9 @@ loop-control type and the generated state record were dropped on purpose.
 - **L3, prelude path types**: `Path.state-root` and `Path.artifact-root`
   show their prelude definition; a link to a prelude span (a file that does
   not exist) is no longer made.
+- **L4, `let*` names with no use**: the type line of the bound value
+  (`change: Change`), where the uses give no type; a completion of that
+  local shows the same type instead of `local`.
 
 What this makes harder: L1 reads the compiler's `%loop-state.` record prefix,
 so a rename there drops the field rendering back to no type line; L2 reads
