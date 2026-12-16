@@ -32,10 +32,13 @@ read access only. Never send a PR to a persistent or privileged runner.
 ## Reproduce the checks
 
 Use a clean Linux checkout, Git, Bash, tmux, Bubblewrap and a disposable
-Python installation matching the CI matrix. Run from the repository root.
-The packaging test creates a child environment that inherits the base
-interpreter's packages, so install the LSP extra in that disposable interpreter.
-Keep real-provider tests disabled.
+Python installation matching the CI matrix. Put `nvim` on `PATH` for the
+headless editor tests. CI installs the checksum-verified Neovim 0.12.7 release.
+Run from the repository root. Keep the resolved controller interpreter and its
+installation outside `/tmp`, `/var/tmp` and `/dev/shm` because the Linux compare
+harness masks those paths. The packaging test creates a child environment that
+inherits the base interpreter's packages, so install the LSP extra in that
+disposable interpreter. Keep real-provider tests disabled.
 
 ```sh
 unset ORC_TEST_ALLOW_REAL_PROVIDERS ORCHESTRATE_E2E
