@@ -1462,7 +1462,9 @@ def test_request_wire_rejects_oversize_and_trailing_frames(
 ) -> None:
     binding, _locator, endpoint = _open_endpoint(tmp_path)
 
-    assert _raw_exchange(binding, (b"x" * 300_000 + b"\n",)) == b""
+    # Stop at the first byte over the limit. The endpoint may close immediately
+    # after that byte, while a longer sendall is still writing.
+    assert _raw_exchange(binding, (b"x" * (256 * 1024) + b"\n",)) == b""
     request = _canonical_wire(
         _request(binding, "request-trailing-wire").to_dict()
     )
