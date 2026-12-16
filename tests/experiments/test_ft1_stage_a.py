@@ -11,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from experiments.compare.repos import load
+from experiments.compare.repos import dump, load
 from experiments.ft1 import stage_a
 from experiments.ft1.stage_a import H, L, S
+from experiments.seed_set.anchors import scoring_path_hash
 from tests.agent_session_shims import closed_path
+from tests.experiments.compare_harness_support import commit, skip_without_sandbox
 
 REPO = Path(__file__).resolve().parents[2]
 KIT = REPO / "experiments" / "ft1"
@@ -31,6 +33,14 @@ def test_the_oracle_record_selects_the_rules_first_passing_tasks_with_the_first_
     found = load(stage_a.ORACLE)
     passing = [task for task in found["order"] if found["tasks"].get(task, {}).get("passed")]
     assert (found["selected"], found["screen"]) == (passing[:8], passing[:3])
+
+
+def test_the_oracle_refuses_a_different_scoring_path(tmp_path, monkeypatch):
+    oracle = tmp_path / "oracle.json"
+    dump(oracle, {"scoring_path": "0" * 64})
+    monkeypatch.setattr(stage_a, "ORACLE", oracle)
+    with pytest.raises(SystemExit, match="measured on another scoring path"):
+        stage_a.require_oracle(REPO)
 
 
 def test_the_plans_row_form_with_a_placeholder_date_is_no_approval():
@@ -155,14 +165,30 @@ def test_each_program_compiles_and_its_dry_run_reports_its_effect_sites(tmp_path
     assert f"{sites} effect sites" in done.stdout + done.stderr
 
 
-def test_the_stage_rehearsed_on_stand_ins_scores_each_arm_by_the_real_hidden_set(tmp_path):
-    from tests.experiments.compare_harness_support import skip_without_sandbox
+def test_the_stage_rehearsed_on_stand_ins_scores_each_arm_by_the_real_hidden_set(tmp_path, monkeypatch):
     skip_without_sandbox()
     from experiments.ft1 import rehearsal
+
+    runtime_of = rehearsal.runtime_of
+
+    def runtime_with_oracle_fixture(root):
+        runtime, _ = runtime_of(root)
+        path = stage_a.ORACLE.relative_to(REPO)
+        recorded = load(runtime / path)
+        # Give the disposable runtime a local admission fixture. Keep the recorded
+        # task identities and omit the historical scoring observations.
+        fixture = {"fixture": "offline rehearsal admission", "scoring_path": scoring_path_hash(runtime),
+                   "selected": recorded["selected"], "screen": recorded["screen"],
+                   "tasks": {task: {field: recorded["tasks"][task][field] for field in ("sha256", "passed")}
+                             for task in recorded["selected"]}}
+        return runtime, commit(runtime, {path: json.dumps(fixture)}, "FT-1 offline admission fixture")
+
+    monkeypatch.setattr(rehearsal, "runtime_of", runtime_with_oracle_fixture)
     task = "30b990b4ca-withheld"  # two hidden nodes; the stand-ins' fourth scenario: the pipeline repairs, Luna fixes
     ns = rehearsal.setup(tmp_path / "rehearsal", only=(task,))
     try:
         launched = rehearsal.launch(ns, "--only", task)
+        assert launched["exit"] == 0, launched
         found = load(ns.work / "results" / "readout.json")
         entries = stage_a.rows(ns.ledger)
     finally:
@@ -170,7 +196,6 @@ def test_the_stage_rehearsed_on_stand_ins_scores_each_arm_by_the_real_hidden_set
     cells = {cell["arm"]: (cell["status"], cell["passed"], cell["calls"]) for cell in found["cells"]
              if cell["task"] == task}
     launch_event = next(entry for entry in entries if entry["event"] == "launch")
-    assert launched["exit"] == 0, launched["stderr"]
     assert cells == {"pipeline": ("observed", True, 3), "sonnet": ("observed", False, 1),
                      "haiku": ("observed", False, 1), "luna": ("observed", True, 1)}
     assert not [name for name in launch_event["environment"] if stage_a.SECRET_NAMES.search(name)]
