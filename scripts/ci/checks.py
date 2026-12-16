@@ -244,7 +244,9 @@ def clean_install(artifact: Path, scratch: Path) -> int:
     venv = scratch / f"install-{kind}"
     python = venv / "bin/python"
     env = dict(environment(), PYTHONPATH="", PYTHONNOUSERSITE="1")
-    source = scratch / "smoke.orc"
+    workspace = scratch / f"smoke-{kind}"
+    workspace.mkdir()
+    source = workspace / "smoke.orc"
     source.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n'
                       '  (defmodule smoke) (export run) (defworkflow run () -> Int 17))\n')
     commands = (
@@ -254,7 +256,7 @@ def clean_install(artifact: Path, scratch: Path) -> int:
         [str(venv / "bin/orchestrator"), "compile", source.name, "--entry-workflow", "smoke::run"],
     )
     for i, command in enumerate(commands):
-        status = run(command, scratch / f"{kind}-{i}.log", cwd=scratch, env=env)
+        status = run(command, scratch / f"{kind}-{i}.log", cwd=workspace, env=env)
         if status:
             announce(f"Clean {kind} verification failed at step {i + 1}, exit {status}.")
             return status
