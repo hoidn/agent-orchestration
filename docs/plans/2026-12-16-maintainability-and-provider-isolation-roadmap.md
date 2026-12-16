@@ -25,8 +25,8 @@ warning and enforcement releases. Neither release has shipped.
 
 | Gate | Evidence and remaining work |
 | --- | --- |
-| M1 | [Frontend checks](../../tests/test_release_frontends.py) and [frozen runs](../../tests/fixtures/release_recovery/README.md). Reproduce public checks before declaring a release candidate. |
-| M2 | Inspect the artifacts, exercise the minimal install and compare the pilot adapter with the full install. |
+| M1 | [Local checks and rollback evidence](../reports/2026-12-16-release-readiness.md), [public CI](../../.github/workflows/ci.yml) and [compiler review](../../.github/workflows/compiler-review.yml). Full-suite and hosted results are still required. |
+| M2 | Pilot Pi. Verify command-only recovery with core alone, then compare the installed Pi component with the full install. |
 | M3 | [Release runbook](../release_runbook.md). The prior-wheel rehearsal passed on copied runs. An independent maintainer still needs to ship and verify a patch. |
 | I1 | The access design passed independent review after the consent, recovery and product layout changes. Implement and test the warning release. |
 | I2 | Exercise the production launch and recovery path with a credential-free stand-in. |
