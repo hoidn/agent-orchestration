@@ -54,8 +54,8 @@ installed with the matching core. These are local SHA-256 values.
 | Core | `880615f7567bd03d3b11649e485c9950eaac6a8190f0d5dd0c91234974ad8453` | `9210abc1734fa261e0b1e797c0a016dd80faf2b0478fe9458d89ec8f6d5662c7` |
 | Pi | `a8a960a41455fb94be7f0ae17eba07070cae7f2da064c0005f3627ac28f2ec72` | `965bff041e3761d4efacafe35a64b18d3ed06583071041daed256ced9db5940e` |
 
-The three installed layouts passed the ten saved-run checks in an earlier
-rehearsal. Independent review of the split caught three issues. An incomplete
+Each of the three wheel layouts at `25491a548` passed all ten saved-run
+checks outside the checkout. Independent review of the split caught three issues. An incomplete
 adapter could fail only after work had started, literal JSON could select
 an adapter, and core advertised unavailable exports. The reviewer verified
 the corrections through `932cfbb25`.

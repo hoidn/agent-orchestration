@@ -1790,7 +1790,9 @@ or computing an edit plan.
 Apply the [CLI consent rules](cli.md#provider-access-migration) before any host
 provider continuation, including plan acceptance, memo tail repair, pending
 cleanup and new work. A recorded mode grants no consent. Only validated,
-write-free completed replay is exempt. Isolated replay always rechecks
+completed replay that preserves all run state is exempt. The reserved
+[execution locks](cli.md#workspace-execution-ownership) still record
+ownership during preflight. Isolated replay always rechecks
 recorded authority. Access preflight refusal exits 2 and leaves saved evidence
 unchanged. A refusal after durable attempt allocation requires an attempt
 outcome under the rules below. Acceptance checks cover both refusal boundaries.
