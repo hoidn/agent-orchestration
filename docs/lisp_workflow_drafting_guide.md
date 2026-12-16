@@ -196,17 +196,16 @@ fixtures under `tests/fixtures/workflow_lisp/retired_examples/`; release
 
 ## Core Rule
 
-Author narrow public workflow boundaries over typed procedures and structured
-results. Workflows own public run/resume/invocation/publication identity;
-procedures are the normal internal reuse unit.
+Start with the result the user needs. What would a workflow add to one
+call? An executable check can catch a wrong answer. Independent candidates
+can expose alternatives. If the task is to pick the best candidate, a final
+rewrite can undo the selection. Return the winner directly. If two drafts
+have complementary strengths, judge a synthesis against the better draft
+before replacing it.
 
-Do not author brittle gates, pointer plumbing, report parsers, candidate-path
-selectors, or manual state-file choreography.
-
-Good high-level workflow code composes typed provider/command results, pure
-helpers and bounded control. See [Section 13.3](#133-improve) for the exercised
-review/revise composition. Low-level state-file choreography, report parsing
-and pointer plumbing should not dominate authored Lisp.
+Use workflows for public run, resume, invocation and publication boundaries.
+Compose typed provider and command results with procedures, pure helpers
+and bounded control. See [Section 13.3](#133-improve) for review and revision.
 
 ## Default Style: One File
 
@@ -2242,24 +2241,9 @@ marked legacy adapter.
 
 ### Prompt Obligations
 
-The return type defines the structured result contract.
-
-Prompts should describe:
-
-- task objective;
-- scope boundaries;
-- required structured output;
-- human-facing report expectations;
-- forbidden shortcuts;
-- domain-specific evidence requirements.
-
-Prompts should usually avoid:
-
-- runtime pointer internals;
-- orchestrator state paths;
-- snapshot selection mechanics;
-- variant proof mechanics;
-- workflow routing internals.
+The return type defines the structured result contract. Use the prompt to
+explain the task and the evidence needed to decide it. See
+[Provider Prompt Guidance](#14-provider-prompt-guidance).
 
 <a id="authoring-prompt-fragments---target-220"></a>
 
@@ -3284,31 +3268,33 @@ See the [rejections and remaining composition limits](lisp_library_reference.md#
 
 ## 14. Provider Prompt Guidance
 
-Prompts should focus on the provider's task.
+Give each provider a specific task, the inputs it needs and the criteria
+for success. Name any human-facing file it must write. Leave routing,
+state paths and session IDs out of the prompt. The runtime supplies the
+result schema and delivery instructions (§10.1).
 
-Include:
+### Choosing Whether to Keep a Revision
 
-- objective;
-- scope boundaries;
-- domain-specific completion criteria;
-- required structured result shape;
-- required human-facing report, if any;
-- forbidden shortcuts;
-- evidence expectations from the agent's point of view.
+Give the author and reviewers the same audience, constraints and success
+criteria. Ask reviewers what a change gains and what it loses.
 
-Usually avoid:
+**Separate evidence from corrections.** A verifier may need a full timing
+breakdown to check a speed claim. The reader may need just “after training”.
+If the writer sees the whole audit every round, optional caveats can crowd
+out the result. Keep the evidence in the review record. Pass the reviser
+a separate correction field identifying any misleading claim, why it matters
+and the smallest fix.
 
-- orchestrator internals;
-- pointer file theory;
-- snapshot mechanics;
-- variant proof mechanics;
-- runtime state path explanations;
-- duplicated generated output contracts;
-- result delivery instructions, such as result-file paths or
-  `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`: the runtime renders the delivery contract
-  for the transport it selected (§10.1);
-- broad ambient doc globs;
-- instructions to echo session IDs or pointer paths.
+**Separate eligibility from improvement.** Check constraints such as a
+word limit with a command. Review a minimal repair before adopting it.
+Allow a valid original to stand. In a long revision loop, compare the
+proposed winner with the original to catch cumulative losses.
+
+**Make tradeoffs explicit.** If clarity and accuracy must both hold, ask
+reviewers to judge them separately and cite the decisive change. A pure
+`defun` can require a gain on one criterion and no loss on either, keeping
+the current version on a tie. A repair that restores eligibility may tie
+on both. If tradeoffs are acceptable, state which criterion takes priority.
 
 ### Result Guidance
 
@@ -3807,24 +3793,10 @@ The original YAML/Core translation map, migration stages and resource/drain exam
 Good implementation prompt framing:
 
 ```text
-Implement the plan using the current checkout.
-
-Inputs:
-- design
-- plan
-
-You must return one structured outcome:
-
-COMPLETED:
-  - execution_report: path to the implementation execution report
-
-BLOCKED:
-  - progress_report: path to the progress/blocker report
-  - blocker_class: one of the declared blocker classes
-  - blocker_reason: concise reason
-
-Write any human-facing report to the path provided by the structured output
-contract. The structured result controls workflow routing.
+Implement the approved plan in the current checkout. Check the result
+against the design's acceptance criteria. Record the changes and check
+results in the supplied report file. If blocked, describe the concrete
+failure and the work that remains.
 ```
 
 Bad implementation prompt framing:
@@ -3847,7 +3819,7 @@ Before running a new `.orc` workflow, confirm:
 
 | Area | Check |
 | --- | --- |
-| Frontend choice | This belongs in `.orc`; there is no alternate fresh authored frontend. |
+| Scope | What does each step contribute beyond a single call? |
 | Types | Every boundary has its actual transportable type; no wrapper is required. Exact `Value` remains opaque. Typed result guidance does not alter validation. |
 | Paths | Path contracts are reusable `defpath` definitions. |
 | Authority | Validated typed values, checked artifacts and the committed memo own runtime meaning; provisional provider files await validation/commit. Reports are views. |
@@ -3860,19 +3832,21 @@ Before running a new `.orc` workflow, confirm:
 | Effects | Provider, command, write, move, ledger, state, and call effects are visible. |
 | Reuse | Durable public run/resume/invocation/publication identity is a `defworkflow`; repeated internal effectful behavior is a `defproc`; pure behavior is a `defun`. |
 | Gates | Gates have been replaced by typed outcomes or transitions where possible. |
+| Revision | [When should a revision replace the original?](#choosing-whether-to-keep-a-revision) Can the workflow keep a valid original unchanged and report when no version qualifies? |
 | Prompts | Prompts are inline `defprompt` declarations and fixed data is literal, unless a reason listed under [Default Style: One File](#default-style-one-file) holds. Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
 | Evaluation | Compile a checked closed program; declared command closures and typed input contracts match the intended execution. |
 | Diagnostics | Errors map back to useful `.orc` source forms. |
-| Metrics | Authored size and brittle-pattern count improve over the YAML baseline. |
 
 ## 28. Review Checklist
 
 When reviewing a `.orc` workflow, look for these failure modes.
 
-### YAML-Shaped Lisp
+### Unintended Feedback
 
-Could this code be mechanically converted back to YAML without losing anything?
-If yes, the Lisp frontend is probably not being used well.
+If several writers repeat the same defect, inspect their shared instructions,
+the feedback they see and the reasons reviewers give for preferring a draft.
+Another round can reinforce the defect. Use scripted replies to check what
+reaches the next prompt and which draft survives a tie or a tradeoff.
 
 ### Hidden Command Semantics
 
