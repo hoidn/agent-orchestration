@@ -19,7 +19,10 @@ from xml.etree import ElementTree
 import yaml
 
 from scripts.ci.distributions import CORE, FLAVORS, FULL, PI, artifacts
-from scripts.ci.public_pytest import BACKEND, HOST_REASON, IDENTITY, REAL_LAUNCHES
+from scripts.ci.public_pytest import (
+    BACKEND, HOST_REASON, IDENTITY, PROMPT_RESUME_CHILD,
+    PROMPT_RESUME_CLI, PROMPT_RESUME_CLI_TEST, REAL_LAUNCHES,
+)
 from tests.agent_session_shims import closed_path
 from tests.sampling import choose_seed, record_outcome
 
@@ -147,7 +150,8 @@ def focused_modules(paths: list[str], tests: list[Path]) -> list[str]:
 
 
 def skip_reason(message: str) -> str:
-    return next((reason for token, reason in SKIP_REASONS.items() if token in message.lower()),
+    message = message.lower()
+    return next((reason for token, reason in SKIP_REASONS.items() if token.lower() in message),
                 "Other prerequisite or expected failure (inspect in a local rerun)")
 
 
@@ -318,11 +322,19 @@ def qualify(revision: str, scratch: Path, output: Path) -> int:
         announce("Backend qualification requires an explicitly sealed stand-in environment.")
         return 1
     real_cases = {f"tests.test_provider_isolation_backend::{name}" for name in REAL_LAUNCHES}
-    status = tests("Backend qualification", [BACKEND, IDENTITY], scratch, public=False, evidence=real_cases)
+    resume_cases = {
+        f"tests.test_executor_retirement_cutoff::{PROMPT_RESUME_CLI_TEST}[fork]",
+        f"tests.test_executor_retirement_cutoff::{PROMPT_RESUME_CLI_TEST}[in-place]",
+        "tests.test_prompt_resume_child::test_fork_keeps_source_and_creates_one_direct_primary",
+    }
+    selectors = [BACKEND, IDENTITY, PROMPT_RESUME_CHILD, f"{PROMPT_RESUME_CLI}::{PROMPT_RESUME_CLI_TEST}"]
+    status = tests("Backend qualification", selectors, scratch, public=False,
+                   evidence=real_cases | resume_cases)
     if not status:
         output.mkdir(parents=True, exist_ok=True)
         payload = {"commit": revision, "backend": "bubblewrap.v1", "provider": "stand-in",
-                   "environment_digest": digest, "real_passes": sorted(REAL_LAUNCHES)}
+                   "environment_digest": digest, "real_passes": sorted(REAL_LAUNCHES),
+                   "prompt_resume_passes": sorted(resume_cases)}
         with evidence_path.open("x", encoding="utf-8") as report:
             json.dump(payload, report)
             report.write("\n")

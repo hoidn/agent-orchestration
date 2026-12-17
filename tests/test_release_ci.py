@@ -3,10 +3,11 @@
 from pathlib import Path
 import json
 import re
+from unittest.mock import Mock
 
 import yaml
 
-from scripts.ci import checks, release_tag
+from scripts.ci import checks, public_pytest, release_tag
 
 
 SHA = "a" * 40
@@ -49,6 +50,48 @@ def test_a_skip_cannot_qualify_a_backend_or_expose_private_output(tmp_path, monk
     assert "prerequisite" in report
     assert "secret" not in report
     assert "inventory" not in report
+
+
+def test_public_pytest_only_reserves_backend_dependent_prompt_resume_cases(monkeypatch):
+    monkeypatch.setattr(public_pytest, "delegated_scope_available", lambda: False)
+    items = [
+        Mock(nodeid="tests/test_prompt_resume_child.py::test_fork_child_inherits_pty_stdio_and_closes_other_fds"),
+        Mock(nodeid="tests/test_prompt_resume_child.py::test_under_lock_link_swap_starts_no_child"),
+        Mock(nodeid="tests/test_prompt_resume_child.py::test_record_write_error_cleans_temp_and_raises_stable_error"),
+        Mock(nodeid="tests/test_executor_retirement_cutoff.py::test_native_prompt_resume_real_cli_dispatch_under_compiler_blocker[fork]"),
+        Mock(nodeid="tests/test_executor_retirement_cutoff.py::test_old_entry_refuses_before_build_or_run_publication"),
+    ]
+    public_pytest.pytest_collection_modifyitems(items)
+    assert [item.add_marker.call_count for item in items] == [1, 0, 0, 1, 0]
+    assert checks.skip_reason(public_pytest.HOST_REASON) == public_pytest.HOST_REASON
+
+
+def test_qualification_runs_deferred_prompt_resume_cases_and_both_cli_modes(tmp_path, monkeypatch):
+    monkeypatch.setattr(checks.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(checks.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(checks, "git", lambda *args: SHA if args[0] == "rev-parse" else "")
+    monkeypatch.setenv("ORCHESTRATOR_I0_ENVIRONMENT_DIGEST", "sha256:" + "b" * 64)
+    monkeypatch.setenv("ORCHESTRATOR_I0_ENVIRONMENT_SOURCE", "sealed")
+    monkeypatch.setenv("ORCHESTRATOR_I0_ENVIRONMENT_RUN_ROOT", str(tmp_path))
+    run_tests = Mock(return_value=0)
+    monkeypatch.setattr(checks, "tests", run_tests)
+    output = tmp_path / "evidence"
+    assert checks.qualify(SHA, tmp_path / "scratch", output) == 0
+
+    selectors = run_tests.call_args.args[1]
+    evidence = run_tests.call_args.kwargs["evidence"]
+    assert run_tests.call_args.kwargs["public"] is False
+    assert selectors == [
+        checks.BACKEND,
+        checks.IDENTITY,
+        public_pytest.PROMPT_RESUME_CHILD,
+        f"{public_pytest.PROMPT_RESUME_CLI}::{public_pytest.PROMPT_RESUME_CLI_TEST}",
+    ]
+    required = {f"tests.test_executor_retirement_cutoff::{public_pytest.PROMPT_RESUME_CLI_TEST}[{mode}]"
+                for mode in ("fork", "in-place")}
+    required.add("tests.test_prompt_resume_child::test_fork_keeps_source_and_creates_one_direct_primary")
+    assert required <= evidence
+    assert json.loads((output / "qualification.json").read_text())["prompt_resume_passes"] == sorted(required)
 
 
 def test_failure_output_only_shows_verified_module_and_function(tmp_path, monkeypatch, capsys):

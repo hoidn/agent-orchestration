@@ -2030,9 +2030,6 @@ def test_execute_uses_broker_revalidation_only_for_quiescent_workflow_scratch(
             raise KeyboardInterrupt("injected post-release cancellation")
         return 0, "", ""
 
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getegid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getgroups", lambda: [1000])
     monkeypatch.setattr(
         api,
         "_validate_cgroup_launch_authorities",
@@ -2515,8 +2512,6 @@ def test_execution_requires_exact_pinned_network_authority_without_callback_bypa
             request=request,
         )
     )
-    monkeypatch.setattr(bwrap_api.os, "geteuid", lambda: 1000)
-
     parameters = inspect.signature(
         bwrap_api.execute_bubblewrap_invocation
     ).parameters
@@ -3506,7 +3501,6 @@ def test_execute_rejects_nonempty_allocated_containment_before_fork(
     network_authority = object.__new__(
         PinnedProviderIsolationNetworkAuthority
     )
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(
         api,
         "_validate_cgroup_launch_authorities",
@@ -3660,9 +3654,6 @@ def test_execute_rejects_nonexact_membership_after_readiness(
         release_consumed = False
         release_permit = None
 
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getegid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getgroups", lambda: [1000])
     monkeypatch.setattr(
         api,
         "_validate_cgroup_launch_authorities",

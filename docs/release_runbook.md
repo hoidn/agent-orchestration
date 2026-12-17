@@ -96,6 +96,10 @@ PY
 ```
 
 Check actual [launch, timeout and denial evidence](../tests/test_provider_isolation_backend.py).
+On runners without delegated cgroup v2, public CI reports skips for
+[prompt-resume children](../tests/test_prompt_resume_child.py) that need the
+real backend. Qualification runs these cases and requires positive evidence
+for a successful child fork and [both CLI modes](../tests/test_executor_retirement_cutoff.py).
 Keep the snapshot and inventory private. A skipped case leaves
 qualification open. This backend check alone cannot qualify an isolated
 CLI run or a live adapter. See the [access migration](../specs/cli.md#provider-access-migration).
