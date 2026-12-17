@@ -152,6 +152,32 @@ now passes the controller's choice to every worker. At seed `839487`
 the 16-worker run passed 2,942 cases with 96 skips. Serial collection
 using that explicit seed reproduced all 3,038 test IDs exactly.
 
+The [Python 3.11 sample at `55fbff7f5`](https://github.com/hoidn/agent-orchestration/actions/runs/49950770252/job/153961831828)
+failed twice on an observation test. With 16 workers on two local CPUs
+the stand-in timed out before writing its first bytes. Both observation
+fixtures now give the process two seconds to start and write before
+timing out its five-second sleep. All four variants passed under that
+load with their output and timeout assertions unchanged.
+
+At `4635db4a8` [public CI passed](https://github.com/hoidn/agent-orchestration/actions/runs/49955917941).
+Python 3.11 and 3.15 each passed 473 release checks and 4,346 affected
+tests with 116 skips. Seed `538259` passed 2,925 tests with 137 skips.
+The compiler comparison found no changed outcomes. The separate
+[approval check](https://github.com/hoidn/agent-orchestration/actions/runs/49955917952)
+remained open.
+
+All six archives passed local clean installation and checksum checks
+at that revision. All three wheel layouts passed the ten recovery cases. The
+unsampled clean-home run passed 29,884 cases with 1,046 skips and two
+expected failures. One Ctrl+C test timed out. The CLI still held its
+workspace lock after the command had exited. Interrupting Python 3.11
+after it acquired its subprocess wait lock reproduced the hang. The
+child was a zombie and a second timed wait expired. Waiting for that
+exact PID with `waitpid` reaped it immediately. With the [cleanup change](../../orchestrator/exec/step_executor.py),
+the same injected Ctrl+C propagated in 0.1 seconds and left no child.
+A child that ignored SIGTERM was reaped after SIGKILL. Normal waits
+still use `Popen.wait`.
+
 ## Open defect for the second maintainer
 
 On the wheel built from `v0.4.0`, a dry run given a directory as its input
