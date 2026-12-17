@@ -655,6 +655,7 @@ vim.opt.runtimepath:prepend(assert(vim.env.ORC_NEOVIM_EDITOR_DIR))
 vim.o.lines = 60
 vim.o.columns = 200
 vim.cmd("syntax on")
+vim.cmd("filetype plugin off")  -- This fixture starts its own LSP client below.
 local result = {}
 
 local function rows(bufnr, first, last)

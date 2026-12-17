@@ -215,7 +215,9 @@ def test_dry_run_reports_what_it_checked(tmp_path: Path) -> None:
     result = run_pipeline(tmp_path, "--dry-run")
 
     assert (result.returncode, result.stdout) == (0, "")
-    assert result.stderr.splitlines() == ["checked workflow:main::run  3 effect sites"]
+    access, checked = result.stderr.splitlines()
+    assert access.startswith("[command_dry_run_access]")
+    assert checked == "checked workflow:main::run  3 effect sites"
 
 
 def test_suspended_run_prints_the_input_command_and_no_result(tmp_path: Path) -> None:

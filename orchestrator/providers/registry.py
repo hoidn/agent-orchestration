@@ -5,13 +5,10 @@ Implements provider template storage, lookup, and parameter merging per specs/pr
 """
 
 import logging
-from pathlib import Path
-from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
-from .omp_templates import omp_templates
+from .adapters import BUNDLED, PI, BUILTIN_OWNERS, ProviderAdapterIncomplete, ProviderAdapterMissing, owner_for_cli
 from .types import (
-    CallPolicyBinding,
     InputMode,
     InteractiveSessionSupport,
     ProviderSessionMetadataMode,
@@ -21,38 +18,6 @@ from .types import (
 
 
 logger = logging.getLogger(__name__)
-
-# Structured-output flags per CLI, inserted at an index of the plain command: after the subcommand prefix
-# (`claude -p`, `codex exec`), or before the trailing `-p ${PROMPT}` (`agy`, whose `-p` takes the next argument);
-# then the input flags that keep the CLI's standard input open as a stream of messages (design dashboard_chat I1),
-# which `open_input_argv` adds to a command. Claude and `agy` have them; Codex has none.
-_TRANSPORTS = {
-    "claude": (2, ("--output-format", "stream-json", "--verbose"),
-               ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
-               ("--input-format", "stream-json", "--replay-user-messages")),
-    "pi": (2, ("--mode", "json"), ProviderSessionMetadataMode.PI_JSON_STDOUT.value, ("--mode", "rpc")),
-    "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ()),
-    "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value,
-            ("--input-format", "stream-json")),
-}
-_ARGV_PROMPT = ["-p", "${PROMPT}"]
-# A call that forks a session named by its id (provider_call_fork_session design D2), by the template's CLI
-# (`command[0]`): the native-store mode its sessions are looked up in. Claude appends `--resume ${SESSION_ID}
-# --fork-session`; Codex turns `exec` into `exec fork ${SESSION_ID}` and appends `-` (fork reads stdin only for `-`).
-# Pi uses `--fork` with the exact native path resolved by the executor.
-_FORKS = {"claude": ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
-          "codex": ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
-          "pi": ProviderSessionMetadataMode.PI_JSON_STDOUT.value}
-# The options `codex exec fork --help` lists in codex-cli 0.172.0 (it has no `-s/--sandbox`, `-C/--cd`, `--add-dir`,
-# `-p/--profile`), less `-i/--image`, which takes several values and could swallow the trailing `-`.
-_CODEX_FORK_FLAGS = frozenset({"--strict-config", "--dangerously-bypass-approvals-and-sandbox", "--json",
-                               "--dangerously-bypass-hook-trust", "--worktree", "--skip-git-repo-check", "--trust",
-                               "--ephemeral", "--ignore-user-config", "--ignore-rules"})
-_CODEX_FORK_VALUED = frozenset({"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
-                                "-m", "--model", "--thread-source", "--cyber-access-program", "--output-schema",
-                                "-o", "--output-last-message"})
-# Claude options that already name a session; a fork appends its own `--resume ID --fork-session`.
-_CLAUDE_SESSION_FLAGS = frozenset({"-r", "--resume", "-c", "--continue", "--session-id"})
 
 
 class ProviderSessionRefusal(ValueError):
@@ -68,54 +33,63 @@ def _fork_unsupported(template: ProviderTemplate, why: str) -> ProviderSessionRe
 
 
 def fork_store(template: ProviderTemplate) -> str:
-    """The native-store mode of the CLI that forks `template`'s sessions; ProviderSessionRefusal if it cannot."""
+    """Return the native-store mode of the CLI that forks the template's sessions."""
     cli = template.command[0] if template.command else None
-    if cli not in _FORKS or (cli == "codex" and template.command[1:2] != ["exec"]):
-        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude`, `codex exec`, `pi` and an `agy` "
-                                "template with a resume command can")
-    if cli == "codex":
-        _check_codex_fork_options(template)
-    named = next((token for token in template.command if token.partition("=")[0] in _CLAUDE_SESSION_FLAGS), None)
-    if cli == "claude" and named is not None:
-        raise _fork_unsupported(template, f"already names a session ({named.partition('=')[0]!r}); a fork adds its own")
     if cli == "pi":
-        flags = {"--session", "--session-id", "--fork", "--continue", "--resume", "-c", "-r"}
-        if any(token.partition("=")[0] in flags for token in template.command):
-            raise _fork_unsupported(template, "already names a Pi session")
-    return _FORKS[cli]
-
-
-def _check_codex_fork_options(template: ProviderTemplate) -> None:
-    if template.input_mode != InputMode.STDIN:
-        raise _fork_unsupported(template, "passes its prompt in argv; `codex exec fork` reads it from stdin")
-    tokens = iter(template.command[2:])
-    for token in tokens:
-        option, _, inline = token.partition("=")
-        if option in _CODEX_FORK_VALUED:
-            value = inline if inline else next(tokens, "")
-            key = value.partition("=")[0].strip("'\" ")
-            if option in {"-c", "--config"} and (key.startswith("sandbox") or key == "profile"
-                                                 or key.startswith("profiles.")):
-                raise _fork_unsupported(template, f"configures a sandbox or a profile ({value!r}), which is not "
-                                        "verified to apply to `codex exec fork` (codex-cli 0.172.0)")
-        elif token not in _CODEX_FORK_FLAGS:
-            raise _fork_unsupported(template, f"passes {token!r}, which `codex exec fork` does not take "
-                                    "(codex-cli 0.172.0)")
+        return PI.require().fork_store(template)
+    if cli == "claude" or (cli == "codex" and template.command[1:2] == ["exec"]):
+        return BUNDLED.require().fork_store(template)
+    raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude`, `codex exec`, `pi` and an `agy` "
+                            "template with a resume command can")
 
 
 def fork_argv(template: ProviderTemplate, command: List[str]) -> List[str]:
-    """`command`, the template's command with its policy fragments, as a fork of the session `${SESSION_ID}`."""
+    """Turn the command and its policy fragments into a fork of `${SESSION_ID}`."""
     fork_store(template)
-    if command[0] == "claude":
-        return [*command, "--resume", "${SESSION_ID}", "--fork-session"]
-    if command[0] == "pi":
-        from .native_store_pi import pi_session_root
+    return owner_for_cli(command[0]).require().fork_argv(command)
 
-        command = [word for word in command if word != "--no-session"]
-        if not any(word.partition("=")[0] == "--session-dir" for word in command):
-            command.extend(["--session-dir", str(pi_session_root())])
-        return [*command, "--fork", "${SESSION_ID}"]
-    return [*command[:2], "fork", "${SESSION_ID}", *command[2:], "-"]
+
+def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
+    """Produce metered and plain aliases for supported CLI templates."""
+    templates = {}
+    for owner in (BUNDLED, PI):
+        if (adapter := owner.load()) is not None:
+            templates.update(adapter.metered_templates(builtins))
+    return templates
+
+
+def open_input_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
+    """Return the open-input variants of the supplied templates."""
+    templates = {}
+    for owner in (BUNDLED, PI):
+        if (adapter := owner.load()) is not None:
+            templates.update(adapter.open_input_templates(builtins))
+    return templates
+
+
+def open_input_argv(command: List[str]) -> List[str]:
+    """Convert a provider command to its open-input form."""
+    cli = command[0]
+    owner = owner_for_cli(cli)
+    if owner is None:
+        raise KeyError(cli)
+    return owner.require().open_input_argv(command)
+
+
+def interactive_continue(cli: str):
+    owner = owner_for_cli(cli)
+    adapter = owner.load() if owner is not None else None
+    return adapter.INTERACTIVE_CONTINUE.get(cli) if adapter is not None else None
+
+
+def __getattr__(name: str):
+    if name not in {"INTERACTIVE_CONTINUE", "INTERACTIVE_LAUNCH"}:
+        raise AttributeError(name)
+    rows = {}
+    for owner in (BUNDLED, PI):
+        if (adapter := owner.load()) is not None:
+            rows.update(getattr(adapter, name))
+    return rows
 
 
 def continues_sessions(template: ProviderTemplate) -> bool:
@@ -144,42 +118,6 @@ AGY_FORK_VERIFIED = "1.5.23"
 AGY_INTERACTIVE_VERIFIED = "1.5.23"
 
 
-# The interactive command that continues an ended plain call's conversation in an operator's own terminal (the
-# dashboard's Chat tab, design dashboard_chat A4), per CLI: the transport the session id is read from, the id's own
-# shape (a canonical UUID; `agy`'s ids by the fork design's D5), and the argv. `agy`'s command appends: its fork is
-# the TUI's `/fork`, which the operator types first to leave the conversation as it was (fork design D9).
-_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-_PI_CONTEXT_FLAGS = ("--system-prompt", "", "--append-system-prompt", "", "--no-context-files",
-                     "--no-skills", "--no-prompt-templates", "--no-extensions", "--no-approve")
-_PI_TUI = ("pi", "--provider", "openai-codex", "--model", "${model}", *_PI_CONTEXT_FLAGS,
-           "--session-id", "${SESSION_ID}", "-e", str(Path(__file__).with_name("pi_interactive_extension.mjs")),
-           "${PROMPT}")
-INTERACTIVE_CONTINUE = {
-    "claude": (_TRANSPORTS["claude"][2], _UUID, ("claude", "--resume", "${SESSION_ID}", "--fork-session")),
-    "codex": (_TRANSPORTS["codex"][2], _UUID, ("codex", "fork", "${SESSION_ID}")),
-    "pi": (_TRANSPORTS["pi"][2], _UUID, ("pi", "--fork", "${SESSION_ID}", *_PI_CONTEXT_FLAGS)),
-    "agy": (_TRANSPORTS["agy"][2], r"[A-Za-z0-9][A-Za-z0-9_-]*", ("agy", "--conversation", "${SESSION_ID}")),
-}
-# The interactive client that runs a built-in's two-turn task turn under `run --chat` (design
-# provider_interactive_calls N3), keyed by the built-in name; `ProviderRegistry.interactive_call` reads it. Not
-# `interactive_session_support`, which admits a template to phased delivery. A row with `${SESSION_ID}` pins the
-# session's id (Claude); Codex's rows and `agy`'s pin none (N6, AG2).
-_CODEX_INTERACTIVE = ("codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--model", "${model}",
-                      "--config", "model_reasoning_effort=${reasoning_effort}", "--config",
-                      "check_for_update_on_startup=false", "${PROMPT}")
-INTERACTIVE_LAUNCH = {
-    "pi": _PI_TUI,
-    "pi_metered": _PI_TUI,
-    "pi_plain": _PI_TUI,
-    "claude_unrestricted_workspace": ("claude", "--model", "${model}", "--effort", "${effort}", "--permission-mode",
-                                      "bypassPermissions", "--session-id", "${SESSION_ID}", "${PROMPT}"),
-    "codex_unrestricted_workspace": _CODEX_INTERACTIVE,
-    "codex_gpt55_unrestricted_workspace": _CODEX_INTERACTIVE,
-    # The headless flags with `-i` for `-p`, the task last. No `--settings` here: its value names the launch
-    # directory, so the reader adds it before `-i` (`tui_command`, design AG1).
-    "agy": ("agy", "--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions", "-i",
-            "${PROMPT}"),
-}
 # The `agy` TUI's own environment, for its terminal status (design AG3), and no other launch's.
 AGY_INTERACTIVE_ENV = {"AGY_CLI_OSC7501": "on", "AGY_CLI_OSC7501_MESSAGES": "brief"}
 # The variables a surrounding Claude Code session sets (design dashboard_chat X9). The browser terminal unsets them
@@ -194,55 +132,6 @@ AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"
                  "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION")
 
 
-def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
-    """`<name>_metered` and `<name>_plain` for each plain built-in `claude`/`codex`/`agy`/`pi` template.
-
-    `<name>_metered` is the same call printing transport JSON: the plain command gains its CLI's structured-output
-    flags and `command_metadata_mode`, so the attempt's `usage.json` reports tokens; everything else is the original
-    template's. `<name>_plain` is the original template under another name, which `ProviderRegistry.plain_call` does
-    not redirect: the explicit unmetered call.
-    """
-    metered = {}
-    for name, template in builtins.items():
-        transport = _TRANSPORTS.get(template.command[0])
-        if transport is None or template.command_metadata_mode is not None:
-            continue
-        at, flags, mode, _input = transport
-        if at < 0 and template.command[at:] != _ARGV_PROMPT:
-            raise ValueError(f"template {name!r} must end in `-p ${{PROMPT}}` to take metered flags before it")
-        command = [*template.command[:at], *flags, *template.command[at:]]
-        metered[f"{name}_metered"] = replace(template, name=f"{name}_metered", command=command,
-                                             command_metadata_mode=mode)
-        metered[f"{name}_plain"] = replace(template, name=f"{name}_plain")
-    return metered
-
-
-def open_input_argv(command: List[str]) -> List[str]:
-    """`command` (a metered or fresh-session command) with its CLI's input flags: appended, or for a command that
-    ends in `-p ${PROMPT}` (`agy`) put before `-p ""`, since the prompt is then the first input line (design
-    dashboard_chat I1, I2)."""
-    if command[0] == "pi":
-        # RPC owns stdin and must not inherit print mode.
-        command = list(command)
-        if "--mode" in command:
-            at = command.index("--mode")
-            del command[at:at + 2]
-        return [word for word in command if word != "-p"] + ["--mode", "rpc"]
-    flags = list(_TRANSPORTS[command[0]][3])
-    return [*command[:-2], *flags, "-p", ""] if command[-2:] == _ARGV_PROMPT else [*command, *flags]
-
-
-def open_input_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
-    """The open-input command of each plain built-in whose CLI has input flags and whose prompt travels on standard
-    input or as the trailing `-p ${PROMPT}` (`agy`) (design dashboard_chat I1): its `<name>_metered` twin by
-    `open_input_argv`, reading standard input, keyed by the plain name. Not registered:
-    `ProviderRegistry.plain_call(name, open_input=True)` alone returns it, so template data is unchanged."""
-    return {name: replace(twin, command=open_input_argv(twin.command), input_mode=InputMode.STDIN)
-            for name, template in builtins.items()
-            if (twin := builtins.get(f"{name}_metered")) is not None and _TRANSPORTS[twin.command[0]][3]
-            and (template.input_mode == InputMode.STDIN or template.command[-2:] == _ARGV_PROMPT)}
-
-
 class ProviderRegistry:
     """
     Registry for provider templates.
@@ -252,244 +141,28 @@ class ProviderRegistry:
     """
 
     def __init__(self):
-        """Initialize empty provider registry."""
         self._providers: Dict[str, ProviderTemplate] = {}
-        builtin_providers = self._load_builtin_providers()
-        for provider in builtin_providers.values():
+        self._builtin_providers: Dict[str, ProviderTemplate] = {}
+        self._open_input: Dict[str, ProviderTemplate] = {}
+        self._loaded_owners = set()
+
+    def _load_owner(self, owner) -> None:
+        if owner in self._loaded_owners or (adapter := owner.load()) is None:
+            return
+        templates = adapter.make_templates()
+        expected = {name for name, provider_owner in BUILTIN_OWNERS.items() if provider_owner == owner}
+        if templates.keys() != expected:
+            raise ProviderAdapterIncomplete(f"unexpected templates in {owner.module}; {owner.install_hint}")
+        for provider in templates.values():
             self._raise_if_invalid(provider)
-        self._builtin_providers = builtin_providers
-        self._open_input = open_input_templates(builtin_providers)
+        self._builtin_providers.update(templates)
+        self._open_input.update(adapter.open_input_templates(templates))
+        self._loaded_owners.add(owner)
 
-    def _load_builtin_providers(self) -> Dict[str, ProviderTemplate]:
-        """
-        Load built-in provider templates.
-
-        Returns:
-            Dictionary of built-in provider templates
-        """
-        def codex_provider(
-            name: str,
-            model: str,
-            *,
-            turn_boundary_resume: bool = False,
-            interactive_session: bool = False,
-        ) -> ProviderTemplate:
-            unrestricted_flags = ["--dangerously-bypass-approvals-and-sandbox"]
-            return ProviderTemplate(
-                name=name,
-                command=[
-                    "codex",
-                    "exec",
-                    "--model",
-                    "${model}",
-                    "--config",
-                    "model_reasoning_effort=${reasoning_effort}",
-                    *unrestricted_flags,
-                ],
-                defaults={"model": model, "reasoning_effort": "high"},
-                input_mode=InputMode.STDIN,
-                session_support=ProviderSessionSupport(
-                    metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
-                    fresh_command=[
-                        "codex",
-                        "exec",
-                        "--json",
-                        "--model",
-                        "${model}",
-                        "--config",
-                        "model_reasoning_effort=${reasoning_effort}",
-                        *unrestricted_flags,
-                    ],
-                    resume_command=[
-                        "codex",
-                        "exec",
-                        "resume",
-                        "${SESSION_ID}",
-                        "--json",
-                        "--model",
-                        "${model}",
-                        "--config",
-                        "model_reasoning_effort=${reasoning_effort}",
-                        *unrestricted_flags,
-                    ],
-                    turn_boundary_resume=turn_boundary_resume,
-                ),
-                interactive_session_support=(
-                    InteractiveSessionSupport(
-                        schema_version="interactive_terminal_turn_queue.v1",
-                        turn_boundary_messages=True,
-                        command=(
-                            "codex",
-                            "--model",
-                            "${model}",
-                            "--config",
-                            "model_reasoning_effort=${reasoning_effort}",
-                            *unrestricted_flags,
-                            "${PROMPT}",
-                        ),
-                        message_submit_keys=("ENTER", "ENTER"),
-                        graceful_close_text="/exit",
-                        graceful_close_submit_keys=("ENTER", "ENTER"),
-                    )
-                    if interactive_session
-                    else None
-                ),
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
-                },
-            )
-
-        def claude_provider(name: str, model: str) -> ProviderTemplate:
-            return ProviderTemplate(
-                name=name,
-                command=["claude", "-p", "${PROMPT}", "--model", "${model}"],
-                defaults={"model": model},
-                input_mode=InputMode.ARGV,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(
-                        target_param="effort",
-                        argv_fragment=["--effort", "${effort}"],
-                    ),
-                },
-            )
-
-        def unrestricted_codex_provider(name: str, defaults: Dict[str, str]) -> ProviderTemplate:
-            """The plain call, and session commands built from its own flags (two-turn design D2): fresh
-            `codex exec --json <flags>`, resume `codex exec resume ${SESSION_ID} - --json <flags>`, where `-` is the
-            prompt argument that reads stdin. Agent turns on them have not run against the real CLI."""
-            flags = ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--model", "${model}",
-                     "--config", "model_reasoning_effort=${reasoning_effort}"]
-            return ProviderTemplate(
-                name=name,
-                command=["codex", "exec", *flags],
-                defaults=defaults,
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
-                },
-                session_support=ProviderSessionSupport(
-                    metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
-                    fresh_command=["codex", "exec", "--json", *flags],
-                    resume_command=["codex", "exec", "resume", "${SESSION_ID}", "-", "--json", *flags],
-                    turn_boundary_resume=False,
-                ),
-            )
-
-        def agy_provider() -> ProviderTemplate:
-            flags = ["--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions"]
-            stream = ["--output-format", "stream-json"]
-            return ProviderTemplate(
-                name="agy",
-                command=["agy", *flags, "-p", "${PROMPT}"],
-                defaults={"model": "gemini-3.8-flash", "effort": "low"},
-                input_mode=InputMode.ARGV,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="effort"),
-                },
-                session_support=ProviderSessionSupport(
-                    metadata_mode=ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value,
-                    fresh_command=["agy", *flags, *stream, "-p", "${PROMPT}"],
-                    resume_command=["agy", *flags, *stream, "--conversation", "${SESSION_ID}", "-p", "${PROMPT}"],
-                    turn_boundary_resume=False,
-                ),
-                env_unset=AGY_ENV_UNSET,
-            )
-
-        def pi_provider() -> ProviderTemplate:
-            """pi print mode for calls that want its short default prompt and tools; empty system-prompt values
-            suppress auto-loaded system-prompt files, and opt-out flags suppress context sources.
-            It still trusts pi's global config and account state. `--provider openai-codex` selects a provider, but
-            does not guarantee billing treatment. The model has no default. Ordinary calls are ephemeral; `pi_plain` selects text output
-            with unknown usage, while `pi` and `pi_metered` use JSON output."""
-            from .native_store_pi import pi_session_root
-
-            flags = ["--provider", "openai-codex", "--model", "${model}", *_PI_CONTEXT_FLAGS]
-            persistent = ["pi", "-p", "--mode", "json", *flags, "--session-dir", str(pi_session_root())]
-            return ProviderTemplate(
-                name="pi",
-                command=["pi", "-p", *flags[:4], "--no-session", *flags[4:]],
-                session_support=ProviderSessionSupport(
-                    metadata_mode=ProviderSessionMetadataMode.PI_JSON_STDOUT.value,
-                    fresh_command=persistent,
-                    resume_command=[*persistent, "--session", "${SESSION_ID}"],
-                    turn_boundary_resume=False,
-                ),
-                defaults={},
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="effort", argv_fragment=["--thinking", "${effort}"]),
-                },
-            )
-
-        builtins = {
-            "claude": claude_provider("claude", "claude-opus-4-6"),
-            "claude_sonnet_summary": claude_provider(
-                "claude_sonnet_summary", "claude-sonnet-4-6"
-            ),
-            "claude_haiku_summary": claude_provider(
-                "claude_haiku_summary", "haiku"
-            ),
-            "gemini": ProviderTemplate(
-                name="gemini",
-                command=["gemini", "-p", "${PROMPT}"],
-                defaults={},
-                input_mode=InputMode.ARGV
-            ),
-            "codex": codex_provider(
-                "codex",
-                "gpt-5.5",
-                turn_boundary_resume=True,
-                interactive_session=True,
-            ),
-            "codex_gpt55": codex_provider("codex_gpt55", "gpt-5.5"),
-            "codex_unrestricted_workspace": unrestricted_codex_provider("codex_unrestricted_workspace", {}),
-            "codex_gpt55_unrestricted_workspace": unrestricted_codex_provider(
-                "codex_gpt55_unrestricted_workspace", {"model": "gpt-5.5", "reasoning_effort": "high"}),
-            "claude_unrestricted_workspace": ProviderTemplate(
-                name="claude_unrestricted_workspace",
-                command=[
-                    "claude",
-                    "-p",
-                    "--model",
-                    "${model}",
-                    "--effort",
-                    "${effort}",
-                    "--permission-mode",
-                    "bypassPermissions",
-                ],
-                defaults={},
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="effort"),
-                },
-                session_support=ProviderSessionSupport(
-                    metadata_mode=ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
-                    fresh_command=[
-                        "claude", "-p", "--output-format", "stream-json", "--verbose",
-                        "--model", "${model}", "--effort", "${effort}",
-                        "--permission-mode", "bypassPermissions",
-                    ],
-                    resume_command=[
-                        "claude", "-p", "--resume", "${SESSION_ID}",
-                        "--output-format", "stream-json", "--verbose",
-                        "--model", "${model}", "--effort", "${effort}",
-                        "--permission-mode", "bypassPermissions",
-                    ],
-                    turn_boundary_resume=False,
-                ),
-            ),
-            "agy": agy_provider(),
-            "pi": pi_provider(),
-            **omp_templates(),
-        }
-        builtins.update(metered_templates(builtins))
-        return builtins
+    def _builtin(self, name: str) -> Optional[ProviderTemplate]:
+        if (owner := BUILTIN_OWNERS.get(name)) is not None:
+            self._load_owner(owner)
+        return self._builtin_providers.get(name)
 
     @staticmethod
     def _raise_if_invalid(provider: ProviderTemplate) -> None:
@@ -632,6 +305,15 @@ class ProviderRegistry:
             ],
         )
 
+    def require_available(self, name: str) -> bool:
+        """Resolve a selected template and distinguish a missing adapter from an unknown name."""
+        if self.exists(name):
+            return True
+        owner = BUILTIN_OWNERS.get(name)
+        if owner is not None:
+            raise ProviderAdapterMissing(f"{name}: provider adapter is unavailable; {owner.install_hint}")
+        return False
+
     def get(self, name: str) -> Optional[ProviderTemplate]:
         """
         Get a provider template by name.
@@ -643,7 +325,7 @@ class ProviderRegistry:
             Provider template or None if not found
         """
         # Check workflow providers first, then built-in
-        return self._providers.get(name) or self._builtin_providers.get(name)
+        return self._providers.get(name) or self._builtin(name)
 
     def plain_call(self, name: str, open_input: bool = False) -> Optional[ProviderTemplate]:
         """The template a call of `name` without a provider session launches (design M1): a built-in's
@@ -652,17 +334,20 @@ class ProviderRegistry:
         launches its open-input command (design dashboard_chat I1); every other name resolves as without it."""
         if name in self._providers:
             return self._providers[name]
+        template = self._builtin(name)
         opened = self._open_input.get(name) if open_input else None
-        return opened or self._builtin_providers.get(f"{name}_metered") or self._builtin_providers.get(name)
+        return opened or self._builtin_providers.get(f"{name}_metered") or template
 
     def interactive_call(self, name: str) -> Optional[tuple]:
         """The interactive launch row of the built-in `name` (`INTERACTIVE_LAUNCH`); None for any other name and
         for a template a workflow registers under a built-in's name, as `plain_call` treats it."""
-        return None if name in self._providers else INTERACTIVE_LAUNCH.get(name)
+        if name in self._providers or self._builtin(name) is None:
+            return None
+        return BUILTIN_OWNERS[name].require().INTERACTIVE_LAUNCH.get(name)
 
     def supports_observer_reviewer(self, name: str) -> bool:
         """Only unmodified built-in Codex and Pi session commands have trusted reviewer profiles."""
-        template = self._builtin_providers.get(name) if name not in self._providers else None
+        template = self._builtin(name) if name not in self._providers else None
         return bool(template is not None and not name.endswith('_plain') and template.session_support is not None
                     and (template.session_support.metadata_mode, template.session_support.fresh_command[:2]) in (
                         (ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ["codex", "exec"]),
@@ -671,7 +356,7 @@ class ProviderRegistry:
 
     def opens_input(self, name: str) -> bool:
         """Whether a call of `name` launches with its input kept open (open input, `plain_call`)."""
-        return name not in self._providers and name in self._open_input
+        return name not in self._providers and self._builtin(name) is not None and name in self._open_input
 
     def exists(self, name: str) -> bool:
         """
@@ -683,11 +368,11 @@ class ProviderRegistry:
         Returns:
             True if provider exists
         """
-        return name in self._providers or name in self._builtin_providers
+        return name in self._providers or self._builtin(name) is not None
 
     def is_builtin(self, name: str) -> bool:
         """Whether a provider name resolves to its built-in template rather than a workflow override."""
-        return name not in self._providers and name in self._builtin_providers
+        return name not in self._providers and self._builtin(name) is not None
 
     def list_providers(self) -> List[str]:
         """
@@ -696,6 +381,8 @@ class ProviderRegistry:
         Returns:
             List of provider names
         """
+        for owner in (BUNDLED, PI):
+            self._load_owner(owner)
         return list(set(self._providers.keys()) | set(self._builtin_providers.keys()))
 
     def merge_params(

@@ -11,7 +11,6 @@ The line grammar is owned by specs/cli.md ("Evaluated execution").
 
 from __future__ import annotations
 
-import errno
 import io
 import json
 import os
@@ -23,6 +22,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from orchestrator._common.console import silence_if_dead, write_stderr_line
 from orchestrator.cli.recovery import REFUSAL_CODES, accepted_lines, in_workspace, recovery_lines, state_dir_flag
 
 STDERR_TAIL_LINES = 10
@@ -81,29 +81,7 @@ def track_stdout() -> None:
 
 def say(line: str) -> None:
     """One stderr line outside a reporter (dry run, default manifests); a missing or broken stderr drops it."""
-    stream = sys.stderr
-    if stream is None:
-        return
-    try:
-        stream.write(line + "\n")
-        stream.flush()
-    except Exception as exc:
-        _silence_if_dead(stream, exc)
-
-
-_DEAD_DESCRIPTOR = {errno.EPIPE, errno.EBADF, errno.EIO}
-
-
-def _silence_if_dead(stream, exc: Exception) -> None:
-    """Point a dead stream's descriptor at /dev/null so the shutdown flush cannot fail; leave a live one alone."""
-    if not (isinstance(exc, OSError) and exc.errno in _DEAD_DESCRIPTOR):
-        return
-    try:
-        null = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(null, stream.fileno())
-        os.close(null)
-    except Exception:  # an unusual stream object: dropping our reference is all that is left
-        pass
+    write_stderr_line(line)
 
 
 def _stderr_tail(lines: list[str]) -> list[str]:
@@ -154,7 +132,7 @@ class TerminalReporter:
             stream.flush()
         except Exception as exc:
             setattr(self, name, None)
-            _silence_if_dead(stream, exc)
+            silence_if_dead(stream, exc)
 
     def _progress(self, line: str) -> None:
         if not self.quiet:

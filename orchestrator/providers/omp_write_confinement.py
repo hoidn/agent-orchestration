@@ -83,6 +83,7 @@ class _RulesetAttr(ctypes.Structure):
 
 
 class _PathBeneath(ctypes.Structure):
+    _layout_ = "ms"  # Explicitly preserve ctypes' packed layout on Python 3.14+.
     _pack_ = 1
     _fields_ = [
         ("allowed_access", ctypes.c_uint64),

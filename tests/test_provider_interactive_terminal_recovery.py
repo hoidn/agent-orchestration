@@ -7,6 +7,7 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import select
 import signal
 import subprocess
 import sys
@@ -440,14 +441,19 @@ def test_helper_output_settlement_cannot_outlive_original_deadline():
         reservation=InteractiveTerminalTurnQueueAdapter.reserve_recoverable(root)
         with life.opened(reservation) as files:
             lease=life.acquire(reservation,files,time.monotonic()+1)
-            helper=subprocess.Popen(life.helper_argv(reservation,'command',time.monotonic()+.5)
-                +[str(lease),'start_server',json.dumps([sys.executable,'-c',
-                    'import sys;sys.stdout.write("x"*1048576)'])],
+            deadline=time.monotonic()+2
+            helper=subprocess.Popen(life.helper_argv(reservation,'command',deadline)
+                +[str(lease),'start_server',json.dumps([sys.executable,'-I','-S','-c',
+                    'import sys;sys.stdout.buffer.write(b"x"*1048576)'])],
                 pass_fds=(lease,),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             os.close(lease)
             try:
-                time.sleep(.8)  # deliberately leave helper's output pipe undrained
-                assert helper.poll() is not None
+                # Prove the helper reached output settlement, then leave the pipe full until exit.
+                assert select.select([helper.stdout], [], [], life.remaining(deadline))[0]
+                assert helper.poll() is None
+                helper.wait(timeout=life.remaining(deadline+.3))
+                assert time.monotonic() >= deadline
+                assert helper.stdout.read(1) == b'x'
                 assert life.record(reservation,files,'command.json')['state']=='active'
             finally:
                 if helper.poll() is None:

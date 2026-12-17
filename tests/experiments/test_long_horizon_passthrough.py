@@ -687,6 +687,9 @@ CONTENT = [
     ("output_config as a string", _with(output_config="low"), "field not allowed"),
     ("max_tokens as a float", _with(max_tokens=10.0), "field not allowed"),
     ("max_tokens of zero", _with(max_tokens=0), "field not allowed"),
+    ("a request nested past the depth limit", json.dumps(_request()).encode().replace(
+        b'"hello"', b"[" * (passthrough.MAX_JSON_DEPTH + 1) + b'"hello"' + b"]" * (passthrough.MAX_JSON_DEPTH + 1)),
+     "request malformed"),
     ("lists nested past the parser's limit", json.dumps(_request()).encode().replace(
         b'"hello"', b"[" * 100_000 + b"]" * 100_000), "request malformed"),
     ("objects nested past the parser's limit", json.dumps(_request()).encode().replace(
@@ -2138,8 +2141,26 @@ def test_the_vendor_client_trusts_pythons_own_store_whatever_the_environment_nam
     (short / "empty.pem").write_text("")
     monkeypatch.setenv("SSL_CERT_FILE", str(short / "empty.pem"))
     monkeypatch.setenv("SSL_CERT_DIR", str(short))
-    ours = passthrough.vendor_upstream()()._context.cert_store_stats()["x509_ca"]
-    assert (ssl.create_default_context().cert_store_stats()["x509_ca"], ours > 0) == (0, True)
+    assert ssl.create_default_context().cert_store_stats()["x509_ca"] == 0
+    paths = ssl.get_default_verify_paths()
+    cafile = paths.openssl_cafile if os.path.isfile(paths.openssl_cafile) else None
+    capath = paths.openssl_capath if os.path.isdir(paths.openssl_capath) else None
+    loaded = []
+    load = ssl.SSLContext.load_verify_locations
+
+    def record(context, cafile=None, capath=None, cadata=None):
+        loaded.append((cafile, capath, cadata))
+        return load(context, cafile, capath, cadata)
+
+    monkeypatch.setattr(ssl.SSLContext, "load_verify_locations", record)
+    ours = passthrough.vendor_upstream()()._context
+    assert loaded == [(cafile, capath, None)]
+    assert ours.check_hostname and ours.verify_mode == ssl.CERT_REQUIRED
+    # OpenSSL loads directory certificates only during a handshake.
+    if cafile:
+        assert ours.cert_store_stats()["x509_ca"] > 0
+    else:
+        assert capath and any(Path(capath).glob("*.0"))
 
 
 def test_with_the_probes_switch_any_answer_but_200_stops_the_tranche(short, stub, inproc):

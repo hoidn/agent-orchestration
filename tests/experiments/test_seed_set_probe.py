@@ -36,7 +36,7 @@ def s(tmp_path, monkeypatch):
     criterion = tmp_path / "judge-calibration.json"
     criterion.write_text(json.dumps({"judges": [H, S], "rubric": layout.RUBRIC}))
     study_ = layout.Study(runtime, tmp_path / "work", tmp_path / "pools", tmp_path / "results", tasks, criterion,
-                          tmp_path / "state")
+                          tmp_path / "state", min_free=10**9)
     write_frozen_criterion(study_)
     monkeypatch.setattr(rules, "loaded_elsewhere", lambda runtime: [])  # the tests import this checkout's modules
     rules.record_freeze(study_)

@@ -271,30 +271,27 @@ def test_request_worker_start_failure_closes_connection_and_cleans_sets(
     from orchestrator.workflow.provider_phased_delivery import endpoint as owner
 
     original_start = owner.Thread.start
+    attempted = Event()
 
     def fail_request_worker(thread: Thread) -> None:
         if thread.name == "provider-phased-submit-request":
+            attempted.set()
             raise RuntimeError("worker start failed")
         original_start(thread)
 
     monkeypatch.setattr(owner.Thread, "start", fail_request_worker)
-    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    connection.connect(str(binding.socket_path))
-    connection.sendall(
-        _canonical_wire(
-            _request(binding, "request-worker-start-fail").to_dict()
-        )
-    )
-    connection.shutdown(socket.SHUT_WR)
-    deadline = time.monotonic() + 1
-    while endpoint._connections or endpoint._workers:
-        assert time.monotonic() < deadline
-        time.sleep(0.001)
-    connection.close()
-
-    assert endpoint._connections == set()
-    assert endpoint._workers == set()
-    endpoint.shutdown()
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(2)
+            connection.connect(str(binding.socket_path))
+            # Starting the worker precedes reading any request bytes.
+            assert attempted.wait(2)
+            assert connection.recv(1) == b""
+            with endpoint._lock:
+                assert endpoint._connections == set()
+                assert endpoint._workers == set()
+    finally:
+        endpoint.shutdown()
 
 
 def test_submit_round_trip_binds_request_and_flushes_exact_receipt(
@@ -1312,6 +1309,19 @@ def test_shutdown_waits_for_active_receipt_flush_and_worker_exit(
         assert closing.result(timeout=1).endpoint_zero_survivor_proven is True
 
 
+def test_idle_listener_stops_at_the_attempt_deadline(tmp_path: Path) -> None:
+    binding, locator = _binding(tmp_path, deadline=time.monotonic() + 0.5)
+    endpoint = PhasedSubmitEndpoint(binding=binding, locator=locator, configured_total=2)
+    endpoint.start()
+    try:
+        listener = endpoint._accept_thread
+        assert listener is not None
+        listener.join(timeout=2)
+        assert not listener.is_alive()
+    finally:
+        endpoint.shutdown()
+
+
 def test_all_client_and_owner_waits_fail_at_the_shared_attempt_deadline(
     tmp_path: Path,
 ) -> None:
@@ -1462,12 +1472,13 @@ def test_request_wire_rejects_oversize_and_trailing_frames(
 ) -> None:
     binding, _locator, endpoint = _open_endpoint(tmp_path)
 
-    assert _raw_exchange(binding, (b"x" * 300_000 + b"\n",)) == b""
-    request = _canonical_wire(
-        _request(binding, "request-trailing-wire").to_dict()
-    )
-    assert _raw_exchange(binding, (request + request,)) == b""
-    endpoint.shutdown()
+    try:
+        # The endpoint may close immediately at the first byte over the limit.
+        assert _raw_exchange(binding, (b"x" * (256 * 1024) + b"\n",)) == b""
+        request = _canonical_wire(_request(binding, "request-trailing-wire").to_dict())
+        assert _raw_exchange(binding, (request + request,)) == b""
+    finally:
+        endpoint.shutdown()
 
 
 def test_read_frame_rejects_trailing_frame_arriving_after_first_packet(

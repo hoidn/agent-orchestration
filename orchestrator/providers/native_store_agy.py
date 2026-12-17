@@ -288,10 +288,10 @@ def agy_held_conversations(home: Path, parent_pid: int) -> frozenset[str]:
     presence = os.path.realpath(home / "presence")
     try:
         descriptors = os.listdir(f"/proc/{children[0]}/fd")
+        targets = (_fd_target(f"/proc/{children[0]}/fd/{fd}") for fd in descriptors)
+        return frozenset(Path(t).stem for t in targets if os.path.dirname(t) == presence and t.endswith(".lock"))
     except OSError:
         return frozenset()
-    targets = (_fd_target(f"/proc/{children[0]}/fd/{fd}") for fd in descriptors)
-    return frozenset(Path(t).stem for t in targets if os.path.dirname(t) == presence and t.endswith(".lock"))
 
 
 # --- the conversations new since a listing (AG2, "The check before running headless") ---

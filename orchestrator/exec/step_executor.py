@@ -368,7 +368,7 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
                 control.record_leader_reaped(exit_code)
         except BaseException:
             control.request_cancel(reason="interrupted")
-            control.record_leader_reaped(_wait(process, control, None)[0])
+            control.record_leader_reaped(_reap_interrupted(process, control))
             raise
         finally:
             for pump in pumps:      # the group has ended (or the pipes closed): its pipes close at once
@@ -380,6 +380,23 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
             "type": "timeout", "message": f"Command timed out after {timeout_sec} seconds",
             "context": {"timeout_sec": timeout_sec}}
     return exit_code, bytes(buffers["stdout"]), bytes(buffers["stderr"]), None
+
+
+def _reap_interrupted(process: subprocess.Popen, control: ProviderExecutionControl) -> int:
+    """An interrupt can strand Popen's wait lock. Only this executor waits for the command."""
+    while process.returncode is None:
+        try:
+            pid, status = os.waitpid(process.pid, os.WNOHANG)
+        except ChildProcessError:
+            # The interrupted wait already reaped it. Match Popen's ECHILD convention.
+            process.returncode = 0
+            break
+        if pid:
+            process.returncode = os.waitstatus_to_exitcode(status)
+            break
+        control.apply_pending_cancellation_after_incomplete_probe()
+        time.sleep(_WAIT_SLICE_SEC)
+    return process.returncode
 
 
 def _wait(process, control: ProviderExecutionControl, deadline) -> tuple[int, bool]:

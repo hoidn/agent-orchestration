@@ -468,8 +468,8 @@ def test_observation_preserves_timeout_result(
         _ordinary_invocation(
             stdout="partial",
             stderr="timeout-err",
-            timeout_sec=0.1,
-            sleep_sec=2.0,
+            timeout_sec=2.0,
+            sleep_sec=5.0,
         )
     )
 
@@ -494,12 +494,12 @@ def test_observed_nonstream_timeout_is_not_blocked_by_unread_large_stdin(
             (
                 "import sys, time; "
                 "sys.stdout.write('partial'); sys.stdout.flush(); "
-                "time.sleep(1)"
+                "time.sleep(5)"
             ),
         ],
         input_mode=InputMode.STDIN,
         prompt="x" * (2 * 1024 * 1024),
-        timeout_sec=0.1,
+        timeout_sec=2.0,
     )
 
     result = _executor(tmp_path, enabled=enabled, manager=manager).execute(

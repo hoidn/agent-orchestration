@@ -358,6 +358,11 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
 
 def create_parser() -> argparse.ArgumentParser:
     """Create the argument parser for the orchestrator CLI."""
+    access_help = (
+        "Provider dispatch warns on stderr about host access, even with --quiet. "
+        "A future release will require an operator access decision. Shell commands retain host access. "
+        "See specs/security.md#provider-access-threat-model."
+    )
     parser = argparse.ArgumentParser(
         prog='orchestrator',
         description='Multi-Agent Orchestration System'
@@ -369,6 +374,7 @@ def create_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser(
         'run',
         help='Run a workflow',
+        epilog=access_help,
     )
     run_parser.add_argument(
         'workflow',
@@ -388,7 +394,7 @@ def create_parser() -> argparse.ArgumentParser:
         _add_frontend_flags(command_parser)
         command_parser.add_argument('--frozen', action='store_true', help='Require the pinned authoring snapshot')
 
-    python_run_parser = python_subparsers.add_parser('run', allow_abbrev=False)
+    python_run_parser = python_subparsers.add_parser('run', allow_abbrev=False, epilog=access_help)
     python_run_parser.add_argument('workflow', type=str, help='Path to a Python workflow source file')
     _add_run_options(python_run_parser)
     _add_frontend_flags(python_run_parser)
@@ -546,7 +552,7 @@ def create_parser() -> argparse.ArgumentParser:
     _add_frontend_flags(explain_parser, include_form=True, include_emit_artifact_exports=True)
 
     # Resume command (minimal for now)
-    resume_parser = subparsers.add_parser('resume', help='Resume a workflow run')
+    resume_parser = subparsers.add_parser('resume', help='Resume a workflow run', epilog=access_help)
     resume_parser.add_argument(
         'run_id',
         type=str,

@@ -204,15 +204,15 @@ def test_unmapped_exception_during_projection_keeps_started_pending_with_a_compl
 
 
 REGISTRY_SWAP = r'''import sys
-from orchestrator.providers import registry as registry_module
+from orchestrator.providers.bundled import adapter
 from orchestrator.providers.types import ProviderTemplate
-load = registry_module.ProviderRegistry._load_builtin_providers
-def swapped(self):
-    templates = load(self)
+load = adapter.make_templates
+def swapped():
+    templates = load()
     codex = templates["codex"]
     templates["codex"] = ProviderTemplate(**{**codex.__dict__, "defaults": {**codex.defaults, "reasoning_effort": "low"}})
     return templates
-registry_module.ProviderRegistry._load_builtin_providers = swapped
+adapter.make_templates = swapped
 from orchestrator.cli import main
 sys.argv = ["orchestrator", *sys.argv[1:]]
 sys.exit(main())
@@ -466,15 +466,15 @@ def test_allocation_model_and_effort_win_over_turn_policy() -> None:
 
 
 NO_SESSION_SUPPORT = r'''import sys
-from orchestrator.providers import registry as registry_module
+from orchestrator.providers.bundled import adapter
 from orchestrator.providers.types import ProviderTemplate
-load = registry_module.ProviderRegistry._load_builtin_providers
-def stripped(self):
-    templates = load(self)
+load = adapter.make_templates
+def stripped():
+    templates = load()
     for name in ("codex", "claude_unrestricted_workspace"):
         templates[name] = ProviderTemplate(**{**templates[name].__dict__, "session_support": None})
     return templates
-registry_module.ProviderRegistry._load_builtin_providers = stripped
+adapter.make_templates = stripped
 from orchestrator.cli import main
 sys.argv = ["orchestrator", *sys.argv[1:]]
 sys.exit(main())

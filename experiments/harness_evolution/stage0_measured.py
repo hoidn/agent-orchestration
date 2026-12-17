@@ -43,13 +43,14 @@ def one_cell(args: tuple) -> dict:
     halves = split(board, seed)
     world = world_for(setting, acc, halves[fold], board)
     world.setting = setting
-    original = sf.sim.DetSymmetric
+    sim = sf.simulator()
+    original = sim.DetSymmetric
     if detector:      # this process only, restored below: cascades get the measured detector, selectors keep acc
-        sf.sim.DetSymmetric = lambda _a: sf.sim.DetSensSpec(*detector)
+        sim.DetSymmetric = lambda _a: sim.DetSensSpec(*detector)
     try:
         run = one_run(world, halves[1 - fold], "exact", "evolve", 0.1, f"{setting}|{acc}|{seed}|{fold}|exact|evolve|0.1")
     finally:
-        sf.sim.DetSymmetric = original
+        sim.DetSymmetric = original
     found = run["budgets"].get(BUDGET) or run["budgets"][int(BUDGET)]
     return {"setting": setting, "acc": acc, "seed": seed, "detector": detector, "held_tasks": found["held_tasks"],
             "policy": found["policy"]}

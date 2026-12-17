@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -144,29 +145,36 @@ def test_compact_ascii_json_preserves_permissive_nonfinite_profile(
 
 
 @pytest.mark.parametrize(
-    ("value", "rendered"),
+    "value",
     (
-        (float("nan"), "nan"),
-        (float("inf"), "inf"),
-        (float("-inf"), "-inf"),
+        float("nan"),
+        float("inf"),
+        float("-inf"),
     ),
 )
 def test_compact_ascii_json_preserves_rejecting_nonfinite_profile(
     value: float,
-    rendered: str,
 ) -> None:
     compact_ascii_json_dumps, sha256_compact_ascii_json = (
         _provider_canonical_api()
     )
-    expected = f"Out of range float values are not JSON compliant: {rendered}"
+
+    with pytest.raises(ValueError) as stdlib_exc:
+        json.dumps(
+            {"value": value},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
 
     with pytest.raises(ValueError) as dump_exc:
         compact_ascii_json_dumps({"value": value}, allow_nan=False)
     with pytest.raises(ValueError) as digest_exc:
         sha256_compact_ascii_json({"value": value}, allow_nan=False)
 
-    assert str(dump_exc.value) == expected
-    assert str(digest_exc.value) == expected
+    assert str(dump_exc.value) == str(stdlib_exc.value)
+    assert str(digest_exc.value) == str(stdlib_exc.value)
 
 
 @pytest.mark.parametrize("value", (Path("opaque"), _Opaque()))

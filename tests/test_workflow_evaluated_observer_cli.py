@@ -74,10 +74,19 @@ def wait_writer_commit(root):
 @pytest.mark.parametrize('spelling', ['short', 'explicit'])
 def test_live_observer_cli(tmp_path, monkeypatch, spelling):
     root = fixture(tmp_path, monkeypatch, spelling=spelling)
+    providers = {'codex'}
+    if spelling == 'explicit':
+        # Use two names for the same CLI to distinguish the author's and the observer's warnings.
+        source_file = root / 'live.orc'
+        source_file.write_text(source_file.read_text().replace('(agent providers.codex', '(agent reviewer'))
+        (root / 'providers.json').write_text(json.dumps({'providers.codex': 'codex', 'reviewer': 'codex_metered'}))
+        providers.add('codex_metered')
     dry = cli(root, *launch_args('--dry-run'))
     assert dry.returncode == 0, dry.stderr
     assert not shim_requests(root) and not (root / '.orchestrate' / 'runs').exists()
     assert 'Observation:' in dry.stderr and 'cap 4' in dry.stderr and 'read-only' in dry.stderr
+    dry_access, = [line for line in dry.stderr.splitlines() if line.startswith('[provider_dry_run_access]')]
+    assert all(repr(provider) in dry_access for provider in providers)
     run = subprocess.Popen(command(root, *launch_args()), cwd=root, env=environment(root),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
@@ -92,6 +101,9 @@ def test_live_observer_cli(tmp_path, monkeypatch, spelling):
         (root / 'review-release').touch()
         stdout, stderr = run.communicate(timeout=10)
         assert run.returncode == 0, stderr
+        warnings = [line for line in stderr.splitlines() if line.startswith('[provider_host_access]')]
+        assert len(warnings) == len(providers) and '[provider_host_access]' not in stdout
+        assert all(any(repr(provider) in line for line in warnings) for provider in providers)
     finally:
         (root / 'review-release').touch()
         (root / 'review-started').touch()

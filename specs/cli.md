@@ -62,6 +62,80 @@ requires the exact complete release/environment qualified for the particular
 family; preserved source or a package pin alone is no universal recovery
 guarantee ([retirement policy](../docs/design/workflow_lisp_executor_retirement.md#7-recovery-policy-and-one-deletion-gate)).
 
+## Provider access migration
+
+**Warning phase.** Ordinary evaluated provider dispatch gives the provider
+host access and prints a `[provider_host_access]` notice to stderr before first
+launch of each template in the invocation, including under `--quiet`. The
+notice also covers agent turns, observers, session forks and interactive turns.
+For an interactive `agy` turn, it precedes the provider CLI's version probe.
+`run`, `resume`, `py run`, REPL `:run`, `plan`, `apply`, reviews, run forks and
+tuning use the same dispatch warning. Review and fork children emit it before
+launch and their parent relays it as it reads the child's stderr. Tuning prints
+`[tune_provider_host_access]` with potential templates before starting a trial
+or confirmation and keeps the child's dispatch warnings in its merged log.
+Replay and inspection that launch no provider emit no warning. Ordinary shell
+commands retain host access. `run --dry-run` and
+`py run --dry-run` list potential provider templates in the checked entry and
+describe ordinary command access on a separate stderr line, without launching
+effects. A provider launched inside an ordinary command is outside this
+warning, as are trusted Python authoring imports and native `prompt resume`.
+The [threat model](security.md#provider-access-threat-model) explains what
+providers can read and change. The environment-manifest command prepares
+evidence for isolated launches.
+
+**Designed enforcement.** The proposed 0.6.0 release enforces the following
+rules even if no live provider has qualified. [Versioning](versioning.md#targets-and-identity)
+still governs which runs can resume.
+
+| Request at enforcement | Operator decision |
+| --- | --- |
+| New provider run, no flag | Require the machine policy or the user's default isolation policy. If neither exists, refuse before any effect and explain both options. |
+| `--provider-isolation-policy PATH` | Require a valid external policy and a qualified isolated profile. |
+| `--allow-unrestricted-providers` | Permit host dispatch within this invocation only. Keep the warning and record the mode. |
+| Isolated resume | Reopen the recorded inputs and revalidate the [isolated run](providers.md#provider-access-decision) before replay. Refuse changed or missing evidence and host requests. |
+| Host or legacy provider resume | A validated completed replay needs no consent and preserves saved run state. Continuing requires fresh host consent before any new effect, journal repair or plan acceptance. |
+| Inspection or command-only execution | Read-only inspection needs no consent. Ordinary commands retain host permissions, even when they invoke tools themselves. An explicit isolation request rejects commands. |
+
+**Consent.** Accept access options only at the trusted outer `run` or
+`resume` entry. Refuse abbreviations, repetitions and conflicts. Scope
+host consent in memory to that run and its checked program, including
+retries within this invocation. Repeating a previously invalidated host
+effect needs fresh consent.
+
+Never insert the flag into saved recipes, executable logs or recovery
+suggestions. A workflow, provider alias, local config, dashboard request or
+`--accept-changes` token cannot grant access. Refuse indirect provider
+dispatch until separately qualified, including automatic resume in a new
+process. Trusted Python imports and native `prompt resume` remain outside
+the evaluated boundary.
+
+**Lookup.** For provider execution check the administrator-controlled
+`/etc/orchestrator/provider-isolation.json` first, including on resume and
+before each dispatch. If present it is mandatory and forbids host provider
+dispatch or any other policy. Otherwise an explicit option wins even over a broken
+unused user default. For a new provider run with neither option, look up
+`.config/orchestrator/provider-isolation.json` under the effective user's
+account database home. Ignore inherited home and config variables.
+Only confirmed absence permits skipping the machine policy. Refuse any
+invalid selected configuration.
+
+An isolated resume uses the recorded canonical absolute policy path, never
+a newly discovered default. A supplied policy must match it.
+
+Access preflight refusals exit 2, identify the unmet condition and leave
+saved runs unchanged. Completed replay and access checks still require
+the [execution locks](#workspace-execution-ownership) in
+[preflight order](#resume-preflight-precedence). Their reserved files
+must be writable. The workspace owner ID may change and a missing
+`run.lock` may be created. Neither operation changes the run's authority,
+journal, attempts or views.
+
+`run --dry-run` checks the same rules, reports the
+mode or refusal and identifies host commands separately without dispatch
+or saved consent. Isolation closes input by default and rejects `--chat`,
+including on dry runs.
+
 <a id="python-authoring"></a>
 
 ## Python authoring frontend

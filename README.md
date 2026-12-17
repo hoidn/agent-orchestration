@@ -305,12 +305,13 @@ for what works today.
   `--max-cost-usd` needs before its calls can take a terminal. See the
   [guide](docs/workflow_monitoring.md#type-into-a-live-call)
   and [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
-- **Provider isolation** (partial; integration not scheduled). A backend
-  launches agents under `bubblewrap` from a sealed, digest-verified root
-  filesystem snapshot, with the runtime's own state masked and every mismatch
-  failing closed. `run` and `resume` do not use it, and the current roadmap
-  does not schedule that integration. See
-  [`specs/providers.md`](specs/providers.md).
+- **Provider isolation** (partial). Ordinary evaluated runs give providers
+  host access and warn on stderr before dispatch. `run --dry-run` shows
+  provider and ordinary command access separately. The standalone Bubblewrap
+  backend masks runtime state and shares the host network. Read the
+  [threat model](specs/security.md#provider-access-threat-model) and the
+  [proposed change of default](specs/cli.md#provider-access-migration)
+  before choosing a workspace or automating provider runs.
 
 ## Try it
 
@@ -328,6 +329,33 @@ with no model calls, follow the
 provider-free Python check and local command run, follow the
 [typed Python guide](docs/python_workflow_drafting_guide.md#run-the-local-example).
 Both authoring routes use the same compiler and evaluated runtime.
+
+### Try the smaller installation
+
+The full install above includes all adapters. To try the local packaging
+pilot, build the [release artifacts](docs/release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback)
+from a clean checkout with the development dependencies installed. Use a
+fresh environment outside the checkout so the source tree cannot supply
+missing modules.
+
+```bash
+trial=$(mktemp -d)
+python -m scripts.ci.distributions . "$trial/dist"
+python -m venv "$trial/core"
+(
+  cd "$trial" || exit 1
+  core/bin/python -m pip install dist/orchestrator_core-*.whl
+  core/bin/orchestrator --help
+)
+```
+
+The core can compile workflows and run the command-only tutorial.
+For Pi, add the matching adapter with
+`"$trial/core/bin/python" -m pip install "$trial"/dist/orchestrator_pi-*.whl`.
+The adapter still needs a separately installed Pi CLI for live calls.
+Use a separate environment for the full package because the layouts share
+files. These component names describe local builds. No public package
+registry is required to supply ORC.
 
 ### First compile check
 

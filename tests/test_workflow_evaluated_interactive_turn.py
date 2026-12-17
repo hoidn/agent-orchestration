@@ -8,6 +8,7 @@ argv, records and files, never wording.
 """
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -28,6 +29,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from orchestrator.providers.bundled import interactive as bundled_interactive
 from orchestrator.workflow.evaluated import interactive_turns
 from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import (RUN, build_kit, call_processes, kill_call_processes, resume_args, resume_lines,
@@ -200,6 +202,7 @@ def test_launch_interactive_task_turn_pins_the_session_its_contract_launch_resum
     record = _interactive(kit)
 
     assert code == 0, stderr
+    assert stderr.count("[provider_host_access]") == 1 and "[provider_host_access]" not in stdout
     assert _codes(stdout + stderr) == [("interactive", "interactive")]
     tui, contract = _argvs(kit, "item0")
     assert tui[tui.index("--session-id") + 1] == record["session_id"]
@@ -409,7 +412,19 @@ def _attach(record: dict, read_only: bool, session: str | None = None):
     client = subprocess.Popen(argv, stdin=secondary, stdout=secondary, stderr=secondary,
                               env={**os.environ, "TERM": "xterm"}, start_new_session=True)
     os.close(secondary)
+    threading.Thread(target=_drain_terminal, args=(os.dup(primary),), daemon=True).start()
     return client, primary
+
+
+def _drain_terminal(fd: int) -> None:
+    """Read screen updates like a terminal so tmux cannot block on a full pty during detach."""
+    with os.fdopen(fd, "rb", buffering=0) as terminal:
+        try:
+            while terminal.read(65536):
+                pass
+        except OSError as error:
+            if error.errno != errno.EIO:  # Linux reports EIO when the last slave closes.
+                raise
 
 
 def _tmux(record: dict, *args: str) -> str:
@@ -1344,14 +1359,16 @@ def test_codex_headless_when_the_client_does_not_take_the_task(kits, codex, monk
 
 def _plant_rollout(codex: Path, cwd: Path, later: float = 0.0) -> tuple[str, Path]:
     """A root TUI rollout of `cwd`, timestamped now (or `later` seconds from now), held by nobody."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
     session = str(uuid.uuid4())
     path = codex / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T00-00-00-{session}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = (datetime.now(timezone.utc) + timedelta(seconds=later)).isoformat()
+    written = time.time() + later
+    stamp = datetime.fromtimestamp(written, timezone.utc).isoformat()
     meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": stamp, "source": "cli",
             "originator": "codex-tui"}
     path.write_text(json.dumps({"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta}) + "\n")
+    os.utime(path, (written, written))
     return session, path
 
 
@@ -1371,7 +1388,7 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
         time.sleep(0.3)
         planted["id"], path = _plant_rollout(codex, kit.ws / "reviews" / "item0")
         if holder == "claimed":
-            interactive_turns._CLAIMED.add(planted["id"])
+            bundled_interactive._CLAIMED.add(planted["id"])
         if holder == "pty":
             master, slave = os.openpty()
             pty_holder.append((subprocess.Popen(
@@ -1386,7 +1403,7 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
         code = _in_process(kit, monkeypatch, "--chat")
     finally:
         thread.join(timeout=30)
-        interactive_turns._CLAIMED.discard(planted.get("id"))
+        bundled_interactive._CLAIMED.discard(planted.get("id"))
         for process, master, slave in pty_holder:
             process.kill()
             process.wait(timeout=10)
@@ -1401,15 +1418,15 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
 def _unrelated_rollouts(codex: Path, elsewhere: Path) -> None:
     """Rollouts the check before a headless run must step over: one with no complete first line, a line that is not
     JSON after the header of another directory's rollout, and a file gone since the listing (a dangling link)."""
-    day = codex / "sessions" / "2026" / "12" / "02"
-    day.mkdir(parents=True, exist_ok=True)
-    ids = [str(uuid.uuid4()) for _ in range(3)]
-    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "session_meta", "payload"')
-    meta = {"id": ids[1], "session_id": ids[1], "cwd": str(elsewhere), "timestamp": "2026-12-02T00:00:00.000Z",
-            "originator": "codex-tui"}
-    (day / f"rollout-2026-12-02T00-00-00-{ids[1]}.jsonl").write_text(
-        json.dumps({"type": "session_meta", "payload": meta}) + "\nnot json\n")
-    (day / f"rollout-2026-12-02T00-00-00-{ids[2]}.jsonl").symlink_to(elsewhere / "gone.jsonl")
+    _, unrelated = _plant_rollout(codex, elsewhere, later=60.0)
+    written = unrelated.stat().st_mtime
+    incomplete = unrelated.with_name(f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl")
+    incomplete.write_text('{"type": "session_meta", "payload"')
+    with unrelated.open("a") as stream:
+        stream.write("not json\n")
+    for path in (incomplete, unrelated):
+        os.utime(path, (written, written))
+    unrelated.with_name(f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").symlink_to(elsewhere / "gone.jsonl")
 
 
 @pytest.mark.parametrize("candidate", [False, True], ids=["unrelated_only", "with_a_candidate"])
@@ -1430,15 +1447,23 @@ def test_codex_headless_check_steps_over_unrelated_rollouts(kits, codex, monkeyp
         (1, ["interactive_client_exited"], 1) if candidate else (0, [], 3))
 
 
+def _plant_recent_unknown_header(codex: Path) -> None:
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True, exist_ok=True)
+    path = day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl"
+    path.write_text('{"type": "something_else"}\n')
+    # Keep the file in the launch window even when startup takes more than two seconds.
+    written = time.time() + 60
+    os.utime(path, (written, written))
+
+
 def test_codex_headless_check_fails_closed_on_a_header_it_does_not_recognise(kits, codex, monkeypatch, capsys,
                                                                             transport_root):
     """A recent rollout whose first line is not a `session_meta` of its own id (a changed format) fails a `dialog`
     call that did not take its task, rather than letting it run the task headless."""
     kit = kits("dialog", clis=("codex",))
     monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
-    day = codex / "sessions" / "2026" / "12" / "02"
-    day.mkdir(parents=True)
-    (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+    _plant_recent_unknown_header(codex)
 
     code = _in_process(kit, monkeypatch, "--chat")
     capsys.readouterr()
@@ -1780,7 +1805,7 @@ def reader(tmp_path):
     home = tmp_path / "codex"
     made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(home)}, None, tmp_path, 0.0)
     yield home, made
-    interactive_turns._CLAIMED.discard(made.session_id)
+    bundled_interactive._CLAIMED.discard(made.session_id)
 
 
 def _poll(made, group: int, now: float) -> bool:
@@ -1796,7 +1821,7 @@ def test_codex_reader_claims_the_one_root_rollout_its_session_holds(reader, hold
     holder.hold(path)
     made.read(holder.pid)
 
-    assert (made.taken(), made.session_id, made.switched(), root in interactive_turns._CLAIMED) == (
+    assert (made.taken(), made.session_id, made.switched(), root in bundled_interactive._CLAIMED) == (
         True, root, False, True)
 
 
@@ -2131,12 +2156,32 @@ def test_codex_reader_a_turn_ended_with_no_user_message_is_not_the_task_s(reader
 
 
 @pytest.mark.parametrize("cli", ["claude", "codex"])
-def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn_ended(kits, homes, codex, cli):
+def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn_ended(
+    kits, homes, codex, cli, monkeypatch, capsys
+):
     """A line that is not JSON fails the attempt `interactive_store_unreadable` (unchanged) and still leaves the
     copy, byte for byte, and a record with the ending and the session id, without the counts the facts would give;
     `report` reads that record."""
-    kit = kits("garbled", clis=(cli,))
-    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    if cli == "codex":
+        kit = kits("block", clis=(cli,))
+        claimed_paths = []
+        original_claim = bundled_interactive._CodexReader._claim
+
+        def claim_then_garble(reader, holders):
+            original_claim(reader, holders)
+            if reader.session_id is not None and not claimed_paths:
+                assert reader.path is not None
+                with reader.path.open("ab") as store:
+                    store.write(b"{not json\n")
+                claimed_paths.append(reader.path)
+
+        monkeypatch.setattr(bundled_interactive._CodexReader, "_claim", claim_then_garble)
+        code = _in_process(kit, monkeypatch, "--chat")
+        stderr = capsys.readouterr().err
+        assert len(claimed_paths) == 1
+    else:
+        kit = kits("garbled", clis=(cli,))
+        code, _stdout, stderr = _run(kit, *RUN, "--chat")
     record = _turn_record(kit)
     (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
     (store,) = (homes.glob(f"projects/*/{record['session_id']}.jsonl") if cli == "claude"
@@ -2172,13 +2217,13 @@ def test_record_of_a_store_file_gone_or_unreadable_at_the_copy_fails_store_unrea
     from orchestrator.workflow.workspace_files import WorkspaceFiles
     if cli == "claude":
         made, path = _claude_reader_of(tmp_path)
-        monkeypatch.setattr(interactive_turns, "claude_transcript", lambda env, session_id: path)  # found, then gone
+        monkeypatch.setattr(bundled_interactive, "claude_transcript", lambda env, session_id: path)  # found, then gone
     else:
         made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(tmp_path / "codex")}, None, tmp_path, 0.0)
         _root, path = _codex_rollout(tmp_path / "codex")
         holder.hold(path)
         made.read(holder.pid)
-        interactive_turns._CLAIMED.discard(made.session_id)
+        bundled_interactive._CLAIMED.discard(made.session_id)
     if change == "removed":
         path.unlink()
     else:
@@ -2208,9 +2253,7 @@ def test_codex_signal_during_the_client_start_leaves_no_server_and_its_records_b
 
     monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
     if store == "unrecognised_header":
-        day = codex / "sessions" / "2026" / "12" / "02"
-        day.mkdir(parents=True)
-        (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+        _plant_recent_unknown_header(codex)
     kit = kits("block", clis=("codex",))
     with caplog.at_level("WARNING", logger=interactive_turns.__name__):
         code = _in_process(kit, monkeypatch, "--chat")
@@ -2606,7 +2649,7 @@ def test_agy_reader_a_transcript_rewritten_without_the_input_stays_taken(tmp_pat
     transcript.write_text("".join(json.dumps(row) + "\n" for row in (
         {"type": "USER_INPUT", "status": "DONE", "source": "USER_EXPLICIT"},
         {"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "run_command", "args": {}}]})))
-    reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
+    reader.session_id, reader.index = conversation, bundled_interactive.AgyIndex(home)
     reader.status_path = tmp_path / "interactive-status.jsonl"
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])     # holds no lock
     try:
@@ -2649,7 +2692,7 @@ def _agy_reader_at_rest(tmp_path: Path, statuses: list[dict], last: tuple[dict, 
     transcript.write_text("".join(json.dumps(row) + "\n" for row in (*first, *last)))
     reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
                                                tmp_path, 0.0)
-    reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
+    reader.session_id, reader.index = conversation, bundled_interactive.AgyIndex(home)
     reader.status_path = tmp_path / "interactive-status.jsonl"
     reader.status_path.write_text("".join(json.dumps({"time": 0, **line}) + "\n" for line in statuses))
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -2695,7 +2738,7 @@ def test_agy_reader_an_index_replaced_under_a_stale_log_does_not_end_the_turn(tm
     a witness, so such a read does not end the turn while the status or the transcript objects."""
     reader = _agy_reader_at_rest(tmp_path, statuses, last)
     index = reader.home / "conversation_summaries.db"
-    reader.index = interactive_turns.AgyIndex(reader.home)
+    reader.index = bundled_interactive.AgyIndex(reader.home)
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         _agy_set_row(index, reader.session_id, ("CASCADE_RUN_STATUS_RUNNING", 1))
@@ -2736,7 +2779,7 @@ def _agy_read_again(reader, rows: tuple[dict, ...]) -> None:
     """Rewrite the claimed transcript shorter, as the CLI's compaction does, and read once more."""
     transcript = reader.home / "brain" / reader.session_id / ".system_generated" / "logs" / "transcript.jsonl"
     transcript.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    reader.index = interactive_turns.AgyIndex(reader.home)
+    reader.index = bundled_interactive.AgyIndex(reader.home)
     childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         reader.read(childless.pid)
@@ -3508,9 +3551,20 @@ def test_agy_trust_dialog_ends_the_turn_through_the_shared_hang_up(kits, agy, mo
 def test_agy_signal_during_the_version_probe_leaves_no_reservation(kits, agy, monkeypatch, capsys, transport_root):
     """The probe runs before the reservation is made, so a run's signal during it leaves nothing to clean."""
     kit = _agy_serial_kit(kits, "ok", serial="signal_at_version")
-    code = _in_process(kit, monkeypatch, "--chat")
-    capsys.readouterr()
+    original_version = bundled_interactive._version
+    seen = []
 
+    def version(*args):
+        seen.append(capsys.readouterr().err)
+        return original_version(*args)
+
+    monkeypatch.setattr(bundled_interactive, "_version", version)
+    code = _in_process(kit, monkeypatch, "--chat")
+
+    first_probe, *later_probes = seen
+    warning, = [line for line in first_probe.splitlines() if line.startswith("[provider_host_access]")]
+    assert "'agy'" in warning
+    assert "[provider_host_access]" not in "".join([*later_probes, capsys.readouterr().err])
     assert (kit.control / "version-serial").exists()
     assert (code, sorted(path.name for path in transport_root.iterdir())) == (130, [])
 
@@ -3585,9 +3639,8 @@ class _Person(threading.Thread):
         record = _interactive(self.kit)
         _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
         client, primary = _attach(record, read_only=self.read_only)
-        os.set_blocking(primary, False)
         try:
-            _wait(lambda: _drained(primary) and _tmux(record, "list-clients", "-F", "#{client_readonly}").split()
+            _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split()
                   == ["1" if self.read_only else "0"])
             self.attached = time.time()
             typed = self.typed
@@ -3595,23 +3648,12 @@ class _Person(threading.Thread):
                 if typed is not None and time.time() - self.attached >= self.type_at:
                     _send(record, typed, "Enter")
                     typed = None
-                _drained(primary)
                 time.sleep(0.1)
         finally:
             client.terminate()
             client.wait(timeout=10)
             os.close(primary)
             self.detached = time.time()
-
-
-def _drained(primary: int) -> bool:
-    """Read what the attached terminal was sent, so tmux never waits on a full terminal; always true."""
-    try:
-        while os.read(primary, 65536):
-            pass
-    except OSError:         # nothing more to read now (or the terminal closed)
-        pass
-    return True
 
 
 def _held_run(kits, monkeypatch, cli: str, mode: str, person_options: dict, timeout: int = 60):

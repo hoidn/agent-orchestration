@@ -1779,6 +1779,10 @@ def test_a_single_start_after_a_reset_that_ends_with_no_answer_pauses_the_tranch
     now = time.time()
     ctx = ladder.Ctx({"HOME": str(short / "home"), "LH_REHEARSAL": str(short / "reh")})
     ladder.ensure_state(ctx.root)
+    # A real disk stop takes precedence over the unanswered-start gate.
+    host = short / "reh" / "host"
+    host.mkdir(parents=True, exist_ok=True)
+    (host / "free_gb").write_text("100")
     _events_file(ctx.root, *_sequence(now, ("limit",), now - 3600))
     attempt = ladder.reserve(ctx.root, _entry(), STANDING, 0.0)
     ladder.settle(ctx.root, attempt, {"class": "pre_session_failure", "usd": 0.0, "row": 1}, STANDING)
@@ -2351,7 +2355,8 @@ def test_the_smoke_runs_end_to_end_and_the_tranche_then_waits_for_the_smoke_read
 
 
 def test_the_harness_command_carries_the_criterion_s_configuration_and_runs_in_its_own_session(rig):
-    r = rig()
+    cpu = min(os.sched_getaffinity(0))
+    r = rig(stand_ins={"host.cpu_set": str(cpu)})
     r.launch()
     (call,) = r.calls()
     argv, env = call["argv"], call["env"]
@@ -2371,7 +2376,7 @@ def test_the_harness_command_carries_the_criterion_s_configuration_and_runs_in_i
                             "max_budget_usd=3.0"]),
         ["CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000"], True, True,
         [str(r.kit.kit / "harbor_patient.py"), "run"], {"CLAUDE_FORCE_OAUTH": "1", "CLAUDE_CODE_OAUTH_TOKEN": attempt["token"]},
-        list(range(24)), True)
+        [cpu], True)
 
 
 def test_no_credential_is_in_any_file_environment_or_command_line(rig):

@@ -1,0 +1,152 @@
+name: Public CI
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      format('Release verification ({0}) for {1}', inputs.gate, github.sha) ||
+      format('Public CI for {0}', github.sha) }}
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 8 * * *'
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: Reason for running the full verification on main
+        required: true
+        type: choice
+        options: [completed-plan, phase-gate, before-tag]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Release contracts (Python ${{ matrix.python }})
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.15']
+    env:
+      BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - &install_neovim
+        name: Install verified Neovim
+        shell: bash
+        run: |
+          nvim_archive="$RUNNER_TEMP/nvim-linux-x86_64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' --output "$nvim_archive" \
+            https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-linux-x86_64.tar.gz
+          printf '%s  %s\n' bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12 "$nvim_archive" |
+            sha256sum --check --strict
+          tar --extract --gzip --file "$nvim_archive" --directory "$RUNNER_TEMP"
+          nvim_bin="$RUNNER_TEMP/nvim-linux-x86_64/bin"
+          "$nvim_bin/nvim" --version
+          printf '%s\n' "$nvim_bin" >> "$GITHUB_PATH"
+      - name: Install public test dependencies
+        id: dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap tmux
+          python -m pip install -e '.[dev,lsp]' -r scripts/ci/requirements.txt
+          python -m pip list --format=freeze >> "$GITHUB_STEP_SUMMARY"
+      - name: Check documentation, packaging, and changed module contracts
+        run: python -m scripts.ci.checks commit --base "$BASE_COMMIT" --output "$RUNNER_TEMP/ci-evidence"
+      - name: Test a tenth of the suite and replay a failing seed
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.python == '3.11' }}
+        run: python -m scripts.ci.checks sample --output "$RUNNER_TEMP/ci-evidence"
+      - name: Save distribution hashes and sample seed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-${{ github.sha }}-${{ matrix.python }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ci-evidence/SHA256SUMS
+            ${{ runner.temp }}/ci-evidence/sample.json
+
+  compiler:
+    name: Compiler differential
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Install compiler dependencies
+        run: python -m pip install -e '.[dev,lsp]'
+      - name: Compare compiler revisions
+        run: python -m scripts.ci.checks compiler --base "$BASE_COMMIT" --output "$RUNNER_TEMP/compiler-evidence"
+      - name: Save compiler differential fingerprints
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/compiler-evidence/compiler-delta.json
+          if-no-files-found: ignore
+
+  release:
+    name: Release verification
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - *install_neovim
+      - name: Install public test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap tmux
+          python -m pip install -e '.[dev,lsp]' -r scripts/ci/requirements.txt
+          python -m pip list --format=freeze >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the unsampled suite and verify clean distribution installs
+        env:
+          GATE: ${{ inputs.gate }}
+        run: |
+          args=()
+          if [[ "$GATE" == before-tag ]]; then args+=(--retain-distributions); fi
+          python -m scripts.ci.checks release --output "$RUNNER_TEMP/release-evidence" "${args[@]}"
+      - name: Save distribution hashes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-evidence/SHA256SUMS
+      - name: Save verified release candidate distributions
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.gate == 'before-tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/release-evidence/dist/SHA256SUMS
+            ${{ runner.temp }}/release-evidence/dist/*.whl
+            ${{ runner.temp }}/release-evidence/dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0

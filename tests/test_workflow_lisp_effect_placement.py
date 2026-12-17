@@ -784,7 +784,7 @@ TEMPLATE_BINDER = {
     "done": (f'(loop/recur :max 1 :state 0 :on-exhausted s (fn (s) (done (par-len item (list {W} "q")))))',
              "effect_not_permitted"),
     "source-is-the-effect": (
-        f'''(par-len item {E('[\\"w\\",\\"q\\"]', "List[String]")})''', "list_map_effect_body_unsupported"),
+        "(par-len item " + E('[\\"w\\",\\"q\\"]', "List[String]") + ")", "list_map_effect_body_unsupported"),
 }
 
 

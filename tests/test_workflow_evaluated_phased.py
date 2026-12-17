@@ -490,6 +490,7 @@ def test_public_phased_cli_joint_validation_and_typed_downstream(tmp_path, mode,
     case = public_case(tmp_path, mode=mode)
     result = public_cli(case, case[0])
     assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stderr.count("[provider_host_access]") == 1 and "[provider_host_access]" not in result.stdout
     run_root = public_run_root(tmp_path)
     assert_public_completed(case, run_root, ordinal=1, processes=1, turns=turns)
     events = public_events(tmp_path)

@@ -98,6 +98,7 @@ def test_a_cross_vendor_fork_runs_the_site_on_the_other_cli_and_meters_it(tmp_pa
     parent_calls = len(kit.calls())
     fork = _fork(kit, run_id, tmp_path, "--provider", "providers.codex", "--model", "gpt-6-luna", "--effort", "medium")
     assert (fork.returncode, outcome(fork, tmp_path / "fork" / "workspace")) == (0, "DONE"), fork.stderr
+    assert fork.stderr.count("[provider_host_access]") == 2 and "[provider_host_access]" not in fork.stdout
     assert [(call["tool"], call["role"], call["model"], call["effort"]) for call in kit.calls()[parent_calls:]] == [
         ("codex", "change", "gpt-6-luna", "medium"), ("claude", "docs", PARENT_MODEL, "high")]
     record = json.loads((tmp_path / "fork" / "fork.json").read_text())

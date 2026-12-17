@@ -18,6 +18,7 @@ import socket
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -2029,9 +2030,6 @@ def test_execute_uses_broker_revalidation_only_for_quiescent_workflow_scratch(
             raise KeyboardInterrupt("injected post-release cancellation")
         return 0, "", ""
 
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getegid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getgroups", lambda: [1000])
     monkeypatch.setattr(
         api,
         "_validate_cgroup_launch_authorities",
@@ -2514,8 +2512,6 @@ def test_execution_requires_exact_pinned_network_authority_without_callback_bypa
             request=request,
         )
     )
-    monkeypatch.setattr(bwrap_api.os, "geteuid", lambda: 1000)
-
     parameters = inspect.signature(
         bwrap_api.execute_bubblewrap_invocation
     ).parameters
@@ -3345,11 +3341,13 @@ def test_cgroup_root_revalidation_binds_complete_descriptor_identity(
             return 78
         return 77
 
-    monkeypatch.setattr(api.os, "open", open_directory)
-    monkeypatch.setattr(api.os, "fstat", fstat_directory)
-    monkeypatch.setattr(api.os, "close", closed.append)
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(api.os, "access", lambda *_args: True)
+    patched_os = SimpleNamespace(**vars(api.os))
+    patched_os.open = open_directory
+    patched_os.fstat = fstat_directory
+    patched_os.close = closed.append
+    patched_os.geteuid = lambda: 1000
+    patched_os.access = lambda *_args: True
+    monkeypatch.setattr(api, "os", patched_os)
     monkeypatch.setattr(api, "_expected_cgroup2_mount", lambda _path: True)
     monkeypatch.setattr(api._environment, "_statx_mount_id", mount_id)
 
@@ -3417,6 +3415,7 @@ def test_create_slot_propagates_unproven_failure_cleanup(
     )
     real_rmdir = api.os.rmdir
     if cleanup_fails:
+        monkeypatch.setattr(api, "os", SimpleNamespace(**vars(api.os)))
         monkeypatch.setattr(
             api.os,
             "rmdir",
@@ -3502,7 +3501,6 @@ def test_execute_rejects_nonempty_allocated_containment_before_fork(
     network_authority = object.__new__(
         PinnedProviderIsolationNetworkAuthority
     )
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(
         api,
         "_validate_cgroup_launch_authorities",
@@ -3656,9 +3654,6 @@ def test_execute_rejects_nonexact_membership_after_readiness(
         release_consumed = False
         release_permit = None
 
-    monkeypatch.setattr(api.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getegid", lambda: 1000)
-    monkeypatch.setattr(api.os, "getgroups", lambda: [1000])
     monkeypatch.setattr(
         api,
         "_validate_cgroup_launch_authorities",
@@ -3990,6 +3985,7 @@ def test_backend_preflight_failure_proves_complete_cleanup(
             slot_path.mkdir(mode=0o700)
             return slot
 
+    monkeypatch.setattr(api, "os", SimpleNamespace(**vars(api.os)))
     real_rmdir = api.os.rmdir
     if cleanup_failure == "absence":
         monkeypatch.setattr(
