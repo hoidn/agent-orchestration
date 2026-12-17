@@ -267,7 +267,10 @@ def _historical_run(tmp_path: Path, *, provider: str = "omp", plant: str | None 
     _copy_historical_tree(source, private, mode=0o400)
     for tree in (live, snapshot):
         tree.mkdir(parents=True)
-        (tree / PRIMARY).write_bytes((fixture / "journal.jsonl").read_bytes())
+        journal = tree / PRIMARY
+        journal.write_bytes((fixture / "journal.jsonl").read_bytes())
+        # Git does not preserve the mode bound by this historical session link.
+        journal.chmod(0o664)
     (run / "state.json").write_bytes((fixture / "state.json").read_bytes())
     conf_root = None
     frozen = None
@@ -322,6 +325,14 @@ def _real_private_resolved(tmp_path: Path, *, provider: str = "omp"):
     manager = setup[0]
     return (resolve_prompt_session(manager.run_root.parent, "run-1"),
         manager.run_root / "prompt-inputs")
+
+
+def test_historical_run_reconstructs_fixture_modes_under_restrictive_umask(tmp_path):
+    previous_umask = os.umask(0o077)
+    try:
+        _real_private_resolved(tmp_path)
+    finally:
+        os.umask(previous_umask)
 
 
 def _write_index_run(
