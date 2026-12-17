@@ -2156,12 +2156,32 @@ def test_codex_reader_a_turn_ended_with_no_user_message_is_not_the_task_s(reader
 
 
 @pytest.mark.parametrize("cli", ["claude", "codex"])
-def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn_ended(kits, homes, codex, cli):
+def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn_ended(
+    kits, homes, codex, cli, monkeypatch, capsys
+):
     """A line that is not JSON fails the attempt `interactive_store_unreadable` (unchanged) and still leaves the
     copy, byte for byte, and a record with the ending and the session id, without the counts the facts would give;
     `report` reads that record."""
-    kit = kits("garbled", clis=(cli,))
-    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    if cli == "codex":
+        kit = kits("block", clis=(cli,))
+        claimed_paths = []
+        original_claim = bundled_interactive._CodexReader._claim
+
+        def claim_then_garble(reader, holders):
+            original_claim(reader, holders)
+            if reader.session_id is not None and not claimed_paths:
+                assert reader.path is not None
+                with reader.path.open("ab") as store:
+                    store.write(b"{not json\n")
+                claimed_paths.append(reader.path)
+
+        monkeypatch.setattr(bundled_interactive._CodexReader, "_claim", claim_then_garble)
+        code = _in_process(kit, monkeypatch, "--chat")
+        stderr = capsys.readouterr().err
+        assert len(claimed_paths) == 1
+    else:
+        kit = kits("garbled", clis=(cli,))
+        code, _stdout, stderr = _run(kit, *RUN, "--chat")
     record = _turn_record(kit)
     (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
     (store,) = (homes.glob(f"projects/*/{record['session_id']}.jsonl") if cli == "claude"

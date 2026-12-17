@@ -189,6 +189,7 @@ class Kit:
         """The ladder's own two pending fields, filled in the copy's ladder.json (the live probe fills them)."""
         path = self.repo / "experiments" / "long_horizon_tasks" / "ladder.json"
         doc = json.loads(path.read_text())
+        doc["host"]["cpu_set"] = str(min(os.sched_getaffinity(0)))  # The stand-in has no dedicated benchmark CPUs.
         values = {"usage_limits.vendor_headers_confirmed": {"stand-in": True},
                   "allowance_guard.utilisation_header": "none"}
         for entry in [e for e in doc["pending"] if e["field"] in values]:

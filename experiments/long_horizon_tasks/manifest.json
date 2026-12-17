@@ -182,7 +182,7 @@
   "experiments/long_horizon_tasks/oracle_first_pass.json": "6b14b8cda30c3f3a54f3a382d4a40f7195642f9776be093fb9d41c084d6701de",
   "experiments/long_horizon_tasks/oracle_second_pass.json": "70e4c1e3c44b67b68fdba848bc2a360b1df4ce241a6897a1eab730b3b615f63b",
   "experiments/long_horizon_tasks/oracle_uidfix_recorded.json": "cd12f1afeaeec637af6bff44d71634c94d77735398c0ff13d1ee948efb6526d4",
-  "experiments/long_horizon_tasks/passthrough.py": "9a592e544c071b0274d63e5b0993754cf932f8191330844f8af5e1527450c1cd",
+  "experiments/long_horizon_tasks/passthrough.py": "ed8d8c73ceeeda814fe8989817ede6144eb425eab2ac3f8628b0fa7c41a10ddb",
   "experiments/long_horizon_tasks/price_check.py": "85b4d8985437e62f7bdb632aaec1bd681fbc738cf6fbc792bbd67d53056209fa",
   "experiments/long_horizon_tasks/price_rule.json": "7adece52af6119cf4b4c9d46ac2d1337f08ef105960d87d53edf132ac8b4442c",
   "experiments/long_horizon_tasks/readout.py": "d083c6971786486a0f1c2eebc4ff3814fc5b4f5eb40be254cac2909cdcafd505",
