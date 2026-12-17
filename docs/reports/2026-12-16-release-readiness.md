@@ -97,7 +97,17 @@ successful retry before cleaning up the fixture.
 Review also identified an interrupted deletion that lost its retry on
 the first interrupt. The fix in `787aa2c13` retains the process-exit proof
 until deletion finishes. Nine interruption and background tests passed
-together at `31ba9a7f9`. This change needs fresh release artifacts.
+together at `31ba9a7f9`. The unsampled Python 3.11.18 rerun at that revision
+passed 29,905 tests with 1,023 skips and two expected failures. At
+`ab5660e67` only this report had changed. All six rebuilt archives passed
+clean installation, dependency, import and CLI compilation checks. Each
+wheel layout passed the ten recovery checks again.
+
+On the [first hosted run](https://github.com/hoidn/agent-orchestration/actions/runs/49939420013)
+the compiler comparison found zero changed outcomes. Python 3.15.2 passed
+all 470 release checks and reported 96 failures in affected modules. The
+summary lacked test names. Use the [draft PR](https://github.com/hoidn/agent-orchestration/pull/3)
+for current results and the separate independent approval check.
 
 ## Open defect for the second maintainer
 

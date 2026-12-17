@@ -51,6 +51,31 @@ def test_a_skip_cannot_qualify_a_backend_or_expose_private_output(tmp_path, monk
     assert "inventory" not in report
 
 
+def test_failure_output_only_shows_verified_module_and_function(tmp_path, monkeypatch, capsys):
+    test_function = test_failed_sample_replays_and_keeps_the_original_failure.__name__
+
+    def write_failures(command, _log, **_kwargs):
+        argument = next(arg for arg in command if arg.startswith("--junitxml="))
+        Path(argument.split("=", 1)[1]).write_text(
+            '<testsuites><testsuite>'
+            f'<testcase classname="tests.test_release_ci.PrivateClass" name="{test_function}[secret]">'
+            '<failure message="private assertion">/private/worktree/file.py:41</failure></testcase>'
+            '<testcase classname="/private/unknown" name="test_hidden[secret]">'
+            '<error message="private error">traceback</error></testcase>'
+            '</testsuite></testsuites>'
+        )
+        return 1
+
+    monkeypatch.setattr(checks, "run", write_failures)
+    assert checks.tests("Backend", [], tmp_path, public=False) == 1
+    report = capsys.readouterr().out
+    assert f"tests/test_release_ci.py ({test_function})" in report
+    assert "PrivateClass" not in report
+    assert "secret" not in report
+    assert "private" not in report
+    assert "test_hidden" not in report
+
+
 def test_passed_backend_evidence_requires_every_selected_probe(tmp_path, monkeypatch):
     def write_passing_test(command, _log, **_kwargs):
         argument = next(arg for arg in command if arg.startswith("--junitxml="))

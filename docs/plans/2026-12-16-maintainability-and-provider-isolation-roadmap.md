@@ -25,8 +25,8 @@ warning and enforcement releases. Neither release has shipped.
 
 | Gate | Evidence and remaining work |
 | --- | --- |
-| M1 | [Local checks and rollback evidence](../reports/2026-12-16-release-readiness.md), [public CI](../../.github/workflows/ci.yml) and [compiler review](../../.github/workflows/compiler-review.yml). Full-suite and hosted results are still required. |
-| M2 | The [Pi pilot](../reports/2026-12-16-release-readiness.md#combined-packaging-pilot) passed installed-package checks in all three layouts. Keep the split gated on the full suite. |
+| M1 | [Local checks and rollback evidence](../reports/2026-12-16-release-readiness.md) include an unsampled pass. Follow [PR #3](https://github.com/hoidn/agent-orchestration/pull/3) for [public CI](../../.github/workflows/ci.yml) and [compiler review](../../.github/workflows/compiler-review.yml). Both must pass before merging. |
+| M2 | The [Pi pilot](../reports/2026-12-16-release-readiness.md#combined-packaging-pilot) passed installed-package checks in all three layouts and the local full suite. Keep the split gated on M1. |
 | M3 | The prior-wheel rehearsal passed on copies. An independent maintainer still needs to take the [open input-file defect](../reports/2026-12-16-release-readiness.md#open-defect-for-the-second-maintainer) through the [release runbook](../release_runbook.md). |
 | I1 | Independent review accepted the access design and [host warnings](../../specs/cli.md#provider-access-migration). The checkout warns before dispatch. Publication and enforcement remain separate steps. |
 | I2 | The [separate enforcement prototype](../reports/2026-12-16-release-readiness.md#separate-enforcement-prototype) exercises explicit host consent, the [3.1 header](../../specs/state.md#evaluated-provider-access-and-recovery), launch evidence and [result publication](../../specs/io.md#evaluated-isolated-result-delivery). Installed CLI dispatch and interrupted-run recovery remain open. |

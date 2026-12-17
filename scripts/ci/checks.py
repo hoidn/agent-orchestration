@@ -151,12 +151,31 @@ def skip_reason(message: str) -> str:
                 "Other prerequisite or expected failure (inspect in a local rerun)")
 
 
-def test_report(path: Path) -> tuple[Counter, Counter, set[str]]:
+def _tracked_test_identity(classname: str, function_name: str) -> str | None:
+    """Only display names that also appear in the repository, never pytest parameters."""
+    module = re.match(r"tests(?:\.[A-Za-z0-9_]+)*\.test_[A-Za-z0-9_]+(?=\.|$)", classname)
+    if not module or not re.fullmatch(r"test_[A-Za-z0-9_]+", function_name):
+        return None
+    source = module.group().replace(".", "/") + ".py"
+    try:
+        contents = subprocess.check_output(
+            ("git", "show", f"HEAD:{source}"), text=True, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError, UnicodeError):
+        return None
+    if not re.search(rf"(?m)^\s*(?:async\s+)?def\s+{re.escape(function_name)}\s*\(", contents):
+        return None
+    return f"{source} ({function_name})"
+
+
+def test_report(path: Path) -> tuple[Counter, Counter, set[str], set[str]]:
     statuses: Counter = Counter()
     reasons: Counter = Counter()
     passed: set[str] = set()
+    failed: set[str] = set()
     if not path.is_file():
-        return statuses, reasons, passed
+        return statuses, reasons, passed, failed
+    failures = set()
     for case in ElementTree.parse(path).iter("testcase"):
         result = next((result for result in case if result.tag in ("skipped", "failure", "error")), None)
         status = "passed" if result is None else result.tag
@@ -165,7 +184,12 @@ def test_report(path: Path) -> tuple[Counter, Counter, set[str]]:
             passed.add(f"{case.get('classname')}::{case.get('name')}")
         if status == "skipped":
             reasons[skip_reason(result.get("message", ""))] += 1
-    return statuses, reasons, passed
+        if status in ("failure", "error"):
+            failures.add((case.get("classname", ""), case.get("name", "").partition("[")[0]))
+    for classname, name in failures:
+        if identity := _tracked_test_identity(classname, name):
+            failed.add(identity)
+    return statuses, reasons, passed, failed
 
 
 def tests(label: str, selectors: list[str], scratch: Path, *, public: bool = True,
@@ -175,9 +199,11 @@ def tests(label: str, selectors: list[str], scratch: Path, *, public: bool = Tru
     if public:
         command.extend(("-p", "scripts.ci.public_pytest"))
     status = run([*command, *selectors], scratch / f"{label}.log")
-    counts, reasons, passed = test_report(result)
+    counts, reasons, passed, failed = test_report(result)
     totals = ", ".join(f"{key}={n}" for key, n in sorted(counts.items()))
     announce(f"{label}: exit {status}. {totals or 'No test outcomes recorded'}.")
+    for identity in sorted(failed):
+        announce(f"- Failed test: {identity}")
     for reason, count in sorted(reasons.items()):
         announce(f"- {count} skipped: {reason}")
     if evidence is not None and (not evidence <= passed or counts["skipped"]):
