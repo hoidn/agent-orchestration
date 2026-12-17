@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import pytest
 
+import orchestrator.providers.native_store_agy as native_store_agy
 from orchestrator.providers.native_store import NativeStoreError
 from orchestrator.providers.native_store_agy import (
     INDEX,
@@ -496,6 +497,28 @@ def test_lock_read_returns_the_id_held_by_the_child_of_the_given_pid(tmp_path, p
     wrapper = procs.wrapper(HOLD, str(presence / f"{C}.lock"), str(tmp_path / "ready"))
     _wait_for(tmp_path / "ready")
     assert agy_held_conversations(tmp_path, wrapper.pid) == frozenset({C})
+
+
+@pytest.mark.parametrize(("fd_order", "fd_error", "expected"), [
+    (["1", "0"], PermissionError, frozenset()),
+    (["0", "1"], FileNotFoundError, frozenset({C})),
+])
+def test_lock_read_discards_an_unreadable_observation_but_ignores_closed_fds(
+    tmp_path, monkeypatch, fd_order, fd_error, expected
+):
+    presence = _presence(tmp_path, C)
+
+    def readlink(path):
+        if path.endswith("/fd/0"):
+            raise fd_error("injected fd read failure")
+        return str(presence / f"{C}.lock")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native_store_agy, "_children", lambda _parent: [4242])
+        patch.setattr(native_store_agy.os, "listdir", lambda _path: fd_order)
+        patch.setattr(native_store_agy.os, "readlink", readlink)
+
+        assert agy_held_conversations(tmp_path, 1) == expected
 
 
 def test_lock_read_ignores_a_lock_held_by_a_grandchild(tmp_path, procs):
