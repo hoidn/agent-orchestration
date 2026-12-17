@@ -178,6 +178,16 @@ the same injected Ctrl+C propagated in 0.1 seconds and left no child.
 A child that ignored SIGTERM was reaped after SIGKILL. Normal waits
 still use `Popen.wait`.
 
+At `c441951ec` the clean-home full run passed 29,886 tests with 1,046
+skips and two expected failures. The [first hosted Python 3.11 job](https://github.com/hoidn/agent-orchestration/actions/runs/49960749601/job/153995125458)
+failed a terminal-helper deadline. The [retry](https://github.com/hoidn/agent-orchestration/actions/runs/49960749601/job/154008580224)
+passed that stage but failed both live observer CLI variants at seed
+`804744`. The automatic replay passed. On two local CPUs, 16 workers
+reproduced all three failures and one more observer failure in 84 cases
+(84 seconds). Four workers passed all 84 in 67 seconds. The hosted
+sample and unsampled suite now use four workers, matching the release
+contract job. The command-line tests keep their deadlines.
+
 ## Open defect for the second maintainer
 
 On the wheel built from `v0.4.0`, a dry run given a directory as its input

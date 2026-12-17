@@ -27,6 +27,9 @@ from tests.agent_session_shims import closed_path
 from tests.sampling import choose_seed, record_outcome
 
 
+# Sixteen workers starve the CLI stand-ins on hosted runners.
+BROAD_WORKERS = "4" if os.environ.get("GITHUB_ACTIONS") == "true" else "16"
+
 DETERMINISTIC = (
     "tests/test_packaging_contract.py",
     "tests/test_cli_defaults_and_help.py",
@@ -220,7 +223,7 @@ def sample(scratch: Path, output: Path, *, seed: int | None = None) -> int:
     if seed is None:
         seed = choose_seed(Path.cwd(), 10)[0]
     output.mkdir(parents=True, exist_ok=True)
-    command = ["-n", "16", "--dist=worksteal", "--sample", "10", "--sample-seed", str(seed)]
+    command = ["-n", BROAD_WORKERS, "--dist=worksteal", "--sample", "10", "--sample-seed", str(seed)]
     announce(f"Sample seed: {seed}. Replay with `--sample 10 --sample-seed {seed}`.")
     (output / "sample.json").write_text(json.dumps({"commit": git("rev-parse", "HEAD"),
                                                     "percent": 10, "seed": seed}) + "\n")
@@ -425,7 +428,7 @@ def main() -> int:
         if args.check == "release":
             package_status = package(scratch, args.output, install=True)
             frozen_status = tests("Frozen release runs", ["tests/test_release_recovery.py"], scratch)
-            test_status = tests("Unsampled suite", ["-n", "16", "--dist=worksteal"], scratch)
+            test_status = tests("Unsampled suite", ["-n", BROAD_WORKERS, "--dist=worksteal"], scratch)
             status = package_status or frozen_status or test_status
             if status or not args.retain_distributions:
                 return status

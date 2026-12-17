@@ -51,9 +51,11 @@ python -m scripts.ci.checks sample --output "$evidence"
 ```
 
 On a merged checkout, use the previous release commit for `base`. A failed
-sample stays failed even if its automatic replay passes. Reproduce it with
-`python -m pytest -q -n 16 --dist=worksteal --sample 10 --sample-seed SEED`
-using the recorded seed. Inspect skip reasons, fix the cause and rerun the
+sample stays failed even if its automatic replay passes. The sample and
+full suite use four workers on GitHub Actions and 16 locally. Reproduce a
+hosted sample with
+`python -m pytest -q -n 4 --dist=worksteal --sample 10 --sample-seed SEED -p scripts.ci.public_pytest`.
+Inspect skip reasons, fix the cause and rerun the
 same selection. For an intentional compiler change, independently review the
 changed outcomes and [identity rules](../specs/versioning.md#targets-and-identity)
 before recording the exact `compiler-delta.json` fingerprints in
