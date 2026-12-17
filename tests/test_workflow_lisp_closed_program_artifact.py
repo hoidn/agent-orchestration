@@ -39,6 +39,17 @@ VALUE = {"kind": "primitive", "name": "Value"}
 STRING = {"kind": "primitive", "name": "String"}
 
 
+def test_provider_admission_does_not_walk_opaque_literal_content() -> None:
+    from orchestrator.workflow_lisp.closed.artifact import _provider_templates
+
+    data = {"k": "perform", "class": "provider", "provider": "pi"}
+    tree = _tree(_halt(_lit(data, VALUE)), result=VALUE)
+    program = ClosedProgram.from_artifact(json.dumps(tree))
+
+    assert not program.sites
+    assert _provider_templates(program) == []
+
+
 def _closed(tree: dict) -> ClosedProgram:
     return ClosedProgram(
         tree=tree,

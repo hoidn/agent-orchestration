@@ -316,6 +316,7 @@ class _Tui:
         self.transport_root, self.env, self.bounds = Path(transport_root), dict(env), bounds
         self.control = ProviderExecutionControl()
         self.reservation = None
+        self._cleanup_proved = False
         self.backend = _TmuxInteractiveTerminalBackend()
         self.target: str | None = None
 
@@ -384,19 +385,32 @@ class _Tui:
 
     def close(self) -> None:
         """Step 8: SIGTERM to the TUI's group, SIGKILL after a short grace, the guarded kill of the server, and the
-        proof that both are gone (`recover_failed`); then the namespace is removed. A cleanup that cannot prove
-        absence is logged and its namespace kept; the step's own outcome stands. A second call does nothing."""
+        proof that both are gone (`recover_failed`); then the namespace is removed. A signal during removal retries
+        only that proved retirement, without probing a partially removed namespace."""
         if self.reservation is None:
             return
         reservation = self.reservation
-        adapter = InteractiveTerminalTurnQueueAdapter(self.transport_root, socket_root=self.transport_root,
-                                                      reservation=reservation, backend=self.backend)
-        evidence = adapter.recover_failed(reservation, deadline=time.monotonic() + self.bounds.cleanup)
-        self.reservation = None     # cleaned once; a signal that cut the cleanup short leaves it to run again
-        if not evidence.cleanup_complete:
-            logger.warning("[agy_fork_cleanup_unproved] %s: %s", reservation.path, evidence.error_code)
-            return
+        if not self._cleanup_proved:
+            adapter = InteractiveTerminalTurnQueueAdapter(self.transport_root, socket_root=self.transport_root,
+                                                          reservation=reservation, backend=self.backend)
+            evidence = adapter.recover_failed(reservation, deadline=time.monotonic() + self.bounds.cleanup)
+            if not evidence.cleanup_complete:
+                self.reservation = None
+                logger.warning("[agy_fork_cleanup_unproved] %s: %s", reservation.path, evidence.error_code)
+                return
+            self._cleanup_proved = True
         try:
             shutil.rmtree(reservation.path)
+        except FileNotFoundError as exc:
+            try:
+                os.lstat(reservation.path)
+            except FileNotFoundError:
+                pass  # a prior interrupted removal already retired the namespace
+            except OSError as stat_exc:
+                logger.warning("[agy_fork_namespace_kept] %s: %s", reservation.path, stat_exc)
+            else:
+                logger.warning("[agy_fork_namespace_kept] %s: %s", reservation.path, exc)
         except OSError as exc:
             logger.warning("[agy_fork_namespace_kept] %s: %s", reservation.path, exc)
+        self.reservation = None
+        self._cleanup_proved = False

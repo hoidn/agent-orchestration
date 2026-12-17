@@ -1189,6 +1189,53 @@ def test_a_cleanup_cut_short_by_a_signal_runs_again_while_registered(tmp_path, t
     assert (registered, alive(tui["pid"]), list(transport_root.iterdir())) == ([True, True], False, [])
 
 
+def test_namespace_removal_signal_retries_without_reprobing(tmp_path, transport_root, monkeypatch):
+    """A first signal during namespace removal retries retirement without probing its partial state."""
+    from types import SimpleNamespace
+    from orchestrator.providers import agy_fork, control
+
+    adapter = agy_fork.InteractiveTerminalTurnQueueAdapter
+    recoveries = []
+    original_recover = adapter.recover_failed
+
+    def recover(self, *args, **kwargs):
+        recoveries.append(bool(control._live_invocations))
+        return original_recover(self, *args, **kwargs)
+
+    monkeypatch.setattr(adapter, "recover_failed", recover)
+    original_shutil = agy_fork.shutil
+    original_rmtree = original_shutil.rmtree
+    retirements = []
+    partial_removals = []
+
+    def interrupt_rmtree(path, *args, **kwargs):
+        retirements.append(bool(control._live_invocations))
+        if len(retirements) == 1:
+            removed = next((entry for entry in Path(path).rglob("*") if entry.is_file()), None)
+            assert removed is not None
+            removed.unlink()
+            partial_removals.append(not removed.exists())
+            raise control.RunSignal(signal.SIGINT)
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(
+        agy_fork,
+        "shutil",
+        SimpleNamespace(which=original_shutil.which, rmtree=interrupt_rmtree),
+    )
+    with pytest.raises(control.RunSignal):
+        fork_step(tmp_path, transport_root, "default")
+
+    (tui,) = tuis(tmp_path / "w")
+    assert (
+        recoveries,
+        retirements,
+        partial_removals,
+        alive(tui["pid"]),
+        list(transport_root.iterdir()),
+    ) == ([True], [True, True], [True], False, [])
+
+
 SCREENS = ROOT / "tests" / "fixtures" / "agy_fork_screens"
 L1_SOURCE, L1_FORK = "6072ceee-9993-4d71-b08d-eb1088cb086f", "cc5dcd93-04ce-4e29-bc58-422614c96f87"
 
@@ -1321,12 +1368,15 @@ def test_three_sigints_during_the_step_end_the_run_at_once(tmp_path):
     """11. Three SIGINTs while the TUI is not ready: the run exits 130 at once and the TUI's group is ended. When the
     third lands before the cleanup has ended the tmux server, `resume` is refused `resume_attempt_process_alive`
     naming it (the SIGKILL test pins that refusal); either way `resume` then forks anew and commits."""
+    import shutil
     from tests.stand_in_kit import kill_processes_under
 
     root = agy_workspace(tmp_path / "w", FORK, mode="slow_start")
     seed_agy(root)
     process = start_run(root)
     (tui,) = wait_tuis(root, 1)
+    first = namespace(tui)
+    server = json.loads((first / "server.json").read_text())
     for _ in range(3):
         process.send_signal(signal.SIGINT)
         time.sleep(0.05)
@@ -1337,6 +1387,14 @@ def test_three_sigints_during_the_step_end_the_run_at_once(tmp_path):
     if resumed.returncode == 2:
         assert first_code(resumed) == "resume_attempt_process_alive", resumed.stderr
         resumed = _recover_after_kill(root)
+    elif first.exists():
+        # A third signal can exit after server death but before directory removal.
+        # Only the original, revoked namespace may remain after a successful retry.
+        assert resumed.returncode == 0 and f"resume {run_root(root).name}" not in stderr
+        assert not alive(server["server_pid"])
+        assert (first / "revoked").read_text() == server["adapter_token"]
+        assert no_leftovers(root) == ({"effects": []}, [], [str(first)])
+        shutil.rmtree(first)
     kill_processes_under(root, timeout=0)
     assert (resumed.returncode, len(headless_launches(root)), no_leftovers(root)) == (0, 1, CLEAN), resumed.stderr
 

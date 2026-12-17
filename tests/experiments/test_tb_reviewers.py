@@ -21,7 +21,10 @@ from tests.experiments import tb_reviewers_support as support
 
 REPO = Path(__file__).resolve().parents[2]
 KIT = REPO / "experiments" / "tb_reviewers"
-needs_bwrap = pytest.mark.skipif(shutil.which("bwrap") is None, reason="the launcher's mask needs bwrap")
+_MASK_AVAILABLE = shutil.which("bwrap") is not None and subprocess.run(
+    ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], capture_output=True,
+).returncode == 0
+needs_bwrap = pytest.mark.skipif(not _MASK_AVAILABLE, reason="the launcher's mask needs working Bubblewrap")
 
 
 @pytest.fixture(scope="module")
@@ -550,8 +553,8 @@ def test_an_unmetered_call_counts_at_least_its_reservation():
 @pytest.fixture(scope="module")
 def smoke_run(synthetic, tmp_path_factory):
     """The synthetic smoke run once on stand-ins, every call valid."""
-    if shutil.which("bwrap") is None:
-        pytest.skip("the launcher's mask needs bwrap")
+    if not _MASK_AVAILABLE:
+        pytest.skip("the launcher's mask needs working Bubblewrap")
     root = tmp_path_factory.mktemp("tbp1-smoke")
     bin_dir = support.install_standins(root / "bin", {"seed": "t"})
     saved = {name: os.environ.get(name) for name in ("PATH", "HOME")}

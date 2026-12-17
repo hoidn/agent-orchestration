@@ -5,10 +5,12 @@ import os
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 
 from experiments.seed_set import build_tasks as b
+from tests.experiments.seed_set_test_helpers import evaluate_with_fixture_disk_space
 
 MESSAGE = ("fix(calc): return the true sum and difference\n\n"
            "add and sub returned the wrong value for every pair of operands; both now follow the arithmetic.\n\n"
@@ -113,7 +115,7 @@ def built(history, tmp_path_factory):
     repo, _ = history
     candidate = b.mine(repo, "HEAD")[0][0]
     work = tmp_path_factory.mktemp("work")
-    return b.evaluate(candidate, work, runs=1), work / "pkgs" / candidate["commit"][:10]
+    return evaluate_with_fixture_disk_space(b, candidate, work, runs=1), work / "pkgs" / candidate["commit"][:10]
 
 
 def test_evaluated_package_passes_the_oracle(built):
@@ -165,7 +167,7 @@ def test_package_base_anchor_is_empty_and_upstream_has_no_tests(built):
 def test_package_hash_is_reproducible_from_the_same_commit(built, history, tmp_path):
     row, _ = built
     repo, _ = history
-    again = b.evaluate(b.mine(repo, "HEAD")[0][0], tmp_path, runs=1)
+    again = evaluate_with_fixture_disk_space(b, b.mine(repo, "HEAD")[0][0], tmp_path, runs=1)
     assert again["package_sha256"] == row["package_sha256"]
 
 
@@ -182,15 +184,35 @@ def test_candidate_whose_tests_call_a_provider_is_rejected(tmp_path):
     calls = "import subprocess\n" + NEW_TEST + (
         "\n\ndef test_reaches_a_provider():\n    subprocess.run(['claude', '-p', '--model', 'x'])\n")
     commit(repo, {"orchestrator/calc.py": FIXED, "tests/test_calc.py": calls}, MESSAGE, "2026-08-01T00:00:00+0000")
-    row = b.evaluate(b.mine(repo, "HEAD")[0][0], tmp_path / "work", runs=1)
+    row = evaluate_with_fixture_disk_space(b, b.mine(repo, "HEAD")[0][0], tmp_path / "work", runs=1)
     assert (row["reason"], row["note"]) == ("tests attempt a provider call", ["claude -p --model x"])
 
 
 def test_evaluate_leaves_the_callers_temporary_directory_and_path_unchanged(history, tmp_path):
     repo, _ = history
     before = (os.environ.get("TMPDIR"), os.environ["PATH"], tempfile.gettempdir())
-    b.evaluate(b.mine(repo, "HEAD")[0][0], tmp_path / "work", runs=1)
+    evaluate_with_fixture_disk_space(b, b.mine(repo, "HEAD")[0][0], tmp_path / "work", runs=1)
     assert (os.environ.get("TMPDIR"), os.environ["PATH"], tempfile.gettempdir()) == before
+
+
+@pytest.mark.parametrize("low_path", ["/", "/home"])
+def test_evaluate_refuses_when_a_monitored_filesystem_is_low(history, tmp_path, monkeypatch, low_path):
+    repo, _ = history
+    candidate = b.mine(repo, "HEAD")[0][0]
+    checked = []
+
+    def low_disk_usage(path):
+        checked.append(os.fspath(path))
+        free = b.MIN_FREE - 1 if os.fspath(path) == low_path else 2 * b.MIN_FREE
+        return SimpleNamespace(free=free)
+
+    monkeypatch.setattr(b, "shutil", SimpleNamespace(disk_usage=low_disk_usage))
+    row = b.evaluate(candidate, tmp_path / "work", runs=1)
+
+    assert (row["reason"], row["stop"]) == ("disk: under 20 GB free", True)
+    assert low_path in checked
+    if low_path == "/home":
+        assert checked == ["/", "/home"]
 
 
 def test_statement_repeating_an_added_line_is_rejected():
@@ -201,7 +223,8 @@ def test_statement_repeating_an_added_line_is_rejected():
 def test_withheld_form_of_the_package_passes_the_oracle(history, tmp_path):
     from experiments.seed_set import forms
     repo, _ = history
-    row = b.evaluate(b.mine(repo, "HEAD")[0][0], tmp_path, runs=1, withheld=forms.withhold)
+    row = evaluate_with_fixture_disk_space(b, b.mine(repo, "HEAD")[0][0], tmp_path, runs=1,
+                                           withheld=forms.withhold)
     assert (row["reason"], bool(row["withheld_sha256"])) == (None, True)
 
 
@@ -225,7 +248,7 @@ def three_checks(tmp_path_factory):
            "2026-08-01T00:00:00+0000")
     work = tmp_path_factory.mktemp("work")
     candidate = b.mine(repo, "HEAD")[0][0]
-    return repo, b.evaluate(candidate, work, runs=1), work / "pkgs" / candidate["id"]
+    return repo, evaluate_with_fixture_disk_space(b, candidate, work, runs=1), work / "pkgs" / candidate["id"]
 
 
 def test_three_checks_and_two_existing_tests_give_five_function_nodes_and_no_file_node(three_checks):

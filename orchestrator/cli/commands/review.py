@@ -62,6 +62,7 @@ from orchestrator.observability.review_report import (
     severity_counts,
     usage_line,
 )
+from orchestrator.providers.host_access import HostProviderWarnings
 from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 
@@ -101,6 +102,7 @@ class Signals:
         self.received: int | None = None
         self.child: subprocess.Popen[bytes] | None = None
         self.deferred = False
+        self.host_provider_warnings = HostProviderWarnings()
 
     def __call__(self, signum: int, _frame: Any) -> None:
         if not self.deferred:
@@ -250,6 +252,7 @@ def _engine(folder: Path, signals: Signals, *argv: str) -> tuple[int, list[str]]
                 log.write(line)
                 log.flush()
                 lines.append(line.decode("utf-8", errors="replace").rstrip("\n"))
+                signals.host_provider_warnings.relay(lines[-1])
                 _progress(folder, lines[-1])
             return child.wait(), lines
         finally:

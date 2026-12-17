@@ -114,8 +114,7 @@ def plan_workflow(args: Namespace) -> int:
     providers, commands = _write_planner_manifests(bindings, plan_dir)
     reference = planning.reference_text(REFERENCE.read_text(encoding="utf-8"), bindings)
     print(f"planning with {bindings.planner['template']} {bindings.planner['model']} {bindings.planner['effort']}, "
-          "at most 5 drafts; the planner runs unconfined, with your permissions, and may read and write outside "
-          "this directory", file=sys.stderr)
+          "at most 5 drafts", file=sys.stderr)
     from orchestrator.cli.commands.run import run_workflow
     with contextlib.redirect_stdout(io.StringIO()):  # the planning run's result line is the planner's own text
         outcome = run_workflow(_run_args(args, PLANNER, "planner::run", providers, commands, {

@@ -349,10 +349,8 @@ def test_confined_run_ref_provider_walker_recognizes_phased_class(tmp_path: Path
         refuse_confined_run_ref_sites,
     )
 
-    effect = _provider_effect(_compile(tmp_path / "phased239.orc", _source("2.40")))
-    program = SimpleNamespace(tree={"children": {
-        "child": {"entry": "workflow:child::run", "body": effect},
-    }})
+    child = _compile(tmp_path / "phased239.orc", _source("2.40"))
+    program = SimpleNamespace(tree={"children": {"child": child.tree}})
     with pytest.raises(ConfinedRunRefUnavailable) as excinfo:
         refuse_confined_run_ref_sites(program)
     assert excinfo.value.code == "run_ref_provider_transport_unavailable"

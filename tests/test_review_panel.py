@@ -396,6 +396,8 @@ def test_dead_reviewer_is_retried_once_then_the_report_is_marked_incomplete(tmp_
     done = _review(world, "note.md")
 
     assert done.returncode == 1
+    assert done.stderr.count("[provider_host_access]") == 3
+    assert "[provider_host_access]" not in done.stdout
     assert [row["seat"] for row in _launches(world)].count("gemini") == 2
     assert "orchestrator review --resume note.review" in done.stdout
     report = _report(world)

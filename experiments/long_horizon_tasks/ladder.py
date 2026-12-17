@@ -2731,7 +2731,8 @@ def record_resume(ctx, args):
         with open(ctx.root / "clearings.jsonl", "a") as fh:
             fh.write(json.dumps({"threshold": name, "date": args.date, "at": time.time(), "counts": over[name]}) + "\n")
     tranche_event(ctx.root, "resume", by="a person", clears=clears or None, date=args.date)
-    print(f"resumed{f', {', '.join(clears)} cleared by the ruling of {args.date}' if clears else ''}")
+    detail = f", {', '.join(clears)} cleared by the ruling of {args.date}" if clears else ""
+    print(f"resumed{detail}")
     return 0
 
 

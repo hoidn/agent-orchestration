@@ -1,0 +1,4 @@
+{
+  "seed": {"stable_command": ["/bin/sh", "probe.sh", "seed"], "closure": ["probe.sh"]},
+  "finish": {"stable_command": ["/bin/sh", "probe.sh", "finish"], "closure": ["probe.sh"]}
+}

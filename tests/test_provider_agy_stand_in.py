@@ -610,12 +610,13 @@ def test_question_ended_from_outside_appends_a_canceled_result(pane):
 # ---- the turn's end, held or not ---------------------------------------------------------------------------------
 
 def _waits_then_runs_a_turn_of_its_own(p: Pane, cid: str) -> list[dict]:
-    """The samples of the wait between the reply and the report's row; asserts the turn of its own after it."""
+    """Measure outstanding work from the index transition, which follows the reply."""
     samples = p.watch(cid, lambda s: s["status"] == DONE and s["row"] == (IDLE_ROW, 0), "the final done")
-    wait = after(samples, lambda s: REPLY in s["labels"], lambda s: "SYSTEM_MESSAGE" in s["labels"])
+    wait = after(samples, lambda s: REPLY in s["labels"] and s["row"] == (IDLE_ROW, 1),
+                 lambda s: "SYSTEM_MESSAGE" in s["labels"])
     assert (wait[-1]["t"] - wait[0]["t"] >= 4, p.labels(cid)[-2:], samples[-1]["statuses"]) == (
         True, ["SYSTEM_MESSAGE", REPLY], [AUTH, IDLE, WORKING, DONE])
-    return [s for s in wait if s["t"] - wait[0]["t"] >= 0.5]
+    return wait
 
 
 def test_bg_after_end_stays_working_with_the_row_not_fully_idle(pane):

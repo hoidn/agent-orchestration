@@ -16,7 +16,7 @@ client still sends, so that it reads the refusal). In order, before any body byt
   many connections"). A slot with its own socket (below) is known on that socket only ("unknown token").
 Then, holding the slot (one request in flight per slot; a second waits for the first to be metered, then
 "slot busy" after the wait): the body, read within its time ("request timed out"), is strict JSON (UTF-8, no
-duplicate key at any depth, no NaN: "request malformed"); its top-level keys are recorded ("field not
+duplicate key at any depth, no NaN, at most 1,000 nested objects/arrays: "request malformed"); its top-level keys are recorded ("field not
 allowed"); `model` is the exact id ("model not allowed"); `stream`, `max_tokens` and the effort hold recorded
 values ("field not allowed"); every tool has an `input_schema` and no `type` ("provider-side tool refused"), a
 recorded name, and only the keys recorded for that name in its definition and its schema's top level ("tool not
@@ -138,6 +138,7 @@ SOURCES = ("base64", "text", "content")  # a content block's source the vendor r
 LOGGED = ("retry-after", "x-should-retry", "request-id", "content-encoding")
 READ = 65536
 MAX_BODY = 64 << 20  # bytes of request body
+MAX_JSON_DEPTH = 1_000  # nested object/array levels in an admitted request
 MAX_HEADER_BYTES = 32 << 10  # bytes of request header names and values together
 MAX_CONNECTIONS = 16  # open connections from a relay, per socket (the main one, and each slot's own)
 SLOT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a slot with its own socket: a plain directory name
@@ -251,10 +252,29 @@ def _no_constant(name):
     raise ValueError(f"{name} is not JSON")
 
 
+def _reject_excessive_json_depth(value):
+    """Bound nesting even when the interpreter's JSON parser accepts deep input."""
+    stack = [iter((value,))]
+    while stack:
+        try:
+            current = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if type(current) not in (dict, list):
+            continue
+        if len(stack) > MAX_JSON_DEPTH:
+            raise ValueError("JSON nesting depth exceeds limit")
+        children = current.values() if type(current) is dict else current
+        stack.append(iter(children))
+
+
 def parse_body(body):
     """The request body as strict JSON: UTF-8 without a BOM, no duplicate key at any depth, no NaN."""
     try:
-        return json.loads(body.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_no_constant)
+        value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_no_constant)
+        _reject_excessive_json_depth(value)
+        return value
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise Refusal("request malformed") from None
 

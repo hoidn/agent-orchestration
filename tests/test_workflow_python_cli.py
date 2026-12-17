@@ -568,6 +568,8 @@ def test_two_turn_and_forked_calls_match_the_hand_written_workflow(tmp_path: Pat
                                    env=_env(python, []), capture_output=True, text=True, check=False, timeout=300)
 
     assert (by_hand.returncode, by_python.returncode) == (0, 0), by_hand.stderr + by_python.stderr
+    assert by_python.stderr.count("[provider_host_access]") == 1
+    assert "'claude_unrestricted_workspace'" in by_python.stderr and "[provider_host_access]" not in by_python.stdout
     assert committed_value(orc) == committed_value(python)
     assert _entry_signature(FrontendBuildRequest(
         source_path=orc / "main.orc", source_roots=(orc,), workspace_root=orc,

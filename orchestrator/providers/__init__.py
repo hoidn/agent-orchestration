@@ -4,6 +4,8 @@ Provider management module for the orchestrator.
 Provides registry, executor, and types for managing and executing provider templates.
 """
 
+from importlib.util import find_spec
+
 from .types import (
     CallPolicyBinding,
     InteractiveSessionSupport,
@@ -19,12 +21,10 @@ from .types import (
 )
 from .registry import ProviderRegistry
 from .session_transport import (
-    CodexExecJsonlAccumulator,
     SessionIdentitySnapshot,
     SessionTransportAccumulator,
     create_session_transport_accumulator,
 )
-from .omp_transport import OmpJsonStdoutAccumulator
 from .control import ProviderCancellationResult, ProviderExecutionControl
 from .observation import (
     ProviderObservationError,
@@ -62,11 +62,9 @@ __all__ = [
     "ProviderSessionSupport",
     "InputMode",
     "ProviderRegistry",
-    "CodexExecJsonlAccumulator",
     "SessionIdentitySnapshot",
     "SessionTransportAccumulator",
     "create_session_transport_accumulator",
-    "OmpJsonStdoutAccumulator",
     "ProviderCancellationResult",
     "ProviderExecutionControl",
     "ProviderObservationError",
@@ -85,3 +83,19 @@ __all__ = [
     "load_provider_phase_isolation_policy",
     "validate_provider_phase_isolation_policy",
 ]
+
+
+if find_spec(f"{__name__}.bundled") is not None:
+    __all__.extend(["CodexExecJsonlAccumulator", "OmpJsonStdoutAccumulator"])
+
+
+def __getattr__(name: str):
+    if name == "CodexExecJsonlAccumulator":
+        from .bundled.codec import CodexExecJsonlAccumulator
+
+        return CodexExecJsonlAccumulator
+    if name == "OmpJsonStdoutAccumulator":
+        from .omp_transport import OmpJsonStdoutAccumulator
+
+        return OmpJsonStdoutAccumulator
+    raise AttributeError(name)

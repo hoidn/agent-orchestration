@@ -27,18 +27,34 @@ one trial (unit = (task, trial number)), which is what a paid evaluation sees.
 Depends on: `tb_study/simulator.py` and its `coded/` data, read only; `search.Obs`. State: a per-World cache
 of each candidate's outcome per task.
 """
+from __future__ import annotations
+
 import hashlib
+import importlib
 import random
 import sys
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from experiments.harness_evolution.paths import study
 from experiments.harness_evolution.search import Obs
 
+if TYPE_CHECKING:
+    import simulator as sim
+
 STUDY = study()
-sys.path.insert(0, str(STUDY))      # the study's simulator is imported in place, never copied
-import simulator as sim  # noqa: E402
+
+
+@cache
+def simulator() -> Any:
+    """Load the study-owned simulator only when a real board operation needs it."""
+    study_path = str(STUDY)
+    if study_path in sys.path:
+        sys.path.remove(study_path)
+    sys.path.insert(0, study_path)  # import in place; never copy the study module
+    return importlib.import_module("simulator")
 
 FUSION, OPUS, CARBON, ASTRA62 = "9ab09ca7", "24f711aa", "11495d14", "2ee86a5a"
 # The study's pool without the leader's product: entries this project could run as arms (no Fable model).
@@ -51,7 +67,7 @@ THRESHOLDS = (0.4, 0.5, 0.6)
 
 
 def load_board(with_leader: bool = False) -> sim.Board:
-    return sim.Board.load("+".join([OPUS, ASTRA62, CARBON] + ([FUSION] if with_leader else [])))
+    return simulator().Board.load("+".join([OPUS, ASTRA62, CARBON] + ([FUSION] if with_leader else [])))
 
 
 def key(genome) -> str:
@@ -70,6 +86,7 @@ def leaves(genome) -> list[str]:
 
 def build(genome, board: sim.Board):
     """The simulator policy a genome denotes."""
+    sim = simulator()
     kind = genome[0]
     if kind == "arm":
         return sim.Arm(genome[1])

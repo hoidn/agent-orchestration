@@ -10,6 +10,73 @@ descriptions below are historical, not an evaluated port. Native
 The mapping snippets describe validated Core/provider shapes; YAML fences are
 schema notation, not authored workflow files.
 
+## Provider access decision
+
+**Current behavior.** Ordinary evaluated provider calls inherit host access
+and warn on stderr before launching each template for the first time in an
+invocation. See the [CLI migration](cli.md#provider-access-migration).
+The low-level launch helpers issue this warning for prepared provider templates.
+Raw invocations preserve their existing diagnostic streams.
+The built-in `codex` and `codex_gpt55` templates and their plain and metered
+aliases bypass Codex's approval and sandbox checks. The `agy` defaults also
+skip permission checks. Use trusted inputs and workspaces only. See the
+[threat model](security.md#provider-access-threat-model).
+
+**Designed change for evaluated run and resume.** Before choosing a launcher,
+resolve [operator authority](cli.md#provider-access-migration) into
+`provider_access.v1` for programs that can invoke a provider. Its modes are
+`isolated` and `unrestricted`. The closed `provider_phase_isolation.v1`
+policy and the workflow's model, effort and delivery settings remain separate.
+
+- Check the entire program including untaken branches before any effect.
+  On resume check the original program, all accepted revisions and the
+  proposed program against the recorded mode before accepting a plan or
+  repairing the journal. A command-only run has no provider mode and cannot
+  add its first provider. Any provider-capable program in a legacy run's
+  lineage counts as host history, even after removal of the last provider
+  site. A mandatory policy may block continuation. Changing modes requires
+  a new run. Record mode in a new [run header](state.md#run-header-runjson)
+  version that older binaries reject before writing.
+- Carry the decision through preparation to every dispatch and retry.
+  Check the resolved template and actual launch, including direct,
+  interactive and fork helpers. Reject missing or conflicting authority.
+  At enforcement remove approval and sandbox bypasses from ordinary defaults
+  and all aliases, including plain, metered, fresh, resume and interactive
+  variants. Retained bypass templates require explicit host consent.
+
+**Initial isolated profile.** Admit only qualified combinations of host,
+backend, sealed environment, adapter, CLI and transport. Allow only serial,
+fresh, single-turn provider effects with closed input and a typed scalar
+bundle under the [product and input rules](security.md#isolated-product-and-inputs).
+Reject commands, nested workflows, parallel calls, observers, agent or
+persistent sessions, phased or two-turn delivery and unsupported wrappers.
+Begin with a credential-free stand-in. Evaluated preparation supplies no step
+secrets. A policy list alone grants none. Subscription tokens stay on the host.
+
+- Bind backend, environment, product, deployment, policy and network review
+  identities to the header. Allocate the attempt durably before scratch
+  creation.
+- For the evaluated attempt's `result_path` (`effects/<hash>/attempt-<n>/result.json`),
+  use `<product>/.orchestrate/<result_path>` in the digested and delivered
+  prompt, `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` and replay. Mount fresh scratch
+  at its parent in the child. After proving process quiescence,
+  the [broker](io.md#provider-phase-isolated-bundle-brokerage) publishes to
+  `result_path` relative to the held product runtime descriptor. Validate
+  those bytes. Bind the [transfer journal](state.md#provider-isolation-bundle-transfer-journal),
+  target identity, digest and disposition to that effect and ordinal in the
+  controller's attempt evidence. Never read a second host result by name.
+- Refuse program edits, plan acceptance, invalidation, snapshots, forks and
+  tuning of isolated runs. Reject `invalidated` and `rebased` records
+  during journal reduction before they can retire any attempt. Reconcile
+  launch, quiescence and transfer evidence for every original ordinal
+  before redispatch. Finish a provable transfer without relaunch,
+  rotate invalid results before retry and stop on ambiguity. Only
+  complete evidence and a valid typed result permit a commit in
+  `memo.jsonl`. Reuse active commits without dispatch and leave a completed
+  replay unchanged. The derived `state.json` cannot authorize recovery.
+
+## Provider execution
+
 - Provider attempt lifecycle
   - At-least-once recovery applies to a validated interrupted in-flight
     ordinary, session, or phased provider visit.
@@ -191,7 +258,10 @@ schema notation, not authored workflow files.
     binding. They emit one validated final assistant JSON value, and the parent
     materializes it only into an absent leaf using descriptor-relative
     no-follow traversal and exclusive creation; an existing or
-    provider-planted leaf fails closed.
+    provider-planted leaf fails closed. The [OMP decoder](../orchestrator/providers/omp_protocol.py)
+    rejects JSON with more than 1,000 nested arrays and objects, including
+    inside unknown events. The Python decoder can reject shallower input
+    when it reaches its own recursion limit.
   - On the target-2.35 evaluated route (rule R2 of the
     [evaluated-execution design](../docs/design/workflow_lisp_evaluated_execution.md#94-the-request-contract))
     a provider receives `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the absolute,
@@ -453,11 +523,11 @@ schema notation, not authored workflow files.
     closure. Provider entrypoints receive the same non-executing shebang/ELF
     closure validation before launch; discovery never runs `ldd` or executes
     the target in the controller namespace.
-  - Omitting the policy preserves the current unrestricted provider launcher,
-    environment inheritance, and security claim. Once public run/resume
-    integration is present, a required policy must fail before provider launch
-    whenever its environment, backend, or requested capability cannot be
-    enforced; it may never warn and fall back to the unrestricted launcher.
+  - This policy has no optional or unrestricted mode. Today, omitting it
+    preserves the host launcher's environment inheritance. Under the staged
+    [access decision](#provider-access-decision), omission cannot authorize
+    that launcher. A required policy whose environment, backend or requested
+    capability cannot be enforced must stop execution before launch.
   - Direct provider credentials are exactly the intersection of
     `process_environment.credential_env` and the provider step's declared
     `secrets`. A policy-listed name that the step did not declare is not
@@ -1035,7 +1105,8 @@ schema notation, not authored workflow files.
 - Examples
 - Claude: `command: ["claude","-p","${PROMPT}","--model","${model}"]`, defaults `{ model: "claude-opus-4-6" }`.
 - Claude summary alias: `command: ["claude","-p","${PROMPT}","--model","${model}"]`, defaults `{ model: "claude-sonnet-4-6" }`.
-- Codex CLI: `command: ["codex","exec","--dangerously-bypass-approvals-and-sandbox","--model","${model}","--config","model_reasoning_effort=${reasoning_effort}"]`, `input_mode: 'stdin'` (prompt via stdin).
+- Codex reads the prompt from stdin. The [template reference](#provider-templates--quick-reference)
+  documents which built-ins bypass the CLI's permission checks.
 - Canonical Codex session-capable CLI (v2.10/v2.16):
   `session_support.fresh_command: ["codex","exec","--json",...]`,
   `session_support.resume_command:
@@ -1131,12 +1202,6 @@ providers:
       model: "claude-opus-4-6"
   gemini:
     command: ["gemini", "-p", "${PROMPT}"]
-  codex:
-    command: ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--model", "${model}", "--config", "model_reasoning_effort=${reasoning_effort}"]
-    input_mode: "stdin"
-    defaults:
-      model: "gpt-5.5"
-      reasoning_effort: "high"
 ```
 
 Core provider-step mapping (schema notation, not authored workflow source):
@@ -1152,10 +1217,10 @@ steps:
   - name: ManualCommand
     command: ["claude", "-p", "Special prompt", "--model", "claude-opus-4-1-20250805"]
 
-  - name: PingWithCodex
-    provider: "codex"
+  - name: Ping
+    provider: "gemini"
     input_file: "prompts/ping.md"
-    output_file: "artifacts/codex/ping_output.txt"
+    output_file: "artifacts/ping_output.txt"
 ```
 
 Parameter handling: If a provider template does not reference a given `provider_params` key, the parameter is ignored with a debug log entry; not a validation error.

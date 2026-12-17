@@ -13,7 +13,6 @@ dialog, timeout, fable (a Fable model reported).
 """
 
 import json
-import sys
 import tarfile
 import uuid
 from io import BytesIO
@@ -148,7 +147,9 @@ def install_standins(bin_dir, plan=None):
     bin_dir = Path(bin_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
     for name in ("claude", "codex", "agy"):
-        (bin_dir / name).write_text(f"#!{sys.executable}\n" + STANDIN)
+        # The launcher's mount mask can hide the test interpreter. These
+        # stdlib-only scripts use the system Python from the retained root.
+        (bin_dir / name).write_text("#!/usr/bin/python3\n" + STANDIN)
         (bin_dir / name).chmod(0o755)
     write_plan(bin_dir, plan or {})
     return bin_dir

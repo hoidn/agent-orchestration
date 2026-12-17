@@ -1082,7 +1082,8 @@ The current figure is under [Progress by the weight table](#progress-by-the-weig
 | [Substrate maintenance track](2026-07-26-substrate-maintenance-track.md) | Close as superseded by evaluated execution |
 | LSP [P-series](2026-07-30-lsp-frontend-prerequisites-p-series-roadmap.md) and [L6](2026-07-31-workflow-lisp-language-server-l6-utility-roadmap.md) | Close |
 | [OMP roadmap](2026-08-14-omp-integration-design-and-roadmap.md) OMP-I2 | Drop |
-| Confined provider children, provider-phase isolation, typed program gates C2, MLEvolve architecture, private-runtime C2–C6, write-once W4 | Drop or archive |
+| Ordinary provider execution in evaluated `run` and `resume` | Reopen under the [maintainability and provider isolation roadmap](2026-12-16-maintainability-and-provider-isolation-roadmap.md). Qualification is per configuration. |
+| Confined provider children, other provider-phase isolation work, typed program gates C2, MLEvolve architecture, private-runtime C2–C6, write-once W4 | Drop or archive |
 | Rest of the [backlog](../backlog/README.md) | Archive |
 | Live cumulative campaigns; the natural-difficulty iteration loop | Stop |
 

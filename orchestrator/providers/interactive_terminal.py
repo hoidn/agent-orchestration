@@ -18,6 +18,7 @@ import uuid
 
 from . import _interactive_terminal_lifecycle as lifecycle
 from ._interactive_terminal_lifecycle import InteractiveTerminalReservation
+from .host_access import HostProviderWarnings
 
 from orchestrator._common.validation import (
     is_finite_positive_number,
@@ -1069,6 +1070,7 @@ class InteractiveTerminalTurnQueueAdapter:
         wait: Callable[[float], None] = time.sleep,
         poll_interval_sec: float = 0.05,
         operation_timeout_sec: float = 5.0,
+        host_provider_warnings: HostProviderWarnings | None = None,
     ) -> None:
         if not is_finite_positive_number(poll_interval_sec):
             raise ValueError("poll_interval_sec must be positive")
@@ -1098,6 +1100,7 @@ class InteractiveTerminalTurnQueueAdapter:
                 pass
         self._reservation = reservation
         self._backend = backend or _TmuxInteractiveTerminalBackend()
+        self._host_provider_warnings = host_provider_warnings or HostProviderWarnings()
         self._monotonic = monotonic
         self._wait = wait
         self._poll_interval_sec = float(poll_interval_sec)
@@ -1221,6 +1224,9 @@ class InteractiveTerminalTurnQueueAdapter:
                     env=dict(invocation.env),
                     timeout_sec=start_server_timeout,
                 )
+                policy = invocation.prepared_provider_policy
+                if policy is not None:
+                    self._host_provider_warnings.before_launch(policy.provider_name)
                 target = self._backend.start_pane(
                     self._socket_path,
                     self._session_name,

@@ -11,7 +11,7 @@ import stat
 import time
 from typing import Iterator
 
-from orchestrator.providers.omp_launch_fs import LaunchFsError, open_dir_no_follow
+from orchestrator._common.safe_tree import SafeTreeError, open_directory
 
 _LOCK_OPEN_FLAGS = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
 
@@ -143,8 +143,8 @@ def _open_root_no_follow(run_root: Path) -> int:
     """Open a run root component-wise no-follow (absolute path required)."""
     absolute = os.path.abspath(os.fspath(run_root))
     try:
-        return open_dir_no_follow(absolute)
-    except LaunchFsError as exc:
+        return open_directory(absolute)
+    except SafeTreeError as exc:
         raise OSError(f"cannot open run root {run_root}: {exc}") from exc
 
 
@@ -209,8 +209,8 @@ def reserved_run_writer_lock(
     """
     root = Path(run_root)
     try:
-        dir_fd = open_dir_no_follow(os.path.abspath(os.fspath(root)))
-    except LaunchFsError as exc:
+        dir_fd = open_directory(os.path.abspath(os.fspath(root)))
+    except SafeTreeError as exc:
         raise ReservedRunRootError(
             root, f"cannot be opened no-follow: {exc}") from exc
     try:
@@ -244,10 +244,10 @@ def run_root_matches_fd(run_root: Path, dir_fd: int) -> bool:
     write (StateManager.initialize and friends).
     """
     try:
-        check_fd = open_dir_no_follow(
+        check_fd = open_directory(
             os.path.abspath(os.fspath(run_root))
         )
-    except LaunchFsError:
+    except SafeTreeError:
         return False
     try:
         expected = os.fstat(dir_fd)

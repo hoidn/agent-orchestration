@@ -26,6 +26,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from orchestrator.providers.control import signals_end_calls
 from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.host_access import HostProviderWarnings
 from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal, forks_in_tui
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
 from .prompts import is_two_turn
@@ -61,7 +62,8 @@ def observation_backend():
     return None
 
 
-def provider_executor_for_run(workspace, run_root, *, agents_present: bool):
+def provider_executor_for_run(workspace, run_root, *, agents_present: bool,
+                              host_provider_warnings: HostProviderWarnings):
     """One executor per run; observation only for agent-bearing programs (R2), best-effort, never changing execution."""
     manager = None
     if agents_present:
@@ -72,7 +74,7 @@ def provider_executor_for_run(workspace, run_root, *, agents_present: bool):
         except Exception as exc:
             logger.warning("[provider_observation] disabled: %s", type(exc).__name__)
     return ProviderExecutor(workspace, ProviderRegistry(), provider_observation_enabled=manager is not None,
-                            observation_manager=manager), manager
+                            observation_manager=manager, host_provider_warnings=host_provider_warnings), manager
 
 
 @signals_end_calls()
@@ -120,6 +122,7 @@ def execute_pure_run(
             return 0, before.terminal.data["value"]
 
         provider_executor = None
+        host_provider_warnings = HostProviderWarnings()
 
         def handle(node, operands, identity, owner, reader, *, launch_workspace=None):
             nonlocal provider_executor, views
@@ -132,7 +135,8 @@ def execute_pure_run(
                     authority.memo_path, checked_site_classes, run_files=authority.run_files).active_commits)
             if needs_provider and provider_executor is None:
                 provider_executor, manager = provider_executor_for_run(workspace, authority.run_root,
-                    agents_present=not {"agent", "agent_turn"}.isdisjoint(checked_site_classes.values()))
+                    agents_present=not {"agent", "agent_turn"}.isdisjoint(checked_site_classes.values()),
+                    host_provider_warnings=host_provider_warnings)
                 views = AgentViews(manager)
             return _execute_effect(
                 authority,
@@ -156,7 +160,8 @@ def execute_pure_run(
             )
 
         handler = _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
-            checked_site_classes, run_files, workspace_files, stream_output, confined, chat, interactive)
+            checked_site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
+            confined, chat, interactive)
         try:
             value = evaluate_closed_program(
                 authority.program,
@@ -207,8 +212,8 @@ def _reported_refusal(exc, on_error):
 
 
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
-                       site_classes, run_files, workspace_files, stream_output, confined=None, chat=False,
-                       interactive=False):
+                       site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
+                       confined=None, chat=False, interactive=False):
     from .parallel import ParallelCoordinator, has_parallel
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
@@ -217,7 +222,8 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
     frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
-        confined=confined, chat=chat, interactive=interactive), frontiers=frontiers)
+        confined=confined, chat=chat, interactive=interactive), frontiers=frontiers,
+        host_provider_warnings=host_provider_warnings)
 
 
 def _can_append_failure_terminal(exc):

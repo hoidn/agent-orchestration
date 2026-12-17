@@ -1,10 +1,11 @@
 """A running call's attempt files grow while it runs and end with the bytes they held before the change (design V1).
 
-Everything runs through the public command line with the stand-in kit (`tests/stand_in_kit.py`) on a closed PATH.
+CLI tests run with the stand-in kit (`tests/stand_in_kit.py`) on a closed PATH.
 """
 from __future__ import annotations
 
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from orchestrator.exec.step_executor import StepExecutor
+from orchestrator.providers.control import RunSignal
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 
 LINES = b"item0: line one\nitem0: line two\n"
@@ -304,6 +306,28 @@ def test_a_drain_that_outlasts_the_timeout_returns_124_and_ends_the_descendant(t
         time.sleep(0.05)
 
     assert (result.exit_code, time.monotonic() - started < 10, alive(descendant)) == (124, True, False)
+
+
+def test_command_reaps_child_when_popen_wait_is_interrupted(tmp_path: Path, monkeypatch) -> None:
+    command = [sys.executable, "-c", "import time; time.sleep(2)"]
+    original_wait = subprocess.Popen.wait
+    children = []
+
+    def interrupt_first_wait(process, *args, **kwargs):
+        if process.args != command:
+            return original_wait(process, *args, **kwargs)
+        assert not children, "cleanup retried the interrupted Popen.wait"
+        children.append(process)
+        raise RunSignal(signal.SIGINT)
+
+    monkeypatch.setattr(subprocess.Popen, "wait", interrupt_first_wait)
+    with pytest.raises(RunSignal) as caught:
+        StepExecutor(tmp_path).execute_command("interrupted", command)
+
+    assert caught.value.signum == signal.SIGINT
+    child, = children
+    with pytest.raises(ChildProcessError):
+        os.waitpid(child.pid, 0)
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM], ids=lambda s: s.name)

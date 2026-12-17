@@ -11,10 +11,8 @@ import os
 import pytest
 
 from orchestrator.providers.executor import ProviderExecutor
-from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.workflow.evaluated import effect_inputs
 from orchestrator.workflow.evaluated import runtime
-from orchestrator.workflow.evaluated import attempts
 from orchestrator.workflow.evaluated.authority import load_run_authority, publish_run_authority
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import read_memo
@@ -108,15 +106,17 @@ def test_provider_started_is_synced_before_mkdir_and_single_preparation(tmp_path
 
 
 def test_provider_run_placeholder_fails_reserved_attempt_without_dispatch(tmp_path, monkeypatch):
-    original = ProviderRegistry._load_builtin_providers
+    from orchestrator.providers.bundled import adapter
 
-    def templates(registry):
-        providers = original(registry)
+    original = adapter.make_templates
+
+    def templates():
+        providers = original()
         for name in ("codex", "codex_metered"):     # `codex` launches `codex_metered` (design M1)
             providers[name] = replace(providers[name], command=[*providers[name].command, "${run.id}"])
         return providers
 
-    monkeypatch.setattr(ProviderRegistry, "_load_builtin_providers", templates)
+    monkeypatch.setattr(adapter, "make_templates", templates)
     with _run(tmp_path, monkeypatch) as (built, authority):
         assert _execute(tmp_path, built, authority) == (1, None)
         snapshot = _snapshot(built, authority)

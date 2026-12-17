@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import socket
 import stat
+from types import SimpleNamespace
 import unicodedata
 
 import pytest
@@ -521,14 +522,12 @@ def test_fstat_failure_closes_every_opened_descriptor(
         opened.append(descriptor)
         return descriptor
 
-    monkeypatch.setattr(safe_tree.os, "open", recording_open)
-    monkeypatch.setattr(
-        safe_tree.os,
-        "fstat",
-        lambda _fd: (_ for _ in ()).throw(
-            OSError(errno.EIO, "injected fstat failure")
-        ),
+    patched_os = SimpleNamespace(**vars(safe_tree.os))
+    patched_os.open = recording_open
+    patched_os.fstat = lambda _fd: (_ for _ in ()).throw(
+        OSError(errno.EIO, "injected fstat failure")
     )
+    monkeypatch.setattr(safe_tree, "os", patched_os)
     fd = _tree_descriptor(tmp_path)
     try:
         with pytest.raises(SafeTreeRejectionError):

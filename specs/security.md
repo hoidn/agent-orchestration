@@ -14,10 +14,77 @@
 
 Note: These safety checks apply to paths the orchestrator resolves (e.g., `input_file`, `output_file`, `depends_on`, `wait_for`). Child processes invoked by `command`/`provider` can read/write any locations permitted by the OS; use OS/user sandboxing if stricter isolation is required. This applies to ordinary host commands/providers and path-mode children while provider-phase isolation integration is pending: packaging the versioned policy schema by itself does not change process authority. The separately admitted command-only `run_ref_confinement.v1` workflow-child profile below has its own OS boundary. A frozen command closure ([Step IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen closures") is detection, not confinement: it refuses a command whose declared files changed since the run started, and does not stop an agent, which runs as the same user, from writing them, the run root or the interpreter. A process an agent leaves running can replace a frozen file after the comparison and restore it before the command exits, and the record then shows the baseline digest. Files the check reads without declaring them, a script the stable command reaches as a dotted `-m` module, by an absolute path outside the workspace or through a wrapper script, a module of the same name beside the script, `usercustomize` under the home directory, the interpreter and what is on `PATH` are not covered. `run.json` holds the baseline, and the agent can write it. A new `run` after a tamper takes the weakened bytes as its baseline.
 
+## Provider access threat model
+
+**Current behavior.** Ordinary evaluated `run` and `resume` trust providers
+with host access and warn on stderr before dispatch. A provider can read or change the operator's files,
+including run evidence. Some templates bypass their CLI's permission checks.
+The standalone isolation backend and result broker do not protect these runs.
+See the [proposed change of default](cli.md#provider-access-migration).
+
+**Designed boundary for an isolated call.** Trust the operator, controller,
+host kernel, verified Bubblewrap launch chain and sealed bootstrap, including
+its interpreter and startup files. The operator must prevent other host
+processes from changing the admitted product or snapshot during a call.
+Digests identify reviewed bytes. Treat the provider, its descendants and
+every returned file as untrusted.
+
+- Each fresh call can edit the candidate product, see its rendered prompt
+  and declared inputs, and write to its own private result channel. Mask
+  `.orchestrate` except for the active scratch projection. Keep workflow
+  source, inactive prompts, manifests, controller state, prior raw results,
+  peers, evaluators, the parent checkout, host home, ambient secrets and
+  unrelated descriptors outside the grant. A checkout containing those
+  assets cannot serve as the product as-is.
+- Any call can leave information in the product for the next call. Edits
+  and external actions can survive a crash and repeat on retry. Typed result
+  validation cannot prevent either behavior.
+- **V1 shares the host network.** Before every launch compare the live
+  listener inventory with the operator's review and probe the denied
+  metadata and known control endpoints. Refuse on drift, incomplete checks
+  or a reachable denied endpoint. The operator must review remaining
+  reachability, including local agents and dashboards. A service exposing
+  denied data disqualifies the host. Checks cannot guarantee prevention of
+  disclosure, network isolation or denial of remote history retrieval.
+
+### Isolated product and inputs
+
+**Designed for ordinary evaluated run and resume.** The trusted workspace
+holds workflow sources, locks and run state. Keep controller startup, imports
+and config lookup outside the writable product on both paths. Moving
+`--state-dir` alone is insufficient.
+
+- Require an external `deployment.json` beside the selected
+  [policy](cli.md#provider-access-migration). It names the independent
+  product directory and the actual denied roots for workflow, source,
+  externs, controller state, environment source and snapshot, scratch,
+  control, evaluator, peer and parent. Verify these against controller
+  locations. Require trusted canonical absolute paths without symlink or
+  hardlink aliases. Keep the policy, deployment and reviewed inventory
+  outside the workspace and product. Bind their private locators and
+  SHA-256 digests of canonical isolation JSON to the run and recheck them
+  before replay and dispatch.
+- Before creating the run, reject a product that overlaps the workspace
+  or any denied root, or already contains `.orchestrate`. Lease the product
+  and create its masked `.orchestrate` with mode `0700`. Record and revalidate
+  path, device, inode and mount ID for the product, its ancestry and the
+  runtime directory. The product is the provider's working directory.
+- Accept inline prompts and only `String`, `Bool`, `Int` and finite `Float`
+  inputs and results. Treat strings as data. Before binding or reading
+  operands, including during replay, reject file-based inputs and prompts,
+  `:doc`, dependencies, path types, file outputs, explicit `:workspace` and any
+  other file-bearing shape. Never let a value direct a controller read,
+  including through an alias of masked state. Only the
+  [active result channel](providers.md#provider-access-decision) crosses
+  from provider files to typed validation.
+
+## Runtime security controls
+
 - Provider-phase isolation boundary (versioned contract; runtime integration pending)
-  - Omission of `provider_phase_isolation.v1` means current unrestricted
-    behavior. It must not be interpreted as an implicit or best-effort
-    isolation request.
+  - In the current launcher, omission of `provider_phase_isolation.v1`
+    preserves unrestricted behavior. The staged
+    [operator decision](providers.md#provider-access-decision) governs
+    whether evaluated execution may select that launcher.
   - A selected `mode: required` policy is fail-closed. Once integrated into
     public run/resume, an unavailable or mismatched backend, sealed
     environment, network review, grant, or capability must stop before
@@ -77,10 +144,8 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
     `secrets`; unrelated ambient environment and reserved runtime, loader,
     interpreter, shell-bootstrap, locale, and time variables are absent.
     Authored provider `env` is unsupported in v1.
-  - Built-in tool approval/sandbox bypass flags remain provider behavior inside
-    the outer boundary; they are not isolation controls. Candidate copies,
-    changed working directories, prompt omission, and reviewer-package filters
-    are also not OS isolation boundaries.
+  - Provider approval settings, candidate copies, changed working directories,
+    prompt omission and reviewer-package filters cannot enforce OS isolation.
   - No control, controller, evaluator, peer, or parent authority may be added
     to make an isolated provider work. If the provider cannot run from the
     sealed environment and narrow grants, implementation must stop for a

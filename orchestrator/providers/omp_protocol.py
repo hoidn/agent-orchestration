@@ -51,6 +51,7 @@ _FRAME_CHILD_KEYS = frozenset({"argv", "cwd", "env_names", "exit_code"})
 _FRAME_CONFINEMENT_KEYS = frozenset({"schema_version", "landlock_abi", "policy_sha256"})
 _CONFINEMENT_SCHEMA_VERSION = "omp_write_confinement.v1"
 _MIN_LANDLOCK_ABI = 3
+_MAX_JSON_DEPTH = 1_000
 _FRAME_OBSERVED_KEYS = frozenset({"advisor_relpaths", "child_relpaths"})
 _FRAME_CONF_KEYS = frozenset({"manifest_sha256"})
 _EVENT_TYPES = frozenset({"agent_start", "turn_start", "tool_execution_start", "tool_execution_update", "tool_execution_end", "message_start", "message_update", "message_end", "turn_end", "agent_end", "orchestrator.omp_launch.v1"})
@@ -98,6 +99,25 @@ def _parse_finite_float(value: str) -> float:
         raise ValueError(f"non-finite JSON number {value!r}")
     return parsed
 
+
+def _reject_excessive_json_depth(value: Any) -> None:
+    """Bound JSON nesting with an iterative walk over the decoded tree."""
+    stack = [iter((value,))]
+    while stack:
+        try:
+            current = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        current_type = type(current)
+        if current_type not in {dict, list}:
+            continue
+        if len(stack) > _MAX_JSON_DEPTH:
+            raise ValueError(f"JSON nesting depth exceeds {_MAX_JSON_DEPTH}")
+        children = current.values() if current_type is dict else current
+        stack.append(iter(children))
+
+
 def loads_strict(text: str) -> dict[str, Any]:
     def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         if len({key for key, _ in pairs}) != len(pairs):
@@ -106,7 +126,8 @@ def loads_strict(text: str) -> dict[str, Any]:
 
     try:
         parsed = json.loads(text, object_pairs_hook=_reject_duplicate_pairs, parse_constant=_parse_finite_float, parse_float=_parse_finite_float)
-    except (json.JSONDecodeError, ValueError) as exc:
+        _reject_excessive_json_depth(parsed)
+    except (json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise ValueError(f"line is not one strict JSON object: {exc}") from exc
     if not isinstance(parsed, dict):
         raise ValueError("transport line must be a JSON object")

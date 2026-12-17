@@ -30,6 +30,8 @@ def _cli(root, *args):
 
 @pytest.fixture
 def peer(tmp_path, monkeypatch):
+    # Interactive Popen calls start outside the checkout, just like _cli.
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
     source = HEAD + '(defworkflow run ((task String)) -> Result ' + CALL.replace('OPTIONS', '') + '))'
     args = install(tmp_path, monkeypatch, source)
     shim = Path(__file__).parent / 'fixtures/providers/fake_rpc_pi.py'
