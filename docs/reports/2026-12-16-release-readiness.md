@@ -109,6 +109,23 @@ all 470 release checks and reported 96 failures in affected modules. The
 summary lacked test names. Use the [draft PR](https://github.com/hoidn/agent-orchestration/pull/3)
 for current results and the separate independent approval check.
 
+The [second hosted run](https://github.com/hoidn/agent-orchestration/actions/runs/49944315834)
+identified failing tests by their committed source names. The prompt
+fixture now restores the journal permissions covered by its saved digest.
+The local check with a file creation mask of `022` went from 79 failures
+to 469 passes on each Python version. Of those, 57 cases require a
+delegated cgroup. All 57 passed on the local delegated host. On runners
+without delegation, the public job reports those skips and the separate
+[host check](../release_runbook.md#check-the-isolation-backend) requires
+them to run. A local replay as UID 1001 reproduced 11 other failures
+caused by fixtures overriding their owner with UID 1000. All 11 passed
+after the overrides were removed.
+
+On the first hosted Python 3.11 job, a tenth of the suite took about
+15 minutes and its automatic replay took another 14. The PR job allows
+75 minutes for the contracts and both passes. The 210-minute limit for
+the unsampled release job is an estimate pending a run on main.
+
 ## Open defect for the second maintainer
 
 On the wheel built from `v0.4.0`, a dry run given a directory as its input
