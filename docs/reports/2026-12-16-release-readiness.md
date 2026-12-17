@@ -64,6 +64,12 @@ Each of the three installed Python 3.11 wheel layouts passed the ten
 saved-run checks on fresh copies. Retain the exact archives tested by
 the release job.
 
+The comparison of `2106ca818` against `430af599c` found no changes in
+generated cases, compilation outcomes or digests. Python 3.15.3 passed
+470 release checks and 4,160 tests across 87 affected modules, with five
+skips. The Python 3.11.18 sample at `29ec96eb3` passed 2,977 tests at
+seed `87043`, with 111 skips.
+
 The first Python 3.15 run exposed two portability defects. A warning from
 the packed Landlock structure reached the version probe's stderr, and the
 decoder could accept a 20,000-level OMP message. The corrected probe
@@ -80,6 +86,18 @@ The Neovim fixture started a second language server when the plugin
 started its own. With one client in that fixture, the editor and plugin
 suites passed all 11 checks on the pinned Neovim 0.12.7. The separate
 plugin tests still exercise automatic startup.
+
+The unsampled run at `29ec96eb3` passed 29,902 tests with two failures,
+1,023 skips and two expected failures. Both failures involved AGY stand-ins.
+The background test now observes the index change that marks outstanding
+work. A forced third interrupt can leave a revoked directory after the
+terminal and its server exit. The test checks their absence and the
+successful retry before cleaning up the fixture.
+
+Review also identified an interrupted deletion that lost its retry on
+the first interrupt. The fix in `787aa2c13` retains the process-exit proof
+until deletion finishes. Nine interruption and background tests passed
+together at `31ba9a7f9`. This change needs fresh release artifacts.
 
 ## Open defect for the second maintainer
 
@@ -144,6 +162,11 @@ The tests cover invocation-scoped host consent, preflight, the proposed
 In the separate kernel run at `34ce95e18`, projection passed. The certified
 check and timeout cleanup refused on listener drift. No credentials entered
 the sandbox.
+
+Seven additional CLI checks passed outside the checkout with the prototype
+wheel at `74496752d`. A counting stand-in verified that unfinished host work
+requires fresh consent, completed replay launches nothing, and an unavailable
+isolated profile refuses before either creating a run or launching a provider.
 
 Independent review reproduced a way to use one invocation's launch
 record with another invocation. The controller now launches only the
