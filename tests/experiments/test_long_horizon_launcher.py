@@ -2355,7 +2355,8 @@ def test_the_smoke_runs_end_to_end_and_the_tranche_then_waits_for_the_smoke_read
 
 
 def test_the_harness_command_carries_the_criterion_s_configuration_and_runs_in_its_own_session(rig):
-    r = rig()
+    cpu = min(os.sched_getaffinity(0))
+    r = rig(stand_ins={"host.cpu_set": str(cpu)})
     r.launch()
     (call,) = r.calls()
     argv, env = call["argv"], call["env"]
@@ -2375,7 +2376,7 @@ def test_the_harness_command_carries_the_criterion_s_configuration_and_runs_in_i
                             "max_budget_usd=3.0"]),
         ["CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000"], True, True,
         [str(r.kit.kit / "harbor_patient.py"), "run"], {"CLAUDE_FORCE_OAUTH": "1", "CLAUDE_CODE_OAUTH_TOKEN": attempt["token"]},
-        list(range(24)), True)
+        [cpu], True)
 
 
 def test_no_credential_is_in_any_file_environment_or_command_line(rig):

@@ -687,6 +687,9 @@ CONTENT = [
     ("output_config as a string", _with(output_config="low"), "field not allowed"),
     ("max_tokens as a float", _with(max_tokens=10.0), "field not allowed"),
     ("max_tokens of zero", _with(max_tokens=0), "field not allowed"),
+    ("a request nested past the depth limit", json.dumps(_request()).encode().replace(
+        b'"hello"', b"[" * (passthrough.MAX_JSON_DEPTH + 1) + b'"hello"' + b"]" * (passthrough.MAX_JSON_DEPTH + 1)),
+     "request malformed"),
     ("lists nested past the parser's limit", json.dumps(_request()).encode().replace(
         b'"hello"', b"[" * 100_000 + b"]" * 100_000), "request malformed"),
     ("objects nested past the parser's limit", json.dumps(_request()).encode().replace(
