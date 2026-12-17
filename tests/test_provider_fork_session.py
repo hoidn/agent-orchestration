@@ -1189,6 +1189,53 @@ def test_a_cleanup_cut_short_by_a_signal_runs_again_while_registered(tmp_path, t
     assert (registered, alive(tui["pid"]), list(transport_root.iterdir())) == ([True, True], False, [])
 
 
+def test_namespace_removal_signal_retries_without_reprobing(tmp_path, transport_root, monkeypatch):
+    """A first signal during namespace removal retries retirement without probing its partial state."""
+    from types import SimpleNamespace
+    from orchestrator.providers import agy_fork, control
+
+    adapter = agy_fork.InteractiveTerminalTurnQueueAdapter
+    recoveries = []
+    original_recover = adapter.recover_failed
+
+    def recover(self, *args, **kwargs):
+        recoveries.append(bool(control._live_invocations))
+        return original_recover(self, *args, **kwargs)
+
+    monkeypatch.setattr(adapter, "recover_failed", recover)
+    original_shutil = agy_fork.shutil
+    original_rmtree = original_shutil.rmtree
+    retirements = []
+    partial_removals = []
+
+    def interrupt_rmtree(path, *args, **kwargs):
+        retirements.append(bool(control._live_invocations))
+        if len(retirements) == 1:
+            removed = next((entry for entry in Path(path).rglob("*") if entry.is_file()), None)
+            assert removed is not None
+            removed.unlink()
+            partial_removals.append(not removed.exists())
+            raise control.RunSignal(signal.SIGINT)
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(
+        agy_fork,
+        "shutil",
+        SimpleNamespace(which=original_shutil.which, rmtree=interrupt_rmtree),
+    )
+    with pytest.raises(control.RunSignal):
+        fork_step(tmp_path, transport_root, "default")
+
+    (tui,) = tuis(tmp_path / "w")
+    assert (
+        recoveries,
+        retirements,
+        partial_removals,
+        alive(tui["pid"]),
+        list(transport_root.iterdir()),
+    ) == ([True], [True, True], [True], False, [])
+
+
 SCREENS = ROOT / "tests" / "fixtures" / "agy_fork_screens"
 L1_SOURCE, L1_FORK = "6072ceee-9993-4d71-b08d-eb1088cb086f", "cc5dcd93-04ce-4e29-bc58-422614c96f87"
 
