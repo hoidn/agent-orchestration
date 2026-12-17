@@ -115,6 +115,7 @@ def test_package_paths_are_hits_only_where_the_workspace_tree_holds_no_packages(
 
 
 def test_a_mined_task_finds_its_fix_commit_in_the_l3_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_l3, "FT1_RT", run_l3.CHECKOUT)
     mined = tmp_path / "mined.jsonl"
     mined.write_text(json.dumps({"withheld_id": "dddddddddd-withheld", "commit": "d" * 40}) + "\n")
     monkeypatch.setattr(run_l3, "MINED_ROWS", mined)
