@@ -9,6 +9,8 @@ Roadmap selection alone authorizes no spend. The
 keeps its own remaining work as [Dispositions](#dispositions) states. This
 page is not a source of copyable examples.
 
+See the [ORC idea backlog](../../TODO.md) for proposals to consider when selecting future work.
+
 **Goal.** Find a recurring job where using ORC changes what the operator
 can get done. On real work, either improve quality at the same compute cost,
 keep quality while spending less, or remove a recurring human step while

@@ -1,5 +1,7 @@
 # Backlog Status Inventory
 
+For open proposals, see the [ORC idea backlog](../../TODO.md).
+
 > **2026-11-11 disposition:** this backlog is archived as a historical inventory
 > by the [current roadmap](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#dispositions). The
 > [token-usage accounting item](active/2026-04-30-provider-step-token-usage-accounting.md)

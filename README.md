@@ -290,10 +290,10 @@ since been retired in favor of `.orc`.
 
 ## Roadmap
 
-Current work follows the
-[roadmap](docs/plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md);
-statuses follow the
-[capability status matrix](docs/capability_status_matrix.md).
+See the [idea backlog](TODO.md) for open proposals, the
+[roadmap](docs/plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md)
+for selected work and the [capability status matrix](docs/capability_status_matrix.md)
+for what works today.
 
 - **Interactive calls in more agent CLIs** (built for Claude Code, Codex and
   `agy`; an `agy` call's launch directory is trusted for its session only).
