@@ -126,6 +126,32 @@ On the first hosted Python 3.11 job, a tenth of the suite took about
 75 minutes for the contracts and both passes. The 210-minute limit for
 the unsampled release job is an estimate pending a run on main.
 
+At `55fbff7f5` the [hosted compiler comparison and contract checks](https://github.com/hoidn/agent-orchestration/actions/runs/49950770252)
+passed on the first attempt. Python 3.15 passed 473 release checks and
+4,344 affected tests. The separate [approval check](https://github.com/hoidn/agent-orchestration/actions/runs/49950770035)
+still requires independent review of the compiler change.
+
+On that revision all six archives passed local installation checks and
+each wheel layout passed all ten recovery cases. An unsampled run with
+an empty home directory had 29,880 passes, 1,046 skips, two expected
+failures and three failures. The sandbox fixture now supplies its own
+tmux skill files. AGY now discards an unreadable process descriptor
+listing, including a partial observation during child exit. The proposer
+timeout test reported a surviving child in a separate session in both
+the full run and a subsequent sample. All three cases passed together on
+five focused retries. A traced repeat of the failing selection showed
+both process groups receiving SIGKILL and the child disappearing within
+7 ms. The original cause remains unknown. The deadline and assertion
+are unchanged.
+
+The local sample also exposed a seed mismatch. The controller reported
+`949426`, but workers used an unset seed. Explicitly specifying that seed
+selected a different set of tests. The public job already supplies an
+explicit seed. The local [pytest configuration](../../tests/conftest.py)
+now passes the controller's choice to every worker. At seed `839487`
+the 16-worker run passed 2,942 cases with 96 skips. Serial collection
+using that explicit seed reproduced all 3,038 test IDs exactly.
+
 ## Open defect for the second maintainer
 
 On the wheel built from `v0.4.0`, a dry run given a directory as its input

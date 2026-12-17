@@ -73,7 +73,12 @@ def synthetic_codex_login(account):
 
 def write_test_sandbox_config(fakebin, path, *, readonly_files=(), environment_names=()):
     """Start from discovered OS/catalog/skill dependencies, then admit exact test fakes and inputs."""
-    declaration = sandbox.dependencies({"PATH": "", "HOME": str(Path.home())})
+    codex_home = Path(path).parent / "test-codex"
+    for name in sandbox.TMUX_FILES:
+        entry = codex_home / "skills/tmux" / name
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.touch()
+    declaration = sandbox.dependencies({"PATH": "", "CODEX_HOME": str(codex_home)})
     declaration["readonly"] = dict(declaration["readonly"])
     for name in ("codex", "claude"):
         exact = Path(fakebin / name).resolve(strict=True)

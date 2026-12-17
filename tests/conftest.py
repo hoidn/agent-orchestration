@@ -70,13 +70,26 @@ def pytest_configure(config):
     # xdist workers are started later by the controller and inherit its PATH and log variable.
     if _is_controller(config) and os.environ.get("ORC_TEST_ALLOW_REAL_PROVIDERS") != "1":
         _install_provider_guard(config)
-    # The controller picks the seed; xdist copies options to workers, so all agree.
     config.sample_seed_reused = False
-    if config.getoption("sample") is None or not _is_controller(config):
+    if config.getoption("sample") is None:
+        return
+    if not _is_controller(config):
+        config.option.sample_seed = config.workerinput["orc_sample_seed"]
+        config.sample_seed_reused = config.workerinput["orc_sample_seed_reused"]
         return
     if config.getoption("sample_seed") is None:
         seed, reused = choose_seed(config.rootpath, config.getoption("sample"))
         config.option.sample_seed, config.sample_seed_reused = seed, reused
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    """Send the controller's resolved seed to each xdist worker before it collects items."""
+    config = node.config
+    if config.getoption("sample") is None:
+        return
+    node.workerinput["orc_sample_seed"] = config.getoption("sample_seed")
+    node.workerinput["orc_sample_seed_reused"] = config.sample_seed_reused
 
 
 def pytest_collection_modifyitems(config, items):
