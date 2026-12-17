@@ -1368,12 +1368,15 @@ def test_three_sigints_during_the_step_end_the_run_at_once(tmp_path):
     """11. Three SIGINTs while the TUI is not ready: the run exits 130 at once and the TUI's group is ended. When the
     third lands before the cleanup has ended the tmux server, `resume` is refused `resume_attempt_process_alive`
     naming it (the SIGKILL test pins that refusal); either way `resume` then forks anew and commits."""
+    import shutil
     from tests.stand_in_kit import kill_processes_under
 
     root = agy_workspace(tmp_path / "w", FORK, mode="slow_start")
     seed_agy(root)
     process = start_run(root)
     (tui,) = wait_tuis(root, 1)
+    first = namespace(tui)
+    server = json.loads((first / "server.json").read_text())
     for _ in range(3):
         process.send_signal(signal.SIGINT)
         time.sleep(0.05)
@@ -1384,6 +1387,14 @@ def test_three_sigints_during_the_step_end_the_run_at_once(tmp_path):
     if resumed.returncode == 2:
         assert first_code(resumed) == "resume_attempt_process_alive", resumed.stderr
         resumed = _recover_after_kill(root)
+    elif first.exists():
+        # A third signal can exit after server death but before directory removal.
+        # Only the original, revoked namespace may remain after a successful retry.
+        assert resumed.returncode == 0 and f"resume {run_root(root).name}" not in stderr
+        assert not alive(server["server_pid"])
+        assert (first / "revoked").read_text() == server["adapter_token"]
+        assert no_leftovers(root) == ({"effects": []}, [], [str(first)])
+        shutil.rmtree(first)
     kill_processes_under(root, timeout=0)
     assert (resumed.returncode, len(headless_launches(root)), no_leftovers(root)) == (0, 1, CLEAN), resumed.stderr
 
