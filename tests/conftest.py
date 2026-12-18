@@ -102,8 +102,25 @@ def pytest_collection_modifyitems(config, items):
     config.hook.pytest_deselected(items=dropped)
 
 
+def _make_removable(root: Path) -> None:
+    """Give the owner rwx on every directory under `root`, so pytest can delete the tree later. Its own cleanup
+    makes only the entry it failed to delete writable, never a read-only parent, so a folder inside a sealed one (a
+    provider environment snapshot's `rootfs`) stayed forever as `pytest-of-<user>/garbage-*`."""
+    for dirpath, dirnames, _ in os.walk(root):
+        for name in dirnames:               # before os.walk lists them
+            path = os.path.join(dirpath, name)
+            try:
+                if not os.path.islink(path):
+                    os.chmod(path, os.stat(path).st_mode | 0o700)
+            except FileNotFoundError:       # removed meanwhile by a test's leftover child process
+                pass
+
+
 def pytest_sessionfinish(session, exitstatus):
     config = session.config
+    # Each process fixes its own basetemp (an xdist worker's `popen-gw<N>`); the controller only when tests ran in it.
+    if not _is_controller(config) or not getattr(config.option, "numprocesses", None):
+        _make_removable(config._tmp_path_factory.getbasetemp())
     if _is_controller(config) and _guard_hits():
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
         exitstatus = session.exitstatus
