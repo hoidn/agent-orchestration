@@ -65,6 +65,7 @@ python -m orchestrator run workflows/library/verified_iteration_drain/drain.orc 
 | Revise an abstract while preserving the author's argument and voice | [Abstract loop](examples/abstract_loop/README.md) and [inline prompts](examples/abstract_loop/abstract_loop.orc) | Target 2.40. Run offline with scripted replies. Live editing needs Pi, the paper and its style guides. |
 | Author a workflow in typed Python | [Python guide](../docs/python_workflow_drafting_guide.md) and [`python_command_loop.py`](examples/python_command_loop.py) | Local command loop, explicit [command manifest](examples/python_command_loop.commands.json) and [output-bundle tool](examples/python_command_loop_tool.py); no provider setup. Generates retained `.orc`; no live-provider qualification. |
 | Ask for a typed host decision | [Lisp/Python approval example](examples/durable_host_input/README.md), [Lisp recipe](../docs/lisp_workflow_drafting_guide.md#durable-host-input) and [Python guide](../docs/python_workflow_drafting_guide.md) | Target 2.40; explicit manifests and deterministic stub provider; answer/cancel then ordinary resume. No paid-provider qualification follows. |
+| Check, repair and release an animated 3D asset | [The Vent Workshop](#the-vent-workshop) | Companion checkout, target 2.40. Parallel commands, measured repair and a single-command retry. |
 | Generate several candidates and select one | [Best-of-N reference](../docs/lisp_library_reference.md#generate-candidates-and-select) and [`best_of_n.orc`](../experiments/orc_vs_single_call/workflows/best_of_n.orc) | Frozen at 2.35, which this release refuses; it runs on the release tagged `v0.2.1`. Bounded serial generation, pre-created independent clones, judge selection without merging. |
 | Have several models review one document in parallel until they agree | [`panel_review.orc`](examples/panel_review.orc) and the [parallel map](../docs/lisp_workflow_drafting_guide.md#173-parallel-map-target-237) | Target 2.40 with `std/ask`: three reviewers on `claude`, `codex` and `agy` in a parallel map, a loop bounded at four rounds with a typed outcome. Run with stand-in providers only; no live provider run is recorded. |
 | Review and improve one candidate | [`std/improve` reference](../docs/lisp_library_reference.md#review-and-revise-with-stdimprove) and [`improve_experiment_proposal.orc`](examples/improve_experiment_proposal.orc) | Maintained proposal at 2.40; provider/prompt manifests and workspace-owned launcher required. |
@@ -122,6 +123,73 @@ Reference corpus:
   computed parity evidence; do not attempt to execute the retired source.
 - Avoid copying examples marked legacy, negative fixture, prompt asset issue, or
   needs schema cleanup unless that status matches your purpose.
+
+## The Vent Workshop
+
+How much of a build should you repeat when the last inspector returns an
+incomplete result? In the workshop’s separate recovery drill, ORC keeps six
+completed commands. Only the failed inspection runs again, and the released
+GLB matches the uninterrupted build byte for byte.
+
+![The revised crank at 30 degrees with 400 mm lift, both mounts and the gap plot](../docs/assets/vent-workshop.jpg)
+
+Clone [hoidn/3dmodeling](https://github.com/hoidn/3dmodeling) and open its
+[vent workflow](https://github.com/hoidn/3dmodeling/blob/main/workflows/vent/vent.orc).
+You need Node 20.19.4 and the [full Orchestrator installation](../README.md#try-it)
+with `orchestrator` on PATH. Run these commands from that **3D checkout**
+one at a time. Installing packages may require network access. The build and
+replay use no provider credentials or model calls.
+
+```sh
+npm ci
+npm run showcase
+```
+
+Open the printed `index.html`. Choose **Replay to contact**, then **Revised
+arm** at the same angle. Select **30°** and drag the model to look behind the
+crank. Select an inspection in the timeline to match its file digest and
+attempt to the authored step. **Narrow blank** shows what happens when the
+search finds no replacement. It offers only a receipt.
+
+`vent::build` uses `list/map-effect` for parallel Fit and Motion checks on one
+export. The workflow decides whether to request a new arm and whether to
+release the resulting file. Local geometry tools measure clearance and make
+the part. To reproduce the separate failure drill, run
+`node test/vent-orc.mjs` and inspect `before.json`, `failed.json` and `resumed.json` in the
+`fixture/` subdirectory of the printed evidence directory. Compare the run ID and
+each effect's attempt and result digest.
+
+Copy just the HTML to replay a decision elsewhere. Keep the raw evidence
+directory private. The receipt is unsigned and the preview geometry is
+extractable, even on a hold.
+
+### One spare for two roofs
+
+The East vent jams about 3° into a 30° turn. The West vent gets past 19°.
+Can the same replacement clear both roofs? In the companion checkout, set
+`CHROMIUM_PATH` to a local Chromium executable. Use the workshop setup above
+with ORC 0.4.0 and its pinned price table. The rehearsal was tested with
+the package built from revision `a38862e57`.
+
+```sh
+node test/shared-browser.mjs
+```
+
+Open the printed release HTML. Compare the two collisions, then switch
+both vents to the same revised crank. Inspect the designer calls before
+and after the pause under **Design work retained**. This rehearsal runs
+the real workflow with a scripted designer and synthetic usage. The file
+plays offline.
+
+In [`shared.orc`](https://github.com/hoidn/3dmodeling/blob/main/workflows/shared/shared.orc), `shared::commission` sends one export
+to three parallel checks. ORC joins both fit results and one motion result,
+rechecks the files and can send summaries of all three checks back to
+the designer for one revision.
+[Durable host input](examples/durable_host_input/README.md) binds the release
+question to the GLB and three measurement files. After the process
+exits, a second invocation finishes the same run with a zero spending cap.
+`node test/shared-recovery.mjs` exercises a failed inspection and checks
+that changing a shown file prevents approval.
 
 ## Workflow Lisp Route/Readiness Labels
 
