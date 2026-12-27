@@ -342,7 +342,8 @@ def perform_direct(attempt, channel):
                 executor=attempt.provider_executor, attempt_files=attempt.attempt_files,
                 workspace_files=attempt.workspace_files, result_path=path, stream_output=attempt.stream_output,
                 launch_cwd=attempt.launch_cwd, logical_workspace_root=attempt.workspace if attempt.launch_cwd else None,
-                session_request=session, control=control, restricted_profile=PROFILE, managed=channel)
+                session_request=session, control=control, restricted_profile=PROFILE, managed=channel,
+                on_progress=attempt.on_progress)
             control.attach_execution_future(future)
             execution = future.result()
         target = channel.key

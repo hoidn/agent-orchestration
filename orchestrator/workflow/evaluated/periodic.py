@@ -8,7 +8,7 @@ from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from . import timing
 from .live_interaction import Steer, TurnKey, checked_site
 from .memo import MemoError
-from .observer import DEFAULT_TIMEOUT_SEC, ObserverState
+from .observer import ObserverState
 from .values import coerce_evaluated_value
 
 
@@ -20,9 +20,7 @@ def attach(provider, snapshot, identity):
     checked = snapshot.lineage.tables[-1].authority
     site, ordinal, _ = timing.monitor(checked, identity)
     visit = snapshot.deadlines.timers[site].starts[ordinal].data
-    policy = dict(provider.policy)
-    policy['timeout_sec'] = min(policy.get('timeout_sec', DEFAULT_TIMEOUT_SEC), DEFAULT_TIMEOUT_SEC)
-    return replace(provider, policy=policy, wait_evidence=visit['observation'],
+    return replace(provider, wait_evidence=visit['observation'],
                    input_parts={**provider.input_parts, 'visit_snapshot': visit['digest']})
 
 
@@ -35,6 +33,10 @@ def aggregate(node, period, snapshot, descriptor):
             if commit:
                 dependencies.update((*commit.data['depends_on'], turn))
     return coerce_evaluated_value(results, node['result'], dependencies=dependencies)
+
+
+class SourceClosed(Exception):
+    """The timer source closed before the visit could dispatch more work."""
 
 
 class Periodic:
@@ -137,10 +139,8 @@ class Periodic:
         self.writer._submit_step(self.token)
 
     def evaluate(self, machine):
-        from .parallel import _Parked
-
         if self.closing:
-            raise _Parked()
+            raise SourceClosed()
         item = self.item
         return machine._body(item.node['body'], item.environment, item.owner, item.activation,
                              (*item.loops, ('visit', self.ordinal)))
@@ -247,9 +247,7 @@ class Periodic:
                     control.request_cancel(reason='periodic_source_closed')
 
     def cancelled(self, error):
-        from .parallel import _Parked
-
-        return isinstance(error, _Parked) or getattr(error, 'code', None) == 'provider_preparation_failed'
+        return isinstance(error, SourceClosed) or getattr(error, 'code', None) == 'provider_preparation_failed'
 
     def done(self):
         snapshot = self.writer._snapshot()
