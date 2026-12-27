@@ -734,3 +734,18 @@ for completion. Start with a pending marker and publish a ready marker
 only after observing a negative first decision. Count interruptions,
 stop on quota or mismatch, and use the saved history for replay.
 No quality comparison or real publication.
+
+**Passed at `4ad947bac` with Pi 1.10.0.** A negative Boolean
+left the command unstarted. The second capture read the new ready
+marker and the same session committed a positive Boolean. Publication
+ran once after the release and included that decision in its
+dependencies. Reporting showed zero remaining checks, no interactive
+action and no private marker. After removing the source evidence,
+completed replay preserved the journal and native bytes with no new
+call. No dry-run dispatch, retry, cache use or interruption.
+
+The two turns used 591 input and 5 output, then 736 input and 5 output
+tokens. At frozen prices they total USD 0.00013770. Cumulative
+compatibility traffic is 36 dispatches, 34 metered for USD 0.01170095
+plus two unknowns. This checks the mechanism and grants no general
+claim about predicate judgment.
