@@ -228,7 +228,8 @@ class LiveWriter:
 
     def leave_scope(self, scope):
         self.append(dict(record='live_scope_closed', scope=scope))
-        self.scopes.pop(scope)
+        reference = self.scopes.pop(scope)
+        self.routes.expire_queued_operator(scope, reference.json_value()['identity'])
         self.closing.discard(scope)
 
     def require_adapter(self):

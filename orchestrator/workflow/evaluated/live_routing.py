@@ -217,8 +217,9 @@ class Routes:
         if duplicate is not None:
             return duplicate
         request = live.requests.get(key)
+        channel = self._active(target)
         if (key not in self.requests or request.generation != generation or request.cancelled
-                or request.winner is not None or self._active(target) is None or self._now() >= self.requests[key]):
+                or request.winner is not None or channel is None or self._now() >= self.requests[key]):
             return Decision(nonce, "stale")
         if payload["variant"] == "Pass":
             if scope is None:
@@ -227,7 +228,7 @@ class Routes:
             return Decision(nonce, "passed")
         if not checked_reply(request.opened.data["questions"], payload):
             return Decision(nonce, "invalid")
-        return self._enqueue(row, self.requests[key])
+        return self._enqueue(channel, row, self.requests[key])
 
     def _sender_scope(self, channel, live):
         if self._active(channel.key) is not channel or "scoped_steer" not in channel.capabilities:
@@ -285,7 +286,7 @@ class Routes:
             return Decision(payload.nonce, "stale")
         if "steer" not in channel.capabilities:
             return Decision(payload.nonce, "unavailable")
-        return self._enqueue(row, min(channel.deadline, self._now() + _INTERACTION_LIMIT))
+        return self._enqueue(channel, row, min(channel.deadline, self._now() + _INTERACTION_LIMIT))
 
     @staticmethod
     def _proposal(target, nonce, action, payload, request_id, generation, scope):
@@ -300,8 +301,8 @@ class Routes:
         if existing is not None:
             return Decision(nonce, existing.disposition if existing.proposed.data == row else "nonce_conflict")
 
-    def _enqueue(self, row, deadline):
-        target = TurnKey(**row["turn"])
+    def _enqueue(self, channel, row, deadline):
+        target = channel.key
         nonce = row["nonce"]
         self.writer.append(row)
         disposition = "proposed"
@@ -311,7 +312,7 @@ class Routes:
         delivery = Delivery(target, nonce, row["action"], json.dumps(row["payload"], ensure_ascii=False),
                             row["request_id"], row["generation"])
         self.deliveries[nonce] = (delivery, deadline)
-        self._active(target).deliveries.put_nowait(delivery)
+        channel.deliveries.put_nowait(delivery)
         self.writer.call_at(deadline, lambda writer: self._expire_delivery(nonce))
         return Decision(nonce, disposition)
 
@@ -462,6 +463,11 @@ class Routes:
             return
         if started:
             self._finish_operator(agent, nonce, "started")
+
+    def expire_queued_operator(self, scope, agent):
+        pending = self.operators.get(agent)
+        if pending is not None and pending[0] == scope:
+            self._finish_operator(agent, pending[2], "expired")
 
     def _finish_operator(self, agent, nonce, disposition):
         self.operators.pop(agent)

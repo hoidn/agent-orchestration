@@ -499,3 +499,111 @@ def test_restricted_profile_preflight_refuses_required_agent_file_output(tmp_pat
     assert [error.code for error in errors] == ["live_result_channel_unavailable"]
     assert snapshot.pending_starts == {} and snapshot.active_commits == {}
     assert not (tmp_path / "pi-launches.jsonl").exists()
+
+
+@pytest.mark.parametrize("action", ["steer", "reply"])
+def test_native_completion_during_durable_proposal(tmp_path, monkeypatch, action):
+    from threading import Event, Thread
+    from orchestrator.workflow.evaluated.live_interaction import LiveWriter
+
+    published = Event()
+    decisions = []
+
+    class ClosingAdapter(_RouteAdapter):
+        def capabilities(self, attempt):
+            return {"question", "reply", "steer"}
+
+        def perform(self, attempt, channel):
+            self.active = channel
+            target = channel.register(1, "closing")
+            if action == "reply":
+                question = types.Question(target, "request", (types.QuestionItem("pick", "Choose", ("yes",)),),
+                                          {}, live_interaction.monotonic() + 30)
+                assert channel.open_question(question).disposition == "open"
+            self.owner = Thread(target=self.submit, args=(channel, target))
+            self.owner.start()
+            assert published.wait(5)
+            attempt.attempt_files.write_atomic("result.json", b'"done"')
+            return effect_execution.ExternalOutcome(
+                result_path=(attempt.authority.run_root / attempt.result_path).relative_to(self.root).as_posix())
+
+        def submit(self, channel, target):
+            def command(writer):
+                if action == "steer":
+                    return writer.offer_steer(target, live_interaction.Steer("racing", "instruction"))
+                return writer.respond(target, "request", 0, "racing", types.Answer((("pick", "yes"),)))
+
+            try:
+                decisions.append(channel.call(command))
+            except Exception as exc:
+                decisions.append(exc)
+
+    adapter = ClosingAdapter(tmp_path)
+    append = LiveWriter.append
+
+    def publish(writer, row):
+        result = append(writer, row)
+        mark = "live_proposed" if action == "steer" else "live_decision"
+        if row.get("nonce") == "racing" and row["record"] == mark and not published.is_set():
+            published.set()
+            assert adapter.active.native_closed.wait(5)
+        return result
+
+    monkeypatch.setattr(LiveWriter, "append", publish)
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *args, **kwargs: run(*args, **kwargs, chat=True))
+    program = _program(tmp_path, "(parallel ((branch (provider (job)))) branch)")
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, program, adapter)
+    adapter.owner.join(5)
+    assert len(decisions) == 1 and isinstance(decisions[0], live_interaction.Decision)
+    assert snapshot.live.actions["racing"].disposition == "expired"
+    assert not any(row.data.get("disposition") == "offered" for row in snapshot.entries)
+    if action == "steer":
+        assert result == (0, "done") and errors == []
+    else:
+        assert result[0] == 1 and [error.code for error in errors] == ["live_question_cancelled"]
+
+
+def test_scope_exit_expires_queued_conversation_for_reused_lead(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_interaction import LiveWriter
+    from orchestrator.workflow.evaluated.parallel import ParallelCoordinator
+
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+        claude_home=tmp_path / "claude-home", plan={"codex": [{"result": "initial"}, {"result": "operator"}]})
+    entered = []
+    decisions = []
+    enter_scope = LiveWriter.enter_scope
+    schedule = ParallelCoordinator._schedule_service
+
+    def enter(writer, scope, reference, enclosing):
+        enter_scope(writer, scope, reference, enclosing)
+        entered.append(scope)
+        if len(entered) == 1:
+            return
+        initial, = [row.data["identity"] for row in writer.snapshot().active_commits.values()
+                    if row.data["effect_class"] == "agent_turn"]
+        if len(entered) == 3:
+            decisions.append(writer.converse(entered[1], initial, "prior", "First scope"))
+        nonce, prompt = ("prior", "First scope") if len(entered) == 2 else ("next", "New scope")
+        decisions.append(writer.converse(scope, initial, nonce, prompt))
+
+    def schedule_when_available(coordinator, scope, *args):
+        if scope == entered[1]:
+            return False
+        return schedule(coordinator, scope, *args)
+
+    monkeypatch.setattr(LiveWriter, "enter_scope", enter)
+    monkeypatch.setattr(ParallelCoordinator, "_schedule_service", schedule_when_available)
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *args, **kwargs: run(*args, **kwargs, chat=True))
+    program = _program(tmp_path, """(let* ((lead (agent provider))
+        (initial (with-lead lead (lead (job))))
+        (closed (with-lead lead "old scope")))
+        (with-lead lead "new scope"))""")
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, program, _RouteAdapter(tmp_path))
+
+    assert errors == [] and result == (0, "new scope")
+    assert [decision.disposition for decision in decisions] == ["queued", "expired", "queued"]
+    operator, = [row.data for row in snapshot.live.turns.values() if row.data["anchor"] is not None]
+    assert operator["anchor"]["scope"] == entered[2]
+    assert operator["service_input"]["payload"]["nonce"] == "next"

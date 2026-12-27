@@ -105,8 +105,7 @@ def checked_reply(questions, payload):
 
 
 def _valid_answer_row(row):
-    return (type(row) is dict and set(row) == {"id", "value"}
-            and text(row["id"], 128) and text(row["value"]))
+    return _typed_answer_row(row) and text(row["id"], 128) and text(row["value"])
 
 
 def frozen_questions(rows):
@@ -126,7 +125,15 @@ def responder_prompt(data):
 def read_reply(value):
     if value == {"variant": "Pass"}:
         return Pass()
+    if (type(value) is not dict or set(value) != {"variant", "answers"} or value["variant"] != "Answer"
+            or type(value["answers"]) is not list or not all(_typed_answer_row(row) for row in value["answers"])):
+        raise ValueError("expected a checked responder result")
     return Answer(tuple((item["id"], item["value"]) for item in value["answers"]))
+
+
+def _typed_answer_row(row):
+    return (type(row) is dict and set(row) == {"id", "value"}
+            and type(row["id"]) is str and type(row["value"]) is str)
 
 
 REPLY_RESULT = {"kind": "union", "name": "orc::LiveReply", "variants": [

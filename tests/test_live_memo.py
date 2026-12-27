@@ -490,3 +490,43 @@ def test_checked_helper_scope_resolves_each_items_own_allocation(tmp_path):
         agent = allocation.replace("[*]", f"[{index}]")
         rows.append(_row("live_scope_entered", scope=activation, agent=agent))
     assert len(reduce_memo(_raw(rows), sites).live.scopes) == 2
+
+
+def _choice_answer(value):
+    return {"variant": "Answer", "answers": [{"id": "choice", "value": value}]}
+
+
+@pytest.mark.parametrize(("service_value", "command", "accepted"), [
+    ({"variant": "Pass"}, "reply", False),
+    (_choice_answer("no"), "reply", False),
+    (_choice_answer("yes"), "reply", True),
+    ({"variant": "Pass"}, "pass", True),
+    ({"variant": "Pass"}, "invalid", False),
+    (_choice_answer("other"), "pass", False),
+    (_choice_answer("other"), "invalid", True),
+    (_choice_answer("yes"), "invalid", False),
+])
+def test_versioned_response_decisions_require_exact_settled_value(service_value, command, accepted):
+    rows = _prefix()
+    rows[-1] = {**rows[-1], "version": 1, "questions": [
+        {"id": "choice", "prompt": "Choose", "options": ["yes", "no"], "free_text": False}]}
+    rows = _service(rows)
+    rows[-2] = {**rows[-2], "value": service_value}
+    before = _raw(rows)
+    if command == "reply":
+        next_row = {**_proposal(scope=LEAD, payload=_choice_answer("yes")), "version": 1}
+    else:
+        next_row = _row("live_handoff", turn=TURN, request_id="request", generation=0, reason=command)
+
+    assert reduce_memo(before, SITES).active_commits[REPLY].data["value"] == service_value
+    after = before + _line(next_row)
+    for fold in (reduce_memo, _fresh):
+        if not accepted:
+            with pytest.raises(MemoError, match="settled responder"):
+                fold(after, SITES)
+            continue
+        snapshot = fold(after, SITES)
+        if command == "reply":
+            assert snapshot.live.actions["nonce"].proposed.data["payload"] == service_value
+        else:
+            assert snapshot.live.requests[(_key(TURN), "request")].generation == 1

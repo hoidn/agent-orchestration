@@ -416,10 +416,34 @@ def _handoff(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     _generation(request, row["generation"])
     if request.responder is None or row["reason"] not in ("pass", "invalid", "busy", "timeout", "unavailable", "cycle"):
         raise _inconsistent("handoff is outside the frozen route or lacks a valid reason")
-    if row["reason"] in ("pass", "invalid") and reducer.live.services.get((*key, request.generation)) not in reducer.settlements:
-        raise _inconsistent("handoff reason requires its settled responder service")
+    if row["reason"] in ("pass", "invalid"):
+        verdict = _settled_responder_value(reducer, key, request)
+        if request.opened.data.get("version") == 1:
+            _check_responder_handoff(request, row["reason"], verdict)
     reducer.live.requests[key] = replace(request, generation=request.generation + 1)
     return _attempt(key[0])
+
+
+def _settled_responder_value(reducer: _Reducer, key: RequestKey, request: RequestState):
+    service = reducer.live.services.get((*key, request.generation))
+    outcome = reducer.live.outcomes.get(service)
+    if service not in reducer.settlements or outcome is None or outcome.data["record"] != "committed":
+        raise _inconsistent("decision requires its current settled responder service turn")
+    return outcome.data["value"]
+
+
+def _check_responder_handoff(request: RequestState, reason: str, value) -> None:
+    from orchestrator.providers.types import Answer, Pass
+    from .live_protocol import checked_reply, read_reply, reply_payload
+
+    try:
+        reply = read_reply(value)
+    except ValueError:
+        raise _inconsistent("handoff lacks a checked settled responder value") from None
+    matches = isinstance(reply, Pass) if reason == "pass" else (
+        isinstance(reply, Answer) and not checked_reply(request.opened.data["questions"], reply_payload(reply)))
+    if not matches:
+        raise _inconsistent("handoff reason differs from its settled responder value")
 
 
 def _cancel_request(reducer: _Reducer, entry: JournalEntry) -> Attempt:
@@ -448,9 +472,11 @@ def _check_reply(reducer: _Reducer, row: dict) -> RequestKey:
         if row.get("version") != 1 or not checked_reply(request.opened.data["questions"], row["payload"]):
             raise _inconsistent("reply does not answer the frozen questions")
     if row["scope"] is not None:
-        service = live.services.get((*key, request.generation))
-        if row["scope"] != request.responder or service not in reducer.settlements:
+        if row["scope"] != request.responder:
             raise _inconsistent("reply lacks its current responder service turn")
+        value = _settled_responder_value(reducer, key, request)
+        if row.get("version") == 1 and row["payload"] != value:
+            raise _inconsistent("reply differs from its settled responder value")
     return key
 
 
