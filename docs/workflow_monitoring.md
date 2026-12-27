@@ -369,7 +369,8 @@ active writer with operator input enabled. `--no-chat` disables edits.
    identifiers. Select the worker or lead again before sending input.
 
 If the connection drops after confirmation, rejoin and inspect the run.
-If the writer stopped, use the run ID to [resume the same run](runtime_execution_lifecycle.md#resume).
+If the writer stopped, use the run ID to
+[resume the same run](runtime_execution_lifecycle.md#resume).
 The last complete change in its history determines which version runs.
 Your checkout stays unchanged. Keep a separate copy of any change you
 also want for future runs.

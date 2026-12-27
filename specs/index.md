@@ -154,7 +154,9 @@ inspect earlier attempts independently of live controls. The
 [navigator](cli.md#launching-and-joining-a-run) can follow a lead or
 open one occurrence from a running or completed workflow. On
 `--editable` runs the writer can [hold the next dispatch](cli.md#holding-an-editable-run-for-preview)
-while an operator reviews a replacement.
+while an operator reviews a replacement. Confirmation records a new
+[run-local revision](state.md#authority-and-run-root) only if the writer can
+reuse the entire committed history.
 [Guarded work](dsl.md#checked-timing-forms-target-240) uses a
 [recorded deadline](state.md#elapsed-deadline-records) and a
 [readiness report](observability.md#readiness-checks-target-240).
