@@ -43,6 +43,7 @@ class ManagedCodexIO:
         self.closed_frames = 0
         self.failure = None
         self.capture_failed = False
+        self.unregistered_question = False
 
     def end_capture(self):
         self.channel.native_closed.set()
@@ -116,8 +117,9 @@ class ManagedCodexIO:
             self.target = self.channel.register(1, event["native_turn"])
         elif event["type"] == "orc.question":
             question = self.classify(event)
-            if question is not None:
-                self.channel.open_question(question)
+            # Capture can see closure before the writer handles this queued question.
+            if question is None or self.channel.open_question(question).disposition != "open":
+                self.unregistered_question = True
         elif event["type"] == "orc.question_closed":
             if self.target is None or event.get("native_turn") != self.target.native_turn:
                 raise AppServerConflict("managed Codex question closure identifies another turn")
@@ -167,7 +169,7 @@ class ManagedCodexIO:
     def confirmed_overload(self, request, control, error):
         proof = control.terminal_result
         if (not self.direct or request.mode != ProviderSessionMode.FRESH or request.session_id is not None
-                or self.capture_failed or not self.eof.is_set()
+                or self.capture_failed or not self.eof.is_set() or not self.events.empty() or self.unregistered_question
                 or self.failure is None or self.target is None or self.target != self.channel.key or self.offered
                 or self.channel.cancelled.is_set() or self.channel.stopping.is_set() or control.cancellation_requested
                 or proof is None or proof.disposition != "natural_exit" or not proof.proof_complete

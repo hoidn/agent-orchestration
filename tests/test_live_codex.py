@@ -213,6 +213,25 @@ def test_managed_overload_requires_terminal_and_settled_interactions(tmp_path, m
     assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
 
 
+def test_closed_turn_cannot_drop_a_queued_question_from_overload_proof(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_interaction import ManagedChannel
+
+    open_question = ManagedChannel.open_question
+    outcomes = []
+
+    def after_close(channel, question):
+        assert channel.native_closed.wait(timeout=5)
+        decision = open_question(channel, question)
+        outcomes.append(decision.disposition)
+        return decision
+
+    monkeypatch.setattr(ManagedChannel, "open_question", after_close)
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, plan={"failure": "unanswered", "requests": ["ask"]})
+    assert outcomes == ["denied"] and not snapshot.live.requests
+    assert result[0] != 0 and errors[0].code == "live_codex_unresolved"
+    assert len(snapshot.pending_starts) == 1 and not snapshot.live.closes
+
+
 @pytest.mark.parametrize(("stage", "field", "value"), [
     *[(stage, field, "unrelated-turn") for stage in ("response", "started", "failed")
       for field in ("clientTurnId", "rootTurnId")],

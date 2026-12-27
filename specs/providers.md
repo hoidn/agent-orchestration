@@ -2539,8 +2539,10 @@ root ID is present it must equal the native turn ID. An observed user item start
 must match the authorized prompt or steer and its completed item by key, item
 ID and text. The server must close stdout without further events and exit
 successfully. The writer verifies the private receipt and distinct bridge
-exit, joined I/O and process cleanup, and acknowledged question replies. The
-receipt retains only binding identifiers and the allowlisted code. Observed
+exit, joined I/O and process cleanup, and acknowledged question replies.
+If the native turn closes before a queued question can open, the writer
+keeps the attempt pending even when no request made it to the journal.
+The receipt retains only binding identifiers and the allowlisted code. Observed
 usage remains partial.
 
 Ordinary [retry rules](#retry-inside-a-run) still govern a settled failure, including the
