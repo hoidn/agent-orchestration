@@ -448,6 +448,15 @@ companion. These selections share the pinned file bytes and read the selected
 range on demand. They confer no editing authority. A missing companion
 leaves recorded history and its keys available.
 
+The private full-prefix planner for an editable run binds its preview to the
+complete journal byte length and digest, the checked candidate and the C10
+token. It reports the retained commits and their known costs, possible
+future sites, the next reached effects and any enclosing idle lead with its
+current predecessor. Future sites are checked locations, including repeated
+sites whose next activation is unknown. The first conflict names the affected
+occurrence when available. A refusal leaves the journal, source and program
+untouched. No preview grants dispatch or publication rights.
+
 `resolve(run, selection, "inspect")` requires one exact match. Keys bind the
 checked header and scoped run location to a revision occurrence and node
 identity. Other effects' progress does not rotate a key. A supplied workspace

@@ -171,7 +171,9 @@ class IntegratedManagedAdapter:
             if argument["k"] == "lit" and not safe_skill_argument(argument["v"]):
                 raise _PreflightRefusal("live_profile_unsupported", "unsafe checker skill argument")
         try:
-            self.skills[command] = skill_file(workspace, command)[2]
+            digest = skill_file(workspace, command)[2]
+            if self.skills.setdefault(command, digest) != digest:
+                raise _PreflightRefusal("live_profile_unsupported", "checker skill changed after preflight")
         except (OSError, ValueError, TypeError) as exc:
             raise _PreflightRefusal("live_profile_unsupported", "checker requires a confined local skill") from exc
 

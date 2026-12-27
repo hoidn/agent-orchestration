@@ -440,6 +440,20 @@ def service_effect(sites, identity, reference, prompt, result, contract, timeout
     return node, operands
 
 
+def requires_management(checked, profiles, node, identity, operands, lead_route, *, qualified):
+    """Use the dispatch rule for both live attempts and retained ordinary turns."""
+    if node["class"] not in {"provider", "agent_turn"}:
+        return False
+    if lead_route or checked_site(identity) in checked.managed:
+        return True
+    if node["class"] != "agent_turn":
+        return False
+    agent = operands[0].json_value()["identity"]
+    if agent in profiles():
+        return True
+    return qualified and any(checked_site(agent) in candidates for candidates in checked.scope_allocations.values())
+
+
 def preflight_managed(program, *, checked_classes, adapter, interactive, workspace=None):
     """Refuse unavailable managed modes before any effect can launch."""
     from .effect_inputs import _PreflightRefusal

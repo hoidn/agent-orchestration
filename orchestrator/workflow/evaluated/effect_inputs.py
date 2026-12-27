@@ -60,7 +60,7 @@ class _EffectInputDiverged(_PreflightRefusal):
 
 
 def _replay_committed_effect(authority, node, operands, identity, reader, commit, workspace, snapshot, owner, *,
-                             launch_workspace=None, confined=None, releases=frozenset()):
+                             launch_workspace=None, confined=None, releases=frozenset(), profile_check=None):
     resolved, parts, _implementation_files = _resolve_effect_input(
         authority, node, operands, identity, workspace, reader,
         commit, None, None, commit.data["result_path"],
@@ -74,7 +74,10 @@ def _replay_committed_effect(authority, node, operands, identity, reader, commit
         authority, commit, node, identity, parts, canonical_sha256(parts), dependencies,
         implementation_files=_implementation_files,
     )
-    settled = (identity, commit.data["attempt"]) in snapshot.settlements
+    key = identity, commit.data["attempt"]
+    if profile_check is not None:
+        profile_check(node, resolved, key)
+    settled = key in snapshot.settlements
     if node["class"] == "run_ref":
         validate_evaluated_run_ref(authority, resolved, identity, workspace, commit, settled=settled)
     elif node["class"] == "provider_phased":

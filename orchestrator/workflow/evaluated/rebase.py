@@ -23,7 +23,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.workflow.pure_expr import PureExprEvaluationError
@@ -35,6 +35,9 @@ from .machine import evaluate_closed_program, site_classes, site_nodes
 from .memo import _encode_record, earlier_tables, read_memo
 from .memo_reducer import _DYNAMIC_INDEX, JournalEntry, is_coordinator_class, reduce_memo
 from .replay import MissingCommit, _Discovery, discover_prefix
+
+if TYPE_CHECKING:
+    from .live_edit import Reuse
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +84,7 @@ class Plan:
     costs: tuple[tuple[str, float | None, str], ...] = ()
     # The `_EffectInputDiverged` at the cut when a changed input is why it is there; None otherwise.
     divergence: Exception | None = field(default=None, compare=False, repr=False)
+    reuse: Reuse | None = field(default=None, compare=False, repr=False)
 
 
 class PlanRefusal(ValueError):
@@ -121,14 +125,18 @@ def _plan_with(run_root: Path, workspace: Path, run_files) -> Plan:
     return compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
 
 
-def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path, provider_io, diverged=None) -> Plan:
+def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path, provider_io, diverged=None,
+                 full_reuse=False, adapter=None, interactive=False) -> Plan:
     """Rule C10 for `candidate` against the run's journal, the refusals of design §5, then the strict replay on the
     journal as it will be. Raises `PlanRefusal` (or the strict pass's own coded error) when no plan can be accepted,
     `resume_preflight_failed` when nothing needs accepting.
 
+    `full_reuse`: a pinned live candidate must retain every attempt and prove the same idle boundary.
     `diverged`: the `_EffectInputDiverged` today's strict pass just raised under the run's program (`candidate` is
     that program). That pass compared, in offset order, every reached commit before the divergent one, so neither
     the cut nor the strict replay on the journal as it will be compares them again."""
+    if full_reuse:
+        return _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive)
     _refuse_child(authority)
     rebased = candidate.digest != authority.program.digest
     if rebased:
@@ -147,7 +155,54 @@ def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path
     _refuse(authority, snapshot, candidate, cut, cancelled, retired, written)
     after = _journal_after(authority, snapshot, candidate if rebased else None, cut)
     prefix = _strict_replay(planning, after, inputs, workspace, provider_io, commits_proven=diverged is not None)
+    return _plan(authority, snapshot, candidate, cut, reason, divergence, kept, cancelled, retired, after,
+                 prefix, workspace)
+
+
+def _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive):
+    from .live_edit import Trace, prove_reuse, require_reuse
+    from .live_interaction import preflight_managed
+
+    trace = None
+    try:
+        _refuse_child(authority)
+        if (authority.source_bundle is None or provider_io is None or candidate.digest == authority.program.digest
+                or diverged is not None or canonical_sha256(inputs) != authority.header["input_digest"]):
+            raise PlanRefusal("live_edit_conflict", "live editing requires a changed pinned program and its checked inputs")
+        _check_candidate(authority, candidate)
+        _check_artifact(authority, candidate)
+        snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files,
+                             authority=authority)
+        if snapshot.tail:
+            raise PlanRefusal("live_edit_conflict", "live editing requires a complete journal prefix")
+        kept, cancelled, retired = _split(snapshot, None)
+        _refuse(authority, snapshot, candidate, None, cancelled, retired, None)
+        planning = _planning_authority(authority, candidate, snapshot)
+        after = _journal_after(authority, snapshot, candidate, None, preview=True)
+        preflight_managed(candidate, checked_classes=after.lineage.tables[-1], adapter=adapter,
+                          interactive=interactive, workspace=workspace)
+        trace = Trace(planning, after, adapter=adapter)
+        prefix = _strict_replay(planning, after, inputs, workspace, provider_io, trace=trace)
+        plan = _plan(authority, snapshot, candidate, None, "", None, kept, cancelled, retired, after, prefix, workspace)
+        proof = prove_reuse(authority, snapshot, planning, after, prefix, trace,
+                            _costs(authority, snapshot, kept))
+        plan = replace(plan, reuse=proof)
+        require_reuse(plan)
+        return plan
+    except PlanRefusal:
+        raise
+    except (ValueError, OSError, RuntimeError) as exc:
+        if isinstance(exc, RuntimeError) and not hasattr(exc, "code"):
+            raise
+        identity = getattr(exc, "identity", None) or (trace.current if trace is not None else None)
+        raise PlanRefusal(getattr(exc, "code", "live_edit_conflict"), str(exc), identity,
+                          changed_parts=getattr(exc, "changed_parts", ()),
+                          changed_files=getattr(exc, "changed_files", ())) from exc
+
+
+def _plan(authority, snapshot, candidate, cut, reason, divergence, kept, cancelled, retired, after, prefix, workspace):
     from .attempts import unproven_reason
+    rebased = candidate.digest != authority.program.digest
     asked = _of_class(snapshot, (*cancelled, *retired), "request_input")
     unproven = _unproven(after, prefix, workspace)
     record = "rebased" if rebased else "invalidated"
@@ -472,7 +527,7 @@ def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
 
 # ---- the journal as it will be -----------------------------------------------------------------------------------
 
-def _journal_after(authority, snapshot, candidate, cut):
+def _journal_after(authority, snapshot, candidate, cut, *, preview=False):
     """The complete journal plus the record an acceptance appends, reduced in memory (the artifact is not stored
     yet, so the tables are supplied here)."""
     raw = snapshot.raw[:snapshot.complete_bytes]
@@ -483,10 +538,11 @@ def _journal_after(authority, snapshot, candidate, cut):
     row = {"record": "rebased", "program_digest": candidate.digest, "from_offset": cut, "time": 0.0}
     return reduce_memo(raw + _encode_record(row), site_classes(candidate),
                        (*earlier_tables(authority), site_classes(authority.program)), run=authority.run_root.name,
-                       authority=_planning_authority(authority, candidate, snapshot))
+                       authority=_planning_authority(authority, candidate, snapshot),
+                       preview_offset=snapshot.complete_bytes if preview else None)
 
 
-def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_proven=False):
+def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_proven=False, trace=None):
     """Today's resume preflight, unchanged, on the journal as it will be (design §7: the planner is not trusted for
     it). The token binds the unfinished command attempts the plan lists, so their changed files are accepted here as
     the token accepts them. `commits_proven`: today's strict pass has just compared the kept commits' fresh inputs
@@ -495,7 +551,8 @@ def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_p
 
     _snapshot, prefix = checked_resume_prefix(
         replace(planning, accept_changes=True), inputs, run_id=planning.header["run_id"], workspace=workspace,
-        provider_io=provider_io, site_classes=site_classes(planning.program), snapshot=after, commits_proven=commits_proven)
+        provider_io=provider_io, site_classes=site_classes(planning.program), snapshot=after,
+        commits_proven=commits_proven, trace=trace)
     return prefix
 
 

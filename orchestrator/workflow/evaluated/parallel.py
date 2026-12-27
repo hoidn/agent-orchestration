@@ -16,7 +16,7 @@ from orchestrator.providers.registry import ProviderRegistry
 
 from . import effect_execution, effect_inputs, periodic, retry, run_ref, timing
 from .attempts import attempt_paths
-from .live_interaction import checked_site
+from .live_interaction import checked_site, requires_management
 from .machine import site_nodes
 from .memo import MemoError, read_memo
 from .values import EvaluatedValue, coerce_evaluated_value
@@ -1247,18 +1247,10 @@ class ParallelCoordinator:
         return attempt, lifecycle
 
     def _must_manage(self, node, identity, operands, kwargs):
-        return self._uses_slot(node['class']) and (
-            bool(kwargs.get('lead_route')) or kwargs.get('live_anchor') is not None
-            or checked_site(identity) in self.context['site_classes'].authority.managed
-            or (node['class'] == 'agent_turn' and self._restricted_agent(operands[0].json_value()['identity'])))
-
-    def _restricted_agent(self, identity):
-        if identity in self._snapshot().live.profiles:
-            return True
-        if not hasattr(self.adapter, 'checked_profile'):
-            return False
-        static = checked_site(identity)
-        return any(static in candidates for candidates in self.context['site_classes'].authority.scope_allocations.values())
+        return requires_management(
+            self.context['site_classes'].authority, lambda: self._snapshot().live.profiles, node, identity,
+            operands, kwargs.get('lead_route') or kwargs.get('live_anchor'),
+            qualified=hasattr(self.adapter, 'checked_profile'))
 
     def _effect_context(self, node, identity, owner, reader, item, kwargs, managed):
         from functools import partial

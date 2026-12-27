@@ -119,7 +119,8 @@ def _lineage_tables(root: Path, records, site_classes, run_files) -> tuple[dict[
     first = lambda: verified_program(read, header_digest, PROGRAM_FILENAME)  # noqa: E731
     tables = [_site_table(root, digests[0], first),
               *(_site_table(root, digest, lambda d=digest: verified_program(read, d)) for digest in digests[1:])]
-    if tables[-1] != dict(site_classes):
+    if (tables[-1] != dict(site_classes)
+            or getattr(tables[-1], "authority", None) != getattr(site_classes, "authority", None)):
         raise _inconsistent("journal's rebased records do not end at the caller's program")
     return tuple(tables[:-1])
 

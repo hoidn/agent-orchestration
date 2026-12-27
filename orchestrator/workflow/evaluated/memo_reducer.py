@@ -207,9 +207,10 @@ class _Reducer:
     def __init__(self, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None, authority=None) -> None:
         from .memo_reducer_lineage import checked_tables
         self.tables = checked_tables(site_classes, earlier)     # lineage order; the caller's table is the last
-        self.authority = authority if any(
-            getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites or table.authority.timers)
-            for table in self.tables) else None
+        checked = any(getattr(table, "authority", None) and (
+            table.authority.scope_origins or table.authority.timing_sites or table.authority.timers)
+            for table in self.tables)
+        self.authority = authority if checked or getattr(authority, "source_bundle", None) is not None else None
         self.checked_header = None if self.authority is None else canonical_sha256(dict(self.authority.header))
         self.record_offsets: list[int] = []                    # offsets of the `rebased` records folded so far
         self.site_classes = self.tables[0]                     # the table in force at the fold's position
@@ -226,7 +227,7 @@ class _Reducer:
         self.deadlines = Deadlines()
         self.observer_opens, self.observer_visits, self.observer_inputs, self.observer_closes = {}, {}, {}, {}
 
-    def reduce(self, raw: bytes, start: int = 0) -> MemoSnapshot:
+    def reduce(self, raw: bytes, start: int = 0, *, preview_offset=None) -> MemoSnapshot:
         """Fold the complete records after ``start``, the end of the prefix already folded."""
         complete_bytes = raw.rfind(b"\n") + 1
         complete, tail = raw[:complete_bytes], raw[complete_bytes:]
@@ -235,7 +236,12 @@ class _Reducer:
             line = record + b"\n"
             data = _decode_line(line, offset)
             entry = JournalEntry(offset, offset + len(line), data)
-            self.accept(entry)
+            if offset == preview_offset:
+                if data["record"] != "rebased" or entry.end != complete_bytes:
+                    raise _inconsistent("preview requires a final rebase record")
+                self.rebased(entry, preview=True)
+            else:
+                self.accept(entry)
             self.entries.append(entry)
             offset = entry.end
             if self.authority is not None and self._requires_reachability(data):
@@ -274,7 +280,7 @@ class _Reducer:
             frozenset(self.settlements),
             dict(self.unsettled),
             self.terminal,
-            Lineage(self.tables, tuple(self.record_offsets)),
+            Lineage(self.tables[:len(self.record_offsets) + 1], tuple(self.record_offsets)),
             dict(self.suspensions),
             dict(self.observer_opens),
             dict(self.observer_visits),
@@ -600,10 +606,15 @@ class _Reducer:
         from .memo_reducer_lineage import class_at
         return class_at(self.tables, self.record_offsets, offset, identity)
 
-    def rebased(self, entry: JournalEntry) -> None:
+    def rebased(self, entry: JournalEntry, *, preview=False) -> None:
         from .memo_reducer_lineage import apply_rebased
-        from .memo_reducer_live import check_cut
-        check_cut(self.live, self.active, entry.data.get("from_offset"), self.unsettled)
+        from .memo_reducer_live import check_cut, check_switch
+        if preview:
+            if entry.data.get("from_offset") is not None or getattr(self.authority, "source_bundle", None) is None:
+                raise _inconsistent("source switch requires checked authority and full retention")
+            check_switch(self)
+        else:
+            check_cut(self.live, self.active, entry.data.get("from_offset"), self.unsettled)
         from .memo_reducer_timing import check_rebase
         old = self.site_classes
         apply_rebased(self, entry)
@@ -635,16 +646,19 @@ class _Reducer:
 
 
 def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None,
-                authority=None) -> MemoSnapshot:
+                authority=None, preview_offset=None) -> MemoSnapshot:
     """Reduce complete records without touching journal bytes; `earlier`: one site table per `rebased` record."""
     if not isinstance(raw, bytes):
         raise TypeError("raw memo must be bytes")
     reducer = _Reducer(site_classes, earlier, run=run, authority=authority)
-    snapshot = reducer.reduce(raw, _resume_cached_prefix(reducer, raw))
+    # Only the synthetic last record in a full-reuse plan can use the preview check.
+    snapshot = reducer.reduce(raw, _resume_cached_prefix(reducer, raw), preview_offset=preview_offset)
     if len(reducer.record_offsets) != len(reducer.tables) - 1:
         raise _inconsistent("journal's rebased records do not end at the caller's program")
     global _LAST
-    _LAST = (reducer, raw[:snapshot.complete_bytes])
+    # A synthetic rebase must never supply the cached fold for a durable journal.
+    if preview_offset is None:
+        _LAST = (reducer, raw[:snapshot.complete_bytes])
     return snapshot
 
 
