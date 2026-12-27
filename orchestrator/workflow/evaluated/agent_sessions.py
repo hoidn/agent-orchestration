@@ -15,6 +15,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Mapping
+from uuid import UUID
 
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
@@ -24,6 +25,7 @@ from .values import EvaluatedValue, coerce_evaluated_value
 
 AGENT_DESCRIPTOR = {"kind": "primitive", "name": "Agent"}
 RECEIPT_SCHEMA = "agent_turn_receipt.v1"
+TEXT_RECEIPT_SCHEMA = "agent_turn_receipt.v2"
 
 
 @dataclass(frozen=True)
@@ -116,9 +118,12 @@ class Receipt:
     leader_start_time: int | None      # R3: /proc/<pgid>/stat field 22, recorded with pgid at `launching`
     position_before: dict | None
     position_after: dict | None
-    completion: str                    # intent | launching | completed | not_dispatched | unknown | abandoned
+    completion: str                    # intent | launching | completed | not_dispatched | unknown | conflicted | abandoned
     result_digest: str | None
     schema: str = RECEIPT_SCHEMA
+    request_key: str | None = None
+    generation: str | None = None
+    prepared_text: str | None = None
 
 
 # Allowed `completion` moves; `completed -> completed` adds the prepared `result_digest`. A move into
@@ -126,19 +131,23 @@ class Receipt:
 # caller holds that proof obligation (for `unknown`: resume proved a quiescent group and an unchanged, closed head).
 _TRANSITIONS = {
     "intent": {"launching", "not_dispatched", "unknown"},
-    "launching": {"unknown", "completed", "not_dispatched"},
+    "launching": {"unknown", "completed", "not_dispatched", "conflicted"},
     "unknown": {"completed", "abandoned", "not_dispatched"},
     "completed": {"completed", "abandoned"},
+    "conflicted": {"abandoned"},
     "not_dispatched": set(),
     "abandoned": set(),
 }
-_BINDING_FIELDS = ("run_id", "agent", "turn", "attempt", "input_digest", "predecessor")
+_BINDING_FIELDS = ("run_id", "agent", "turn", "attempt", "input_digest", "predecessor", "schema",
+                   "request_key", "generation")
+_TEXT_FIELDS = ("request_key", "generation", "prepared_text")
+_TEXT_NATIVE_FIELDS = ("adapter", "config_digest", "mode", "position_before")
 _TEXT, _OPTIONAL_TEXT, _OPTIONAL_INT = (str,), (str, type(None)), (int, type(None))
 _FIELD_TYPES = {"run_id": _TEXT, "agent": _TEXT, "turn": _TEXT, "attempt": (int,), "predecessor": _OPTIONAL_TEXT,
                 "input_digest": _TEXT, "adapter": _TEXT, "config_digest": _TEXT, "mode": _TEXT, "locator": _OPTIONAL_TEXT,
                 "pgid": _OPTIONAL_INT, "leader_start_time": _OPTIONAL_INT, "completion": _TEXT, "result_digest": _OPTIONAL_TEXT,
-                "schema": _TEXT}
-_ENUMS = {"mode": {"fresh", "resume"}, "completion": set(_TRANSITIONS), "schema": {RECEIPT_SCHEMA}}
+                "schema": _TEXT, **dict.fromkeys(_TEXT_FIELDS, _OPTIONAL_TEXT)}
+_ENUMS = {"mode": {"fresh", "resume"}, "completion": set(_TRANSITIONS), "schema": {RECEIPT_SCHEMA, TEXT_RECEIPT_SCHEMA}}
 
 
 def _check_receipt(receipt: Receipt) -> None:
@@ -155,6 +164,32 @@ def _check_receipt(receipt: Receipt) -> None:
                 NativePosition.from_record(position)
     except ValueError as exc:
             raise MemoError("memo_inconsistent", "agent turn receipt is malformed: a recorded position") from exc
+    if receipt.schema == TEXT_RECEIPT_SCHEMA:
+        _check_text_receipt(receipt)
+    elif receipt.completion == "conflicted" or any(getattr(receipt, field) is not None for field in _TEXT_FIELDS):
+        raise MemoError("memo_inconsistent", "version 1 agent receipt carries text evidence")
+
+
+def _check_text_receipt(receipt: Receipt) -> None:
+    try:
+        if str(UUID(receipt.request_key or "")) != receipt.request_key:
+            raise ValueError("invalid request key")
+        # The first request anchors the bootstrap until the server assigns its native thread ID.
+        expected_generation = receipt.locator if receipt.mode == "resume" else receipt.request_key
+        if receipt.generation != expected_generation or not receipt.generation:
+            raise ValueError("generation and session differ")
+        has_predecessor = receipt.mode == "resume"
+        if has_predecessor != (receipt.predecessor is not None) or has_predecessor != (receipt.position_before is not None):
+            raise ValueError("invalid predecessor boundary")
+        if receipt.completion == "completed" and (receipt.position_after is None or receipt.locator is None):
+            raise ValueError("no closed native position")
+        expected_digest = None if receipt.prepared_text is None else canonical_sha256(receipt.prepared_text)
+        if receipt.result_digest != expected_digest:
+            raise ValueError("prepared text digest differs")
+        if receipt.prepared_text is not None and receipt.completion not in {"completed", "abandoned"}:
+            raise ValueError("prepared text lacks native completion")
+    except (ValueError, UnicodeError) as exc:
+        raise MemoError("memo_inconsistent", f"agent text receipt is malformed: {exc}") from exc
 
 
 def write_receipt(files: WorkspaceFiles, receipt: Receipt) -> None:
@@ -166,14 +201,25 @@ def write_receipt(files: WorkspaceFiles, receipt: Receipt) -> None:
     _check_receipt(receipt)
     current = read_receipt(files)
     if current is not None:
-        changed = [name for name in _BINDING_FIELDS if getattr(current, name) != getattr(receipt, name)]
+        fields = _BINDING_FIELDS
+        if current.schema == TEXT_RECEIPT_SCHEMA:
+            fields += _TEXT_NATIVE_FIELDS + (("locator",) if current.locator is not None else ())
+        changed = [name for name in fields if getattr(current, name) != getattr(receipt, name)]
         if current.completion == "completed" and receipt != replace(
-                current, completion=receipt.completion, result_digest=current.result_digest or receipt.result_digest):
+                current, completion=receipt.completion, result_digest=current.result_digest or receipt.result_digest,
+                prepared_text=current.prepared_text if current.prepared_text is not None else receipt.prepared_text):
             changed.append("completed native facts")
-        if changed or receipt.completion not in _TRANSITIONS[current.completion]:
+        binds_locator = (current.schema == TEXT_RECEIPT_SCHEMA and current.completion == receipt.completion == "launching"
+                         and current.locator is None and receipt.locator is not None
+                         and receipt == replace(current, locator=receipt.locator))
+        if changed or (receipt.completion not in _TRANSITIONS[current.completion] and not binds_locator):
             raise MemoError("memo_inconsistent", f"receipt update is not monotone: binding {changed}, "
                             f"completion {current.completion} -> {receipt.completion}")
-    files.write_atomic("receipt.json", canonical_json_bytes(asdict(receipt)))
+    record = asdict(receipt)
+    if receipt.schema == RECEIPT_SCHEMA:
+        for field in _TEXT_FIELDS:
+            record.pop(field)
+    files.write_atomic("receipt.json", canonical_json_bytes(record))
 
 
 def merged_receipt(files: WorkspaceFiles, **changes) -> Receipt:

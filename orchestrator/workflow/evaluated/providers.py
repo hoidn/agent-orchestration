@@ -760,7 +760,8 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         prompt_content=resolved.prompt,
         session_request=session_request,
         env=({ATTEMPT_PROMPT_PATH_ENV: str(Path(result_path).with_name("prompt.txt"))}
-             if slash else {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path}),
+             if slash or (session_request is not None and session_request.request_key is not None)
+             else {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path}),
         **({"slash_command": slash} if slash else {}),
         secrets=None,
         timeout_sec=resolved.policy.get("timeout_sec"),

@@ -17,7 +17,10 @@ from pathlib import Path
 
 COMMON = r'''import fcntl, hashlib, json, os, sys, time, uuid
 from pathlib import Path
-if "--input-format" in sys.argv:     # an open-input launch: the prompt is the first stream-input line
+app_server = sys.argv[1:2] == ["app-server"]
+if app_server:
+    prompt = None
+elif "--input-format" in sys.argv:     # an open-input launch: the prompt is the first stream-input line
     first = sys.stdin.buffer.readline()
     prompt = json.loads(first)["message"]["content"] if first.strip() else ""
 else:
@@ -42,10 +45,10 @@ if mode == "orphan" and os.fork() == 0:     # same process group, detached stdio
         os.dup2(null, fd)
     (here / f".{tool}.orphan").write_text(str(os.getpid()))
     time.sleep(120); os._exit(0)
-def log_request(session):
+def log_request(session, **extra):
     with log.open("a", encoding="utf-8") as out:
         out.write(json.dumps({"tool": tool, "argv": argv, "session": session, "mode": mode, "cwd": os.getcwd(),
-                              "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()}) + "\n")
+                              "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(), **extra}) + "\n")
 def write_result():
     for name, text in step.get("files", {}).items():
         Path(name).parent.mkdir(parents=True, exist_ok=True); Path(name).write_text(text, encoding="utf-8")
@@ -76,8 +79,52 @@ if mode == "nonzero-before-append":
 '''
 
 FAKE_CODEX = COMMON + r'''
-resume = "resume" in argv
-session = argv[argv.index("resume") + 1] if resume else str(uuid.uuid4())
+def read(method):
+    request = json.loads(sys.stdin.buffer.readline())
+    assert request["method"] == method, request["method"]
+    return request
+def reply(request, **result):
+    emit({"id": request["id"], "result": result})
+def notice(method, **fields):
+    emit({"method": method, "params": fields})
+if app_server:
+    assert argv == ["app-server", "--forced-login-method", "chatgpt", "--listen", "stdio://"]
+    initialize = read("initialize")
+    assert initialize["params"]["capabilities"]["experimentalApi"]
+    reply(initialize, userAgent="stand-in", codexHome=os.environ["CODEX_HOME"], platformFamily="unix", platformOs="linux")
+    read("initialized")
+    opening = json.loads(sys.stdin.buffer.readline())
+    assert opening["method"] in {"thread/start", "thread/resume"}
+    settings = opening["params"]
+    resume = opening["method"] == "thread/resume"
+    assert settings["approvalPolicy"] == "never" and settings["cwd"] == os.getcwd()
+    assert settings["sandbox"] in {"read-only", "danger-full-access"}
+    if resume:
+        assert settings["excludeTurns"] is True
+    else:
+        assert settings["ephemeral"] is False and settings["allowProviderModelFallback"] is False
+    session = settings["threadId"] if resume else str(uuid.uuid4())
+    sandbox_type = "readOnly" if settings["sandbox"] == "read-only" else "dangerFullAccess"
+    reply(opening, thread={"id": session}, model=step.get("effective_model", settings["model"]),
+          modelProvider="openai", cwd=settings["cwd"], approvalPolicy=settings["approvalPolicy"],
+          approvalsReviewer="user", sandbox={"type": step.get("effective_sandbox", sandbox_type), "networkAccess": False})
+    line = sys.stdin.buffer.readline()
+    if not line:
+        sys.exit(0)
+    request = json.loads(line)
+    assert request["method"] == "turn/start"
+    turn_params = request["params"]
+    assert turn_params["threadId"] == session and turn_params["model"] == settings["model"] and turn_params["effort"]
+    request_key = turn_params["clientUserMessageId"]
+    assert str(uuid.UUID(request_key)) == request_key
+    contents, = turn_params["input"]
+    assert contents["type"] == "text" and "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in os.environ
+    prompt = contents["text"]
+    assert request_key not in prompt
+else:
+    resume = "resume" in argv
+    session = argv[argv.index("resume") + 1] if resume else str(uuid.uuid4())
+    request_key = None
 store = Path(os.environ["CODEX_HOME"]) / "sessions"
 files = [p for p in store.rglob("rollout-*.jsonl") if session in p.name] if store.exists() else []
 if resume and (mode == "lose-locator" or not files):
@@ -88,10 +135,11 @@ path.parent.mkdir(parents=True, exist_ok=True)
 rows = [] if not resume else [json.loads(l) for l in path.read_text().splitlines()]
 if not resume:
     rows.append({"type": "session_meta", "payload": {"id": session}})
-def turn(turn_id, text, complete, result_text="{}"):
+def turn(turn_id, text, complete, result_text="{}", request_key=None):
     rows.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id}})
     rows.append({"type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "thread_id": session,
-                 "item": {"id": "u-" + turn_id, "type": "UserMessage", "content": [{"text_elements": [text]}]}}})
+                 "item": {"id": "u-" + turn_id, "type": "UserMessage", "content": [{"text_elements": [text]}],
+                          **({"client_id": request_key} if request_key is not None else {})}}})
     if complete:
         rows.append({"type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "thread_id": session,
                      "item": {"id": "a-" + turn_id, "type": "AgentMessage", "phase": "final_answer", "content": [{"type": "Text", "text": result_text}]}}})
@@ -101,8 +149,35 @@ if mode == "overlap":
 turn_id = str(uuid.uuid4())
 result_text = json.dumps({"ok": "not-bool"} if mode == "invalid-result" else step.get("result", {})) \
     if "--output-last-message" in argv else "{}"
-turn(turn_id, prompt, mode not in {"interrupted", "nonzero"}, result_text=result_text)
+if app_server:
+    result_text = step.get("native_text", step["text"])
+turn(step.get("native_turn_id", turn_id), prompt, mode not in {"interrupted", "nonzero"}, result_text=result_text,
+     request_key=step.get("native_request_key", request_key))
 path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+if app_server:
+    log_request(session, request_key=request_key, sandbox=settings["sandbox"])
+    turn_fields = {"threadId": session, "turn": {"id": turn_id, "status": "inProgress", "items": [], "error": None}}
+    item_fields = {"threadId": session, "turnId": turn_id}
+    # Real apps may publish turn/started and the user item before the RPC response.
+    notice("turn/started", **turn_fields)
+    notice("item/completed", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
+           "content": [contents], "clientId": step.get("live_request_key", request_key)})
+    reply(request, turn=turn_fields["turn"])
+    if mode in {"interrupted", "nonzero"}:
+        sys.exit(1)
+    notice("item/completed", **item_fields, item={"type": "agentMessage", "id": "progress", "text": "progress",
+           "phase": "commentary"})
+    notice("item/started", **item_fields, item={"type": "commandExecution", "id": "tool", "status": "inProgress"})
+    notice("item/completed", **item_fields, item={"type": "commandExecution", "id": "tool", "status": "completed"})
+    notice("item/completed", **item_fields, item={"type": "agentMessage", "id": "a-" + turn_id, "text": step["text"],
+           "phase": "final_answer"})
+    if step.get("usage") is not None:
+        totals = step["usage"]
+        notice("thread/tokenUsage/updated", **item_fields, tokenUsage={"total": totals, "last": totals, "modelContextWindow": 10000})
+    notice("turn/completed", threadId=session, turn={**turn_fields["turn"], "status": "completed"})
+    finish()
+    assert sys.stdin.buffer.read() == b""
+    sys.exit(0)
 log_request(session)
 emit({"type": "thread.started", "thread_id": session})
 emit({"type": "turn.started"})
@@ -115,7 +190,10 @@ if mode == "nonzero":
     sys.exit(9)
 write_result()
 emit({"type": "item.completed", "item": {"type": "agent_message", "text": result_text if "--output-last-message" in argv else "done"}})
-emit({"type": "turn.completed"})
+usage = step.get("usage")
+usage_names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens", "cachedInputTokens": "cached_input_tokens"}
+emit({"type": "turn.completed", **({"usage": {**{target: usage[key] for key, target in usage_names.items()},
+                                                 "cache_write_input_tokens": 0}} if usage is not None else {})})
 finish()
 '''
 
