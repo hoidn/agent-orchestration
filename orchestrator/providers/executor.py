@@ -446,6 +446,35 @@ class ProviderExecutor:
         except Exception:
             pass
 
+    def _final_text_capability_error(
+        self,
+        provider_name: str,
+        *,
+        required: bool,
+        session_request: Optional[ProviderSessionRequest],
+        fork_session: Optional[str],
+        open_input: Optional[OpenInput],
+        on_progress: Optional[Callable[[str, str], None]],
+        slash_command: Optional[str],
+    ) -> Optional[Dict[str, Any]]:
+        if not required or not self.registry.exists(provider_name):
+            return None
+        if open_input is not None:
+            mode = "open_input"
+        elif fork_session is not None:
+            mode = "fork"
+        elif session_request is None:
+            mode = "plain"
+        elif session_request.mode == ProviderSessionMode.RESUME:
+            mode = "continuation"
+        else:
+            mode = "fresh_session"
+        missing = ("ordinary prompt data; explicit provider slash dispatch was requested"
+                   if slash_command is not None else None)
+        return self.registry.final_text_capability_error(
+            provider_name, mode, observation=on_progress is not None, missing=missing,
+        )
+
     def prepare_invocation(
         self,
         provider_name: str,
@@ -493,6 +522,13 @@ class ProviderExecutor:
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
         """
+        capability_error = self._final_text_capability_error(
+            provider_name, required=require_final_text, session_request=session_request, fork_session=fork_session,
+            open_input=open_input, on_progress=on_progress, slash_command=slash_command,
+        )
+        if capability_error is not None:
+            return None, capability_error
+
         try:
             slash_adapter, slash_argument = self._resolve_slash_call(
                 provider_name, slash_command, prompt_content, reviewer,
@@ -621,21 +657,6 @@ class ProviderExecutor:
                     }
                 command_template = provider.session_support.resume_command
                 command_variant = "resume_command"
-
-        if require_final_text:
-            invocation_mode = (
-                "open_input" if open_input is not None else
-                "fork" if fork_session is not None else
-                "continuation" if session_request is not None and session_request.mode == ProviderSessionMode.RESUME else
-                "fresh_session" if session_request is not None else "plain"
-            )
-            missing = ("ordinary prompt data; explicit provider slash dispatch was requested"
-                       if slash_command is not None else None)
-            capability_error = self.registry.final_text_capability_error(
-                provider_name, invocation_mode, observation=on_progress is not None, missing=missing,
-            )
-            if capability_error is not None:
-                return None, capability_error
 
         if policy_fragments:
             command_template = list(command_template)
@@ -3428,7 +3449,7 @@ class ProviderExecutor:
             error = dict(parse_error) if parse_error is not None else None
             if error is None and provider_session is not None:
                 normalized_stdout, error = self._normalize_session_stdout(invocation, accumulator, provider_session)
-                if error is None:
+                if error is None and invocation.require_final_text:
                     final_text = terminal_assistant_text(accumulator, provider_session)
 
         if invocation.slash_command is not None:

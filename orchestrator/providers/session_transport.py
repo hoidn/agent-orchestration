@@ -126,12 +126,9 @@ def terminal_assistant_text(
     metadata: Mapping[str, Any] | None,
 ) -> str | None:
     """Return decoded text attached to the transport's validated terminal response, if present."""
-    if accumulator is None or metadata is None:
+    if accumulator is None or metadata is None or not hasattr(type(accumulator), "final_text"):
         return None
-    has_final_text = hasattr(type(accumulator), "final_text")
     text = getattr(accumulator, "final_text", None)
-    if not has_final_text:
-        text = getattr(accumulator, "last_assistant_text", metadata.get("last_assistant_text"))
     return text if isinstance(text, str) else None
 
 

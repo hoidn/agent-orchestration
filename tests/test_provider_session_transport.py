@@ -24,6 +24,7 @@ from orchestrator.providers import (
 )
 from orchestrator.providers.executor import ProviderExecutionResult
 from orchestrator.providers.types import OpenInput, ProviderInvocation, ProviderTemplate
+from tests.agent_session_shims import closed_path
 
 
 def _session_transport_module() -> ModuleType:
@@ -84,7 +85,9 @@ def test_final_text_requires_unique_success(failure: str) -> None:
         _verified_final_text(execution)
 
 
-def _execute_codex_transport(tmp_path: Path, raw: bytes, *, expected_session_id: str | None = None):
+def _execute_codex_transport(
+    tmp_path: Path, raw: bytes, *, expected_session_id: str | None = None, require_final_text: bool = True,
+):
     invocation = ProviderInvocation(
         command=[sys.executable, "-c", f"import sys; sys.stdout.buffer.write(bytes.fromhex({raw.hex()!r}))"],
         input_mode=InputMode.STDIN,
@@ -92,7 +95,7 @@ def _execute_codex_transport(tmp_path: Path, raw: bytes, *, expected_session_id:
         session_request=(ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id=expected_session_id)
                          if expected_session_id is not None
                          else ProviderSessionRequest(mode=ProviderSessionMode.FRESH)),
-        require_final_text=True,
+        require_final_text=require_final_text,
     )
     return ProviderExecutor(tmp_path, ProviderRegistry()).execute(invocation)
 
@@ -142,6 +145,39 @@ def test_codex_final_text_survives_split_unicode_chunks() -> None:
 
 
 @pytest.mark.parametrize(
+    "rows, expected",
+    (
+        (({"type": "thread.started", "thread_id": "thread-final"}, {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final",
+                                                   "phase": "final_answer", "text": "only"}},
+          {"type": "turn.completed"}), "only"),
+        (({"type": "thread.started", "thread_id": "thread-final"}, {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "first",
+                                                   "phase": "final_answer", "text": "first"}},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "second",
+                                                   "phase": "final_answer", "text": "second"}},
+          {"type": "turn.completed"}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final",
+                                                   "phase": "final_answer", "text": "no start"}},
+          {"type": "turn.completed"}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"}, {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final",
+                                                   "phase": "final_answer", "text": "reply"}},
+          {"type": "turn.completed"}, {"type": "response.completed"}), None),
+    ),
+    ids=("unique", "ambiguous-final-messages", "missing-turn-start", "two-terminal-markers"),
+)
+def test_codex_final_text_requires_one_final_candidate_in_one_started_turn(rows, expected) -> None:
+    accumulator = _new_accumulator()
+    accumulator.feed(b"\n".join(_jsonl_event(**row) for row in rows) + b"\n")
+    metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
+
+    assert error is None
+    assert _session_transport_module().terminal_assistant_text(accumulator, metadata) == expected
+
+
+@pytest.mark.parametrize(
     "rows, expected_session_id",
     (
         (({"type": "thread.started", "thread_id": "thread-final"},
@@ -175,6 +211,40 @@ def test_codex_final_text_requires_one_successful_completion(
     assert not execution.is_promotable
     with pytest.raises(ValueError):
         _verified_final_text(execution)
+
+
+def test_unrequested_codex_text_is_not_exposed(tmp_path: Path) -> None:
+    raw = b"\n".join((
+        _jsonl_event(type="thread.started", thread_id="thread-ordinary"),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "final",
+                                                   "phase": "final_answer", "text": "private"}),
+        _jsonl_event(type="turn.completed"),
+    )) + b"\n"
+
+    execution = _execute_codex_transport(tmp_path, raw, require_final_text=False)
+
+    assert execution.is_promotable
+    assert execution.final_text is None
+
+
+def test_pi_thought_only_settlement_is_not_text() -> None:
+    module = _session_transport_module()
+    acc = module.create_session_transport_accumulator("pi_json_stdout")
+    assert acc is not None
+    stream = b"\n".join((
+        b'{"type":"session","version":3,"id":"00000000-0000-4000-8000-000000000001"}',
+        b'{"type":"agent_start"}',
+        b'{"type":"message_start","message":{"role":"assistant"}}',
+        b'{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"}],"stopReason":"stop"}}',
+        b'{"type":"agent_end"}',
+        b'{"type":"agent_settled"}',
+    )) + b"\n"
+    acc.feed(stream)
+    metadata, error = acc.finalize(expected_session_id=None, require_terminal=True)
+
+    assert error is None and metadata is not None
+    assert module.terminal_assistant_text(acc, metadata) is None
 
 
 def test_final_text_capability_allows_codex_plain_fresh_and_continuation(tmp_path: Path) -> None:
@@ -231,6 +301,74 @@ def test_final_text_capability_refuses_unproven_modes_before_launch(
     assert error["context"]["adapter"] == expected_adapter
     assert error["context"]["mode"] == expected_mode
     assert missing_fragment in error["context"]["missing_capability"]
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected_adapter, expected_mode, missing_fragment",
+    (
+        ({"session_request": ProviderSessionRequest(mode=ProviderSessionMode.FRESH), "slash_command": "/review"},
+         "codex", "fresh_session", "ordinary prompt data"),
+        ({"session_request": ProviderSessionRequest(mode=ProviderSessionMode.FRESH)},
+         "workflow provider", "fresh_session", "verified built-in adapter identity"),
+    ),
+    ids=("fresh-slash-dispatch", "registered-fresh-without-session-support"),
+)
+def test_text_capability_preflight_precedes_other_fresh_session_refusals(
+    tmp_path: Path, kwargs: dict[str, Any], expected_adapter: str, expected_mode: str, missing_fragment: str,
+) -> None:
+    registry = ProviderRegistry()
+    if "slash_command" not in kwargs:
+        registry.register(ProviderTemplate(name="registered", command=["python", "-c", "pass"]))
+    executor = ProviderExecutor(tmp_path, registry)
+    prompt = "/review" if "slash_command" in kwargs else "ordinary"
+
+    invocation, error = executor.prepare_invocation(
+        "codex" if "slash_command" in kwargs else "registered", ProviderParams(), {},
+        prompt_content=prompt, require_final_text=True, **kwargs,
+    )
+
+    assert invocation is None
+    assert error is not None and error["type"] == "provider_final_text_unsupported"
+    assert error["context"]["mode"] == expected_mode
+    assert error["context"]["adapter"] == expected_adapter
+    assert missing_fragment in error["context"]["missing_capability"]
+
+
+@pytest.mark.parametrize("mode", ("plain", "fresh", "continuation"))
+def test_prepared_codex_final_text_routes_run_with_closed_path_standin(tmp_path: Path, monkeypatch, mode: str) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    prompt = 'Return the value. Quoted slash data: "/review"\n'
+    (bin_dir / "codex").write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        f"prompt = sys.stdin.read(); assert prompt == {prompt!r}\n"
+        "args = sys.argv[1:]\n"
+        "sid = args[2] if args[:2] == ['exec', 'resume'] else 'thread-1'\n"
+        "rows = [{'type':'thread.started','thread_id':sid}, {'type':'turn.started'}, "
+        "{'type':'item.completed','item':{'type':'agent_message','id':'final','phase':'final_answer','text':'exact final'}}, "
+        "{'type':'turn.completed'}]\n"
+        "[print(json.dumps(row), flush=True) for row in rows]\n",
+        encoding="utf-8",
+    )
+    (bin_dir / "codex").chmod(0o700)
+    monkeypatch.setenv("PATH", closed_path(bin_dir))
+    progress = []
+    kwargs = {"on_progress": lambda kind, text: progress.append((kind, text))} if mode == "plain" else {}
+    if mode == "fresh":
+        kwargs["session_request"] = ProviderSessionRequest(mode=ProviderSessionMode.FRESH)
+    elif mode == "continuation":
+        kwargs["session_request"] = ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id="thread-1")
+    invocation, error = ProviderExecutor(tmp_path, ProviderRegistry()).prepare_invocation(
+        "codex", ProviderParams(), {}, prompt_content=prompt, require_final_text=True, **kwargs,
+    )
+    assert error is None and invocation is not None
+
+    execution = ProviderExecutor(tmp_path, ProviderRegistry()).execute(invocation)
+
+    assert execution.is_promotable
+    assert _verified_final_text(execution) == "exact final"
+    if mode == "plain":
+        assert progress[-1] == ("progress", "exact final")
 
 
 def test_registered_provider_cannot_spoof_builtin_terminal_capability() -> None:

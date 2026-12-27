@@ -295,6 +295,13 @@ class CodexExecJsonlAccumulator:
         self._last_assistant_text: str | None = None
         self._work_after_completion = False
         self._terminal_seen = False
+        self._turn_open = False
+        self._final_candidate_count = 0
+        self._final_candidate_text: str | None = None
+        self._final_candidate_invalid = False
+        self._final_candidate_stale = False
+        self._terminal_conflict = False
+        self._final_text_valid = False
         self._resume_boundary_seen = False
         self._event_count = 0
         self._turns_completed = 0
@@ -453,9 +460,9 @@ class CodexExecJsonlAccumulator:
     def final_text(self) -> str | None:
         """Return only assistant text bound to a completed Codex turn."""
         with self._lock:
-            if not self._terminal_seen or self._turns_completed == 0 or self._work_after_completion:
+            if not self._final_text_valid or self._turns_completed != 1 or self._work_after_completion:
                 return None
-            return self._last_assistant_text
+            return self._final_candidate_text
 
     def _consume_line(self, raw_line: bytes) -> tuple[str | None, str | None]:
         if not raw_line.strip():
@@ -505,9 +512,10 @@ class CodexExecJsonlAccumulator:
             return None, None
 
         event_type = event.get("type")
+        self._record_terminal_turn_state(event_type)
         if event_type == _FAILED_TERMINAL_EVENT_TYPE:
             self._terminal_seen = True
-            self._failed_turn_line = self._line_number      # invalid after this line's events are shown
+            self._failed_turn_line = self._line_number      # a `turn.failed` invalidates once its notice is emitted
             self._tool_items.clear()
             return None, self._failure_notice(event)
         if (
@@ -539,8 +547,47 @@ class CodexExecJsonlAccumulator:
         self._collect_progress(event, tool_activity is not None)
         return assistant_text, tool_activity
 
+    def _record_terminal_turn_state(self, event_type: Any) -> None:
+        if self._final_text_valid:
+            self._final_text_valid = False
+        if self._turn_open and self._final_candidate_count and event_type != "turn.completed":
+            self._final_candidate_stale = True
+        if event_type == "turn.started":
+            if self._turn_open or self._turns_completed:
+                self._terminal_conflict = True
+            self._turn_open = True
+            self._final_candidate_count = 0
+            self._final_candidate_text = None
+            self._final_candidate_invalid = False
+            self._final_candidate_stale = False
+        elif event_type == "turn.completed":
+            self._final_text_valid = (
+                self._turn_open
+                and self._final_candidate_count == 1
+                and not self._final_candidate_invalid
+                and not self._final_candidate_stale
+                and not self._terminal_conflict
+                and isinstance(self._final_candidate_text, str)
+            )
+            self._turn_open = False
+        elif event_type == "response.completed":
+            self._terminal_conflict = True
+            self._final_text_valid = False
+        elif event_type == _FAILED_TERMINAL_EVENT_TYPE:
+            self._turn_open = False
+            self._final_text_valid = False
+
     def _record_native_reply(self, event: Mapping[str, Any], assistant_text: str | None) -> None:
         event_type = event.get("type")
+        item = event.get("item")
+        if (event_type == "item.completed" and self._turn_open and isinstance(item, Mapping)
+                and item.get("type") == "agent_message" and item.get("phase") == "final_answer"):
+            self._final_candidate_count += 1
+            text, item_id = item.get("text"), item.get("id")
+            if not isinstance(item_id, str) or not item_id or not isinstance(text, str) or assistant_text != text:
+                self._final_candidate_invalid = True
+            else:
+                self._final_candidate_text = text
         if event_type == "turn.completed":
             self._work_after_completion |= self._turns_completed > 0 or assistant_text is not None
             self._turns_completed += 1
