@@ -121,6 +121,24 @@ retired-run fixture now consults the shared record registry in
 `9f593d978`. The 203 related checks and the repeated sample passed
 (3,016 passed, 104 skipped, one expected failure, seed 180079).
 
+### Task 2b. Keep provider preparation and settlement bounded
+
+**Files** — `$P/executor.py` and its existing provider execution,
+session transport and control tests.
+
+- [ ] Compare `prepare_invocation`, `_execute_controlled_invocation` and
+  `_finalize_session_result` to `main` with Ruff F and C901 at limit 12.
+  Isolate keyed admission and verified terminal extraction from ordinary
+  provider handling. Reuse existing checks. No policy, mode, credential,
+  timeout, error classification, signature or protocol changes.
+- [ ] Keep any new functions within 12, restore the complexity of the
+  three affected functions to their previous level or lower and check for
+  new diagnostics. Preserve terminal absence versus empty text, later
+  work, native command delivery, keyed refusal and cleanup on failure.
+- [ ] Run `pytest -q tests/test_provider_{execution,execution_control,session_transport,open_input,observation}.py tests/test_live_{codex,pi}.py`
+  and an evaluated provider CLI case. Inspect the diff, review and commit
+  before changing any result default.
+
 ### Task 3. Publish and replay text
 
 **Files** — Modify the evaluated execution files below. Extend `tests/test_workflow_evaluated_provider_delivery.py` with private node fixtures.
