@@ -276,3 +276,147 @@ def test_dry_run_has_no_published_source(tmp_path):
                "--imported-workflow-bundles-file", "imports.json", "--editable", "--dry-run")
     assert dry.returncode == 0, dry.stderr
     assert not list(tmp_path.rglob("source.*.json"))
+
+
+@pytest.fixture
+def imported_expressions(tmp_path):
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.live_sessions import project
+    from tests.test_workflow_evaluated_prompt_edit_continue import _fixture
+
+    files = _sources(tmp_path)
+    _fixture(tmp_path)
+    shim = tmp_path / "bin/codex"
+    shim.write_text(shim.read_text().replace('{"ok": true}', '"ok"'))
+    module = files["module"]
+    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\r\n'
+           '  (defmodule consumer/local) (export step ask other)\r; café 🌱\r\n'
+           '  (defmacro mixed (name) (let* ((name 3)) (+ name name)))\r'
+           '  (defun pick ((n Int)) -> String (if (= n 1) "α" "α"))\r\n'
+           '  (defproc step ((n Int)) -> Int\r'
+           '    (if (= (pick n) (pick n)) (+ n\r\n 1) (+ n\r\n 1)))\r'
+           '  (defproc spare ((n Int)) -> Int (+ n(+ n 1)))\r'
+           '  (defproc unused () -> Int (mixed x))\r'
+           '  (defproc ask () -> String (providers.review "α"))\r'
+           '  (defproc other () -> String (providers.review "δ")))\r\n').encode()
+    module.write_bytes(raw)
+    source = files["source"]
+    source.write_text(source.read_text().replace(":only (step)", ":only (step ask other)").replace(
+        "(step (call selected-run))", "(let* ((a (ask)) (b (ask)) (c (other))) (step (call selected-run)))"))
+    run = _launch(tmp_path, "--editable", "--provider-externs-file", "providers.json", "--no-chat")
+    authority = load_run_authority(run)
+    request = FrontendBuildRequest(source_path=source, workspace_root=tmp_path,
+                                   source_roots=(files["source_root"],), provider_externs_path=files["providers"],
+                                   imported_workflow_bundles_path=files["imports"])
+    module.unlink()
+    view = project(run)
+    return run, request, authority.source_bundle, module, raw, view
+
+
+def test_imported_literal(imported_expressions):
+    from orchestrator.workflow.evaluated import live_source
+    from orchestrator.workflow.evaluated.live_sessions import resolve
+
+    run, request, bundle, module, raw, view = imported_expressions
+    strings = [n for n in view.nodes if n.selected_bytes == '"α"'.encode()]
+    first, second, template = sorted(strings, key=lambda n: n.start)
+    assert first.end <= second.start
+    assert raw[first.start:first.end] == raw[second.start:second.end]
+    assert first.key != second.key
+    assert len(second.checked_uses) == 2
+    assert all(use.site is None for use in second.checked_uses)
+    assert second.origin.file == str(module)
+    assert (second.origin.line, second.origin.column) == (5, 51)
+    assert second.origin.form == second.edit_origin.form_path
+    assert second.edit_origin.owner == "function:consumer/local::pick"
+    assert second.edit_origin.revision == bundle.revision
+    compounds = [n for n in view.nodes if n.selected_bytes == b"(+ n\r\n 1)"]
+    left, right = sorted(compounds, key=lambda n: n.start)
+    assert left.end <= right.start
+    assert raw[left.start:left.end] == raw[right.start:right.end]
+    assert len(template.checked_uses) == 1
+    attempts = [n for n in view.nodes if n.kind == "attempt" and n.effect_class == "provider"]
+    assert len(attempts) == 3
+    assert template.sites == tuple(n.identity for n in attempts[:2])
+    assert template.uses == tuple(n.key for n in attempts[:2])
+    (other,) = [n for n in view.nodes if n.selected_bytes == '"δ"'.encode()]
+    assert template.checked_uses[0].site == other.checked_uses[0].site
+    assert other.uses == (attempts[2].key,)
+
+    for node, expression in [(second, '"β"'.encode()), (right, b"(+ n\r 2)"), (template, '"γ"'.encode())]:
+        assert resolve(run, node.key, "edit") == node
+        assert raw[node.start:node.end] == node.selected_bytes
+        candidate = live_source.splice(bundle, node, b" ; comment\r\n " + expression + b"\r\n")
+        assert candidate.sources[module] == raw[:node.start] + expression + raw[node.end:]
+        assert candidate.revision != bundle.revision
+        assert candidate.sources[bundle.entry] == bundle.sources[bundle.entry]
+        assert bundle.sources[module] == raw
+        assert live_source.rebuild(request, candidate).program.digest != view.revision
+    assert not module.exists()
+    assert len((request.workspace_root / "calls.log").read_text().splitlines()) == 3
+
+
+def test_splice_refuses_boundary_changes_and_unbound_names(imported_expressions):
+    from orchestrator.workflow.evaluated import live_source
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+
+    _, request, bundle, _, _, view = imported_expressions
+    (node,) = [n for n in view.nodes if n.selected_bytes == b"(+ n 1)"]
+    for bad in (b"2", b"", b"; only a comment", b"1 2", b"(+ n", b"\xff", b"\x00"):
+        with pytest.raises(ValueError):
+            live_source.splice(bundle, node, bad)
+    changed = live_source.splice(bundle, node, b"(+ n missing)")
+    with pytest.raises(LispFrontendCompileError):
+        live_source.rebuild(request, changed)
+
+
+def test_splice_refuses_stale_or_substituted_selection(imported_expressions):
+    from dataclasses import replace
+    from orchestrator.workflow.evaluated import live_source
+
+    _, _, bundle, module, raw, view = imported_expressions
+    (node,) = [n for n in view.nodes if n.selected_bytes == b"(+ n 1)"]
+    row = node.edit_origin
+    stale = replace(bundle, sources={**bundle.sources, module: raw + b"\n"})
+    with pytest.raises(ValueError):
+        live_source.splice(stale, node, b"(+ n 2)")
+    for wrong in (replace(row, file_digest="sha256:" + "0" * 64),
+                  replace(row, file=str(bundle.entry)), replace(row, file=str(bundle.stdlib_root / "std/context.orc")),
+                  replace(row, form_path=(0,)), replace(row, start=0), replace(row, end=row.end + 1)):
+        with pytest.raises(ValueError):
+            live_source.splice(bundle, replace(node, edit_origin=wrong), b"(+ n 2)")
+    with pytest.raises(ValueError):
+        live_source.splice(bundle, replace(node, selected_bytes=b"wrong"), b"(+ n 2)")
+    for forged in (replace(node, key="sel-invalid"), replace(node, revision_offset=1),
+                   replace(node, edit_origin=replace(row, owner="function:other::owner")),
+                   replace(node, actions=frozenset({"inspect"}))):
+        with pytest.raises(ValueError):
+            live_source.splice(bundle, forged, b"(+ n 2)")
+
+
+def test_ambiguous_origins_and_bad_companion_only_allow_inspection(imported_expressions):
+    from orchestrator.workflow.evaluated.live_sessions import project, resolve, SelectionError
+    from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
+
+    run, _, _, _, _, view = imported_expressions
+    assert not any(n.selected_bytes in (b"x", b"(name 3)", b"(+ name name)") for n in view.nodes)
+    (call,) = [n for n in view.nodes if n.selected_bytes == b"(mixed x)"]
+    assert resolve(run, call.key, "edit") == call
+    (artifact,) = run.glob("edits.*.json")
+    payload = json.loads(artifact.read_bytes())
+    payload.pop("digest")
+    other = json.loads(json.dumps(payload["rows"][0]))
+    other["origin"]["owner"] = "function:another::owner"
+    payload["rows"].append(other)
+    ambiguous = canonical_json_bytes({**payload, "digest": canonical_sha256(payload)})
+    for bad in (b"{", b"{}", ambiguous, None):
+        if bad is None:
+            artifact.unlink()
+        else:
+            artifact.write_bytes(bad)
+        projected = project(run)
+        assert any(n.kind == "attempt" for n in projected.nodes)
+        assert not any("edit" in n.actions for n in projected.nodes)
+        with pytest.raises(SelectionError):
+            resolve(run, call.key, "edit")
+        assert artifact.exists() == (bad is not None)

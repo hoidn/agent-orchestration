@@ -510,6 +510,17 @@ def read_sexpr_bytes(raw: bytes, *, source_path: str) -> tuple[ListExpr, list[in
     return read_sexpr_text(_parser_text(decoded), source_path=source_path), boundaries
 
 
+def read_expression_bytes(raw: bytes, *, source_path: str) -> bytes:
+    """Return just the single top-level item, excluding editor trivia."""
+    if not isinstance(raw, bytes) or b"\x00" in raw:
+        raise ValueError("replacement must be UTF-8 text without NUL")
+    tree, boundaries = read_sexpr_bytes(raw, source_path=source_path)
+    if len(tree.items) != 1:
+        raise ValueError("replacement must contain one expression")
+    span = tree.items[0].span
+    return raw[boundaries[span.start.offset]:boundaries[span.end.offset]]
+
+
 def _read_source_file_views(
     path: Path,
     *,

@@ -2,18 +2,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 import hashlib
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult, prepare_closed_program_bundle
-from orchestrator.workflow_lisp.reader import SourceReadTrace
+from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+from orchestrator.workflow_lisp.reader import SourceReadTrace, read_expression_bytes
 from orchestrator.workflow_lisp.source_sites import EditOrigin, EditOriginIndex, EditUse, _items, build_edit_origin_index
 
 from .run_header import RunAuthorityError, _decode_header_json, _valid_digest, _validate_locator
+
+
+if TYPE_CHECKING:
+    from .live_sessions import Node
 
 
 def _digest(raw: bytes) -> str:
@@ -211,6 +217,8 @@ def read_edit_index(run_files, bundle: SourceBundle, program) -> EditOriginIndex
         owners = {program.tree["entry"], *program.tree["definitions"]}
         sites = set(program.sites)
         rows = dict(_read_origin(record, revision, digests, owners, sites, items) for record in data["rows"])
+        if len({(row.file, row.form_path) for row in rows}) != len(rows):
+            raise RunAuthorityError("ambiguous edit index occurrence")
         index = EditOriginIndex(program.digest, MappingProxyType(rows), MappingProxyType(sources), revision)
         if _index_artifact(index) != payload:
             raise RunAuthorityError("edit index is inconsistent with its checked revision")
@@ -225,6 +233,42 @@ def verify_edit_index(run_files, bundle: SourceBundle, built: ClosedProgramBuild
     if not index.editable(selection):
         raise RunAuthorityError("stale or unknown edit selection")
     return index
+
+
+def _surrounding_ranges(raw: bytes, row: EditOrigin):
+    """Keep the selected item and every path outside its subtree, including each ancestor."""
+    return {item.path: (item.start, item.end) for item in _items(raw, row.file)
+            if item.path == row.form_path or item.path[:len(row.form_path)] != row.form_path}
+
+
+def splice(bundle: SourceBundle, node: Node, replacement: bytes) -> SourceBundle:
+    """Splice a resolved occurrence into pinned bytes. Lexical checks require the ordinary rebuild."""
+    row = node.edit_origin
+    if (node.kind != "source" or "edit" not in node.actions or not node.matches_edit_key()
+            or row.revision != bundle.revision or node.origin is None
+            or (node.origin.file, node.origin.form) != (row.file, row.form_path)):
+        raise RunAuthorityError("stale or unavailable source selection")
+    path = _locator(row.file)
+    if path not in bundle.editable:
+        raise RunAuthorityError("source is outside the editable graph")
+    raw = bundle.sources[path]
+    if row.file_digest != _digest(raw) or node.selected_bytes != raw[row.start:row.end]:
+        raise RunAuthorityError("selected bytes differ from the pinned source")
+    try:
+        before = _surrounding_ranges(raw, row)
+        if before.get(row.form_path) != (row.start, row.end):
+            raise RunAuthorityError("selected range differs from the authored item")
+        item = read_expression_bytes(replacement, source_path=row.file)
+        changed = raw[:row.start] + item + raw[row.end:]
+        delta = len(changed) - len(raw)
+        # The unchanged prefix and suffix prove sibling bytes by their shifted boundaries.
+        expected = {key: (start + (delta if start >= row.end else 0), end + (delta if end >= row.end else 0))
+                    for key, (start, end) in before.items()}
+        if _surrounding_ranges(changed, row) != expected:
+            raise RunAuthorityError("replacement changed a neighboring token or form")
+    except (LispFrontendCompileError, RecursionError) as exc:
+        raise RunAuthorityError("replacement is not a readable expression") from exc
+    return replace(bundle, sources={**bundle.sources, path: changed})
 
 
 def capture(request: FrontendBuildRequest, built: ClosedProgramBuildResult, trace: SourceReadTrace) -> SourceBundle:
