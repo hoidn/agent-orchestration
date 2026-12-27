@@ -453,6 +453,15 @@ for the selection key. Without client context the workspace stays unknown.
 Unreadable evaluated authority refuses inspection. Projection grants inspection
 only and never dispatches, resumes or repairs a run.
 
+For a provider or agent attempt, `live_sessions.exchange(run, selection)`
+checks the [recorded exchange](state.md#recorded-exchanges) through the
+same pinned run directory. It returns display text, omissions and status.
+Show the omissions even for `verified` text. A `truncated` section was
+omitted in full. For `missing`, `corrupt` or `unavailable`, report that
+status without opening the current provider session. A missing attachment
+does not invalidate an otherwise verified result. Treat displayed text as
+sensitive even after redaction.
+
 ## Evaluated Host-Input Observation (Target 2.40)
 
 Checked program/header and memo own request/report/dashboard meaning. Pending

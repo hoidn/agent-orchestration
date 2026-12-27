@@ -220,3 +220,91 @@ It grants no input authority, checkpoint for an advanced history or
 interactive fork capability. L2 must still check an immutable boundary,
 isolation, explicit confirmation and unchanged workflow replay through
 the implemented path.
+
+### Persistent managed interaction probe
+
+The coordinator authorizes up to two new Codex 0.180.0 turns, each on
+`gpt-6-luna` low with the ChatGPT subscription, for the managed worker
+boundary. Keep the read-only, offline workspace sandbox, disabled
+approvals, minimal tools, 120-second timeout, no fallback, host-only
+credential and cutoff rules above. Count every attempted dispatch,
+including incomplete turns. Do not retry an uncertain action. No agent
+other than the coordinator may spend this allowance.
+
+Check a dedicated ordinary question, reply completion and a keyed steer
+on a persistent thread. Restart the server for a continuation. Send the
+previous turn's stale target while the new turn is waiting and check
+whether the old steer could enter that turn. Compare the app-server and
+native events, with particular attention to the number, order and keys
+of user items in each turn. These checks are protocol evidence, separate
+from ORC adapter qualification.
+
+Both turns completed on the requested model and effort. A separate
+initialization check launched no turn. The worker used a persistent
+`thread/start` with `dynamicTools` and an ordinary `thread/resume` after
+restarting the app-server. Both issued the same synthetic `orc_ask`
+request. Each `item/completed` matched the tool call ID, turn, successful
+status and exact returned content. The native `DynamicToolCall` records
+held the same arguments and result. The single final answer in each
+turn matched that result.
+
+- A steer with a distinct `clientUserMessageId` and the active
+  `expectedTurnId` returned that exact turn ID. The live stream and
+  stored turn both contained two user items with the respective request
+  and steer IDs. The single-user successor proof correctly refused it.
+  A managed verifier must prove every additional item against this
+  turn's journal. Keep the ordinary single-user proof strict.
+- The second turn refused a steer with the preceding turn's ID
+  (RPC error `-32600`). Neither the stream nor the native history
+  contained the stale input. The second turn had one matching user
+  item and passed the ordinary successor proof.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh, active steer | 5,975 | 66 | 11,747 | 0 | 0.00074797 |
+| Resume, stale steer | 105 | 35 | 11,977 | 0 | 0.00014777 |
+| Two of two | 6,080 | 101 | 23,724 | 0 | 0.00089574 |
+
+The probe is closed. The twelve model attempts so far have USD 0.00224361
+in known priced tokens plus one earlier interrupted attempt without a
+usable total. None of these probes establishes safe restricted Codex
+leads or writable native terminal access.
+
+### Pi tool allowlist on a closed input channel
+
+Six local Pi 1.10.0 RPC launches ran without credentials or a model
+request. Each used an empty configuration, the restricted context flags,
+`--no-extensions --no-mcp --no-themes --offline` and one explicit,
+trusted extension registering a synthetic `orc_steer` tool. The extension
+reported the registered and active tool sets on session start. A local
+project extension would have recorded a file if discovered. That file
+remained absent. Each process answered only `get_state` and exited cleanly.
+The private copy and source bytes were unchanged after each fork.
+
+| Tool selection | Registered | Active | Checked on |
+| --- | ---: | ---: | --- |
+| `--no-tools` | 0 | 0 | Fresh and forked |
+| `--no-builtin-tools` | 9 | 1 | Fresh and forked |
+| `--tools orc_steer` | 1 | 1 | Fresh and forked |
+
+Only the third configuration confined both sets to the selected tool.
+The test established startup policy. Actual tool invocation, authority,
+delivery, continuation and recovery still need independent checks.
+
+### Restricted Pi through the evaluated writer
+
+The coordinator authorizes at most two additional Pi 1.10.0 provider
+invocations, one fresh and one continuation, with `openai-codex`,
+`gpt-6-luna` and low reasoning effort. Use OAuth on the host after
+checking both subscription logins, no API key, no other provider, no
+tools or workspace extensions, one private working directory and one
+private session root. Each guarded dispatch counts even on cutoff. Limit
+each to 120 seconds, stop on any usage limit and allow no retries.
+No subagent may use this allowance.
+
+Exercise the checked `Bool` channel through the evaluated writer and
+the code-owned socket restriction. Check exact marker and predecessor
+binding for two different booleans, a private exchange for each turn
+and stable replay with zero provider invocations. This covers the
+restricted tool-free profile alone. It cannot prove the steering
+extension, Codex worker transport or public multi-agent CLI.

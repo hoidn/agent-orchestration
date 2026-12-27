@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
+from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,6 +53,359 @@ def turns(memo, classes):
     return {i.rsplit("/ ", 1)[1]: c.data for i, c in memo.active_commits.items() if classes[i] == "agent_turn"}
 
 
+@contextmanager
+def _managed_four_turns(root, monkeypatch, *, task="t", managed=True):
+    from orchestrator.workflow.evaluated import runtime
+    from tests.test_live_scheduler import _Adapter
+    from tests.test_provider_observation import _FakeObservationBackend
+    from tests.test_workflow_evaluated_command_lifecycle import _publish
+    from tests.workflow_lisp_closed_program_helpers import build
+
+    source = SOURCE
+    if managed:
+        source = source.replace("(a1 (provider-result", "(answer (with-lead designer (let* ((a1 (provider-result")
+        source = source.replace("      b2)))", "      b2))))\n      answer)))")
+    fixture(root, source)
+    plan = {**PLAN, "claude": [{**PLAN["claude"][0], "tool_activity": True}, PLAN["claude"][1]]}
+    install_agent_shims(root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude", plan=plan)
+    program = build(root, source, entry_path="main.orc",
+        providers={"providers.claude": "claude_unrestricted_workspace", "providers.codex": "codex"})
+    monkeypatch.setattr(runtime, "managed_adapter", lambda authority: _Adapter(2))
+    monkeypatch.setattr(runtime, "observation_backend", lambda: _FakeObservationBackend())
+    run = root / ".orchestrate" / "runs" / "run-1"
+    with _publish(root, program, run_root=run, inputs={"task": task}) as authority:
+        yield authority, program
+
+
+def _run_managed(authority, root, task):
+    from orchestrator.workflow.evaluated import runtime
+
+    failures = []
+    assert runtime.execute_pure_run(authority, {"task": task}, run_id="run-1",
+        workspace=root, on_error=failures.append) == (0, {"notes": ["done"]}), failures
+
+
+def test_historical_exchange(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_sessions import exchange, project
+
+    task = "first-designer-task"
+    before_advance = []
+    with _managed_four_turns(tmp_path, monkeypatch, task=task) as (authority, _program):
+        run = authority.run_root
+
+        def capture_first_exchange(row):
+            if row["record"] == "committed" and row.get("identity", "").endswith("/ a1"):
+                path = (run / row["result_path"]).with_name("exchange.txt")
+                before_advance.append(path.read_text(encoding="utf-8"))
+
+        _run_managed(replace(authority, observer=capture_first_exchange), tmp_path, task)
+    (tmp_path / "claude").rename(tmp_path / "archived-native-store")
+    projection = project(run)
+    first = next(node for node in projection.nodes if node.kind == "attempt" and node.label == "a1")
+    second = next(node for node in projection.nodes if node.kind == "attempt" and node.label == "a2")
+    assert first.outcome == second.outcome == "completed" and second.predecessor == first.key
+    attachment = (run / first.result_path).with_name("exchange.txt")
+    first_exchange, = before_advance
+    assert exchange(run, first.key).text == first_exchange
+    assert exchange(run, first.key).status == "verified"
+    prompt, _, result = first_exchange.partition("\n\nResult\n")
+    assert task in prompt and json.loads(result) == {"text": "d1"}
+    assert attachment.stat().st_mode & 0o777 == 0o600
+    assert b"PRIVATE SHIM COMMAND" in attachment.with_name("stdout.txt").read_bytes()
+    attachment.write_bytes(b"substituted")
+    assert exchange(run, first.key).status == "corrupt"
+    attachment.unlink()
+    assert exchange(run, first.key).status == "missing"
+    outside = tmp_path / "outside.txt"
+    outside.write_text(first_exchange, encoding="utf-8")
+    attachment.symlink_to(outside)
+    assert exchange(run, first.key).status == "corrupt"
+    assert exchange(run, first.key).text is None
+    attachment.unlink()
+    attachment.hardlink_to(outside)
+    assert exchange(run, first.key).status == "corrupt"
+    attachment.unlink()
+    attachment.write_text(first_exchange, encoding="utf-8")
+    attachment.chmod(0o600)
+    old = attachment.parent
+    moved = old.with_name("moved")
+    old.rename(moved)
+    old.symlink_to(moved, target_is_directory=True)
+    assert exchange(run, first.key).status == "corrupt"
+    _root, _authority, classes, memo = memo_of(tmp_path)
+    assert turns(memo, classes)["a1"]["value"] == {"text": "d1"}
+    assert len(shim_requests(tmp_path)) == 4
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_historical_exchange_marks_sanitized_and_truncated_content(tmp_path, monkeypatch, oversized):
+    from orchestrator.workflow.evaluated import live_sessions
+
+    secret = "sk-test-should-never-appear"
+    task = f"\x1b[2J <b>read</b> /home/example/private.txt {secret} "
+    if oversized:
+        task += "ó" * 40_000
+    with _managed_four_turns(tmp_path, monkeypatch, task=task) as (authority, _program):
+        _run_managed(authority, tmp_path, task)
+        run = authority.run_root
+    first = next(node for node in live_sessions.project(run).nodes if node.kind == "attempt" and node.label == "a1")
+    exchange = live_sessions.exchange(run, first.key)
+    assert exchange.status == ("truncated" if oversized else "verified")
+    assert ("truncated" if oversized else "sanitized") in exchange.omissions
+    assert exchange.text.endswith('Result\n{"text":"d1"}\n')
+    assert all(text not in exchange.text for text in ("\x1b", "<b>", "/home/example/private.txt", secret))
+    assert len(exchange.text.encode()) <= 64 * 1024
+
+
+@pytest.mark.parametrize("remove_attachment", [False, True])
+def test_historical_exchange_survives_pending_turn_recovery(tmp_path, monkeypatch, remove_attachment):
+    from orchestrator.workflow.evaluated import effect_execution, live_sessions, runtime
+    from orchestrator.workflow.evaluated.replay import discover_prefix
+    from orchestrator.workflow import workspace_files as files_module
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+    append = runtime._append_effect_commit
+    rename = files_module.rename_noreplace_at
+
+    def interrupt(source_fd, source, target_fd, target):
+        rename(source_fd, source, target_fd, target)
+        if target == "exchange.txt":
+            raise KeyboardInterrupt
+
+    with _managed_four_turns(tmp_path, monkeypatch) as (authority, program):
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(files_module, "rename_noreplace_at", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                _run_managed(authority, tmp_path, "t")
+        sites = site_classes(program)
+        snapshot = read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        reached, = discover_prefix(authority, snapshot).frontiers
+        pending = snapshot.pending_starts[reached.identity].data
+        attachment = (authority.run_root / pending["result_path"]).with_name("exchange.txt")
+        assert attachment.exists(), "the staged rename must precede the commit"
+        first = next(node for node in live_sessions.project(authority.run_root).nodes if node.identity == reached.identity)
+        assert live_sessions.exchange(authority.run_root, first.key).status == "unavailable"
+        frozen = attachment.read_bytes()
+        inode = attachment.stat().st_ino
+        if remove_attachment:
+            attachment.unlink()
+        else:
+            directory_inode = attachment.parent.stat().st_ino
+            fsync = os.fsync
+            publish = WorkspaceFiles.publish_new
+            reused = False
+            synced = set()
+
+            def publish_collision(files, path, content):
+                nonlocal reused
+                try:
+                    publish(files, path, content)
+                except FileExistsError:
+                    if path == "exchange.txt":
+                        reused = True
+                    raise
+
+            def record_sync(fd):
+                if reused:
+                    synced.add(os.fstat(fd).st_ino)
+                fsync(fd)
+
+            def check_sync(authority, committed, fatal_publication):
+                assert {inode, directory_inode} <= synced
+                append(authority, committed, fatal_publication)
+
+            monkeypatch.setattr(WorkspaceFiles, "publish_new", publish_collision)
+            monkeypatch.setattr(os, "fsync", record_sync)
+            monkeypatch.setattr(runtime, "_append_effect_commit", check_sync)
+
+        with closing(WorkspaceFiles(tmp_path)) as workspace_files:
+            attempt = runtime.prepare_effect(authority, reached.node, reached.operands, reached.identity,
+                owner=reached.owner, reader=reached.reader, workspace=tmp_path, run_files=authority.run_files,
+                workspace_files=workspace_files, site_classes=sites, provider_executor=None)
+            assert attempt.recovered and attempt.managed is None
+            result = runtime.finish_effect(attempt, effect_execution.perform_external(attempt))
+        assert result.json_value() == {"text": "d1"}
+        assert attachment.read_bytes() == frozen
+        if not remove_attachment:
+            assert attachment.stat().st_ino == inode
+        first = next(node for node in live_sessions.project(authority.run_root).nodes if node.identity == reached.identity)
+        assert first.attempt == pending["attempt"] and first.status == "completed"
+        assert live_sessions.exchange(authority.run_root, first.key).status == "verified"
+    assert len(shim_requests(tmp_path)) == 1
+
+
+def test_historical_exchange_bounds_work_before_redaction_and_json(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import live_sessions
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+    limit = live_sessions._EXCHANGE_SECTION_LIMIT
+    secret = "API_KEY=sk-private-credential"
+
+    class OversizedPrompt(bytes):
+        def decode(self, *args, **kwargs):
+            pytest.fail("oversized prompt reached the UTF-8 decoder")
+
+    prompt = OversizedPrompt((("a" * (limit - 16)) + " " + secret + ("z" * limit)).encode())
+    reply = {"value": "y" * (limit * 3)}
+    sanitize = live_sessions.terminal_safe_text
+    encode = live_sessions.canonical_json_bytes
+
+    def bounded_sanitize(text):
+        assert len(text) <= limit, "oversized content reached the sanitizer"
+        return sanitize(text)
+
+    def bounded_encode(value):
+        assert value is not reply, "oversized result reached the JSON encoder"
+        return encode(value)
+
+    monkeypatch.setattr(live_sessions, "terminal_safe_text", bounded_sanitize)
+    monkeypatch.setattr(live_sessions, "canonical_json_bytes", bounded_encode)
+    with closing(WorkspaceFiles(tmp_path)) as files:
+        resolved = SimpleNamespace(canonical_cut=SimpleNamespace(task_slice=prompt))
+        attempt = SimpleNamespace(attempt_files=files, recovered=False, resolved=resolved)
+        proof = live_sessions._freeze_exchange(attempt, {"effect_class": "provider", "value": reply}, "turn-1")
+        text = files.read("exchange.txt").decode()
+    assert "truncated" in proof["exchange_omissions"]
+    assert "API_KEY" not in text and "sk-private" not in text
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_historical_exchange_ordinary_completion_skips_journal_read(tmp_path, monkeypatch, direct):
+    from orchestrator.workflow.evaluated import runtime
+    from tests.test_live_scheduler import _program
+    from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+    finish = runtime.finish_effect
+    read = runtime.read_memo
+    counts = []
+
+    def track(attempt, *args, **kwargs):
+        if attempt.node["class"] not in {"provider", "agent_turn"}:
+            return finish(attempt, *args, **kwargs)
+        with monkeypatch.context() as tracking:
+            calls = []
+
+            def count(*args, **kwargs):
+                calls.append(args[0])
+                return read(*args, **kwargs)
+
+            tracking.setattr(runtime, "read_memo", count)
+            result = finish(attempt, *args, **kwargs)
+        counts.append(len(calls))
+        return result
+
+    monkeypatch.setattr(runtime, "finish_effect", track)
+    if direct:
+        install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+            claude_home=tmp_path / "claude", plan={"codex": [{"result": "done"}]})
+        with _publish(tmp_path, _program(tmp_path, "(provider (job))")) as authority:
+            assert runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=tmp_path) == (0, "done")
+        assert counts == [0]
+    else:
+        with _managed_four_turns(tmp_path, monkeypatch, managed=False) as (authority, _program):
+            _run_managed(authority, tmp_path, "t")
+        assert counts == [0, 0, 0, 0]
+
+
+def test_historical_exchange_recovered_provider_stays_pending_on_attachment_failure(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import runtime
+    from orchestrator.workflow.evaluated.parallel import ParallelPublicationError
+    from tests.test_live_scheduler import _Adapter, _program
+    from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+    program = _program(tmp_path, "(parallel ((work (provider (job)))) work)")
+    adapter = _Adapter(2)
+    monkeypatch.setattr(runtime, "managed_adapter", lambda authority: adapter)
+    original = runtime.finish_effect
+    completions = []
+
+    def retain(attempt, outcome, **kwargs):
+        completions.append((attempt, outcome))
+        return original(attempt, outcome, **kwargs)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    with _publish(tmp_path, program) as authority:
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(runtime, "finish_effect", retain)
+            interrupted.setattr(runtime, "_append_effect_commit", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=tmp_path)
+        (attempt, outcome), = completions
+        directory = Path(attempt.result_path).parent
+        with closing(authority.run_files.subroot(directory)) as files:
+            files.write_atomic("exchange.txt", b"substituted")
+            recovered = replace(attempt, attempt_files=files, managed=None, recovered=True)
+            with pytest.raises(ParallelPublicationError):
+                original(recovered, outcome)
+        snapshot = read_memo(authority.memo_path, attempt.site_classes, run_files=authority.run_files)
+        assert set(snapshot.pending_starts) == {attempt.identity}
+        assert attempt.identity not in snapshot.active_commits
+    assert adapter.started == [attempt.identity]
+
+
+def test_historical_exchange_selects_checked_service_occurrence(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import live_sessions, runtime
+    from tests.test_live_scheduler import _Adapter, _program, _run
+    from tests.test_provider_observation import _FakeObservationBackend
+
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+        claude_home=tmp_path / "claude", plan={"codex": [{"result": "answer"}]})
+    monkeypatch.setattr(runtime, "observation_backend", lambda: _FakeObservationBackend())
+    program = _program(tmp_path, """(let* ((lead (agent provider)))
+        (with-lead lead (parallel ((work (provider (job)))) work)))""")
+    result, failures, _, snapshot = _run(tmp_path, monkeypatch, program, _Adapter(2, open_questions=True))
+    assert result == (0, "done"), failures
+    (identity, ordinal), = snapshot.live.services.values()
+    run = tmp_path / ".state" / "runs" / "run-1"
+    nodes = live_sessions.project(run).nodes
+    service = next(node for node in nodes if node.identity == identity and node.attempt == ordinal)
+    provider = next(node for node in nodes if node.effect_class == "provider")
+    assert service.effect_class == "agent_turn" and service.status == "completed"
+    captured = live_sessions.exchange(run, service.key)
+    assert captured.status == "verified"
+    assert captured.text.endswith(f"\n\nResult\n{snapshot.live.outcomes[identity, ordinal].data['value']}\n")
+    assert live_sessions.exchange(run, provider.key).status == "verified"
+
+
+def test_historical_exchange_validates_receipt_fields_separately(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import live_sessions
+    from orchestrator.workflow.evaluated.memo import MemoError, reduce_memo
+    from orchestrator.workflow.run_ref.contracts import canonical_json_bytes
+
+    with _managed_four_turns(tmp_path, monkeypatch) as (authority, program):
+        _run_managed(authority, tmp_path, "t")
+        run = authority.run_root
+        journal = authority.memo_path
+        states = [json.loads(line) for line in journal.read_bytes().splitlines()]
+    classes = site_classes(program)
+    first = next(node for node in live_sessions.project(run).nodes if node.kind == "attempt" and node.label == "a1")
+    allocation = next(row for row in states if row.get("effect_class") == "agent")
+    row = next(row for row in states if row.get("effect_class") == "agent_turn")
+    digest, omissions = row["exchange_digest"], row["exchange_omissions"]
+
+    def bytes_with_changes():
+        return b"".join(canonical_json_bytes(state) + b"\n" for state in states)
+
+    row["exchange_digest"] = "not a digest"
+    with pytest.raises(MemoError, match="exchange_digest"):
+        reduce_memo(bytes_with_changes(), classes, run=run.name)
+    row["exchange_digest"] = digest
+    row["exchange_omissions"] = [*omissions, "unrecognized"]
+    with pytest.raises(MemoError, match="exchange omissions"):
+        reduce_memo(bytes_with_changes(), classes, run=run.name)
+    row.pop("exchange_digest")
+    row.pop("exchange_omissions")
+    allocation.update(exchange_digest=digest, exchange_omissions=omissions)
+    with pytest.raises(MemoError, match="exchange evidence requires an exact managed"):
+        reduce_memo(bytes_with_changes(), classes, run=run.name)
+    allocation.pop("exchange_digest")
+    allocation.pop("exchange_omissions")
+    journal.write_bytes(bytes_with_changes())
+    assert live_sessions.exchange(run, first.key).status == "unavailable"
+
+
 def test_clean_run_commits_four_turns_on_two_native_sessions(tmp_path, monkeypatch) -> None:
     install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex", claude_home=tmp_path / "claude", plan=PLAN)
     run = _cli(tmp_path, "run", *fixture(tmp_path))
@@ -69,6 +426,8 @@ def test_clean_run_commits_four_turns_on_two_native_sessions(tmp_path, monkeypat
     assert t["b1"]["identity"] in t["b2"]["depends_on"] and designer in t["a1"]["depends_on"]
     for row in t.values():
         assert (row["identity"], row["attempt"]) in memo.settlements
+        assert "exchange_digest" not in row and "exchange_omissions" not in row
+        assert not (run_root / Path(row["result_path"]).parent / "exchange.txt").exists()
     requests = shim_requests(tmp_path)
     assert [r["tool"] for r in requests] == ["claude", "codex", "claude", "codex"]
     assert requests[0]["session"] == requests[2]["session"] and "--resume" in requests[2]["argv"] and "--resume" not in requests[0]["argv"]

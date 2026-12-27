@@ -110,6 +110,17 @@ interrupted. See the [provider ledger](2026-12-26-live-provider-compatibility.md
 The executable source target is still 2.40. These tests select the new path
 in private fixtures.
 
+**Integration** — Combining session recovery and the scheduler exposed
+receipt writes on worker threads. `16d1b5699` serialized those writes via
+the existing writer callback. The combined selector passed 386 tests.
+A second regression reproduced a hang when locator authorization failed
+without a timeout. `b6016ce53` closes input before releasing any prompt
+and reaps the process on that path. The three focused checks and 366
+covering checks passed, and independent review cleared the fix. The
+retired-run fixture now consults the shared record registry in
+`9f593d978`. The 203 related checks and the repeated sample passed
+(3,016 passed, 104 skipped, one expected failure, seed 180079).
+
 ### Task 3. Publish and replay text
 
 **Files** — Modify the evaluated execution files below. Extend `tests/test_workflow_evaluated_provider_delivery.py` with private node fixtures.
@@ -163,6 +174,25 @@ def test_bad_result_modes(rejections, malformed_nodes):
 - [ ] Commit with `git commit -m "Retain ordinary result declarations through checking" -- $L/{prompts,prompt_values,typecheck_effects,typecheck_agents,wcc/elaborate,closed/effects,closed/agent_effects,closed/build}.py $C/{check,check_agents}.py orchestrator/{cli/commands/evaluated,py/emit}.py tests/{test_workflow_lisp_prompt_values,test_workflow_lisp_closed_program_check,test_workflow_python_imports}.py`.
 
 ### Task 5. Replace the sole target atomically
+
+**Compatibility evidence before the cut** — From `558925061` the six
+full, core and Pi wheel and source installs passed package validation,
+dependency checks, import isolation and ordinary CLI compilation. These
+were local checks on a development tree. In a fresh environment a separate
+wheel built from tag `v0.4.0` (`6bda32d19`) passed all ten prior-build
+tests on copies of the frozen runs. It could neither read nor continue a
+new 2.40 named parallel group. Its report rejected `par-group` and resume
+rejected `parallel` without changing the saved files. The newer build
+continued it with unchanged history. The old tag therefore cannot serve
+as the general 2.40 recovery release. Retain a reviewed final 2.40 build
+before releasing 2.41 and follow the [tag gate](../release_runbook.md#verify-one-release-candidate).
+
+The full pre-cut corpus comparison against `7b13da4f4` reloaded all 12
+admitted exports, including 36 direct calls and four agent turns. The other
+46 exports kept their retired-target refusals. The checked sites, delivery
+contracts, prompts, configuration, results and position-free program
+digests matched. The archived-file inventory protected 2,245 files,
+including all 98 release recovery files. Recheck both after the cut.
 
 **Files** — Inventory with `git grep -l '2\.40' -- orchestrator workflows experiments tests scripts docs specs`. Include `pyproject.toml`, `orchestrator/__init__.py`, `$C/targets.py`, `$E/authority.py` and the tests below.
 
