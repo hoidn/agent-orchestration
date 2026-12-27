@@ -367,13 +367,13 @@ def _result_path(attempt) -> str:
 
 def _launch(attempt, resolved: ResolvedTurn, request, handle):
     """Dispatch at most once on a worker; the single-use control gets the execution Future before anything relies on it."""
-    from .live_codex import ManagedCodexIO
-
     control = AgentTurnControl(attempt, request)
+    managed_io = None
     if attempt.managed is not None:
         attempt.managed.track_control(control)
-    managed_io = (ManagedCodexIO(attempt.managed)
-                  if attempt.managed is not None and resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1 else None)
+        if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
+            from .live_codex import ManagedCodexIO
+            managed_io = ManagedCodexIO(attempt.managed)
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-turn") as pool:
         future = pool.submit(launch_provider, resolved.provider_node, resolved.provider, attempt.identity,
             executor=attempt.provider_executor, attempt_files=attempt.attempt_files, workspace_files=attempt.workspace_files,
