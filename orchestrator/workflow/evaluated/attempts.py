@@ -24,9 +24,14 @@ def attempt_paths(snapshot: MemoSnapshot, identity: str) -> tuple[int, str, str]
     """Return the next ordinal and its fixed directory/result paths."""
     latest = snapshot.latest_starts.get(identity)
     ordinal = 1 if latest is None else latest.data["attempt"] + 1
+    result = attempt_result_path(identity, ordinal)
+    return ordinal, result.rsplit("/", 1)[0], result
+
+
+def attempt_result_path(identity: str, ordinal: int) -> str:
+    """The durable run-relative result locator for this exact attempt."""
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-    directory = f"effects/{digest}/attempt-{ordinal}"
-    return ordinal, directory, f"{directory}/result.json"
+    return f"effects/{digest}/attempt-{ordinal}/result.json"
 
 
 def allocate_attempt(

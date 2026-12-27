@@ -419,6 +419,33 @@ On step failure, record a structured error object similar to:
 - `--progress` renders `[n/N] StepName: Running (Xs)...` and loop progress `[i/total]`.
 - State includes: step duration, wait duration, provider time, and file I/O metrics where applicable.
 
+## Evaluated occurrence history
+
+The evaluated `live_sessions.project(run)` reader uses the same captured
+header, checked programs and complete memo prefix as the existing evaluated
+view. It returns the current program digest, the prefix byte boundary, run
+status, occurrence nodes and logical agent sessions. The `steps` view continues
+to show the latest start for each effect identity.
+
+Occurrence history includes every durably started attempt. It preserves its
+program revision, checked activation path, recorded source origin, result or
+failure reference and any later invalidation. A cut can invalidate a completed
+attempt while leaving the recorded outcome readable. Source selections can
+point to expressions with recorded origins that were never reached. Shared
+origins link to the checked sites and attempts that use them. Agent session
+ordering and predecessor links come from committed turn proofs. Missing
+relationships stay unknown. Source origins describe recorded positions.
+They carry no pinned source bytes or editing authority.
+
+`resolve(run, selection, "inspect")` requires one exact match. Keys bind the
+checked header and scoped run location to a revision occurrence and node
+identity. Other effects' progress does not rotate a key. A caller inspecting a
+run in an external state directory can supply its canonical workspace. A
+legacy header may give only a relative result locator, in which case inspection
+without caller context leaves the workspace unknown. Unreadable evaluated
+authority refuses inspection. Projection grants inspection only and never
+dispatches, resumes or repairs a run.
+
 ## Evaluated Host-Input Observation (Target 2.40)
 
 Checked program/header and memo own request/report/dashboard meaning. Pending

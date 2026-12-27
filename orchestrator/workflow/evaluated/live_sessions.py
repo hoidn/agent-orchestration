@@ -1,0 +1,344 @@
+"""Select exact occurrences in a checked evaluated history."""
+
+from __future__ import annotations
+
+import os
+import re
+from collections import defaultdict
+from collections.abc import Mapping
+from contextlib import closing
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from urllib.parse import unquote
+
+from orchestrator._common.safe_tree import SafeTreeError
+from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+from orchestrator.contracts.closed_program.program import ClosedProgram
+from orchestrator.contracts.closed_program.sites import SEPARATOR
+from orchestrator.run_lock import run_root_matches_fd
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
+from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+from .attempts import attempt_result_path
+from .authority import RunAuthority, RunAuthorityError
+from .machine import site_nodes
+from .memo import JournalEntry, MemoSnapshot
+from .memo_reducer import class_in
+from .views import (
+    _ViewCapture, _authority_sibling_present, _capture_evaluated_run, has_evaluated_authority, retired_run_refusal,
+)
+
+_CUT_FIELDS = {"invalidated": "from_commit", "rebased": "from_offset"}
+_SPAN = re.compile(r"([^\x00]+):([1-9][0-9]*):([1-9][0-9]*)")
+_REPEAT_LABEL = re.compile(r"(?<=.)#(?:[2-9]|[1-9][0-9]+)$")
+
+
+@dataclass(frozen=True)
+class Origin:
+    file: str
+    line: int
+    column: int
+    form: tuple[int | str, ...]
+
+
+@dataclass(frozen=True)
+class Node:
+    """An attempt, a checked activation path or a recorded authored expression."""
+
+    key: str
+    kind: str
+    revision: str
+    revision_offset: int | None
+    label: str
+    status: str
+    parent: str | None = None
+    identity: str | None = None
+    activation: tuple[str, ...] = ()
+    origin: Origin | None = None
+    source: str | None = None
+    sites: tuple[str, ...] = ()
+    uses: tuple[str, ...] = ()
+    attempt: int | None = None
+    effect_class: str | None = None
+    start_offset: int | None = None
+    outcome: str | None = None
+    outcome_offset: int | None = None
+    invalidated_at: int | None = None
+    result_path: str | None = None
+    result_digest: str | None = None
+    failure_code: str | None = None
+    agent: str | None = None
+    agent_key: str | None = None
+    predecessor: str | None = None
+    predecessor_known: bool = False
+    request_deadline: float | None = None
+    request_id: str | None = None
+    route: str | None = None
+    delivery: str | None = None
+    actions: frozenset[str] = frozenset({"inspect"})
+    write_exclusion: str = "no verified live interaction binding"
+
+
+@dataclass(frozen=True)
+class Session:
+    agent: str
+    allocation: str
+    turns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Projection:
+    revision: str
+    frontier: int
+    status: str
+    nodes: tuple[Node, ...]
+    sessions: tuple[Session, ...]
+
+
+class SelectionError(ValueError):
+    """The selected occurrence cannot be used for the requested action."""
+
+    def __init__(self, code: str, detail: str):
+        self.code = code
+        super().__init__(f"{code}: {detail}. Use refresh to select again.")
+
+
+class _RetiredRunError(RunAuthorityError):
+    code = "workflow_execution_profile_retired"
+
+
+def _workspace(authority: RunAuthority, supplied: Path | None) -> Path | None:
+    root = authority.run_root
+    locator = authority.header.get("result_root")
+    if supplied is not None:
+        workspace = supplied.resolve(strict=True)
+        if locator is not None and os.path.relpath(root, workspace) != locator:
+            raise RunAuthorityError("run directory disagrees with the checked workspace locator")
+        return workspace
+    if locator is None:
+        return root.parents[2] if root.parent.parts[-2:] == (".orchestrate", "runs") else None
+    parts = Path(locator).parts
+    if root.parts[-len(parts):] == parts and len(root.parts) > len(parts):
+        return root.parents[len(parts) - 1]
+    # A legacy external state directory's relative locator can omit the workspace's name.
+    return None
+
+
+def _origin(node: Mapping) -> Origin | None:
+    provenance = node.get("@")
+    if provenance is None or (match := _SPAN.fullmatch(provenance["span"])) is None:
+        return None
+    form = provenance["form"]
+    if any(type(part) not in (int, str) for part in form):
+        return None
+    return Origin(match[1], int(match[2]), int(match[3]), tuple(form))
+
+
+def _label(segment: str) -> str:
+    return unquote(_REPEAT_LABEL.sub("", segment))
+
+
+@dataclass
+class _Attempt:
+    node: Node
+    end: JournalEntry | None = None
+
+    @property
+    def boundary(self) -> int:
+        return self.node.start_offset if self.end is None else self.end.offset
+
+
+def _source_nodes(program: ClosedProgram, sites: Mapping[str, Mapping], node):
+    """Group checked uses by recorded authored origin, including expressions never reached."""
+    by_origin: dict[Origin, list[str]] = {}
+    for body in (program.tree["body"], *(item["body"] for item in program.tree["definitions"].values())):
+        for expression in _ast_nodes(body):
+            if (origin := _origin(expression)) is not None:
+                by_origin.setdefault(origin, [])
+    for site, expression in sites.items():
+        if (origin := _origin(expression)) is not None:
+            by_origin[origin].append(site)
+    return {
+        origin: node("source", (origin.file, origin.line, origin.column, origin.form),
+                     label=_label(rows[0].rsplit(SEPARATOR, 1)[-1]) if rows else f"{origin.file}:{origin.line}",
+                     origin=origin, sites=tuple(rows), status="source")
+        for origin, rows in by_origin.items()
+    }
+
+
+@dataclass
+class _Revision:
+    program: ClosedProgram
+    offset: int | None
+    scope: tuple
+    sites: dict[str, Mapping] = field(init=False)
+    sources: dict[Origin, Node] = field(init=False)
+    activations: dict[tuple[str, ...], Node] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.sites = site_nodes(self.program)
+        self.sources = _source_nodes(self.program, self.sites, self.node)
+
+    def node(self, kind: str, occurrence, **fields) -> Node:
+        digest = canonical_sha256([self.scope, kind, self.program.digest, self.offset, occurrence])
+        return Node("sel-" + digest.removeprefix("sha256:"), kind, self.program.digest, self.offset, **fields)
+
+    def parent(self, activation: tuple[str, ...]) -> str | None:
+        parent = None
+        for end, segment in enumerate(activation, 1):
+            path = activation[:end]
+            if path not in self.activations:
+                self.activations[path] = self.node("activation", path, label=_label(segment), parent=parent,
+                                                   identity=SEPARATOR.join(path), activation=path, status="scope")
+            parent = self.activations[path].key
+        return parent
+
+    def start(self, entry: JournalEntry) -> Node:
+        row = entry.data
+        identity, ordinal = row["identity"], row["attempt"]
+        result_path = attempt_result_path(identity, ordinal)
+        if row["result_path"] != result_path:
+            raise RunAuthorityError("attempt result locator disagrees with its checked identity and ordinal")
+        checked = class_in(self.sites, identity)
+        if checked is None:
+            raise RunAuthorityError("attempt has no checked effect source")
+        *path, leaf = identity.split(SEPARATOR)
+        activation = tuple(path)
+        origin = _origin(checked)
+        source = self.sources.get(origin)
+        return self.node(
+            "attempt", (identity, ordinal, entry.offset), label=_label(leaf),
+            status="running", parent=self.parent(activation), activation=activation,
+            identity=identity, effect_class=checked["class"], origin=origin,
+            source=None if source is None else source.key, attempt=ordinal,
+            start_offset=entry.offset, result_path=result_path,
+        )
+
+
+class _History:
+    def __init__(self):
+        self.attempts: dict[tuple[str, int], _Attempt] = {}
+        self.current: dict[str, _Attempt] = {}
+        self.sessions: dict[str, tuple[str, list[str]]] = {}
+
+    def start(self, node: Node):
+        if (previous := self.current.get(node.identity)) is not None:
+            previous.node = replace(previous.node, status="superseded", write_exclusion="attempt was superseded")
+        attempt = _Attempt(node)
+        self.attempts[node.identity, node.attempt] = self.current[node.identity] = attempt
+
+    def cut(self, entry: JournalEntry):
+        cut = entry.data[_CUT_FIELDS[entry.data["record"]]]
+        if cut is None:
+            return
+        for identity, attempt in tuple(self.current.items()):
+            if attempt.boundary >= cut:
+                attempt.node = replace(attempt.node, status="invalidated", invalidated_at=entry.offset,
+                                       write_exclusion="attempt was invalidated")
+                del self.current[identity]
+
+    def committed(self, attempt: _Attempt, entry: JournalEntry):
+        row = entry.data
+        node = attempt.node
+        attempt.end = entry
+        attempt.node = replace(node, status="completed", outcome="completed", outcome_offset=entry.offset,
+                               result_digest=row["result_digest"])
+        if node.effect_class == "agent":
+            attempt.node = replace(attempt.node, agent=node.identity, agent_key=node.key)
+            self.sessions[node.key] = node.identity, []
+        elif node.effect_class == "agent_turn":
+            proof = row["proof"]
+            allocation = self.current[proof["agent"]].node
+            previous = self.current[proof["predecessor"]].node.key if proof["predecessor"] is not None else None
+            attempt.node = replace(attempt.node, agent=allocation.identity, agent_key=allocation.key,
+                                   predecessor=previous, predecessor_known=True)
+            self.sessions[allocation.key][1].append(node.key)
+
+    def apply(self, entry: JournalEntry):
+        row = entry.data
+        kind = row["record"]
+        if kind in _CUT_FIELDS:
+            self.cut(entry)
+        elif kind == "committed":
+            self.committed(self.attempts[row["identity"], row["attempt"]], entry)
+        elif kind == "failed":
+            attempt = self.current.pop(row["identity"])
+            attempt.end = entry
+            attempt.node = replace(attempt.node, status="failed", outcome="failed", outcome_offset=entry.offset,
+                                   failure_code=row["code"])
+
+    def nodes(self, snapshot: MemoSnapshot, active: bool):
+        for key, attempt in self.attempts.items():
+            node = attempt.node
+            if key in snapshot.unsettled_coordinators:
+                node = replace(node, status="settling")
+            elif node.status == "running" and node.identity in snapshot.suspensions:
+                request = snapshot.pending_starts[node.identity].data["host_request"]
+                node = replace(node, status="suspended", request_id=request["request_id"],
+                               request_deadline=request["deadline"])
+            elif node.status == "running" and not active:
+                node = replace(node, status="interrupted")
+            yield node
+
+
+def _projection(capture: _ViewCapture, scope: tuple) -> Projection:
+    authority, snapshot = capture.authority, capture.snapshot
+    lineage = (*authority.earlier, (authority.program, None))
+    offsets = (None, *snapshot.lineage.record_offsets)
+    revisions = [_Revision(program, offset, scope) for (program, _), offset in zip(lineage, offsets, strict=True)]
+    by_revision = {(revision.program.digest, revision.offset): revision for revision in revisions}
+    history = _History()
+    revision_offset = None
+    for entry in snapshot.entries:
+        kind = entry.data["record"]
+        if kind == "started":
+            program = authority.program_at(entry.offset)
+            history.start(by_revision[program.digest, revision_offset].start(entry))
+        else:
+            history.apply(entry)
+        if kind == "rebased":
+            revision_offset = entry.offset
+    attempts = tuple(history.nodes(snapshot, capture.active))
+    uses = defaultdict(list)
+    for node in attempts:
+        if node.source is not None:
+            uses[node.source].append(node.key)
+    scopes = tuple(node for revision in revisions for node in revision.activations.values())
+    sources = tuple(
+        replace(node, uses=tuple(uses[node.key])) for revision in revisions for node in revision.sources.values()
+    )
+    sessions = tuple(Session(agent, key, tuple(turns)) for key, (agent, turns) in history.sessions.items())
+    return Projection(authority.program.digest, snapshot.complete_bytes, capture.status,
+                      (*scopes, *attempts, *sources), sessions)
+
+
+def project(run: Path, *, workspace: Path | None = None) -> Projection:
+    """Capture one verified prefix and project its history without loading workflow source."""
+    try:
+        with closing(WorkspaceFiles(run)) as files:
+            root = files.workspace
+            if _authority_sibling_present(files, "state.json") and not has_evaluated_authority(root, run_files=files):
+                raise _RetiredRunError(retired_run_refusal(root.name))
+            with _capture_evaluated_run(root, run_files=files) as capture:
+                authority = capture.authority
+                bound = _workspace(authority, workspace)
+                scope = (None if bound is None else os.fspath(bound), os.fspath(root.parent), root.name,
+                         canonical_sha256(authority.header))
+                projection = _projection(capture, scope)
+                if not run_root_matches_fd(root, files.root_fd):
+                    raise RunAuthorityError("run directory changed during inspection")
+                return projection
+    except (OSError, SafeTreeError) as exc:
+        raise RunAuthorityError(f"cannot open the run directory for inspection: {exc}") from exc
+
+
+def resolve(run: Path, selection: str, action: str, *, workspace: Path | None = None) -> Node:
+    """Match one opaque key. A match grants permission only to inspect this projection."""
+    matches = [node for node in project(run, workspace=workspace).nodes if node.key == selection]
+    if len(matches) != 1:
+        raise SelectionError("selection_ambiguous" if matches else "selection_absent",
+                             "selection does not identify one occurrence in this run")
+    (node,) = matches
+    if action not in node.actions:
+        raise SelectionError("action_unavailable", node.write_exclusion)
+    return node
