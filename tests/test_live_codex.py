@@ -419,17 +419,32 @@ def test_resume_uses_the_durably_pinned_worker_profile(tmp_path, monkeypatch):
     assert first["thread"] == resumed["thread"]
 
 
-@pytest.mark.parametrize("changed", [None, "split", "extra-elements", "wire-elements", "crossed-terminal", "rpc-error", "rpc-malformed"])
+MALFORMED_STEER_ENVELOPES = {
+    "callback-result": {"method": "item/tool/requestUserInput", "params": {}, "result": {}},
+    "callback-error": {"method": "item/tool/requestUserInput", "error": {}},
+    "callback-nonstring-method": {"method": 3, "params": {}},
+    "callback-missing-params": {"method": "item/tool/requestUserInput"},
+    "callback-nonobject-params": {"method": "item/tool/requestUserInput", "params": []},
+    "callback-bool-id": {"method": "item/tool/requestUserInput", "id": True, "params": {}},
+    "notification-result": {"id": None, "method": "thread/status/changed", "params": {}, "result": {}},
+    "response-both-fields": {"result": {}, "error": {}},
+}
+
+
+@pytest.mark.parametrize("changed", [None, "split", "extra-elements", "wire-elements", "crossed-terminal",
+                                      "rpc-error", "rpc-malformed", *MALFORMED_STEER_ENVELOPES])
 def test_managed_steer_recovery_requires_plain_exact_input_and_no_contradiction(tmp_path, monkeypatch, changed):
     from tests.test_live_recovery import _resume_completed
 
     response = {"rpc-error": "error", "rpc-malformed": "malformed"}.get(changed, "missing")
+    malformed = MALFORMED_STEER_ENVELOPES.get(changed)
     with monkeypatch.context() as patch:
         result, errors, _, snapshot = launch(tmp_path, patch, native=True, answer=True, steer=True,
             steer_text="first\nsecond", plan={
                 "requests": ["ask"], "steers": 1, "steer_response": response,
                 "wire_steer_shape": "extra-elements" if changed == "wire-elements" else None,
                 "crossed_terminal": changed == "crossed-terminal",
+                **({"steer_frame": malformed} if malformed else {}),
             })
     assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
     assert next(action for action in snapshot.live.actions.values()
@@ -477,3 +492,29 @@ def test_managed_codex_refuses_untrusted_configuration_before_thread_start(tmp_p
     root = tmp_path / ".state/runs/run-1"
     stdout, = root.rglob("stdout.txt")
     assert "managed Codex" in stdout.read_text() and "ambient-program" not in stdout.read_text()
+
+
+def test_managed_rpc_collisions_keep_typed_callback_and_response_namespaces(tmp_path, monkeypatch):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=True, answer=True, steer=True,
+        plan={"requests": ["ask"], "steers": 1, "collide_receipts": True})
+    assert errors == [] and result == (0, "done")
+    assert {action.disposition for action in snapshot.live.actions.values()} == {"acknowledged"}
+    denied = [row["id"] for row in requests(tmp_path) if row["method"] == "reply" and "error" in row]
+    assert denied == [4, "4"]
+
+
+def test_valid_managed_callback_short_refusal_write_is_transport_loss():
+    from io import BytesIO
+    from types import SimpleNamespace
+    from orchestrator.providers.bundled.live_codex import AppServerError, _ManagedTurn
+
+    class ShortPipe(BytesIO):
+        def write(self, data):
+            return super().write(data[:-1])
+
+    rpc = SimpleNamespace(process=SimpleNamespace(stdin=ShortPipe()))
+    args = SimpleNamespace(key="initial", thread=None)
+    turn = _ManagedTurn(rpc, args, "thread", "turn", {"questions": True})
+    with pytest.raises(AppServerError) as failure:
+        turn.server({"id": 4, "method": "item/tool/requestUserInput", "params": {}})
+    assert type(failure.value) is AppServerError
