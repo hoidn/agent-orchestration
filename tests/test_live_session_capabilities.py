@@ -37,9 +37,17 @@ def completed(tmp_path, monkeypatch, request):
         sys.exit(main())"""))
     (tmp_path / "providers.json").write_text('{"reviewer":"pi"}')
     program = PROGRAM
-    if getattr(request, "param", None) == "continued":
+    case = getattr(request, "param", None)
+    if case in {"continued", "rewritten"}:
         turn = "(provider-result author :prompt (draft) :timeout-sec 120)"
         program = program.replace(turn, f"(let* ((first {turn}) (second {turn})) second)")
+    edits = {"omitted-lf": 'prompt.removesuffix("\\n")', "extra-lf": 'prompt + "\\n"',
+             "neighbor": 'prompt.removesuffix("\\n")[:-1]', "space": 'prompt.removesuffix("\\n") + " "'}
+    if case in edits:
+        shim.write_text(shim.read_text().replace('"text": prompt}]', f'"text": {edits[case]}}}]'))
+    if case == "rewritten":
+        shim.write_text(shim.read_text().replace("self.path.read_text().splitlines()",
+                                                'self.path.read_text().replace("amethyst", "emeralds").splitlines()'))
     (tmp_path / "trial.orc").write_text(program)
     (tmp_path / ".orc-live-pi.json").write_text('{"terminal":"violet"}')
     result = cli(tmp_path, "run", "trial.orc", "--source-root", ".", "--max-retries", "0",
@@ -146,6 +154,18 @@ def test_no_action_without_exact_evidence(completed, change):
     assert len(captures(run.parents[2])) == 1
 
 
+def test_changed_prompt_file_refuses(completed):
+    from orchestrator.workflow.evaluated.live_sessions import native_actions, checked_fork, SelectionError
+
+    run, _ = completed
+    turn = selected(run)
+    prompt = (run / turn.result_path).with_name("prompt.txt")
+    prompt.write_bytes(prompt.read_bytes().replace(b"amethyst", b"emeralds"))
+    assert not native_actions(selected(run))
+    with pytest.raises(SelectionError):
+        checked_fork(run, run.parents[2], turn)
+
+
 def test_two_clients_one_answer_without_completion_hold(tmp_path, monkeypatch):
     from orchestrator.workflow.evaluated.live_sessions import native_actions
 
@@ -184,11 +204,13 @@ def fork_pty(run, turn):
     return joined(run.parents[2], run, turn.key)
 
 
+@pytest.mark.parametrize("completed", ["ordinary", "omitted-lf", "continued"], indirect=True)
 def test_confirmation_and_unchanged_replay(completed):
     run, path = completed
     root = run.parents[2]
     turn = selected(run)
     original = path.read_bytes()
+    prior_calls = captures(root)
     before = _tree_bytes(run)
     with fork_pty(run, turn) as client:
         client.wait_for(b"> ")
@@ -210,7 +232,7 @@ def test_confirmation_and_unchanged_replay(completed):
     assert report(root, run)["workflow_outputs"] == "violet"
     assert cli(root, "resume", run.name).returncode == 0
     assert (run / "memo.jsonl").read_bytes() == before["memo.jsonl"][1]
-    assert len(captures(root)) == 1 and clone_log(root) == events
+    assert captures(root) == prior_calls and clone_log(root) == events
 
 
 def clone_log(root):
@@ -284,6 +306,37 @@ def test_advanced_managed_head_has_no_earlier_fork(completed):
     assert path.read_bytes().count(b"amethyst") == 2
 
 
+@pytest.mark.parametrize(("completed", "eligible"), [
+    ("omitted-lf", True), ("extra-lf", False), ("neighbor", False), ("space", False),
+], indirect=["completed"])
+def test_native_prompt_boundary(completed, eligible):
+    from orchestrator.workflow.evaluated.live_sessions import native_actions
+
+    run, path = completed
+    turn = selected(run)
+    prompt = (run / turn.result_path).with_name("prompt.txt").read_bytes()
+    assert prompt.endswith(b"\n")
+    if eligible:
+        user = next(row["message"] for row in map(json.loads, path.read_bytes().splitlines())
+                    if row.get("message", {}).get("role") == "user")
+        assert user["content"][0]["text"].encode() == prompt[:-1]
+    assert ("fork" in native_actions(turn)) == eligible
+
+
+@pytest.mark.parametrize("completed", ["rewritten"], indirect=True)
+def test_rewritten_predecessor_cannot_gain_a_checkpoint(completed):
+    from orchestrator.workflow.evaluated.live_sessions import native_actions
+
+    run, path = completed
+    assert path.read_bytes().count(b"emeralds") == 1
+    rows = map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
+    first, second = [row["proof"] for row in rows if row["record"] == "committed"
+                     and row["effect_class"] == "agent_turn"]
+    assert "checkpoint" in first and "checkpoint" not in second
+    assert not native_actions(selected(run))
+    assert report(run.parents[2], run)["workflow_outputs"] == "violet"
+
+
 def test_ordinary_agy_continuation_is_not_a_clone(tmp_path):
     from tests import test_provider_fork_session as sessions
     from orchestrator.workflow.evaluated.live_sessions import native_actions, project
@@ -314,7 +367,7 @@ def test_recovery_cannot_backfill_checkpoint(tmp_path, monkeypatch):
     assert "checkpoint" not in original["proof"]
 
 
-@pytest.mark.parametrize("fault", ["aborted", "usage", "tool", "identity", "unbound"])
+@pytest.mark.parametrize("fault", ["aborted", "usage", "tool", "identity", "unbound", "broken-block"])
 def test_failed_separate_turn_stops_without_replay(completed, fault):
     run, path = completed
     root = run.parents[2]

@@ -17,7 +17,7 @@ from orchestrator._common.safe_tree import SafeTreeError
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import SEPARATOR
-from orchestrator.providers.native_store import NativePosition
+from orchestrator.providers.native_store import PI_CHECKPOINT_MAX_BYTES, NativePosition
 from orchestrator.providers.observation import terminal_safe_text
 from orchestrator.run_lock import run_root_matches_fd
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
@@ -434,17 +434,21 @@ def _fork_source(capture, node, workspace):
     adapter = PI.require()
     adapter.fork_policy(descriptor["policy"])
     previous = snapshot.active_commits.get(proof["predecessor"])
-    before = None if previous is None else NativePosition.from_record(previous.data["proof"]["position"])
-    if previous is not None and previous.data["proof"]["locator"] != proof["locator"]:
+    prior = {} if previous is None else previous.data["proof"]
+    before = None if previous is None else NativePosition.from_record(prior["position"])
+    if previous is not None and prior["locator"] != proof["locator"]:
         return None
     root = capture.authority.run_root
     workspace = workspace or _workspace(capture.authority, None)
     if workspace is None:
         return None
     marker = workspace_relative_path(workspace, root / node.result_path)
-    raw = adapter.native_store(proof["adapter"]).checked_checkpoint(proof, after=before, marker=marker,
-                                             prompt_digest=row["input_parts"]["prompt"],
-                                             result_digest=row["result_digest"])
+    prompt = capture.files.read(Path(node.result_path).with_name("prompt.txt"), max_bytes=PI_CHECKPOINT_MAX_BYTES)
+    if _exchange_digest(prompt) != row["input_parts"]["prompt"]:
+        return None
+    raw = adapter.native_store(proof["adapter"]).checked_checkpoint(
+        proof, after=before, prior_checkpoint=prior.get("checkpoint"), marker=marker,
+        prompt=prompt.decode("utf-8"), result_digest=row["result_digest"])
     if _exchange_digest(capture.files.read(node.result_path, max_bytes=_EXCHANGE_LIMIT)) != node.result_digest:
         return None
     binding = canonical_sha256([node.key, row, descriptor])

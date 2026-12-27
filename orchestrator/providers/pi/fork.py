@@ -170,6 +170,8 @@ class _Clone:
             raw, event = self._next()
             stream.extend(raw)
             _require(len(stream) <= PI_CHECKPOINT_MAX_BYTES)
+            codec.feed(raw)
+            _require(codec.snapshot().status == "unique")
             kind = event["type"]
             if kind == "response":
                 _require(event.get("id") == identifier and event.get("command") == "prompt")
@@ -184,8 +186,6 @@ class _Clone:
             else:
                 _require(kind in {"agent_start", "agent_end", "turn_start", "turn_end", "message_start",
                                   "message_update"})
-            codec.feed(raw)
-            _require(codec.snapshot().status == "unique")
         result, error = codec.finalize(expected_session_id=self.sid, require_terminal=True)
         _require(error is None and prompt and result["turns_completed"] == 1 and result["last_assistant_text"])
         usage = usage_from_stdout(self.store.metadata_mode, bytes(stream), model=self.policy["model"])

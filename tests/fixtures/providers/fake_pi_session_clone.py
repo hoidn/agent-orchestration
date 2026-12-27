@@ -79,6 +79,8 @@ def respond(path, entries, messages, text, fault):
     answer = {"role": "assistant", "stopReason": "stop", "provider": "openai-codex", "model": "gpt-6-luna",
               "content": [{"type": "text", "text": "amethyst reply"}],
               "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}}
+    if fault == "broken-block":
+        answer["content"] = ["broken"]
     if fault == "usage":
         del answer["usage"]
     emit({"type": "agent_start"})

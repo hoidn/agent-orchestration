@@ -423,8 +423,11 @@ def restricted_pi_completion(resolved, path, before, marker, session, raw, diagn
         facts = resolved.adapter.scoped_reply(path, after=before, prompt_marker=marker, raw=raw,
                                              diagnostics=diagnostics, session_id=locator)
     elif session.get("turns_completed") == 1:
+        prior = resolved.predecessor
+        checkpoint = None if prior is None else prior.data["proof"].get("checkpoint")
         facts = resolved.adapter.completed_reply(path, after=before, prompt_marker=marker,
-                                                 session_id=locator if capture_checkpoint else None)
+                                                 session_id=locator if capture_checkpoint else None,
+                                                 prior_checkpoint=checkpoint)
     else:
         return None
     if facts is None:

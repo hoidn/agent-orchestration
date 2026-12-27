@@ -199,7 +199,7 @@ class PiNativeStore:
             return raw, {"size": len(raw), "digest": "sha256:" + sha256(raw).hexdigest(),
                          "location": "sha256:" + sha256(location).hexdigest()}
 
-    def checked_checkpoint(self, proof, *, after, marker, prompt_digest, result_digest):
+    def checked_checkpoint(self, proof, *, after, prior_checkpoint, marker, prompt, result_digest):
         """Recheck the whole current head. Never search for an earlier prefix."""
         locator = proof["locator"]
         if not _UUID.fullmatch(locator):
@@ -211,7 +211,7 @@ class PiNativeStore:
             raise NativeStoreError("Pi checkpoint is missing or ambiguous")
         path = matches[0]
         raw, checkpoint = self._snapshot(path)
-        if checkpoint != proof["checkpoint"]:
+        if checkpoint != proof["checkpoint"] or not _matches_predecessor(raw, after, prior_checkpoint):
             raise NativeStoreError("Pi checkpoint has changed")
         facts = self._completed_successor(path, after=after, prompt_marker=marker, raw=raw,
                                           checkpoint=checkpoint, expected_id=locator)
@@ -219,18 +219,20 @@ class PiNativeStore:
             raise NativeStoreError("Pi checkpoint has no matching successor")
         turn, messages = facts
         if (turn.checkpoint is None or turn.position.record() != proof["position"] or len(messages) != 2
-                or _message_digest(_texts(messages[0]["content"])) != prompt_digest
+                or not _matches_prompt(_texts(messages[0]["content"]), prompt)
                 or _message_digest(_reply_text(messages[1])) != result_digest):
             raise NativeStoreError("Pi checkpoint disagrees with the committed turn")
         return raw
 
     def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str,
-                        session_id: str | None = None):
+                        session_id: str | None = None, prior_checkpoint=None):
         """Return the exact final text of one tool-free, closed successor."""
         raw = checkpoint = None
         if session_id is not None:
             try:
                 raw, checkpoint = self._snapshot(path)
+                if not _matches_predecessor(raw, after, prior_checkpoint):
+                    checkpoint = None
             except (OSError, SafeTreeError, ValueError):
                 # Missing optional evidence must not interrupt ordinary completion.
                 pass
@@ -273,6 +275,22 @@ class PiNativeStore:
         return NativeTurn(target, matches[0], checkpoint=checkpoint), messages
 
 
+def _matches_predecessor(raw, after, checkpoint):
+    """Only certify a continuation when it preserves the prior closed bytes."""
+    if after is None:
+        return checkpoint is None
+    if checkpoint is None:
+        return False
+    prefix = raw[:checkpoint["size"]]
+    return (prefix.endswith(b"\n") and len(prefix.splitlines()) == after.end_line
+            and "sha256:" + sha256(prefix).hexdigest() == checkpoint["digest"])
+
+
+def _matches_prompt(submitted, prompt):
+    # Pi 1.10.0 can omit one final LF from the submitted user message.
+    return submitted == prompt or (prompt.endswith("\n") and submitted == prompt[:-1])
+
+
 def _message_digest(text):
     return "sha256:" + sha256(text.encode()).hexdigest() if text else None
 
@@ -297,7 +315,8 @@ def _reply_text(message):
     if message["role"] != "assistant":
         return None
     content = message["content"]
-    if any(block.get("type") not in ("text", "thinking") for block in content):
+    if not isinstance(content, list) or any(not isinstance(block, dict) or block.get("type") not in ("text", "thinking")
+                                            for block in content):
         return None
     parts = [block.get("text") for block in content if block.get("type") == "text"]
     return "".join(parts) if parts and all(isinstance(part, str) for part in parts) else None
