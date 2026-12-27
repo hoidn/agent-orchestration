@@ -612,8 +612,8 @@ class ParallelCoordinator:
         finally:
             self.service_pool.shutdown(wait=True)
 
-    def _operator(self, value, deadline):
-        return self.listener.handle(value, deadline)
+    def _operator(self, value, deadline, ready):
+        return self.listener.handle(value, deadline, ready)
 
     def _live_register(self, channel, key):
         if self.live.channels.get((key.activation, key.attempt)) is not channel:

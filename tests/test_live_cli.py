@@ -1,5 +1,6 @@
 """Public managed workflow controls through real CLI processes and closed-PATH stand-ins."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 import json
@@ -8,16 +9,18 @@ from pathlib import Path
 import socket
 import struct
 import subprocess
+from threading import Event
 from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
 
-from orchestrator.workflow.evaluated import live_control
+from orchestrator.workflow.evaluated import live_control, runtime
 from orchestrator.workflow.evaluated.live_control import Control, submit
 from orchestrator.workflow.workspace_files import WorkspaceFiles
-from tests.test_live_codex import install_live_codex, requests
+from tests.test_live_codex import install_live_codex, live_codex_program, requests
 from tests.test_live_pi import captures, install_live_pi
+from tests.test_workflow_evaluated_command_lifecycle import _publish
 from tests.test_workflow_evaluated_observer_cli import cli, command, environment
 
 WORK = '(provider-result worker :prompt (draft-work :brief brief) :model "gpt-6-luna" :effort "low")'
@@ -70,9 +73,19 @@ def wait(check):
     pytest.fail(f"timed out waiting for {check}")
 
 
-def run_dir(root):
-    runs = root / ".orchestrate/runs"
-    return wait(lambda: next(runs.iterdir(), None) if runs.exists() else None)
+def run_dir(root, state_dir=".orchestrate/runs"):
+    return wait(lambda: next((header.parent for header in (root / state_dir).glob("*/run.json")), None))
+
+
+@pytest.mark.parametrize("state_dir", [".orchestrate/runs", "../runs"])
+def test_run_dir_waits_for_published_header(tmp_path, monkeypatch, state_dir):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    run = root / state_dir / "new"
+    run.mkdir(parents=True)
+    monkeypatch.setattr("tests.test_live_cli.sleep", lambda _: (run / "run.json").write_text("{}"))
+    assert run_dir(root, state_dir) == run
+    assert (run / "run.json").is_file()
 
 
 @contextmanager
@@ -265,6 +278,103 @@ def test_frame_limit(tmp_path, monkeypatch):
         finished(proc)
 
 
+@pytest.mark.parametrize("stalled", [False, True], ids=["slow", "stalled"])
+def test_admitted_answer_commit(tmp_path, monkeypatch, stalled):
+    install_live_codex(tmp_path, monkeypatch)
+    worker(tmp_path, requests=["ask"], pause_terminal=True)
+    append = runtime.append_record
+    release = Event()
+
+    def slow_append(path, row, **kwargs):
+        if row["record"] == "live_proposed":
+            if stalled:
+                assert release.wait(5)
+            else:
+                sleep(1.2)
+        return append(path, row, **kwargs)
+
+    monkeypatch.setattr(runtime, "append_record", slow_append)
+    if stalled:
+        monkeypatch.setattr(live_control, "_COMMAND_TIMEOUT", .2)
+    with _publish(tmp_path, live_codex_program(tmp_path)) as authority, ThreadPoolExecutor(1) as pool:
+        run = authority.run_root
+        result = pool.submit(runtime.execute_pure_run, authority, {}, run_id=run.name, workspace=tmp_path,
+                             chat=True, public_live=True)
+        try:
+            command = pending(tmp_path, run)
+            if stalled:
+                with pytest.raises(ValueError, match="incomplete live control frame"):
+                    submit(run, command)
+            else:
+                first = submit(run, command)
+                assert first.disposition == "won"
+                wait((tmp_path / "ready").is_file)
+                assert submit(run, command) == first
+        finally:
+            release.set()
+            (tmp_path / "release").touch()
+        assert result.result(timeout=8) == (0, "done")
+    assert sum(row["record"] == "live_proposed" for row in rows(run)) == 1
+    assert sum(row["method"] == "reply" for row in requests(tmp_path)) == 1
+
+
+def test_expired_queued_control_has_no_effect(tmp_path):
+    from queue import Queue
+    from types import SimpleNamespace
+
+    from orchestrator.run_lock import run_writer_lock
+
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
+        queue = Queue()
+        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files),
+                                      context={"workspace": tmp_path}, queue=queue)
+        listener = live_control.Listener(coordinator)
+        try:
+            command = Control(listener.generation, "late", "steer", "target", "note")
+            with pytest.raises(ValueError, match="incomplete live control frame"):
+                live_control._exchange(files, command=asdict(command))
+            kind, args, done = queue.get_nowait()
+            assert kind == "operator" and queue.empty()
+            assert listener.handle(*args) == {}
+            done.set_result({})
+        finally:
+            listener.close()
+
+
+def test_silent_control_endpoint_is_not_retried(tmp_path, monkeypatch):
+    from orchestrator.run_lock import run_writer_lock
+
+    monkeypatch.setattr(live_control, "_COMMAND_TIMEOUT", .1)
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files, socket.socket(socket.AF_UNIX) as server:
+        server.bind(live_control._address(files))
+        server.listen()
+        command = Control("generation", "once", "steer", "target", "note")
+        with pytest.raises(TimeoutError):
+            live_control._exchange(files, command=asdict(command))
+        server.setblocking(False)
+        with server.accept()[0] as conn:
+            assert live_control._receive(conn)["command"] == asdict(command)
+        with pytest.raises(BlockingIOError):
+            server.accept()
+
+
+def test_control_frame_timeout(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"], pause_terminal=True)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        command = pending(tmp_path, run)
+        with closing(WorkspaceFiles(run)) as files, socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(2)
+            conn.connect(live_control._address(files))
+            conn.sendall(struct.pack("!I", 65536))
+            assert conn.recv(1) == b""
+        assert submit(run, command).disposition == "won"
+        (tmp_path / "release").touch()
+        finished(proc)
+    assert sum(row["record"] == "live_proposed" for row in rows(run)) == 1
+
+
 def test_control_replay(tmp_path, monkeypatch):
     setup(tmp_path, monkeypatch, DIRECT)
     worker(tmp_path, requests=["ask"], pause_terminal=True)
@@ -387,6 +497,8 @@ def test_public_retry_after_turn_closes(tmp_path, monkeypatch, action):
         run = run_dir(tmp_path)
         live = poll(tmp_path, run, lambda d: d["requests"] and d["requests"][0]["actions"])
         first, = live["requests"]
+        # The next worker reads its own plan after the first turn closes.
+        worker(tmp_path, requests=["ask"], steers=int(action == "steer"), pause_terminal=True)
         key = first["key"] if action == "answer" else first["target"]
         payload = answer() if action == "answer" else "first"
         initial = send(tmp_path, run, action, key, payload, "first")
@@ -402,6 +514,7 @@ def test_public_retry_after_turn_closes(tmp_path, monkeypatch, action):
         if action == "steer":
             assert send(tmp_path, run, "steer", other, "second")["disposition"] == "proposed"
         assert send(tmp_path, run, "answer", second["key"], answer())["disposition"] == "won"
+        (tmp_path / "release").touch()
         finished(proc)
     assert sum(row.get("nonce") == "first" and row["record"] == "live_proposed" for row in rows(run)) == 1
     replay(tmp_path, run, tmp_path)
@@ -639,9 +752,9 @@ def test_external_state_dir_control(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     root.mkdir()
     setup(root, monkeypatch, DIRECT)
-    worker(root, requests=["ask"])
+    worker(root, requests=["ask"], pause_terminal=True)
     with launch(root, *ARGS, "--state-dir", "../runs") as proc:
-        run = wait(lambda: next((tmp_path / "runs").iterdir(), None) if (tmp_path / "runs").exists() else None)
+        run = run_dir(root, "../runs")
         live = poll(root, run, lambda state: state["requests"] and state["generation"])
         request, = live["requests"]
         assert request["actions"] == ["answer"]
@@ -655,6 +768,7 @@ def test_external_state_dir_control(tmp_path, monkeypatch):
             assert refused.returncode == 2
             assert not any(row["record"] == "live_proposed" for row in rows(run))
         assert send(root, run, "answer", request["key"], answer())["disposition"] == "won"
+        (root / "release").touch()
         finished(proc)
     turn, = live["turns"]
     assert resolve(run, turn["selection"], "inspect", workspace=root).identity == turn["activation"]
