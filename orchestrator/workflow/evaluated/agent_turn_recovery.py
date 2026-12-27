@@ -151,6 +151,8 @@ def _classify_quiescent(authority, pending, workspace, resolved, receipt, result
 
 def _classify_restricted(run_files, pending, receipt, resolved, marker):
     """A checked terminal needs both a captured Pi completion and the exact native successor."""
+    from orchestrator.providers.pi.transport import stdout_before_turn
+
     adapter = resolved.adapter
     scoped = resolved.restricted_profile == RestrictedProfile.PI_SCOPED_LEAD_V1
     session, raw, diagnostics = _restricted_terminal(run_files, pending, receipt, scoped=scoped)
@@ -164,8 +166,8 @@ def _classify_restricted(run_files, pending, receipt, resolved, marker):
         facts = agent_turns.restricted_pi_completion(resolved, located.path, before, marker, session, raw, diagnostics)
     except (NativeStoreError, ValueError):
         return PendingTurn("unresolved", receipt, None, "restricted native store is unreadable")
-    if head.locator == locator and facts is None and _head_unchanged(receipt, head, before):
-        return PendingTurn("not_dispatched", receipt, None, "head unchanged, process group quiescent")
+    if head.locator == locator and stdout_before_turn(raw, locator) and _head_unchanged(receipt, head, before):
+        return PendingTurn("not_dispatched", receipt, None, "head and wire unchanged, process group quiescent")
     if facts is not None and head.locator == locator:
         turn, reply, _proposals = facts
         if _agrees(receipt, turn, reply.decode("utf-8")):
@@ -182,7 +184,7 @@ def _restricted_terminal(run_files, pending, receipt, *, scoped):
             raw = files.read("stdout.txt")
             diagnostics = files.read("stderr.txt") if scoped else b""
     except (OSError, ValueError):
-        return None, b"", b""
+        return None, None, b""
     codec = PiJsonAccumulator()
     codec.feed(raw)
     session, _ = codec.finalize(expected_session_id=receipt.locator, require_terminal=True)

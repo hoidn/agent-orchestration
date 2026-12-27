@@ -32,7 +32,7 @@ def prompt_data(prompt):
 
 
 class Session:
-    def __init__(self, argv, targets):
+    def __init__(self, argv, targets, *, write_native):
         root = Path(argv[argv.index("--session-dir") + 1])
         if "--session" in argv:
             self.path = Path(argv[argv.index("--session") + 1])
@@ -45,11 +45,13 @@ class Session:
         with Path(os.environ["ORC_LIVE_PI_LOG"]).open("a") as handle:
             handle.write(json.dumps({"argv": argv, "path": str(self.path), "steering_targets": targets}) + "\n")
         self.messages = []
+        self.write_native = write_native
 
     def native(self, kind, **fields):
         parent = None if len(self.rows) == 1 else self.rows[-1]["id"]
         self.rows.append(dict(type=kind, id=uuid4().hex[:8], parentId=parent, **fields))
-        self.path.write_text("".join(json.dumps(row) + "\n" for row in self.rows))
+        if self.write_native:
+            self.path.write_text("".join(json.dumps(row) + "\n" for row in self.rows))
 
     def message(self, message, native=None):
         emit({"type": "message_start", "message": message})
@@ -125,25 +127,33 @@ def main():
     prompt = sys.stdin.read()
     data = prompt_data(prompt)
     targets = data.get("steering_targets", {})
-    session = Session(argv, targets)
+    resumed = "--session" in argv
+    wire_only = resumed and "wire_only_exit" in plan
+    session = Session(argv, targets, write_native=not wire_only)
     emit(session.rows[0])
     if scoped and plan.get("case") != "extension-unloaded":
         startup = {"duplicate-ready": READY * 2, "truncated-ready": READY[:-1],
                    "foreign-ready": READY + "Unexpected output\n"}.get(plan.get("case"), READY)
         sys.stderr.write(startup)
         sys.stderr.flush()
+    if resumed and plan.get("stop_after_header"):
+        return 1
     emit({"type": "agent_start"})
-    if scoped and "--session" not in argv and plan.get("case") != "extension-unloaded":
+    if scoped and not resumed and plan.get("case") != "extension-unloaded":
         name = "foreign" if plan.get("case") == "foreign-declaration" else TOOL
         session.message({"role": "system", "content": "", "timestamp": 0,
                          "sections": {"model": "gpt-6-luna"},
                          "toolsAdded": [{"name": name, "description": "Fixture tool", "parameters": {"type": "object"}}]})
     session.message({"role": "user", "content": [{"type": "text", "text": prompt}]})
     if scoped and (data or plan.get("program_tool")) and plan.get("case") != "extension-unloaded":
-        selection = plan.get("selection", next(iter(targets), "no-grant"))
+        branch = plan.get("target_branch", "")
+        choice = next((key for key, path in targets.items() if branch in path), "no-grant")
+        selection = plan.get("selection", choice)
         session.tool(plan, selection)
     pause(plan)
     session.finish(plan, responder=bool(data))
+    if wire_only:
+        return plan["wire_only_exit"]
     return 1 if plan.get("case") == "interrupted" else 0
 
 

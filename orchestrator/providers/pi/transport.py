@@ -36,6 +36,22 @@ def parse_pi_event(raw: bytes) -> dict:
     return event
 
 
+def stdout_before_turn(raw: bytes | None, session_id: str | None) -> bool:
+    """Only a retained empty stream or the exact print-mode header proves no wire advance."""
+    if raw is None:
+        return False
+    if not raw:
+        return True
+    if not raw.endswith(b"\n") or raw.count(b"\n") != 1:
+        return False
+    try:
+        event = parse_pi_event(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (event["type"] == "session" and isinstance(session_id, str) and event.get("id") == session_id
+            and type(event.get("version")) is int and event["version"] == 3)
+
+
 def frame_rpc_prompt(text: str, command_id: str) -> bytes:
     """Read identity before each distinct prompt; follow-ups queue behind the active turn."""
     return (json.dumps({"id": command_id + "/state", "type": "get_state"}) + "\n" +

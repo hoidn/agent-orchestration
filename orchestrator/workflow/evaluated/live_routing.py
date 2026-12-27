@@ -278,23 +278,36 @@ class Routes:
         granted = self.selection_keys.get(selection) if text(selection, 128) else None
         if scope is None or granted is None or granted[0] != scope:
             return Decision("", "denied")
-        if channel.profile == RestrictedProfile.PI_SCOPED_LEAD_V1 and not self._responder_grant(
-                live, channel.key, selection, granted[1]):
-            return Decision("", "denied")
-        return self.offer_steer(granted[1], payload, scope=scope)
+        grant = None
+        if channel.profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
+            grant = channel.key, selection
+            if not self._responder_grant(live, grant, granted[1]):
+                return Decision("", "denied")
+        return self.offer_steer(granted[1], payload, scope=scope, grant=grant)
 
-    def _responder_grant(self, live, sender, selection, target):
-        reservation = live.turns[(sender.activation, sender.attempt)].data
+    def _responder_grant(self, live, grant, target, *, allow_own_answer=False):
+        sender, selection = grant
+        service = sender.activation, sender.attempt
+        reservation = live.turns[service].data
         inputs = reservation.get("service_input")
         if inputs is None or inputs["payload"].get("steering_targets", {}).get(selection) != target.activation:
             return False
         anchor = reservation["anchor"]
+        scope, generation = anchor["scope"], anchor["generation"]
+        if (scope not in self.writer.scopes or scope in self.writer.closing
+                or self.selection_keys.get(selection) != (scope, target)):
+            return False
         key = TurnKey(**anchor["turn"]), anchor["request_id"]
         request = live.requests[key]
-        return (request.generation == anchor["generation"] and request.responder == anchor["scope"]
-                and request.winner is None and not request.cancelled and self._now() < self.slices[key])
+        if (live.services.get((*key, generation)) != service or request.generation != generation
+                or request.responder != scope or request.cancelled or self._now() >= self.slices[key]):
+            return False
+        if request.winner is None:
+            return True
+        winner = live.actions[request.winner].proposed.data
+        return allow_own_answer and (winner["scope"], winner["generation"]) == (scope, generation)
 
-    def offer_steer(self, target, payload, *, scope=None):
+    def offer_steer(self, target, payload, *, scope=None, grant=None):
         if type(payload) is not Steer or not text(payload.nonce, 128) or not text(payload.text):
             return Decision("", "invalid")
         if scope is None and not self.writer.coordinator.context["chat"]:
@@ -310,7 +323,7 @@ class Routes:
             return Decision(payload.nonce, "stale")
         if "steer" not in channel.capabilities:
             return Decision(payload.nonce, "unavailable")
-        return self._enqueue(channel, row, min(channel.deadline, self._now() + _INTERACTION_LIMIT))
+        return self._enqueue(channel, row, min(channel.deadline, self._now() + _INTERACTION_LIMIT), grant=grant)
 
     @staticmethod
     def _proposal(target, nonce, action, payload, request_id, generation, scope):
@@ -325,7 +338,7 @@ class Routes:
         if existing is not None:
             return Decision(nonce, existing.disposition if existing.proposed.data == row else "nonce_conflict")
 
-    def _enqueue(self, channel, row, deadline):
+    def _enqueue(self, channel, row, deadline, *, grant=None):
         target = channel.key
         nonce = row["nonce"]
         self.writer.append(row)
@@ -335,7 +348,7 @@ class Routes:
             self._record(target, nonce, disposition)
         delivery = Delivery(target, nonce, row["action"], json.dumps(row["payload"], ensure_ascii=False),
                             row["request_id"], row["generation"])
-        self.deliveries[nonce] = (delivery, deadline)
+        self.deliveries[nonce] = (delivery, deadline, grant)
         channel.deliveries.put_nowait(delivery)
         self.writer.call_at(deadline, lambda writer: self._expire_delivery(nonce))
         return Decision(nonce, disposition)
@@ -343,10 +356,12 @@ class Routes:
     def begin_delivery(self, channel, delivery):
         if not self._owns_delivery(channel, delivery):
             return False
-        action = self.writer.snapshot().live.actions[delivery.nonce]
-        if action.disposition not in {"won", "proposed"}:
+        live = self.writer.snapshot().live
+        if live.actions[delivery.nonce].disposition not in {"won", "proposed"}:
             return False
-        if self._now() >= self.deliveries[delivery.nonce][1] or self._active(delivery.target) is not channel:
+        _, deadline, grant = self.deliveries[delivery.nonce]
+        if (self._now() >= deadline or self._active(delivery.target) is not channel
+                or (grant is not None and not self._responder_grant(live, grant, delivery.target, allow_own_answer=True))):
             self._end_delivery(delivery, "expired")
             return False
         self._record(delivery.target, delivery.nonce, "offered")
@@ -374,7 +389,7 @@ class Routes:
         return pending is not None and pending[0] is delivery and delivery.target == channel.key
 
     def _expire_delivery(self, nonce):
-        delivery, _ = self.deliveries[nonce]
+        delivery, _, _ = self.deliveries[nonce]
         action = self.writer.snapshot().live.actions[nonce]
         if action.disposition in {"proposed", "won", "offered"}:
             self._end_delivery(delivery, "uncertain" if action.disposition == "offered" else "expired")
@@ -403,7 +418,7 @@ class Routes:
         if channel.key is None:
             return error
         target = channel.key
-        for nonce, (delivery, _) in self.deliveries.items():
+        for nonce, (delivery, _, _) in self.deliveries.items():
             if delivery.target == target:
                 self._expire_delivery(nonce)
         return self._completed_error(channel, error)
