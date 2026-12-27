@@ -214,12 +214,12 @@ def edit_client(run, generation, nonce):
 class _EditMessage:
     command: Control
     peer: _EditPeer
-    outcome: Future
 
 
 class _EditPeer:
     def __init__(self, connection):
         self.closed = Event()
+        self.retired = Event()
         self.poll = select.poll()
         self.poll.register(connection, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
 
@@ -358,16 +358,11 @@ class Listener:
         with client:
             try:
                 while not self.closing.is_set():
-                    message = _EditMessage(command, peer, Future())
-                    result = self._dispatch(message)
-                    if result.get("state") == "confirming":
-                        result = self._confirmation(client, message.outcome)
+                    result = self._dispatch(_EditMessage(command, peer))
                     _send(client, dict(challenge=packet["challenge"], **result))
                     if result.get("state") not in {"draining", "checking", "preview", "confirming"}:
                         return
-                    while not self.closing.is_set() and not select.select([client], [], [], .1)[0]:
-                        pass
-                    if self.closing.is_set():
+                    if not self._wait_for_edit_frame(client, peer):
                         return
                     packet = _receive(client)
                     command = self._read_edit(packet)
@@ -377,11 +372,16 @@ class Listener:
                 peer.closed.set()
                 self.coordinator.queue.put_nowait(("wake", (), None))
 
-    def _confirmation(self, client, outcome):
-        while not outcome.done():
-            if self.closing.is_set() or select.select([client], [], [], .05)[0]:
-                raise ValueError("edit confirmation connection closed")
-        return outcome.result()
+    def _wait_for_edit_frame(self, client, peer):
+        retire_at = None
+        while not self.closing.is_set():
+            if peer.retired.is_set() and retire_at is None:
+                retire_at = monotonic() + _FRAME_TIMEOUT
+            if retire_at is not None and monotonic() >= retire_at:
+                break
+            if select.select([client], [], [], .1)[0]:
+                return True
+        return False
 
     def _envelope(self, packet):
         if (type(packet) is not dict or packet.get("run") != _run(self.files)
@@ -432,7 +432,7 @@ class Listener:
         writer = getattr(self.coordinator, "live", None)
         snapshot = self.coordinator._snapshot() if writer is None else writer.snapshot()
         if type(value) is _EditMessage:
-            return self.hold.submit(value.command, value.peer, value.outcome, snapshot)
+            return self.hold.submit(value.command, value.peer, snapshot)
         if type(value) is int:
             if value != snapshot.complete_bytes:
                 return {}

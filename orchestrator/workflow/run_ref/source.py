@@ -19,6 +19,7 @@ from urllib.parse import quote, unquote_to_bytes, urlsplit, urlunsplit
 
 from orchestrator._common.io_atomic import durable_atomic_write
 
+from .blocking import lock_exclusive, run_blocking
 from .contracts import (
     PostSetupBaselineIdentity,
     RepositoryRevisionId,
@@ -224,7 +225,7 @@ def _run_git(
 ) -> subprocess.CompletedProcess[Any]:
     """Run one argument-bounded Git command; `env` None inherits the host's."""
 
-    return subprocess.run(
+    return run_blocking(
         argv,
         check=check,
         stdout=subprocess.PIPE,
@@ -714,7 +715,7 @@ def _run_setup(
         )
         started_ns = time.monotonic_ns()
         try:
-            completed = subprocess.run(
+            completed = run_blocking(
                 command.argv,
                 cwd=workspace,
                 env=effective_env,
@@ -1017,7 +1018,7 @@ def _sealed_mirror(
     lock_path = locks_root / f"{digest}.lock"
 
     with lock_path.open("a+b") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        lock_exclusive(lock_file.fileno())
         try:
             if seal_path.is_file():
                 verified, expected_checkout_tree_manifest = _verify_local_mirror(
