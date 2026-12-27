@@ -224,8 +224,12 @@ Each provider call and command runs in a process group of its own. Ctrl-C
 (SIGINT), SIGTERM or SIGHUP to a running `run` or `resume` ends every running
 call's process group, prints one `resume` line and an `ended interrupted`
 line, and exits `130` for SIGINT (`143` for SIGTERM, `129` for SIGHUP),
-without a traceback. A second signal has no effect. A third kills the
-calls' groups and exits at once.
+without a traceback. A second signal can shorten cleanup but keeps
+the first exit status. A third requests a hard kill and exits at once
+without printing recovery instructions. A [phased call](../specs/providers.md#evaluated-phased-provider-delivery-target-239)
+in an editable run may leave its client or private tmux server alive
+if the system cannot safely signal that exact process. Resume the
+same run so ORC can verify ownership and finish cleanup before retrying.
 
 An interrupted run retains its pending attempts. For ordinary repeatable
 calls, `resume` starts the next attempt after preflight. For a

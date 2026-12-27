@@ -1044,8 +1044,10 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     itself runs is ended by the executor's cleanup as the interrupt passes
     through it. A second signal raises nothing: it hard-kills the remaining
     invocations of other threads at once and lets that cleanup finish; a
-    third SIGKILLs every running invocation's group, the main thread's own
-    included, and exits the process at once (see [CLI](cli.md#diagnostics)). A
+    third sends SIGKILL to registered groups, the main thread's own
+    included, and exits the process at once (see [CLI](cli.md#diagnostics)).
+    [Phased calls under the live writer](#evaluated-phased-provider-delivery-target-239)
+    have separate cancellation and identity checks below. A
     signal the process ignores (for example under `nohup`) stays ignored. A
     caller in the same process, an in-process `main()` included, gets its
     previous handlers back when the run returns; only the command line's own
@@ -1182,6 +1184,16 @@ Composed delivery retains its optional timeout contract.
   with exact prior-attempt resource/candidate ownership checked before a fresh
   attempt. No old state allocator, checkpoint, quarantine, phase-cursor
   replay or provider transcript becomes execution authority.
+- When the live writer services controls during a phased call, the first
+  two signals request cancellation. The worker checks for a stop before
+  launch, during submission and while waiting for natural shutdown. After
+  a successful start the worker registers the client group and the private
+  tmux server separately. A third signal attempts SIGKILL only through a
+  pinned process descriptor after rechecking the recorded start time and,
+  for the group, its leader. A missing or changed identity, an unregistered
+  target or an unsupported operation can leave that target alive. Never
+  fall back to a numeric PID or group ID on this path. The writer exits
+  immediately and recovery must still prove cleanup.
 - Failed/interrupted cleanup must settle every resource-creating tmux client,
   revoke delayed provider launch, prove the owned group empty and prove the
   exact bound private server absent before candidate cleanup or redispatch.

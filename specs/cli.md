@@ -1343,11 +1343,13 @@ calls may start another attempt after preflight. A [managed turn](state.md#live-
 first requires reconciliation of the original attempt, including any
 outstanding delivery. A call whose task turn runs in its CLI's terminal
 ([providers](providers.md#interactive-task-turns-run---chat)) is ended the same
-way: its client is hung up and its tmux server ended. A third signal kills every
-running provider call's and command's process group, and an interactive call's
-tmux server, and exits immediately with the first signal's status, without
-other cleanup or `resume` line; a run-reference child still running may then be
-left behind. A run killed by SIGKILL leaves an interactive call's client and
+way. Its client is hung up and its tmux server ended. A third signal sends
+SIGKILL to registered groups and interactive servers, then exits immediately
+with the first signal's status, without other cleanup or a `resume` line.
+A run-reference child may survive. For a [phased call under the live writer](providers.md#evaluated-phased-provider-delivery-target-239),
+emergency delivery requires a pinned, verified target and kernel support.
+Recovery checks for surviving resources before the next attempt.
+A run killed by SIGKILL leaves an interactive call's client and
 its server running: `resume` and `invalidate` then refuse
 `resume_attempt_process_alive` with its commands (below). A signal during the
 wait before a retry (Retry, above) ends the run in the same way, in a serial
