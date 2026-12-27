@@ -40,6 +40,7 @@ class AppServer:
         self.calls = {}
         self.pending = set()
         self.steers = 0
+        self.steer_reply = None
 
     def open(self):
         initialize = read()
@@ -47,6 +48,15 @@ class AppServer:
         reply(initialize, {})
         assert read()["method"] == "initialized"
         req = read()
+        config = self.plan.get("ambient_config", {})
+        if req["method"] == "config/read":
+            assert req["params"] == {"cwd": str(Path.cwd()), "includeLayers": False, "excludeOrigins": True}
+            reply(req, {"config": config, "origins": {}})
+            req = read()
+            assert req["params"]["config"] == {"model_reasoning_effort": "low",
+                "mcp_servers": {name: {"enabled": False} for name in config.get("mcp_servers", {})}}
+        else:
+            assert "ambient_config" not in self.plan
         settings = req["params"]
         assert settings["sandbox"] == "read-only" and settings["approvalPolicy"] == "never"
         assert settings["modelProvider"] == "openai" and settings["cwd"] == str(Path.cwd())
@@ -57,6 +67,8 @@ class AppServer:
         if req["method"] == "thread/start":
             assert settings["ephemeral"] is False and settings["allowProviderModelFallback"] is False
             assert [tool["name"] for tool in settings["dynamicTools"]] == ["orc_ask"]
+            if "ambient_config" in self.plan:
+                assert settings["selectedCapabilityRoots"] == [] and settings["environments"] == []
             self.native("session_meta", id=self.thread)
         else:
             assert req["method"] == "thread/resume" and self.history.is_file()
@@ -78,11 +90,15 @@ class AppServer:
         self.event("item_completed", item=native)
         self.notice("item/completed", item=live)
 
-    def user(self, message_key, prompt):
+    def user(self, message_key, prompt, wire_shape=None):
         item_id = str(uuid4())
-        live = {"type": "userMessage", "id": item_id, "clientId": message_key,
-                "content": [{"type": "text", "text": prompt, "text_elements": []}]}
-        self.item(live, {"type": "UserMessage", "id": item_id, "client_id": message_key, "content": live["content"]})
+        content = [{"type": "text", "text": prompt, "text_elements": []}]
+        self.event("item_completed", item={"type": "UserMessage", "id": item_id,
+                                            "client_id": message_key, "content": content})
+        if wire_shape == "extra-elements":
+            content[0]["text_elements"] = {}
+        self.notice("item/completed", item={"type": "userMessage", "id": item_id,
+                                               "clientId": message_key, "content": content})
 
     def start(self):
         req = read()
@@ -90,7 +106,9 @@ class AppServer:
         start = req["params"]
         self.turn = str(uuid4())
         assert start["threadId"] == self.thread and start["clientUserMessageId"]
-        assert start["model"] == "gpt-6-luna" and start["effort"] == "low"
+        assert start["model"] == self.plan.get("model", "gpt-6-luna") and start["effort"] == "low"
+        if "ambient_config" in self.plan:
+            assert start["environments"] == []
         prompt = start["input"][0]["text"]
         request_log({"method": req["method"], "turn": self.turn, "key": start["clientUserMessageId"]})
         self.event("task_started")
@@ -149,8 +167,14 @@ class AppServer:
         assert msg["method"] == "turn/steer" and params["threadId"] == self.thread
         assert params["expectedTurnId"] == self.turn
         self.steers += 1
-        reply(msg, {"turnId": self.turn})
-        self.user(params["clientUserMessageId"], params["input"][0]["text"])
+        response = self.plan.get("steer_response")
+        if response == "error":
+            self.steer_reply = {"id": msg["id"], "error": {"code": -32600, "message": "the turn was refused"}}
+        elif response == "malformed":
+            self.steer_reply = {"id": msg["id"]}
+        elif response != "missing":
+            reply(msg, {"turnId": self.turn})
+        self.user(params["clientUserMessageId"], params["input"][0]["text"], self.plan.get("wire_steer_shape"))
 
     def usage(self):
         factor = 2 if self.resumed else 1
@@ -166,7 +190,10 @@ class AppServer:
         pause({"pause": self.plan.get("pause_terminal")})
         self.usage()
         self.event("task_complete")
-        self.notice("turn/completed", turn={"id": self.turn, "status": "completed", "error": None})
+        if self.steer_reply is not None:
+            emit(self.steer_reply)
+        terminal = str(uuid4()) if self.plan.get("crossed_terminal") else self.turn
+        self.notice("turn/completed", turn={"id": terminal, "status": "completed", "error": None})
 
 
 def pause(plan):
@@ -201,6 +228,8 @@ def main():
     assert "CODEX_API_KEY" not in os.environ
     assert "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in os.environ
     plan = json.loads(Path(PLAN_FILE).read_text()) if Path(PLAN_FILE).is_file() else {}
+    if plan.get("check_hooks"):
+        assert any(left == "--disable" and right == "hooks" for left, right in zip(sys.argv, sys.argv[1:]))
     if plan.get("probe_socket"):
         check_socket_scope(plan["probe_socket"])
     server = AppServer(plan)

@@ -30,8 +30,8 @@ def install_live_codex(root, monkeypatch):
     return executable
 
 
-def live_codex_program(root, *, native=False, two=False, collision=False):
-    call = '(provider-result worker :prompt (job) :model "gpt-6-luna" :effort "low")'
+def live_codex_program(root, *, native=False, two=False, collision=False, model="gpt-6-luna"):
+    call = f'(provider-result worker :prompt (job) :model {json.dumps(model)} :effort "low")'
     if native:
         call = '(a (job))'
     body = f'(parallel ((work (expose {call}))) work)'
@@ -42,7 +42,7 @@ def live_codex_program(root, *, native=False, two=False, collision=False):
     if two:
         body = f'(let* ((prior {body})) {call})'
     if native:
-        body = f'(let* ((a (agent worker :model "gpt-6-luna" :effort "low"))) {body})'
+        body = f'(let* ((a (agent worker :model {json.dumps(model)} :effort "low"))) {body})'
     return build(root, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
       (defmodule managed-codex) (export run)
       (defprompt job (:fills) -> String "Run the job.")
@@ -50,7 +50,7 @@ def live_codex_program(root, *, native=False, two=False, collision=False):
 
 
 def launch(root, monkeypatch, *, plan, native=False, answer=False, steer=False,
-           capabilities=None, two=False, steer_first=False):
+           capabilities=None, two=False, steer_first=False, model="gpt-6-luna", steer_text="steer input"):
     install_live_codex(root, monkeypatch)
     (root / ".orc-live-codex.json").write_text(json.dumps(plan))
     run = runtime.execute_pure_run
@@ -61,7 +61,7 @@ def launch(root, monkeypatch, *, plan, native=False, answer=False, steer=False,
         decision = open_question(routes, channel, question)
         if decision.disposition != "open":
             return decision
-        steer_action = Steer(f"steer-{question.target.native_turn}", "steer input")
+        steer_action = Steer(f"steer-{question.target.native_turn}", steer_text)
         if steer and steer_first:
             routes.writer.offer_steer(question.target, steer_action)
         if answer:
@@ -75,7 +75,7 @@ def launch(root, monkeypatch, *, plan, native=False, answer=False, steer=False,
     factory = getattr(live_profiles, "IntegratedManagedAdapter", None)
     assert factory is not None, "the checked managed Codex adapter is missing"
     options = {} if capabilities is None else {"codex_capabilities": capabilities}
-    return _run(root, monkeypatch, live_codex_program(root, native=native, two=two), factory(**options))
+    return _run(root, monkeypatch, live_codex_program(root, native=native, two=two, model=model), factory(**options))
 
 
 def requests(root):
@@ -191,7 +191,7 @@ def test_interrupted_worker_retains_observed_usage(tmp_path, monkeypatch):
     assert usage["rows"][0]["tokens"] == {"input": 10, "output": 3, "cache_read": 2, "cache_write": 0}
 
 
-@pytest.mark.parametrize("mutate", [None, "native", "capture"])
+@pytest.mark.parametrize("mutate", [None, "native", "capture", "capture-key", "capture-disposition", "capture-depth"])
 def test_native_reply_reconciliation_requires_an_exact_witness(tmp_path, monkeypatch, mutate):
     from orchestrator.workflow.evaluated.live_codex import ManagedCodexIO
     from orchestrator.workflow.evaluated.machine import site_classes
@@ -220,9 +220,17 @@ def test_native_reply_reconciliation_requires_an_exact_witness(tmp_path, monkeyp
             if frame["type"] == "orc.delivery":
                 if mutate is None:
                     continue
-                frame["payload"]["answers"][0]["value"] = "crossed"
+                if mutate == "capture-key":
+                    frame["key"] = []
+                elif mutate == "capture-disposition":
+                    frame["disposition"] = {}
+                else:
+                    frame["payload"]["answers"][0]["value"] = "crossed"
             retained.append(frame)
-        path.write_text("".join(json.dumps(row) + "\n" for row in retained))
+        capture = "".join(json.dumps(row) + "\n" for row in retained)
+        if mutate == "capture-depth":
+            capture = '{"type":"orc.delivery","payload":' + "[" * 10000 + "0" + "]" * 10000 + "}\n" + capture
+        path.write_text(capture)
     original_calls = requests(tmp_path)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
@@ -376,3 +384,96 @@ def test_proven_local_steer_refusal_recovers_without_redispatch(tmp_path, monkey
     assert _resume_completed(tmp_path) == ((0, "done"), [])
     assert requests(tmp_path) == before
     assert not any(row["method"] == "turn/steer" for row in before)
+
+
+@pytest.mark.parametrize("model", ["danger-full-access", "--sandbox=danger-full-access", "gpt-6-luna"])
+def test_managed_model_and_feature_flags_cannot_change_launch_policy(tmp_path, monkeypatch, model):
+    result, errors, _, _ = launch(tmp_path, monkeypatch, model=model,
+        plan={"model": model, "check_hooks": model == "gpt-6-luna"})
+    assert errors == [] and result == (0, "done")
+
+
+def test_resume_uses_the_durably_pinned_worker_profile(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.parallel import ParallelPublicationError
+    from tests.test_live_recovery import _resume_completed
+
+    finish = runtime.finish_effect
+
+    def cut(attempt, *args, **kwargs):
+        value = finish(attempt, *args, **kwargs)
+        if attempt.node["class"] == "agent_turn":
+            raise ParallelPublicationError(RuntimeError("interruption after the first worker commit"))
+        return value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime, "finish_effect", cut)
+        result, errors, _, snapshot = launch(tmp_path, patch, native=True, two=True, plan={})
+    assert result[0] != 0 and errors
+    assert len(snapshot.live.outcomes) == 1
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: live_profiles.IntegratedManagedAdapter())
+    assert _resume_completed(tmp_path) == ((0, "done"), [])
+    first, resumed = [row for row in requests(tmp_path) if row["method"].startswith("thread/")]
+    assert first["method"] == "thread/start" and resumed["method"] == "thread/resume"
+    assert first["thread"] == resumed["thread"]
+
+
+@pytest.mark.parametrize("changed", [None, "split", "extra-elements", "wire-elements", "crossed-terminal", "rpc-error", "rpc-malformed"])
+def test_managed_steer_recovery_requires_plain_exact_input_and_no_contradiction(tmp_path, monkeypatch, changed):
+    from tests.test_live_recovery import _resume_completed
+
+    response = {"rpc-error": "error", "rpc-malformed": "malformed"}.get(changed, "missing")
+    with monkeypatch.context() as patch:
+        result, errors, _, snapshot = launch(tmp_path, patch, native=True, answer=True, steer=True,
+            steer_text="first\nsecond", plan={
+                "requests": ["ask"], "steers": 1, "steer_response": response,
+                "wire_steer_shape": "extra-elements" if changed == "wire-elements" else None,
+                "crossed_terminal": changed == "crossed-terminal",
+            })
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    assert next(action for action in snapshot.live.actions.values()
+                if action.proposed.data["action"] == "steer").disposition == "uncertain"
+    before = requests(tmp_path)
+    if changed in {"split", "extra-elements"}:
+        history, = (tmp_path / "codex-home" / "sessions").glob("rollout-*.jsonl")
+        written = next(row for row in before if row["method"] == "turn/steer")
+        rows = [json.loads(line) for line in history.read_text().splitlines()]
+        item, = [row["payload"]["item"] for row in rows if row["payload"].get("item", {}).get("client_id")
+                 == written["clientUserMessageId"]]
+        if changed == "split":
+            item["content"] = [{"type": "text", "text": line, "text_elements": []} for line in ("first", "second")]
+        else:
+            item["content"][0]["text_elements"] = [{"byteRange": {"start": 0, "end": 1}, "placeholder": "!const"}]
+        history.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: live_profiles.IntegratedManagedAdapter())
+    result, errors = _resume_completed(tmp_path)
+    assert requests(tmp_path) == before
+    if changed:
+        assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    else:
+        assert result == (0, "done") and errors == []
+
+
+def test_managed_codex_clears_mcp_and_environment_capabilities_on_fresh_and_resume(tmp_path, monkeypatch):
+    config = {"mcp_servers": {"ambient": {"command": "untrusted-command", "env": {"SECRET": "private-fixture"}},
+                              "other": {"enabled": False}}, "notify": None}
+    result, errors, _, _ = launch(tmp_path, monkeypatch, native=True, two=True, plan={"ambient_config": config})
+    assert errors == [] and result == (0, "done")
+    assert [row["method"] for row in requests(tmp_path)].count("turn/start") == 2
+    for captured in (tmp_path / ".state/runs/run-1").rglob("stdout.txt"):
+        raw = captured.read_text()
+        assert "private-fixture" not in raw and "untrusted-command" not in raw
+
+
+@pytest.mark.parametrize("config", [{"notify": ["ambient-program"]}, {"mcp_servers": ["malformed"]}])
+def test_managed_codex_refuses_untrusted_configuration_before_thread_start(tmp_path, monkeypatch, config):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, plan={"ambient_config": config})
+    assert result[0] != 0 and errors[0].code == "live_codex_unresolved"
+    assert not snapshot.live.bindings
+    assert not (tmp_path / "requests.jsonl").exists()
+    root = tmp_path / ".state/runs/run-1"
+    stdout, = root.rglob("stdout.txt")
+    assert "managed Codex" in stdout.read_text() and "ambient-program" not in stdout.read_text()

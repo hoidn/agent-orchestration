@@ -890,7 +890,7 @@ class ParallelCoordinator:
             or (node['class'] == 'agent_turn' and self._restricted_agent(operands[0].json_value()['identity'])))
 
     def _restricted_agent(self, identity):
-        if identity in self.live.profiles:
+        if identity in self._snapshot().live.profiles:
             return True
         if not hasattr(self.adapter, 'checked_profile'):
             return False

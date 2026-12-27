@@ -193,7 +193,6 @@ class LiveWriter:
         self.controls = {}
         self.deadlines = []
         self.deadline_sequence = 0
-        self.profiles = {}
         self.recovery_attempts = {}
         from .live_routing import Routes
         self.routes = Routes(self)
@@ -252,23 +251,23 @@ class LiveWriter:
         select = getattr(adapter, 'checked_profile', None)
         if select is None:
             return None  # legacy in-process adapter fixtures
-        pinned = self.profiles.get(agent)
+        snapshot = self.snapshot()
+        pinned = snapshot.live.profiles.get(agent)
         profile = select(node, resolved, restricted=restricted or pinned is not None)
         if (restricted and profile is None) or (pinned is not None and pinned != profile):
             raise _PreflightRefusal('live_profile_unsupported', 'lead allocation requires its checked restricted profile')
-        if profile is not None:
-            self._pin_profile(agent, profile)
+        if profile is not None and pinned is None:
+            self._check_profile_history(snapshot, agent, profile)
         return profile
 
-    def _pin_profile(self, agent, profile):
+    @staticmethod
+    def _check_profile_history(snapshot, agent, profile):
         from .effect_inputs import _PreflightRefusal
-        live = self.snapshot()
-        prior = [item for item in live.active_commits.values() if item.data['effect_class'] == 'agent_turn'
+        prior = [item for item in snapshot.active_commits.values() if item.data['effect_class'] == 'agent_turn'
                  and item.data['proof']['agent'] == agent]
-        if any((row := live.live.turns.get((item.data['identity'], item.data['attempt']))) is None
+        if any((row := snapshot.live.turns.get((item.data['identity'], item.data['attempt']))) is None
                or row.data.get('profile') != profile for item in prior):
-            raise _PreflightRefusal('live_profile_unsupported', 'lead allocation has prior turns outside the profile')
-        self.profiles[agent] = profile
+            raise _PreflightRefusal('live_profile_unsupported', 'agent allocation has prior turns outside the profile')
 
     def effect_profile(self, node, resolved):
         if node["class"] == "provider":
@@ -279,7 +278,7 @@ class LiveWriter:
             adapter.preflight(node=node, resolved=resolved)
             return select(node, resolved, restricted=False)
         agent = resolved.agent.identity
-        return self._check_profile(node, resolved, agent, restricted=agent in self.profiles)
+        return self._check_profile(node, resolved, agent, restricted=False)
 
     def reserve(self, node, identity, ordinal, resolved, anchor=None, service_input=None):
         agent = predecessor = None

@@ -1273,9 +1273,8 @@ class ProviderExecutor:
         try:
             if profile == RestrictedProfile.CODEX_MANAGED_V1:
                 from .bundled.live_codex import managed_command
-                if session_request.request_key is None:
-                    raise ValueError("managed Codex invocation requires a keyed request")
-                command = managed_command(invocation.command)
+                executable = self.registry.get(provider_name).command[0]
+                command = managed_command(executable, invocation.prepared_provider_policy, session_request)
             else:
                 command = [*invocation.command, "--no-tools", "--no-mcp", "--no-themes", "--offline"]
             command = socket_scoped_command(command)

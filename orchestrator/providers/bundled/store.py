@@ -22,6 +22,7 @@ from ..native_store_claude import (
     _identity,
 )
 from ..types import ProviderSessionMetadataMode
+from .live_codex import plain_user_text
 
 
 def _codex_session(records: Records) -> str:
@@ -178,7 +179,7 @@ def _managed_items(rows):
             client = item.get("client_id")
             if not isinstance(client, str):
                 raise NativeStoreError("managed Codex native user item lacks a client identity")
-            users.append((line, client, _codex_user_text(row)))
+            users.append((line, client, plain_user_text(item.get("content"))))
         elif item.get("type") == "DynamicToolCall":
             tools[item["id"]] = item
         elif _codex_turn_event_key(kind, row) == "final_answer":

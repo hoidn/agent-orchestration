@@ -38,18 +38,29 @@ def keyed_command(command, policy, request):
     """Keep the selected built-in model, effort and sandbox policy on the keyed route."""
     if "--dangerously-bypass-approvals-and-sandbox" not in command or not policy.model or not policy.effort:
         raise AppServerError("keyed Codex requires a known sandbox, model and effort")
+    return _bridge_command(command[0], policy, request, managed=False)
+
+
+def managed_command(executable, policy, request):
+    return _bridge_command(executable, policy, request, managed=True)
+
+
+def _bridge_command(executable, policy, request, *, managed):
+    if policy is None or not policy.model or not policy.effort:
+        raise AppServerError("keyed Codex requires a model and effort")
     _require_uuid(request.request_key)
     if request.session_id is not None:
         _require_uuid(request.session_id)
-    argv = [sys.executable, str(Path(__file__).resolve()), command[0], "--model", policy.model,
-            "--effort", policy.effort, "--key", request.request_key, "--sandbox", "danger-full-access"]
+    argv = [sys.executable]
+    if managed:
+        argv.extend(["-I", "-S"])
+    argv.extend([str(Path(__file__).resolve()), executable])
+    if managed:
+        argv.extend(["--managed", f"--model={policy.model}", f"--effort={policy.effort}"])
+    else:
+        argv.extend(["--model", policy.model, "--effort", policy.effort])
+    argv.extend(["--key", request.request_key, "--sandbox", "read-only" if managed else "danger-full-access"])
     return [*argv, "--thread", request.session_id] if request.session_id is not None else argv
-
-
-def managed_command(command):
-    argv = list(command)
-    argv[argv.index("danger-full-access")] = "read-only"
-    return [argv[0], "-I", "-S", *argv[1:], "--disable-probe-features", "--managed"]
 
 
 def terminal_turn_id(stdout: bytes) -> str | None:
@@ -290,22 +301,40 @@ def _open_thread(rpc, args):
                             "capabilities": {"experimentalApi": True}}, request_id=1)
     rpc.response(1)
     rpc.send("initialized", {})
-    settings = {"model": args.model, "modelProvider": "openai", "cwd": os.getcwd(), "sandbox": args.sandbox,
-                "approvalPolicy": "never", "config": {"model_reasoning_effort": args.effort}}
+    cwd = os.getcwd()
+    managed = getattr(args, "managed", False)
+    config = _managed_thread_config(rpc, cwd, args.effort) if managed else {"model_reasoning_effort": args.effort}
+    settings = {"model": args.model, "modelProvider": "openai", "cwd": cwd, "sandbox": args.sandbox,
+                "approvalPolicy": "never", "config": config}
     if args.thread is None:
-        tools = {"dynamicTools": [QUESTION_TOOL]} if getattr(args, "managed", False) else {}
+        tools = {"dynamicTools": [QUESTION_TOOL], "selectedCapabilityRoots": [], "environments": []} if managed else {}
         rpc.send("thread/start", {**settings, "ephemeral": False, "allowProviderModelFallback": False, **tools},
                  request_id=2)
     else:
         rpc.send("thread/resume", {**settings, "threadId": args.thread, "excludeTurns": True}, request_id=2)
     result, _notices = rpc.response(2)
     _verify_thread_policy(result, settings)
-    if getattr(args, "managed", False) and result.get("reasoningEffort") not in (None, args.effort):
+    if managed and result.get("reasoningEffort") not in (None, args.effort):
         raise AppServerError("managed Codex effective reasoning effort differs")
     thread_id = _require_uuid(_object(result.get("thread")).get("id"))
     if args.thread is not None and thread_id != args.thread:
         raise AppServerError("Codex app-server resumed another thread")
     return thread_id
+
+
+def _managed_thread_config(rpc, cwd, effort):
+    rpc.send("config/read", {"cwd": cwd, "includeLayers": False, "excludeOrigins": True}, request_id=0)
+    response, _notices = rpc.response(0)
+    config = response.get("config")
+    if not isinstance(config, dict) or response.get("origins") != {} or response.get("layers") not in (None, []):
+        raise AppServerError("managed Codex configuration response is malformed")
+    if config.get("notify") not in (None, []):
+        raise AppServerError("managed Codex refuses an ambient notify command")
+    servers = config.get("mcp_servers", {})
+    if (not isinstance(servers, dict) or len(servers) > 128
+            or not all(_wire_text(name, 1024) and isinstance(row, dict) for name, row in servers.items())):
+        raise AppServerError("managed Codex MCP configuration is malformed")
+    return {"model_reasoning_effort": effort, "mcp_servers": {name: {"enabled": False} for name in servers}}
 
 
 def _verify_thread_policy(result, settings):
@@ -405,14 +434,19 @@ def read_frame(pipe):
         return None
     if len(raw) > _MAX_FRAME or not raw.endswith(b"\n"):
         raise AppServerError("truncated or oversized managed Codex frame")
-    return _object(json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_constant))
+    try:
+        return _object(json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_constant))
+    except (ValueError, RecursionError) as exc:
+        raise AppServerConflict("malformed complete managed Codex frame") from exc
 
 
 def _read_to_queue(source, events, name):
     try:
         while (frame := read_frame(source)) is not None:
             events.put((name, frame))
-    except (OSError, ValueError, RecursionError):
+    except AppServerConflict:
+        events.put((name, "contradiction"))
+    except (OSError, ValueError):
         events.put((name, "invalid"))
     finally:
         events.put((name, None))
@@ -445,10 +479,14 @@ def _rpc_id(value):
     return type(value), value
 
 
-def _text_input(content):
-    if (isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)
-            and content[0].get("type") == "text" and not content[0].get("text_elements")):
-        return _string(content[0].get("text"))
+def plain_user_text(content):
+    """Decode the one plain text block submitted by the managed bridge."""
+    if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict):
+        return None
+    block = content[0]
+    if (block.keys() <= {"type", "text", "text_elements"} and block.get("type") == "text"
+            and block.get("text_elements", []) == [] and isinstance(block.get("text"), str)):
+        return block["text"]
     return None
 
 
@@ -477,11 +515,16 @@ class _ManagedTurn(_Turn):
         self.client_request_id = 3
 
     def server(self, frame):
-        if "id" not in frame:
-            return self.notice(*_notification(frame))
-        if "method" in frame:
+        if "id" in frame and "method" in frame:
             return self.question(frame)
-        return self.steer_response(frame)
+        try:
+            if "id" not in frame:
+                return self.notice(*_notification(frame))
+            return self.steer_response(frame)
+        except AppServerConflict:
+            raise
+        except (KeyError, TypeError, ValueError, RecursionError) as exc:
+            raise AppServerConflict("managed Codex received contradictory turn evidence") from exc
 
     def notice(self, method, row):
         if method == "serverRequest/resolved":
@@ -562,13 +605,12 @@ class _ManagedTurn(_Turn):
     def steer_response(self, frame):
         kind, request_id = _rpc_id(frame["id"])
         steer = self.steer_responses.pop(request_id, None) if kind is int else None
-        if steer is None or ("error" in frame and "result" in frame):
-            raise AppServerConflict("unexpected managed Codex steer response")
-        if "result" in frame:
-            if _object(frame["result"]).get("turnId") != self.turn_id:
-                raise AppServerConflict("managed Codex steer acknowledged a different turn")
-            steer.rpc_ok = True
-            self._prove_steer(steer)
+        if steer is None or "error" in frame or "result" not in frame:
+            raise AppServerConflict("managed Codex steer response was malformed or refused")
+        if _object(frame["result"]).get("turnId") != self.turn_id:
+            raise AppServerConflict("managed Codex steer acknowledged a different turn")
+        steer.rpc_ok = True
+        self._prove_steer(steer)
 
     def _item(self, method, item):
         kind = item.get("type")
@@ -576,7 +618,7 @@ class _ManagedTurn(_Turn):
             self._manage_user(item)
             return
         if method == "item/completed" and kind == "userMessage":
-            if _text_input(item.get("content")) != self.opening["prompt"]:
+            if plain_user_text(item.get("content")) != self.opening["prompt"]:
                 raise AppServerConflict("managed Codex initial user text differs")
         super()._item(method, item)
         if method == "item/completed" and kind == "dynamicToolCall":
@@ -586,7 +628,7 @@ class _ManagedTurn(_Turn):
         steer = self.steers.get(item.get("clientId"))
         item_id = _identity(item.get("id"))
         if (self.complete or self.final is not None or steer is None or steer.item_ok or item_id in self.item_ids
-                or _text_input(item.get("content")) != steer.sent["payload"]):
+                or plain_user_text(item.get("content")) != steer.sent["payload"]):
             raise AppServerConflict("unbound managed Codex user message")
         self.item_ids.add(item_id)
         steer.item_ok = True
@@ -623,7 +665,8 @@ class _ManagedTurn(_Turn):
 
 def _managed_start(rpc, args, thread_id, opening):
     rpc.send("turn/start", {"threadId": thread_id, "clientUserMessageId": args.key, "model": args.model,
-                            "effort": args.effort, "input": [{"type": "text", "text": opening["prompt"]}]}, request_id=3)
+                            "effort": args.effort, "environments": [],
+                            "input": [{"type": "text", "text": opening["prompt"]}]}, request_id=3)
     notices = []
     while (event := read_frame(rpc.process.stdout)) is not None:
         if type(event.get("id")) is int and event["id"] == 3 and "method" not in event:
@@ -660,8 +703,10 @@ def _managed_turn(rpc, args, thread_id):
 def _managed_dispatch(turn, events):
     while True:
         source, event = events.get()
+        if event == "contradiction":
+            raise AppServerConflict("malformed complete managed Codex transport frame")
         if event == "invalid":
-            raise AppServerError("invalid managed Codex transport frame")
+            raise AppServerError("truncated managed Codex transport frame")
         if source == "server":
             if event is None:
                 return
@@ -679,9 +724,13 @@ def _run(args):
     if args.disable_probe_features or args.managed:
         for feature in ("apps", "plugins", "multi_agent", "multi_agent_v2", "shell_tool", "unified_exec", "memories", "shell_snapshot"):
             command.extend(["--disable", feature])
-        command.extend(["-c", 'web_search="disabled"', "-c", "mcp_servers={}"])
+        command.extend(["-c", 'web_search="disabled"'])
+        if not args.managed:
+            command.extend(["-c", "mcp_servers={}"])
     if args.managed:
-        command.extend(["-c", "model_reasoning_effort=" + json.dumps(args.effort)])
+        if args.sandbox != "read-only":
+            raise AppServerError("managed Codex requires the read-only sandbox")
+        command.extend(["--disable", "hooks", "-c", "model_reasoning_effort=" + json.dumps(args.effort)])
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0 if args.managed else -1) as process:
         thread_id = None
         try:
