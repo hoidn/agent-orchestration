@@ -1256,9 +1256,13 @@ authority, memo, attempts or views, in this order:
    logical, so removing or replacing the checkout files does not redirect
    the build or its prompt asset bases. The absolute workspace and build
    recipe must match the launch. Reopen the manifests and check their
-   digests. Missing or corrupt source authority or changed configuration
-   refuses with `memo_inconsistent`. A different checked program refuses
-   with `resume_pinned_program_changed` before offline planning.
+   digests. Missing or corrupt source authority or a successful rebuild
+   with different configuration refuses with `memo_inconsistent`. If a
+   manifest is missing or invalid, retain the frontend diagnostic and
+   its location. Offer restoration when the failed build's recorded
+   reads establish a change. Unread paths establish nothing. A different
+   checked program refuses with `resume_pinned_program_changed` before
+   offline planning.
    For ordinary runs, formatting and provenance-only changes build the
    same digest and `workflow_checksum` is informational.
 8. Fresh inputs: the recipe's `input_file` is read anew, `input_overrides`
@@ -1395,13 +1399,14 @@ spelling of `--accept-changes` on that history.
   over a later protected commit. A committed coordinator in the suffix
   also blocks invalidation.
 - A timeout written into pinned source requires a fresh run with a
-  corrected value. For a timeout derived from another step, apply the
-  same invalidation checks before suggesting a rerun of that step.
+  corrected value. Earlier steps may have supplied the value or simply
+  run before it. Check each candidate separately and offer only the
+  permitted invalidations. A blocked candidate can precede a valid one.
 
 | Code | Recovery lines name | Commands printed |
 | --- | --- | --- |
 | `resume_pinned_program_changed` | the editable run's pinned build differs from the program in force | fresh `run` from the checkout, repeating every step |
-| `memo_inconsistent` for a verified change to an editable run's external configuration | affected launch configuration | `resume` after restoring the configuration, or a fresh `run` from the checkout |
+| `memo_inconsistent` or a frontend diagnostic with a verified change to an editable run's external configuration | affected launch configuration | `resume` after restoring the configuration, or a fresh `run` from the checkout |
 | `resume_program_changed` | each effect site added, removed or changed between the recorded and the current program, by identity (provenance ignored), or that only code between effects changed; then the plan (kept, cancelled with recorded cost, marked `≥`, `≤` or `~` as `report` marks it, the commit at the cut and what differed, asked again, unfinished steps retried, what runs first) and the command that accepts it, all before the restore line, or the reason no plan can be accepted | `resume --accept-changes=TOKEN` when a plan can be accepted; `resume` after restoring the source (not offered when the installed orchestrator differs from the one the run's run references recorded); or a fresh `run`, in which every step runs again |
 | any failure of `resume --accept-changes=TOKEN` after the program artifact is stored (window W4) or after its record is durable | that the accepted change may be, or is, in force and that nothing was dispatched | `report --run-id RUN_ID`, which lists the run's programs; `resume`, which continues under the program in force |
 | `resume_inputs_changed` | the inputs whose bound value differs | `resume` after restoring them; or a fresh `run` with the new values |
