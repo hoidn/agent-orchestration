@@ -38,6 +38,7 @@ from orchestrator.workflow_lisp.expressions import (
     LeadScopeExpr,
     ExposeExpr,
     ObserverExpr,
+    WhenReadyExpr,
     ProcedureCallExpr,
     ProviderResultExpr,
     RecordExpr,
@@ -742,6 +743,7 @@ def test_expression_traversal_direct_child_classification_matches_exprnode_union
         ExposeExpr,
         NamedParallelExpr,
         ObserverExpr,
+        WhenReadyExpr,
         RecordExpr,
         UnionVariantExpr,
         LetStarExpr,
@@ -779,6 +781,15 @@ def test_expression_traversal_direct_child_classification_matches_exprnode_union
 
     assert leaf_expr_types | child_expr_types == expr_types
     assert leaf_expr_types.isdisjoint(child_expr_types)
+
+
+def test_guard_children_follow_predicate_evidence_and_body():
+    predicate, first, second, body = map(_name, ("ready", "guide", "report", "publish"))
+    guard = WhenReadyExpr(
+        predicate=predicate, show=(first, second), body=body, every_ms=500, max_checks=2,
+        span=_test_span(), form_path=FORM_PATH,
+    )
+    assert _traversal_module().iter_child_exprs(guard) == (predicate, first, second, body)
 
 
 def test_live_children_preserve_branch_order_and_bind_names_only_in_the_join():

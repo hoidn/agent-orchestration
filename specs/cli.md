@@ -2317,10 +2317,13 @@ provider work with `live_transport_unsupported`. The default keeps the
 managed transport headless and enables owner commands. `--no-chat` closes
 owner input for the current invocation, including direct socket submissions.
 Checked responder turns still run. A checked [periodic timer](dsl.md#checked-timing-forms-target-240)
-can also run with `--no-chat`. Its dedicated monitor and checker turns
-require tool-free Pi. Plain steering requires the managed Codex target's
-exact-turn capability. A periodic review reserves one worker permit across
-its sequential turns and skips the slot when capacity is unavailable.
+can also run with `--no-chat`. Monitor and checker prompts use dedicated
+tool-free Pi Agents. A final `/skill:name` action uses a
+[dedicated Codex checker](providers.md#managed-restricted-turns-target-240)
+and can take a fixed argument without a monitor. Plain steering requires
+the managed Codex target's exact-turn capability. Skill steering is
+unavailable. A periodic review reserves one worker permit across its
+sequential turns and skips the slot when capacity is unavailable.
 
 `run` and `resume` accept `--provider-slots N` for managed provider calls.
 Choose an integer from 1 through 4. The default is 3. Each invocation

@@ -108,19 +108,24 @@ timer cannot direct the tester.
   (with-lead lead
     (let* ((brief (lead (scope-change))))
       (parallel
-        ((draft  :workspace draft-dir (expose (author (write-change :brief brief))))
-         (checks :workspace test-dir  (tester (test-change :brief brief)))
+        ((draft :workspace draft-dir
+           (expose (provider-result author :model "gpt-6-luna" :effort "low"
+                                    :prompt (write-change :brief brief))))
+         (checks :workspace test-dir
+           (provider-result tester :model "gpt-6-luna" :effort "low"
+                            :prompt (test-change :brief brief)))
          (passes
            (every (ctx draft) :interval "17m" :max 4
              (let* ((focus (reviewer (choose-focus) :context ctx)))
-               (steer draft /skill:consistency-quality-pass focus)))))
+               (steer draft focus)))))
         (summarize draft checks)))))
 ```
 
-This fragment assumes a Pi lead and a separate restricted Pi reviewer.
-The author and tester use Codex bindings with distinct workspaces.
+Import `VisitOutcome` from `std/timing`. This fragment assumes a Pi lead
+and a separate tool-free Pi reviewer. The author and tester use Codex
+bindings with distinct workspaces.
 Check [adapter support](../../capability_status_matrix.md) for each
-action. For an example without a timer or skill invocation, see
+action. For an example without a timer, see
 [questions and steering](../../lisp_workflow_drafting_guide.md#175-questions-and-steering).
 The prompts declare checked strings and `summarize` is pure.
 The lead's first call produces the brief. The lead remains available after
@@ -130,7 +135,9 @@ call. In the join, `draft` denotes its returned value. The join waits for
 both ordinary branches and cleanup of the timer.
 
 For a check in a dedicated conversation, replace the whole timer branch
-with the following. Bind `checker` to a separate agent before the group.
+with the following. Bind `checker` to a separate Codex Agent with an
+explicit model and effort before the group. Install the named skill in
+the invocation workspace. This call needs no reviewer.
 
 ```lisp
 (passes
@@ -218,11 +225,12 @@ needs a pending request while the coordinator keeps processing other work.
 `expose` preserves the direct call's result and grants the nearest lead
 permission to steer that call while it is running. It exports the branch
 name qualified by its activation path, never every call on the same
-agent. The operator can ask the lead to direct an exposed branch. The lead
-selects an offered reference through a narrow tool and supplies text.
-Check the scope, attempt and turn again on submission. A lead cannot
-launch steps, approve access or edit code through this tool. A human
-can also steer a selected live call directly with operator authority.
+agent. When handling a question, the Pi responder can propose text for
+one of the offered references through `orc_steer`. The writer checks the
+scope, attempt and turn again on submission. A lead cannot launch steps,
+approve access or edit code through this tool. An operator conversation
+adds context to the lead. To direct a worker, select that worker and
+use `steer`.
 
 Serialize all turns on an agent, including human conversation, answers and
 program calls. A lead already executing a program turn cannot start another
@@ -255,7 +263,9 @@ record their outcomes.
 A slow reviewer cannot send to the author's next turn.
 
 The [dedicated checker](../../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
-uses [headless provider syntax](../../../specs/providers.md#native-provider-commands).
+uses the [final action of a visit](../../../specs/dsl.md#checked-timing-forms-target-240).
+The [managed checker profile](../../../specs/providers.md#managed-restricted-turns-target-240)
+admits a skill start. Codex skill steering is unavailable.
 The bare `/skill:name` token pairs a fixed invocation with argument text. Resolve
 the skill against the target adapter's declared capabilities. Render the
 provider's supported invocation, such as a slash command, only at that
