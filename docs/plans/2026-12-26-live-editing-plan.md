@@ -35,7 +35,7 @@ Paths use `F` for `orchestrator/workflow_lisp/`, `E` for `orchestrator/workflow/
 
 **Interfaces** — In `live_source.py` add `rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgramBuildResult` using `prepare_closed_program_bundle`.
 
-- [ ] In `test_pinned_import`, launch with `--editable` without joining. Rename an imported module and a typed-import producer, remove the entry and repeat with a shadowing symlink at each old locator. Compare an ordinary launch and exercise both forms of offline acceptance.
+- [x] In `test_pinned_import`, launch with `--editable` without joining. Rename an imported module and a typed-import producer, remove the entry and repeat with a shadowing symlink at each old locator. Compare an ordinary launch and exercise both forms of offline acceptance.
 
 ```python
 assert rebuild(request, bundle).program.digest == header["program_digest"]
@@ -43,12 +43,28 @@ assert "source_revision" not in ordinary_header
 assert bare_accept.returncode == token_accept.returncode == 2
 ```
 
-- [ ] Run `pytest -q tests/test_live_source.py`. Expect unknown flag.
-- [ ] Register `run --editable` independently of `--join`. Return configuration trace digests from `_prepare_closed_program_bundle`. Capture `SourceBundle` from those digests, launch `SourceReadTrace.records`, `raw_bytes_by_path`, resolved edges and build recipe. Keep ordered logical locators and exact bytes with their digests. Mark stdlib and immutable imports read-only. Exclude credentials, external assets and mutable data.
-- [ ] In `publish_run_authority`, publish canonical owner-only `source.<sha256-hex>.json` through retained `WorkspaceFiles.publish_new` before recording optional `source_revision` in the header. Verify content on reuse and read. Leave dry runs unpublished.
-- [ ] Use one pinned resolver for `build_manifest_io._resolve_request`, module lookup in `_resolve_import_path` and reader byte access. Check membership and logical paths before touching checkout entries or resolving symlinks. Pass the trace into `_load_closed_imports` and its transitive loads. Refuse unpinnable producers before dispatch. In `prepare_evaluated_resume` use pinned sources for editable runs, revalidating non-source dependencies and inputs normally. Refuse offline `--accept-changes` before planning.
-- [ ] Require `pytest -q tests/test_live_source.py tests/test_workflow_evaluated_edit_resume_{baseline,accept}.py` to pass including missing or corrupt bundles.
-- [ ] Commit `feat: pin editable source graphs at launch`.
+- [x] Run `pytest -q tests/test_live_source.py`. Expect unknown flag.
+- [x] Register `run --editable` independently of `--join`. Return configuration trace digests from `_prepare_closed_program_bundle`. Capture `SourceBundle` from those digests, launch `SourceReadTrace.records`, `raw_bytes_by_path`, resolved edges and build recipe. Keep ordered logical locators and exact bytes with their digests. Mark stdlib and immutable imports read-only. Exclude credentials, external assets and mutable data.
+- [x] In `publish_run_authority`, publish canonical owner-only `source.<sha256-hex>.json` through retained `WorkspaceFiles.publish_new` before recording optional `source_revision` in the header. Verify content on reuse and read. Leave dry runs unpublished.
+- [x] Use one pinned resolver for `build_manifest_io._resolve_request`, module lookup in `_resolve_import_path` and reader byte access. Check membership and logical paths before touching checkout entries or resolving symlinks. Pass the trace into `_load_closed_imports` and its transitive loads. Refuse unpinnable producers before dispatch. In `prepare_evaluated_resume` use pinned sources for editable runs, revalidating non-source dependencies and inputs normally. Refuse offline `--accept-changes` before planning.
+- [x] Require `pytest -q tests/test_live_source.py tests/test_workflow_evaluated_edit_resume_{baseline,accept}.py` to pass including missing or corrupt bundles.
+- [x] Commit `feat: pin editable source graphs at launch`.
+
+**Evidence** — `aa12d5aed`, `76ab78331` passed independent review after a
+correction to resolved library ownership. The original library remains
+read-only when symlinked into the workspace. The pinned graph supplies
+its private macro identity even after reinstalling the same code in
+another directory. Collected 13 source tests. The source, build,
+authority, run and resume selectors passed 176 tests, including both
+launch paths and damaged bundles. The coordinator repeated both
+relocation and vendoring in a separate package. A closed-path
+`--editable --join` run completed two lead turns and one worker, then
+replayed with the entry removed, identical memo and zero launches.
+The generated comparison against `7b13da4f4` covered 220 programs
+(205 accepted, 136 evaluated), 36 scope cases, 80 interaction cases
+(70 accepted, 50 replayed) and 58 group cases. No unexplained
+differences or changes to 2,245 frozen files. The phase suite follows
+integration.
 
 ### Task 2. Build and verify the edit origin index
 
