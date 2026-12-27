@@ -34,11 +34,11 @@ is zero. A change in model quality is a separate research question.
 | L1 | **1** · [Scoped questions and steering](../design/live_workflow_interaction.md) · [plan](2026-12-26-live-interaction-plan.md) | Start with two workers and one responder on stand-ins | Both requests coexist. A nested pass and a human takeover settle once. A delayed steer cannot hit a retry. The writer recovers without resending. | Verified locally |
 | L2 | **2, 3** · [Join and navigate](../design/live_workflow_sessions.md) · [plan](2026-12-26-live-sessions-plan.md) | Read-only projection independent. Live controls require L1. | Kill the attaching terminal, rejoin, steer the selected call, open an earlier exchange after a later turn. Show unavailable native actions honestly. | Verified locally with adapter limits |
 | L3 | **5, 8** · [Waiting and periodic intervention](../design/live_workflow_timing.md) · [plan](2026-12-26-live-timing-plan.md) | L1 writer and checked branch ownership | In `(when-ready condition body)`, two negative checks leave all body operands unstarted. A positive check admits the body once. Idle ticks, retries, late reviews and restarts preserve exact scope and cap. | Verified locally with adapter limits |
-| L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | In progress |
+| L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | Verified locally |
 | L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | In progress |
 
-**Execution.** Scoped interaction, session navigation and timed work
-have passed independent review and local release checks. See the
+**Execution.** Scoped interaction, session navigation, timed work and
+editing have passed independent review and local release checks. See the
 [provider evidence](2026-12-26-live-provider-compatibility.md) for
 installed capabilities and the limits of stand-in results. A local
 check does not publish a release.
