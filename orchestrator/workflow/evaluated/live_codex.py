@@ -269,7 +269,7 @@ def classify_pending(authority, pending, snapshot, resolved, receipt):
             if evidence is not None and files.exists("stdout.txt"):
                 frames = captured_delivery_frames(files.read("stdout.txt"))
                 captured_actions = _check_captured_actions(snapshot.live, target, receipt.locator, evidence, frames)
-    except (NativeStoreError, OSError, ValueError):
+    except (NativeStoreError, OSError, TypeError, ValueError, RecursionError):
         evidence, captured = None, None
     if not _pending_matches(evidence, receipt, captured):
         return PendingTurn("unresolved", receipt, None, "managed Codex native successor or action proof is unavailable")
@@ -283,10 +283,12 @@ def _check_captured_actions(live, target, thread, evidence, frames):
                if state in {"offered", "uncertain", "acknowledged", "rejected"}}
     confirmed = {}
     for frame in frames:
-        delivery = actions.pop(frame.get("key"), None)
+        key = frame.get("key")
         disposition = frame.get("disposition")
-        if (delivery is None or disposition not in {"acknowledged", "rejected"}
-                or frame != {"type": "orc.delivery", **action_frame(delivery), "thread": thread,
+        if not isinstance(key, str) or disposition not in ("acknowledged", "rejected"):
+            raise AppServerConflict("captured Codex action has malformed identity or disposition")
+        delivery = actions.pop(key, None)
+        if (delivery is None or frame != {"type": "orc.delivery", **action_frame(delivery), "thread": thread,
                              "disposition": disposition}):
             raise AppServerConflict("captured Codex action differs from its journal offer")
         request = live.requests.get((target, delivery.request_id))

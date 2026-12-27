@@ -2362,7 +2362,10 @@ interaction deadline, with native timeouts dispatched in whole seconds.
 The code-owned `codex-managed-json.v1` profile uses a keyed app-server turn
 with an explicit model and effort, ChatGPT login, read-only tool sandbox,
 network disabled in that sandbox and approval policy set to `never`. The
-process tree enters the managed socket scope. A direct worker receives a
+bridge disables hooks, refuses a configured notify command and disables
+each MCP server found in the effective workspace configuration. Managed
+turns pass no execution environments. The process tree enters the managed
+socket scope. A direct worker receives a
 fresh native turn. A managed Agent keeps its profile for the session and
 must prove each native successor against the original request, attempt
 marker, predecessor and checked terminal reply. The writer alone validates
