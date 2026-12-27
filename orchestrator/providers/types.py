@@ -164,6 +164,10 @@ class RestrictedProfile(str, Enum):
     CODEX_MANAGED_V1 = "codex-managed-json.v1"
 
 
+# A readiness judgment receives only the tool-free Pi terminal channel.
+WAIT_PROFILE = RestrictedProfile.PI_JSON_V1.value
+
+
 @dataclass(frozen=True)
 class OmpTransportExpectation:
     """Immutable parent-derived expectation an OMP launch frame must satisfy."""

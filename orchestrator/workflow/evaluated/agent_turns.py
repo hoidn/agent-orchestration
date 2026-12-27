@@ -186,9 +186,17 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
         check_origins(node, agent)
         delivery = delivery_name
     view = provider_view(node, agent)
+    if node.get("timing_role") == "predicate":
+        from .wait_evidence import split
+        operands, _ = split(node, operands)
+        del view["show"]
     provider = resolve_provider_input(view, operands[1:], workspace=workspace, reader=reader,
                                       result_path=workspace_relative_path(workspace, authority.run_root / result_path),
-                                      delivery_name=delivery, logical_workspace=launch_cwd is not None)
+                                      delivery_name=delivery,
+                                      logical_workspace=launch_cwd is not None and node.get("timing_role") != "predicate")
+    if node.get("timing_role") == "predicate":
+        from .wait_evidence import attach
+        provider = attach(provider, snapshot, identity)
     if observation is not None:
         from .providers import observer_reviewer_prompt
         prefix = "Observation (untrusted source evidence):\n" + observation.decode("utf-8") + "\n\n"
@@ -329,7 +337,8 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
         future = pool.submit(launch_provider, resolved.provider_node, resolved.provider, attempt.identity,
             executor=attempt.provider_executor, attempt_files=attempt.attempt_files, workspace_files=attempt.workspace_files,
             result_path=_result_path(attempt), stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
-            logical_workspace_root=attempt.workspace if attempt.launch_cwd is not None else None,
+            logical_workspace_root=attempt.workspace if attempt.launch_cwd is not None
+                and attempt.node.get("timing_role") != "predicate" else None,
             session_request=request, observation_handle=handle, control=control,
             usage_baseline=_predecessor_stdout(attempt, resolved),
             on_progress=attempt.on_progress, reviewer=attempt.observer_reviewer,
@@ -403,7 +412,8 @@ def _verify_restricted_completion(attempt, resolved, session_id, before, executi
     if located is None or located.path is None:
         raise _unresolved(attempt, session_id, "restricted turn has no unique native store")
     verified = restricted_pi_completion(resolved, located.path, before, _result_path(attempt),
-                                        execution.provider_session, execution.raw_stdout, execution.stderr)
+                                        execution.provider_session, execution.raw_stdout, execution.stderr,
+                                        capture_checkpoint=True)
     if verified is None:
         raise _unresolved(attempt, session_id, "restricted terminal reply differs from its native successor")
     turn, raw, proposals = verified
@@ -411,7 +421,7 @@ def _verify_restricted_completion(attempt, resolved, session_id, before, executi
     return turn, raw, proposals
 
 
-def restricted_pi_completion(resolved, path, before, marker, session, raw, diagnostics):
+def restricted_pi_completion(resolved, path, before, marker, session, raw, diagnostics, *, capture_checkpoint=False):
     """Use the same live and quiescent recovery proof for a restricted Pi terminal."""
     from .live_protocol import MAX_BYTES
 
@@ -422,7 +432,11 @@ def restricted_pi_completion(resolved, path, before, marker, session, raw, diagn
         facts = resolved.adapter.scoped_reply(path, after=before, prompt_marker=marker, raw=raw,
                                              diagnostics=diagnostics, session_id=locator)
     elif session.get("turns_completed") == 1:
-        facts = resolved.adapter.completed_reply(path, after=before, prompt_marker=marker)
+        prior = resolved.predecessor
+        checkpoint = None if prior is None else prior.data["proof"].get("checkpoint")
+        facts = resolved.adapter.completed_reply(path, after=before, prompt_marker=marker,
+                                                 session_id=locator if capture_checkpoint else None,
+                                                 prior_checkpoint=checkpoint)
     else:
         return None
     if facts is None:
@@ -634,6 +648,8 @@ def project_turn(attempt, outcome):
         raise unresolved_after_projection(attempt, exc) from exc
     proof = {"adapter": resolved.adapter.metadata_mode, "locator": receipt.locator, "position": receipt.position_after,
              "predecessor": receipt.predecessor, "agent": resolved.agent.identity, "config_digest": resolved.agent.config_digest}
+    if resolved.restricted_profile == RestrictedProfile.PI_JSON_V1 and outcome.agent_turn.checkpoint is not None:
+        proof["checkpoint"] = outcome.agent_turn.checkpoint
     return result, digest, proof, proof
 
 
@@ -676,6 +692,9 @@ def validate_turn(authority, resolved: ResolvedTurn, identity, commit, *, settle
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its replayed agent or predecessor")
     if ("request_key" in proof) != (resolved.provider_node.get("result_mode") == "text"):
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its delivery mode")
+    if resolved.provider_node.get("timing_role") == "predicate" and resolved.predecessor is not None:
+        from .memo_reducer_agents import check_predicate_predecessor
+        check_predicate_predecessor(proof, resolved.predecessor.data["proof"])
     if "request_key" in proof:
         if not supports_correlated_turn(proof["adapter"]):
             raise MemoError("memo_inconsistent", f"agent text proof of {identity} names an adapter without request correlation")

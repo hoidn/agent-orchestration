@@ -196,8 +196,13 @@ class Listener:
         if (type(packet) is not dict or packet.get("run") != _run(self.files)
                 or not text(packet.get("challenge"), 64)):
             raise ValueError("invalid live control envelope")
-        if set(packet) == {"run", "challenge", "frontier"} and type(packet["frontier"]) is int:
+        if (set(packet) in ({"run", "challenge", "frontier"}, {"run", "challenge", "frontier", "operator"})
+                and type(packet["frontier"]) is int):
             value = packet["frontier"]
+            if "operator" in packet:
+                if not text(packet["operator"], 128):
+                    raise ValueError("invalid operator nonce")
+                value = (value, packet["operator"])
         elif set(packet) in ({"run", "challenge", "command"}, {"run", "challenge", "selection"}):
             field = "selection" if "selection" in packet else "command"
             if type(packet[field]) is not dict:
@@ -219,6 +224,9 @@ class Listener:
     def handle(self, value, deadline, ready):
         if self.closing.is_set() or not _owns_lock(self.files, os.getpid()) or monotonic() >= deadline:
             return {}
+        operator = None
+        if type(value) is tuple:
+            value, operator = value
         # Only an admitted command can wait for durable publication beyond the queue deadline.
         if type(value) is not int:
             ready.set()
@@ -227,12 +235,16 @@ class Listener:
         if type(value) is int:
             if value != snapshot.complete_bytes:
                 return {}
-            return self._rights(writer, snapshot)
+            rights = self._rights(writer, snapshot)
+            if operator in writer.routes.operator_nonces:
+                rights["operator"] = writer.routes.operator_nonces[operator][1]
+            return rights
         return asdict(self._decide(writer, snapshot, value))
 
     def _rights(self, writer, snapshot):
         projection = _history(writer.coordinator.authority, snapshot, self.generation)
-        statuses = {key: projection.lead_status(writer, row) for key, row in projection.scopes.items()}
+        statuses = {key: projection.lead_status(writer, row) for key, row in projection.scopes.items()
+                    if row["scope"] not in snapshot.live.scope_closes}
         allowed = []
         if writer.coordinator.context["chat"]:
             allowed = [row["key"] for row in projection.rows() if projection.available(writer, row)]
@@ -313,7 +325,8 @@ class _Targets:
         from .agent_turns import predecessor_commit
 
         agent = entry.data["agent"]
-        previous = predecessor_commit(self.snapshot, agent)
+        close = self.live.scope_closes.get(scope)
+        previous = predecessor_commit(self.snapshot, agent, before_offset=close.offset if close else None)
         predecessor = None if previous is None else self.attempts[
             previous.data["identity"], previous.data["attempt"]].key
         key = _digest(self.generation, "converse", scope, agent, entry.offset, predecessor)
@@ -349,7 +362,7 @@ class _Targets:
 
     def lead_status(self, writer, row):
         scope, agent = row["scope"], row["agent"]
-        if scope not in writer.scopes or scope in writer.closing:
+        if scope in self.live.scope_closes or scope not in writer.scopes or scope in writer.closing:
             return "closed"
         if agent in writer.routes.operators or writer.coordinator._agent_busy(
                 self.snapshot, writer.scopes[scope].json_value()):
@@ -393,7 +406,8 @@ class _Targets:
 
     def report(self, allowed, active, chat, statuses):
         for key, row in self.scopes.items():
-            row["status"] = statuses.get(key, row["status"] if row["status"] == "closed" else "unknown")
+            if row["scope"] not in self.live.scope_closes:
+                row["status"] = statuses.get(key, "unknown")
         for action, entries in (("steer", self.turns), ("answer", self.requests), ("converse", self.scopes)):
             for key, row in entries.items():
                 if key in allowed and action == "answer" and not _answerable(row["questions"]):
@@ -405,6 +419,16 @@ class _Targets:
         return dict(generation=self.generation, requests=list(self.requests.values()), turns=list(self.turns.values()),
                     scopes=list(self.scopes.values()), deliveries=list(self.deliveries()),
                     recovery=_recovery(self.snapshot, active))
+
+    def operator(self, nonce, disposition):
+        """Look up one submitted conversation at the captured frontier, even after writer loss."""
+        for attempt, entry in self.live.turns.items():
+            inputs = entry.data.get("service_input")
+            if inputs and inputs["payload"].get("nonce") == nonce:
+                node = self.attempts.get(attempt)
+                if node is not None:
+                    return dict(selection=node.key, scope=entry.data["anchor"]["scope"], status=node.status)
+        return dict(status=disposition or "unknown")
 
 
 def _question(item, private):
@@ -426,10 +450,11 @@ def _exclusion(active, generation, chat, row):
         return "writer unavailable"
     if not chat:
         return "operator input closed"
+    if "scope" in row:
+        return {"busy": "lead busy", "unopened": "lead needs a committed program turn",
+                "closed": "closed"}.get(row["status"], "lead unavailable")
     if row.get("delivery") not in (None, "open") or row.get("status") not in (None, "running"):
         return "closed"
-    if "scope" in row:
-        return "lead is closed, busy or lacks a committed program turn"
     if "questions" in row:
         return "request expired or turn closed"
     return "turn closed or transport does not support steering"
@@ -445,17 +470,21 @@ def _recovery(snapshot, active):
     return "resume, then refresh"
 
 
-def report_live(capture, files, *, workspace=None, history=None):
+def report_live(capture, files, *, workspace=None, history=None, operator=None):
     """Read questions and action rights at the same checked journal frontier as the report."""
     snapshot = capture.snapshot
-    if not snapshot.live.turns and not snapshot.live.scopes:
+    if not snapshot.live.turns and not snapshot.live.scopes and not snapshot.deadlines.reserved:
         return None
     if history is None:
         history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
     generation, allowed, chat, statuses = None, set(), False, {}
+    disposition = None
     if capture.active:
         try:
-            response = _exchange(files, frontier=snapshot.complete_bytes)
+            query = {"frontier": snapshot.complete_bytes}
+            if operator is not None:
+                query["operator"] = operator
+            response = _exchange(files, **query)
             if workspace is not None and response["workspace"] != _digest(os.fspath(workspace.resolve(strict=True))):
                 raise ValueError("live workspace differs from the writer workspace")
             generation = response["generation"]
@@ -464,6 +493,14 @@ def report_live(capture, files, *, workspace=None, history=None):
             statuses = response["statuses"]
             if type(statuses) is not dict or type(chat) is not bool or not text(generation, 64):
                 raise ValueError("invalid live rights")
+            disposition = response.get("operator")
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             generation, allowed, chat, statuses = None, set(), False, {}
-    return _Targets(snapshot, history, generation).report(allowed, capture.active, chat, statuses)
+    targets = _Targets(snapshot, history, generation)
+    report = targets.report(allowed, capture.active, chat, statuses)
+    if operator is not None:
+        report["operator"] = targets.operator(operator, disposition)
+    if snapshot.deadlines.reserved:
+        from .views import _waits
+        report['waits'] = _waits(snapshot)
+    return report

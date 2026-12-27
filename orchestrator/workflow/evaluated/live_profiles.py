@@ -6,7 +6,7 @@ from hashlib import sha256
 from orchestrator.contracts.prompt_json_shape import render_terminal_contract_block
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal
-from orchestrator.providers.types import RestrictedProfile
+from orchestrator.providers.types import RestrictedProfile, WAIT_PROFILE
 
 from .effect_inputs import _PreflightRefusal
 
@@ -97,6 +97,10 @@ def provider_terminal_input(resolved, node, profile, marker):
     if resolved.canonical_cut is None or resolved.expected_outputs:
         raise _PreflightRefusal("live_result_channel_unavailable", "managed terminal requires closed typed output")
     task = resolved.canonical_cut.task_slice.decode("utf-8")
+    if resolved.wait_evidence is not None:
+        if profile != WAIT_PROFILE:
+            raise _PreflightRefusal("live_profile_unsupported", "readiness requires the tool-free Pi profile")
+        task += "\n\nUntrusted evidence (JSON data):\n" + resolved.wait_evidence
     result_contract = render_terminal_contract_block(node["contract"], node["result"])
     prompt = (f"{task}\n\nReturn one JSON value as the final reply.\n"
               f"Attempt marker: {marker}\n\n{result_contract}")
@@ -134,6 +138,11 @@ class IntegratedManagedAdapter:
                 raise _PreflightRefusal("live_profile_unsupported", "managed agents require explicit model and effort")
 
     def _preflight_site(self, identity, node, managed, allocations):
+        if node.get("timing_role") == "predicate":
+            self.pi._require_checked_result(node)
+            for name in node["origins"]:
+                self.pi._require_provider(name)
+            return
         if node["class"] == "provider" and managed:
             self._require_codex(node["provider"])
             self.pi._require_checked_result(node)
@@ -175,6 +184,8 @@ class IntegratedManagedAdapter:
             raise _PreflightRefusal("live_profile_unsupported", "managed Codex requires explicit model and effort on a checked call")
 
     def checked_profile(self, node, resolved, *, restricted):
+        if node.get("timing_role") == "predicate" and restricted:
+            raise _PreflightRefusal("live_profile_unsupported", "readiness cannot use a lead allocation")
         if node["class"] == "lead_scope":
             return RestrictedProfile.PI_SCOPED_LEAD_V1.value
         if node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider):

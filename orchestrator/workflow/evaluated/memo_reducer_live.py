@@ -193,6 +193,9 @@ def _reserve(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
     _shape(row, {"record", "agent", "predecessor", "anchor"} | _KEY, {"profile", "service_input"})
     key = _reservation_key(reducer, row)
+    if reducer.deadlines.reserved:
+        from .memo_reducer_timing import check_turn
+        check_turn(reducer, row)
     _check_agent(reducer, row, key)
     service = _SERVICE.fullmatch(key[0])
     _check_reservation_metadata(reducer, row, service)

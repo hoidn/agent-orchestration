@@ -157,7 +157,7 @@ def validate_request_start_binding(row):
     return request
 
 
-def validate_checked_request(authority, node, started, commit=None, *, operands=None):
+def validate_checked_request(authority, node, started, commit=None, *, operands=None, releases=frozenset()):
     request = validate_request_start_binding(started.data)
     _require(node['class'] == 'request_input' and request['answer_contract'] == node['answer']
         and request['reply_contract'] == node['result'], 'request contracts differ from checked node')
@@ -166,7 +166,7 @@ def validate_checked_request(authority, node, started, commit=None, *, operands=
     _require(request['created_at'] == started.data['time'], 'request creation differs from start')
     if operands is not None:
         from .effect_inputs import effect_dependencies
-        _require(effect_dependencies(operands) == request['depends_on'],
+        _require(effect_dependencies(operands, releases=releases) == request['depends_on'],
             'request dependencies differ from reached operands')
         values = [value.json_value() for value in operands]
         cursor = 1 if 'question' in node else len(node['prompt']['fills'])
@@ -285,7 +285,7 @@ def execute_request(authority, node, operands, identity, *, workspace, workspace
     from .effect_inputs import effect_dependencies, _ensure_effect_can_start, _reuse_effect_commit, _EffectInputDiverged
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
     resolved = resolve_request_input(node, operands, workspace=workspace)
-    dependencies = effect_dependencies(operands)
+    dependencies = effect_dependencies(operands, releases=kwargs.get('releases', frozenset()))
     parts = resolved.input_parts
     digest = canonical_sha256(parts)
     commit = snapshot.active_commits.get(identity)
@@ -293,7 +293,7 @@ def execute_request(authority, node, operands, identity, *, workspace, workspace
     if commit is not None:
         started = next(e for e in snapshot.entries if e.data['record'] == 'started'
             and e.data['identity'] == identity and e.data['attempt'] == commit.data['attempt'])
-        validate_checked_request(authority, node, started, commit, operands=operands)
+        validate_checked_request(authority, node, started, commit, operands=operands, releases=kwargs.get('releases', frozenset()))
         result = _reuse_effect_commit(authority, commit, node, identity, parts, digest, dependencies)
         _publish_request_views(authority, started, commit)
         return result
@@ -319,7 +319,7 @@ def execute_request(authority, node, operands, identity, *, workspace, workspace
         started = append_record(authority.memo_path, dict(record='started', identity=identity, attempt=ordinal,
             input_digest=digest, input_parts=parts, implementation_files={}, result_path=result_path, time=now,
             host_request=request), run_files=authority.run_files, checked_authority=authority)
-    request = validate_checked_request(authority, node, started, operands=operands)
+    request = validate_checked_request(authority, node, started, operands=operands, releases=kwargs.get('releases', frozenset()))
     if started.data['input_digest'] != digest or request['depends_on'] != dependencies:
         raise _EffectInputDiverged(identity, 'pending host request semantic inputs changed')
     _publish_request_views(authority, started)

@@ -203,9 +203,11 @@ class _Lenient:
         self.discovery, self.parallel_map, self.why = discovery, discovery.parallel_map, {}
         self.parallel_group = discovery.parallel_group
         self.deadline = discovery.deadline
+        self.decision = discovery.decision
         self.lead_scope = discovery.lead_scope
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=()):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=(),
+                 releases=frozenset()):
         snapshot = self.discovery.snapshot
         row = snapshot.active_commits.get(identity) or snapshot.pending_starts.get(identity)
         if row is not None and snapshot.lineage.class_at(row.offset, identity) != node["class"]:
@@ -213,7 +215,7 @@ class _Lenient:
             raise MissingCommit(identity)                           # condition 1: a site of the same class
         try:
             return self.discovery(node, operands, identity, owner, reader, launch_workspace=launch_workspace,
-                                  lead_route=lead_route)
+                                  lead_route=lead_route, releases=releases)
         except ValueError as exc:         # MemoError, and HostInputError for the host payload check
             detail = _not_reusable(exc)
             if detail is None:
@@ -250,6 +252,12 @@ def _cut(planning, snapshot, inputs, workspace, provider_io, known=None):
     except (MissingCommit, PureExprEvaluationError):
         pass        # evaluation stops at the first effect it cannot reuse; a pure fault is the strict pass's to report
     discovery = lenient.discovery
+    if discovery.service_turns:
+        discovery._collect_service_history()
+        for commit, dependencies, agent in sorted(discovery.agent_turns, key=lambda row: row[0].offset):
+            discovery._advance_agent_cursor(commit, dependencies, agent)
+    if snapshot.deadlines.reserved.keys() - discovery.prefix.checks:
+        raise PlanRefusal("memo_inconsistent", "the edited program no longer reaches a recorded predicate")
     if snapshot.deadlines.settled.keys() - discovery.prefix.deadlines:
         raise PlanRefusal("memo_inconsistent", "the edited program no longer reaches a recorded deadline")
     new = [item.identity for item in discovery.prefix.frontiers if item.identity not in snapshot.latest_starts]
@@ -290,7 +298,7 @@ def _first_divergence(planning, snapshot, reused, workspace, before):
         try:
             effect_inputs._replay_committed_effect(planning, item.node, item.operands, item.identity, item.reader,
                                                    item.commit, workspace, snapshot, item.owner,
-                                                   launch_workspace=item.launch_workspace)
+                                                   launch_workspace=item.launch_workspace, releases=item.releases)
         except effect_inputs._EffectInputDiverged as exc:
             return item.commit.offset, item.identity, _what_changed(exc), exc
     return None
@@ -329,7 +337,8 @@ def _pending_changed(planning, snapshot, reached, pending, workspace) -> str | N
                                                       previous=pending)
         resolved, parts, _files = effect_inputs._resolve_effect_input(
             planning, node, reached.operands, reached.identity, workspace, reached.reader, None, pending, None,
-            pending.data["result_path"], owner=reached.owner, launch_cwd=launch_cwd, snapshot=snapshot)
+            pending.data["result_path"], owner=reached.owner, launch_cwd=launch_cwd, snapshot=snapshot,
+            releases=reached.releases)
         parts = replay_parts(parts, pending.data["input_parts"], declaration_subject(node, resolved),
                              written_subject(planning, pending, node, resolved))          # comparison point 3
     else:

@@ -3677,8 +3677,7 @@ def _elaborate_control_binding_to_body(
         ),
         join_name=join_name,
         params=(WccJoinParam(name=binding_name, type_ref=binding_type),),
-        # Guard input joins halt locally. Rewriting their halts would jump past the check.
-        body=binding_body if isinstance(binding_expr, WhenReadyExpr) else _replace_halts_with_jump(
+        body=_replace_halts_with_jump(
             binding_body,
             join_name=join_name,
             result_type=binding_type,
@@ -5410,6 +5409,13 @@ def _elaborate_non_tail_match_binding(
     )
 
 
+def _feeds_guard(body: WccBody) -> bool:
+    """Follow the input binding spine, stopping at the first control boundary."""
+    while isinstance(body, (WccLet, WccJoin)):
+        body = body.body if isinstance(body, WccLet) else body.continuation
+    return isinstance(body, WccRecJoin) and body.guard_interval_ms is not None
+
+
 def _replace_halts_with_jump(
     body: WccBody,
     *,
@@ -5460,6 +5466,9 @@ def _replace_halts_with_jump(
             ),
         )
     if isinstance(body, WccJoin):
+        # A local input halt supplies the guard, even inside a conditional argument.
+        if _feeds_guard(body.continuation):
+            return body
         return replace(
             body,
             body=_replace_halts_with_jump(

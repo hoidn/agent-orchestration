@@ -301,6 +301,8 @@ for what works today.
   without calling a model. To let a Pi lead answer a Codex worker
   or steer a single exposed attempt, try
   [questions and steering](docs/lisp_workflow_drafting_guide.md#175-questions-and-steering).
+  To hold work until a reviewer judges a document ready, use
+  [`when-ready`](docs/lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work).
   Check [adapter support](docs/capability_status_matrix.md) and the
   [roadmap](docs/plans/2026-12-26-live-workflows-roadmap.md) for other actions.
 - **Interactive calls in more agent CLIs** (built for Claude Code, Codex and
@@ -417,6 +419,7 @@ Inspect a run:
 | What is a running call doing now, and is it still writing? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; both `report` and the dashboard say how long ago the call last wrote output (`last output 12s ago`, or `no output yet`); see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
 | Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
+| Follow the lead, switch between attempts or inspect an earlier exchange | Add `--join` to `run`, or use `python -m orchestrator join RUN` from the same workspace. [Detach and rejoin](docs/workflow_monitoring.md#launch-and-rejoin-a-workflow) without stopping the executor. |
 | Answer a managed question, steer one attempt or talk to an idle lead | Use the [live controls](docs/workflow_monitoring.md#answer-a-live-question) in a second terminal. Check the current route and key before submitting. |
 | Message an ordinary call or reopen its conversation | Use `python -m orchestrator message <run_id> "text"` for a call with open input. The [Chat tab](docs/workflow_monitoring.md#watch-a-running-run) lists the available actions for that step. |
 | Work in an ordinary call's native terminal | Start the run with `--chat` and follow the [attachment instructions](docs/workflow_monitoring.md#type-into-a-live-call) for [eligible calls](specs/providers.md#interactive-task-turns-run---chat). |

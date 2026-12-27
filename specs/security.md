@@ -628,6 +628,16 @@ The child and its descendants cannot connect directly to the writer's listener o
 passes no socket descriptors. Unsupported hosts refuse the profile before launch. This boundary covers direct
 access to the abstract writer socket under the trusted-host threat model.
 
+For `when-ready`, the writer checks the relative path against its declared
+root and rejects hidden path components. A sibling name grants no read
+access. The writer reads regular files through the pinned workspace
+descriptor with no symlink traversal. All paths share a 16 KiB budget.
+Only an underlying `ENOENT` produces a missing marker. A symlink,
+unreadable file, nonregular entry or excessive size fails the wait.
+The [timing journal](state.md#elapsed-deadline-records) holds private
+evidence bytes. A positive judgment releases the guarded body without
+changing its permissions or granting approval.
+
 Provider adapter callbacks use the writer's bound turn channel. External question text carries no authority to
 choose a sender, bind another turn or access the owner's command ingress. Scoped selection keys identify one
 attempt granted to the nearest lead scope. The scoped Pi tool returns a proposal without a socket, file access or
@@ -684,3 +694,12 @@ native continuation and writable attachment. A forged mailbox, a valid
 dashboard form token or a direct wrapper invocation cannot enable them.
 `dashboard --write` and `dashboard --terminal` apply only to eligible ordinary
 calls. The dashboard can display the local command but never submits it.
+
+A terminal [exploratory Pi fork](providers.md#exploratory-pi-forks)
+requires a completed run, a verified closed head and fresh confirmation.
+The provider receives the full context, including material omitted
+from the displayed exchange. The trusted host CLI reads its subscription
+state. The clone has private files, no model tools and no writer access.
+Socket isolation does not sandbox the host executable. The operator
+authorizes a separate turn and its cost. The workflow cannot observe
+its reply or use it to replace any value.

@@ -1,6 +1,6 @@
 # Sequencing and periodic actions in live workflows
 
-**Proposed architecture, L3.** The [live workflow proposal](../superpowers/specs/2026-12-26-live-workflows-design.md)
+**Timing architecture, L3.** The [live workflow proposal](../superpowers/specs/2026-12-26-live-workflows-design.md)
 describes two different needs. Publication can depend on a reviewer's
 judgment. A reviewer can also act periodically while an author works.
 Use an explicit guarded expression for the first and a named concurrent
@@ -9,10 +9,12 @@ branch for the second. Both share a durable deadline service under the
 [roadmap](../plans/2026-12-26-live-workflows-roadmap.md) and
 [timing plan](../plans/2026-12-26-live-timing-plan.md) own selection and evidence.
 
-The examples use proposed extensions. The [2.40 contract](../../specs/dsl.md#one-call-observation-target-240)
-admits a narrower version 1 observation group. Its `watch` reacts to new
-evidence and reserves a final review. Keep that behavior and its
-[journal](../../specs/state.md#observation-journal) intact.
+See the [guarded workflow example](../lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work)
+and [admission rules](../../specs/dsl.md#checked-timing-forms-target-240).
+The periodic example below illustrates the intended skill action.
+Check provider support before relying on it. The [version 1 observation
+group](../../specs/dsl.md#one-call-observation-target-240) remains separate.
+Its `watch` reacts to new evidence and reserves a final review.
 
 ## Only the guarded body is delayed
 

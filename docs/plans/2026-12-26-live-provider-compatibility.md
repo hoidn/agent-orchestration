@@ -626,3 +626,126 @@ and 9 output, no cache. Priced total USD 0.00016950. There were no
 retries or quota cutoffs. The cumulative compatibility total is 29
 dispatches, 28 metered for USD 0.01131695 plus one prior interruption
 of unknown cost.
+
+### Pi fork through the join terminal
+
+The coordinator verified Pi 1.10.0 locally without a model request.
+An idle clone of a synthetic completed exchange reported the fork
+file, its new session ID, the exact original entries, no active turn,
+a private working directory and the copied source as parent. Starting
+it with a different working directory showed that Pi sets its own new
+working directory in the header. The integrated idle check at
+`479f0ef9d` accepted that private location. The closed-path terminal
+exercise verified both decline and confirmation.
+
+For a mechanical compatibility check at that revision the coordinator
+authorizes up to two additional dispatches through the openai-codex
+subscription with Pi 1.10.0, `gpt-6-luna` at low effort, synthetic
+inputs and private temporary storage. Allow one managed program turn
+with no retries and a USD 0.01 workflow cap, then one confirmed
+tool-free fork turn outside the workflow budget. Bound each to 120 s.
+Verify dry run, decline and replay make zero dispatches, confirm
+idle clone history before input, check one reply and metering, and
+compare source and run bytes. Stop on a limit, ambiguity or wrong
+source, count interruptions and never retry automatically.
+
+The first managed turn took 563 input and 8 output tokens, no cache,
+USD 0.00006030. The completed head was withheld. Pi's stored user text
+matched the first 323 of the 324 committed prompt bytes and omitted
+only the terminal LF. The file and response digests otherwise agreed.
+This ended the exercise at one dispatch with zero fork launches.
+Cumulative usage is 30 dispatches, 29 metered for USD 0.01137725 plus
+the earlier interruption of unknown cost.
+
+At `822507dbc` the adapter verifies the original prompt file against
+the full digest and allows just the observed difference of one final
+LF. Closed-path terminal checks passed, including a second turn.
+An offline clone of the actual synthetic first checkpoint verified
+the whole native history before input and launched no model.
+
+For this corrected path the coordinator authorizes one fresh managed
+turn and one confirmed fork turn under the same models, subscription,
+limits and stop rules above. The original was copied for diagnosis.
+A copy cannot stand in for its original inode. Use a new temporary
+workspace. Count both exercises together, up to three dispatches.
+There are no retries within this check.
+
+The controlled program turn at `822507dbc` used 565 input and 8
+output tokens, no cache, USD 0.00006050. Declining made no call.
+On confirmation the private clone passed inspection, the terminal
+accepted input, then the adapter refused the completion. Count the
+fork submission as one dispatch with unknown usage. The cumulative
+compatibility total is 32 dispatches, 30 metered for USD 0.01143775
+plus two unknowns. No workflow authority was granted to the clone.
+
+The Pi 1.10.0 SDK reproduced the event mismatch offline in a clean
+home with a local synthetic response stream, no login and no calls.
+After cloning the saved synthetic session it emitted one system entry
+before the new user and assistant messages. Its empty content and sole
+`cwd` section described the private working directory. The open-input
+validator rejected that extra entry. Preserve the original prefix and
+accept only that precise, checked working-directory change.
+
+At `b28883b23` a private offline SDK 1.10.0 test exercised the actual
+RPC implementation over the saved synthetic history with an in-memory
+reply stream. It reproduced rejection on the prior validator. The
+corrected adapter verified the exact working-directory update, full
+appended message sequence, identity, reply and metering. No subscription
+or network was used. The closed-path terminal run also passed.
+
+The coordinator authorizes one final pair of installed calls on this
+correction under the same limits, isolated setup, subscription and
+stop rules, one managed turn and one explicitly confirmed fork.
+Maximum five dispatches across these three fork checks. Document any
+remaining mismatch and keep an unproven action closed.
+
+**Passed at `329a00e3d` with Pi 1.10.0.** A managed Pi agent in a
+named branch remembered a synthetic word and returned a different
+checked value. The navigator offered the exact eligible closed head.
+Declining launched no fork. After confirmation the verified idle copy
+recalled the word on one plain text question. Its displayed usage was
+623 input and 6 output tokens (USD 0.00006530). The program turn used
+562 input and 8 output (USD 0.00006020). No cache, retry or quota
+cutoff. Total USD 0.00012550. The run tree, original native bytes,
+historical exchange and value stayed unchanged. The program replayed
+with no new launch.
+
+This qualifies the separate confirmed fork of a verified completed
+head only. An earlier position, a lead with tools, shared native
+viewing and direct typing remain unqualified. For the three checks
+combined, five dispatches, four metered for USD 0.00024630 and one
+unknown. The compatibility cumulative total is 34 dispatches, 32
+metered for USD 0.01156325 plus two of unknown cost.
+
+### Predicate checks under the public writer
+
+A closed-path CLI trial at `4ad947bac` committed a negative decision,
+captured changed evidence on the next interval and released exactly
+one local publishing command. It reused both decisions on replay with
+the source evidence removed.
+
+For the corresponding installed check, the coordinator authorizes at
+most two Pi 1.10.0 subscription dispatches via openai-codex, model
+`gpt-6-luna`, effort low, tool-free managed profile and one provider
+slot. Run a synthetic two-check `when-ready` with a two-second interval
+and no chat or retries. Cap the run at USD 0.01 in priced tokens and
+bound the external harness to 135 s for the first decision and 140 s
+for completion. Start with a pending marker and publish a ready marker
+only after observing a negative first decision. Count interruptions,
+stop on quota or mismatch, and use the saved history for replay.
+No quality comparison or real publication.
+
+**Passed at `4ad947bac` with Pi 1.10.0.** A negative Boolean
+left the command unstarted. The second capture read the new ready
+marker and the same session committed a positive Boolean. Publication
+ran once after the release and included that decision in its
+dependencies. Reporting showed zero remaining checks, no interactive
+action and no private marker. After removing the source evidence,
+completed replay preserved the journal and native bytes with no new
+call. No dry-run dispatch, retry, cache use or interruption.
+
+The two turns used 591 input and 5 output, then 736 input and 5 output
+tokens. At frozen prices they total USD 0.00013770. Cumulative
+compatibility traffic is 36 dispatches, 34 metered for USD 0.01170095
+plus two unknowns. This checks the mechanism and grants no general
+claim about predicate judgment.

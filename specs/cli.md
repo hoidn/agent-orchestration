@@ -2368,7 +2368,9 @@ Completed managed runs replay without new provider calls.
 `orchestrator run WORKFLOW --join` requires terminal input and output.
 Combining it with `--dry-run`, `--chat` or `--no-chat` refuses before
 launch with exit 2. The executor receives the ordinary run arguments and
-default input policy. It runs in its own OS session with stdin connected
+default input policy. It imports the launcher's copy of the orchestrator
+package, including from an uninstalled checkout. It runs in its own OS
+session with stdin connected
 to `/dev/null`, and owns both the workspace and run writer locks.
 Its stdout and stderr go to separate owner-only files in the system
 temporary directory. Treat both as sensitive.
@@ -2379,6 +2381,9 @@ shell-quoted rejoin command and gives both log paths before attaching.
 An error before publication returns the executor's exit status and shows
 the tail of its diagnostic output. An attachment failure after publication
 returns 2 and repeats the recovery command. The executor can continue.
+Ctrl-C during startup waits for the announcement. On publication the
+launcher prints the rejoin command and both log paths and detaches
+with exit 0. A prepublication error still returns the executor's status.
 
 The navigator starts at the index. If the checked entry contains exactly
 one outer lead scope, it follows that lead when its first program turn
@@ -2401,8 +2406,8 @@ workspace with terminal input and output. `DIR` defaults to
 [occurrence history](observability.md#evaluated-occurrence-history)
 or the exact selected node. It starts no work and takes no hold on
 completion. An invalid run, unavailable terminal or absent or ambiguous
-initial key refuses with exit 2. `quit`, Ctrl-C, Ctrl-D and terminal loss
-detach with exit 0. The executor determines the run outcome independently.
+initial key refuses with exit 2. `quit`, Ctrl-C, Ctrl-D, SIGTERM and terminal
+loss detach with exit 0. The executor determines the run outcome independently.
 
 Use `list` to see activation paths, attempts, leads and checked source sites.
 `select N` or `select KEY` opens a node. Local numbers stay with their
@@ -2411,8 +2416,20 @@ selection. Sibling progress leaves focus intact. A failed or superseded
 attempt stays inspectable. `activity` reads the last 8,192 bytes of the
 selected live attempt's readable activity when available. `exchange` opens
 the selected attempt's recorded exchange, with its evidence status and
-omissions. Treat activity and exchanges as sensitive. Native views, direct
-terminal input and historical forks are unavailable.
+omissions. Treat activity and exchanges as sensitive. Native terminal
+viewing and direct input are unavailable.
+
+After completion, a selected turn may offer a separate
+[Pi conversation](providers.md#exploratory-pi-forks). Only the exact
+verified head is eligible. Enter `fork`, read the model, effort and
+disclosure, then enter `confirm` to authorize sharing the **whole**
+conversation with the provider and spending outside the workflow cap.
+Anything else at confirmation declines. At `fork>` enter one printable
+plain text question of at most 8,192 UTF-8 bytes. A leading slash,
+exclamation mark or at sign after optional spaces refuses. The private
+session ends after this turn. Its usage appears separately. If the reply
+cannot be verified, usage might already have accrued. The navigator
+does not retry. The run and original session stay unchanged.
 
 For a managed turn, the navigator shows the route, requests, deadlines,
 delivery and available actions at the captured frontier. Use `steer TEXT`
@@ -2424,10 +2441,15 @@ characters. An omitted ID or option cannot be selected. A handoff changes
 the request's number. On a lead, `converse TEXT` requires an idle scope
 with a committed program turn. The writer checks the predecessor again
 before dispatch. The normal cost and tool restrictions apply.
+While the lead stays selected, the navigator follows the last conversation
+it queued. It shows the exact operator turn with its verified exchange or
+failure. Treat the exchange as sensitive. A queued conversation can expire
+before a turn starts. This status is available from the current writer.
+The predecessor for a closed lead reflects the scope at its close.
 
 Input binds to the displayed authority when typing starts. A stale action
 leaves focus intact. Refresh before acting on a new turn, handoff or
-writer generation. Writer loss or `--no-chat` permits inspection only.
+writer generation. Writer loss or `--no-chat` disables live workflow input.
 After an indeterminate submission, inspect delivery evidence before acting.
 The navigator never retries a submission. Durable host input and approvals
 keep their own authority.

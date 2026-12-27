@@ -465,6 +465,12 @@ status without opening the current provider session. A missing attachment
 does not invalidate an otherwise verified result. Treat displayed text as
 sensitive even after redaction.
 
+The [terminal navigator](cli.md#joining-an-existing-run) distinguishes
+viewing a recorded exchange from opening a private Pi conversation.
+An offer depends on the exact verified head at selection and use.
+Browsing never starts a clone. Fork usage belongs to the terminal
+conversation and is absent from run totals, history and replay.
+
 ## Evaluated Host-Input Observation (Target 2.40)
 
 Checked program/header and memo own request/report/dashboard meaning. Pending
@@ -564,3 +570,16 @@ They omit legacy message counts and terminal attachments. A responder
 service step exposes its status and delivery evidence without the raw answer
 or an answer preview. Workflow results retain their checked values. The
 dashboard can show managed activity and history with read-only access.
+
+## Readiness checks (target 2.40)
+
+For each reached `when-ready` activation, the checked JSON report includes
+one `run.waits` entry and the live projection includes the same entry in
+`run.live.waits`. It gives the current predicate `activation`, frozen
+`condition`, one-based `ordinal`, `remaining` checks and `last_decision`
+as a Boolean, `missing` or null before the first decision. A positive
+decision sets `remaining` to zero. A pending deadline carries `boot` and
+`deadline_ms` in elapsed milliseconds. Both are null otherwise.
+The report and exchange display omit the private snapshot bytes. The
+[timing journal](state.md#elapsed-deadline-records) supplies these fields
+without reading current evidence files or consulting a clock.

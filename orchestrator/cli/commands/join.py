@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+from threading import Event
 from uuid import uuid4
 
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
@@ -23,7 +24,7 @@ from orchestrator.providers.observation import terminal_safe_line, terminal_safe
 from orchestrator.workflow.evaluated.live_control import Control, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
 from orchestrator.workflow.evaluated.live_sessions import (
-    SelectionError, _exchange_for, _inspection, _select, recent_activity,
+    SelectionError, _exchange_for, _inspection, _redact_display, _select, checked_fork, native_actions, recent_activity,
 )
 from .human_input import _run_root
 
@@ -31,7 +32,8 @@ from .human_input import _run_root
 HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
 steer TEXT | answer N CHOICE... | converse TEXT
 Choose one numbered option per question, or =text for free text. Quote spaces.
-Ctrl-C or Ctrl-D detaches. Native view, input and forks are unavailable."""
+Ctrl-C or Ctrl-D detaches. Native viewing and direct typing are unavailable.
+fork opens a separate, confirmed Pi conversation when the checked head is available."""
 _INTERVAL = .4
 
 
@@ -102,6 +104,12 @@ def _details(node):
     return lines
 
 
+def _exchange_lines(files, node):
+    evidence = _exchange_for(files, node)
+    return [f"Exchange {evidence.status} · omissions {', '.join(evidence.omissions) or 'none'}",
+            "Sensitive provider output", html.unescape(evidence.text or "")]
+
+
 class Navigator:
     """A local number names one stable key for the entire attachment."""
 
@@ -112,19 +120,21 @@ class Navigator:
         self.displayed_focus = None
         self.numbers = {}
         self.requests = {}
+        self.conversation = None
         self.view = None
         self.last = None
 
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
-        with _inspection(self.run, self.workspace, controls=True) as (files, view):
+        nonce = self.conversation[1] if self.conversation and self.focus == self.conversation[0] else None
+        with _inspection(self.run, self.workspace, controls=True, operator=nonce) as (files, view):
             if self.lead is not None:
                 self._follow(view)
             if self.focus is None:
                 lines = self._index(view)
             else:
                 node = _select(view, self.focus, "inspect")
-                lines = self._focused(files, node, view.controls, exchange)
+                lines = self._focused(files, node, view, exchange)
             rendered = "\n".join(lines)
         if not force and select.select([self.fd], [], [], 0)[0]:
             return False
@@ -166,24 +176,41 @@ class Navigator:
             lines.append(f"{number} {_summary(node)}")
         return lines or ["Waiting for the first occurrence."]
 
-    def _focused(self, files, node, live, exchange):
+    def _focused(self, files, node, view, exchange):
+        live = view.controls
         lines = _details(node)
         if exchange:
-            evidence = _exchange_for(files, node)
-            lines.extend([f"Exchange {evidence.status} · omissions {', '.join(evidence.omissions) or 'none'}",
-                          "Sensitive provider output", html.unescape(evidence.text or "")])
+            lines.extend(_exchange_lines(files, node))
         elif activity := recent_activity(files, node):
             lines.extend(["Sensitive provider output · last 8192 bytes", activity])
         elif node.status in {"running", "settling"} and node.kind == "attempt":
             lines.append("Activity unavailable")
+        if node.kind == "attempt" and node.effect_class in {"provider", "agent_turn"}:
+            lines.append("Native view and direct input unavailable")
+            lines.append("fork · separate Pi conversation" if "fork" in native_actions(node)
+                         else "Fork unavailable · no verified, tool-free Pi head")
         if not live:
             return [*lines, node.write_exclusion]
         if node.kind == "lead":
+            if "operator" in live:
+                lines.extend(self._conversation_lines(files, node, view))
             lines.append("converse TEXT" if "converse" in node.actions else node.write_exclusion)
         else:
             lines.extend(self._turn_lines(node, live))
         if live["generation"] is None:
             lines.append(live["recovery"])
+        return lines
+
+    def _conversation_lines(self, files, lead, view):
+        outcome = view.controls["operator"]
+        if outcome.get("scope") != lead.identity:
+            return [f"Conversation {self.conversation[1]} · {outcome['status']}"]
+        turn = _select(view, outcome["selection"], "inspect")
+        lines = [f"Operator turn {turn.key} · {turn.status}"]
+        if turn.failure_code:
+            lines.append(f"Failure {turn.failure_code}")
+        if turn.outcome == "completed":
+            lines.extend(_exchange_lines(files, turn))
         return lines
 
     def _turn_lines(self, node, live):
@@ -237,7 +264,39 @@ class Navigator:
         except (OSError, ValueError, TypeError, RecursionError):
             _print("Delivery unknown. Inspect the report before any further action.")
             return
+        if action == "converse" and decision.disposition == "queued":
+            self.conversation = self.focus, decision.nonce
         _print(f"{decision.disposition} · {decision.nonce} · refresh")
+
+    def _fork(self):
+        if self.focus is None or self.focus != self.displayed_focus:
+            raise ValueError("select and refresh an eligible Pi turn")
+        node = _select(self.view, self.focus, "fork")
+        raw, policy = checked_fork(self.run, self.workspace, node)
+        from orchestrator.providers.pi.fork import idle_clone
+
+        _print(f"Separate Pi fork · {policy['model']} · {policy['effort']} · one prompt, 120 seconds")
+        _print("This shares the entire conversation with the provider and spends outside the workflow budget.")
+        _print("Type confirm to authorize that context and spend.")
+        if _fresh_line(self.fd, "confirm> ") != "confirm":
+            _print("fork declined")
+            return
+
+        def recheck():
+            if checked_fork(self.run, self.workspace, node) != (raw, policy):
+                raise ValueError("the selected checkpoint changed")
+
+        recheck()
+        with idle_clone(raw, policy, self.workspace, self.run) as clone:
+            recheck()
+            prompt = _fresh_line(self.fd, "fork> ")
+            if (not text(prompt, 8192) or not prompt.strip() or prompt.lstrip().startswith(("/", "!", "@"))
+                    or not prompt.isprintable() or terminal_safe_text(prompt) != prompt):
+                raise ValueError("supply one plain text prompt")
+            reply, usage = clone.prompt(prompt, recheck)
+            recheck()
+            _print(f"Sensitive provider output · separate fork\n{_redact_display(reply, (clone.original, clone.sid))}")
+            _print("Separate usage · " + json.dumps(usage))
 
     def dispatch(self, line):
         action, _, payload = line.partition(" ")
@@ -253,6 +312,11 @@ class Navigator:
                 self._submit(action, payload)
             except ValueError as exc:
                 _print(f"invalid · {exc} · refresh")
+        elif action == "fork" and not payload:
+            try:
+                self._fork()
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                _print("invalid · fork refused or incomplete · check separate spend before retrying")
         elif action == "help":
             _print(HELP)
         elif action not in {"refresh", "activity", "exchange", ""}:
@@ -271,6 +335,16 @@ def _detach(*_):
 
 
 @contextmanager
+def _detach_signals(handler):
+    previous = {sig: signal.signal(sig, handler) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for sig, saved in previous.items():
+            signal.signal(sig, saved)
+
+
+@contextmanager
 def _terminal(fd):
     previous = termios.tcgetattr(fd)
     settings = termios.tcgetattr(fd)
@@ -278,14 +352,28 @@ def _terminal(fd):
     settings[3] |= termios.ISIG | termios.ECHO | termios.ECHOCTL
     settings[6][termios.VMIN] = 1
     settings[6][termios.VTIME] = 0
-    handler = signal.signal(signal.SIGHUP, _detach)
-    try:
-        termios.tcsetattr(fd, termios.TCSANOW, settings)
-        yield
-    finally:
-        with suppress(OSError, termios.error):
-            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
-        signal.signal(signal.SIGHUP, handler)
+    with _detach_signals(_detach):
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, settings)
+            yield
+        finally:
+            with suppress(OSError, termios.error):
+                termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+
+
+def _fresh_line(fd, label):
+    """Require a fresh line after the preceding display or clone check."""
+    print(label, end="", flush=True)
+    if select.select([fd], [], [], 0)[0]:
+        termios.tcflush(fd, termios.TCIFLUSH)
+        raise ValueError("queued input discarded")
+    line = _line(fd, None, None)
+    if isinstance(line, int):
+        raise KeyboardInterrupt
+    if select.select([fd], [], [], 0)[0]:
+        termios.tcflush(fd, termios.TCIFLUSH)
+        raise ValueError("queued input discarded")
+    return line
 
 
 def _line(fd, navigator, finished):
@@ -295,7 +383,7 @@ def _line(fd, navigator, finished):
         if finished is not None and (status := finished()) is not None:
             return status
         if not select.select([fd], [], [], _INTERVAL)[0]:
-            if not draft and navigator.refresh():
+            if navigator is not None and not draft and navigator.refresh():
                 print("> ", end="", flush=True)
             continue
         char = os.read(fd, 1)
@@ -314,11 +402,13 @@ def _line(fd, navigator, finished):
             draft.extend(char)
 
 
-def navigate(run, workspace, selection=None, *, finished=None, lead=None):
+def navigate(run, workspace, selection=None, *, finished=None, lead=None, detached=None):
     """Attach to an existing run. An optional executor status belongs to run --join."""
     fd = sys.stdin.fileno()
     navigator = Navigator(run, workspace, selection, fd, lead=lead)
     with _terminal(fd):
+        if detached is not None and detached.is_set():
+            return 0
         _print(HELP)
         navigator.refresh(force=True)
         while True:
@@ -326,6 +416,8 @@ def navigate(run, workspace, selection=None, *, finished=None, lead=None):
             try:
                 line = _line(fd, navigator, finished)
                 if isinstance(line, int):
+                    if navigator.conversation and finished is not None and finished() is not None:
+                        navigator.refresh(force=True)
                     return line
                 if not navigator.dispatch(line):
                     return 0
@@ -347,11 +439,11 @@ def join_command(args: Namespace) -> int:
         return 2
 
 
-def _attach(run, selection=None, *, finished=None, lead=None, recovery=None):
+def _attach(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None):
     try:
         if recovery:
             _print(recovery)
-        return navigate(run, Path.cwd(), selection, finished=finished, lead=lead)
+        return navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
     except (KeyboardInterrupt, BrokenPipeError):
         return 0
     except OSError as exc:
@@ -405,8 +497,9 @@ def _spawn(argv):
         with os.fdopen(read) as channel, os.fdopen(write, "wb") as sender:
             child = subprocess.Popen(
                 [sys.executable, "-P", "-c",
+                 "import sys; sys.path.insert(0, sys.argv.pop(1)); "
                  f"from orchestrator.cli.commands.join import _executor; _executor({write})",
-                 sys.argv[0], out.name, err.name, *argv],
+                 str(Path(__file__).resolve().parents[3]), sys.argv[0], out.name, err.name, *argv],
                 stdin=subprocess.DEVNULL, stdout=out, stderr=err, pass_fds=(write,), start_new_session=True,
             )
             sender.close()
@@ -421,14 +514,21 @@ def _status(child):
 
 
 def launch_joined(args: Namespace) -> int:
-    from orchestrator.cli.progress import launcher
-    from orchestrator.cli.recovery import in_workspace, state_dir_flag
-
     if not sys.stdin.isatty() or not sys.stdout.isatty() or args.dry_run or args.chat is not None:
         print("run --join requires a terminal and excludes --dry-run, --chat and --no-chat", file=sys.stderr)
         return 2
+    # Keep the publication pipe intact even if the operator detaches before the run has an ID.
+    detached = Event()
+    with _detach_signals(lambda *_: detached.set()):
+        return _launch(args.run_argv, detached)
+
+
+def _launch(argv, detached):
+    from orchestrator.cli.progress import launcher
+    from orchestrator.cli.recovery import in_workspace, state_dir_flag
+
     try:
-        child, startup = _spawn(args.run_argv)
+        child, startup = _spawn(argv)
     except OSError as exc:
         print(terminal_safe_text(f"run --join: {exc}"), file=sys.stderr)
         return 1
@@ -442,4 +542,4 @@ def launch_joined(args: Namespace) -> int:
     run = Path(startup["run"])
     command = in_workspace(str(Path.cwd())) + launcher() + f" join {shlex.quote(run.name)}"
     recovery = f"{terminal_safe_line(command + state_dir_flag(str(run.parent)))}\nstdout {out}\nstderr {err}"
-    return _attach(run, finished=lambda: _status(child), lead=startup["lead"], recovery=recovery)
+    return _attach(run, finished=lambda: _status(child), lead=startup["lead"], recovery=recovery, detached=detached)

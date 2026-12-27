@@ -1349,7 +1349,8 @@ their branch bodies.
 ## Checked timing forms (target 2.40)
 
 The compiler and artifact reader check the forms below. The execution
-writer currently refuses programs containing them before dispatch.
+writer admits `when-ready` with a restricted Pi reviewer and refuses
+programs containing `every` before dispatch.
 Dry runs show sites and per-activation limits. Plan cards refuse both
 forms, including through helpers. See [timing design](../docs/design/live_workflow_timing.md)
 and [compiler expansion rules](../docs/design/workflow_lisp_frontend_specification.md#target-239-source-admission).
@@ -1364,6 +1365,11 @@ a conditional. Only the positive arm evaluates BODY, returning its ordinary
 loop-projectable type even when its value is false. The negative arm continues
 with constant state. Exhaustion fails. The reader checks the success body
 digest, lexical inputs, result and transfers, including inside helpers.
+The writer checks immediately and parks after a negative or missing
+observation when checks remain. A positive decision is a dependency of
+every effect inside BODY and of the returned value. A caller discarding
+that value still waits for BODY to finish. See the
+[timing journal](state.md#elapsed-deadline-records).
 
 A version 2 `parallel` branch can contain
 `(every (CTX SOURCE) :interval DURATION :max N VISIT)`. SOURCE is a distinct

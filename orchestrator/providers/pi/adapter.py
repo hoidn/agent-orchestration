@@ -124,6 +124,25 @@ def fork_argv(command: list[str]) -> list[str]:
     return [*command, "--fork", "${SESSION_ID}"]
 
 
+def fork_policy(policy):
+    model, effort = policy["model"], policy["effort"]
+    validate_effort(effort)
+    if not isinstance(model, str) or not model or model.startswith("-") or effort is None:
+        raise ValueError("invalid Pi fork policy")
+    return model, effort
+
+
+def fork_rpc_command(policy, source, sessions):
+    """The tool-free managed profile uses an isolated copy, never the provider's live file."""
+    from ..live_confinement import socket_scoped_command
+
+    model, effort = fork_policy(policy)
+    return socket_scoped_command(["pi", "--mode", "rpc", "--provider", "openai-codex",
+                                  "--model", model, "--thinking", effort, *_PI_CONTEXT_FLAGS,
+                                  "--no-tools", "--no-mcp", "--no-themes", "--offline",
+                                  "--session-dir", str(sessions), "--fork", str(source)])
+
+
 def create_codec(metadata_mode, *, assistant_text_callback, tool_activity_callback, on_progress,
                  expected_session_id, expectation, acknowledgment_callback):
     return PiJsonAccumulator(assistant_text_callback=assistant_text_callback,

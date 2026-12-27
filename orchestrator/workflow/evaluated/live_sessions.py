@@ -17,6 +17,7 @@ from orchestrator._common.safe_tree import SafeTreeError
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import SEPARATOR
+from orchestrator.providers.native_store import PI_CHECKPOINT_MAX_BYTES, NativePosition
 from orchestrator.providers.observation import terminal_safe_text
 from orchestrator.run_lock import run_root_matches_fd
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
@@ -95,6 +96,7 @@ class Node:
     delivery: str | None = None
     actions: frozenset[str] = frozenset({"inspect"})
     write_exclusion: str = "no verified live interaction binding"
+    fork_binding: str | None = None
 
 
 @dataclass(frozen=True)
@@ -376,7 +378,7 @@ def _project_history(authority, snapshot, workspace, *, active, status) -> Proje
 
 
 @contextmanager
-def _inspection(run: Path, workspace: Path | None, *, controls=False):
+def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=None):
     try:
         with closing(WorkspaceFiles(run)) as files:
             root = files.workspace
@@ -387,9 +389,10 @@ def _inspection(run: Path, workspace: Path | None, *, controls=False):
                                               active=capture.active, status=capture.status)
                 if controls:
                     from .live_control import report_live
-                    live = report_live(capture, files, workspace=workspace, history=projection)
+                    live = report_live(capture, files, workspace=workspace, history=projection, operator=operator)
                     if live is not None:
                         projection = _with_controls(projection, live)
+                    projection = _with_forks(capture, projection, workspace)
             yield files, projection
             if not run_root_matches_fd(root, files.root_fd):
                 raise RunAuthorityError("run directory changed during inspection")
@@ -401,6 +404,89 @@ def project(run: Path, *, workspace: Path | None = None) -> Projection:
     """Capture one verified prefix and project its history without loading workflow source."""
     with _inspection(run, workspace, controls=True) as (_, projection):
         return projection
+
+
+def native_actions(node: Node) -> frozenset[str]:
+    """Only explicitly checked evidence grants a native action. Steering is mediated."""
+    if (node.kind == "attempt" and node.effect_class == "agent_turn" and node.status == "completed"
+            and node.fork_binding is not None):
+        return node.actions & {"fork"}
+    return frozenset()
+
+
+def _fork_source(capture, node, workspace):
+    from .commands import workspace_relative_path
+
+    snapshot = capture.snapshot
+    commit = snapshot.active_commits.get(node.identity)
+    if (capture.active or capture.status != "completed" or commit is None or commit.offset != node.outcome_offset
+            or node.status != "completed" or node.effect_class != "agent_turn"):
+        return None
+    row = commit.data
+    proof = row["proof"]
+    if "checkpoint" not in proof or _exchange_for(capture.files, node).status not in {"verified", "truncated"}:
+        return None
+    descriptor = snapshot.active_commits[proof["agent"]].data["value"]
+    if descriptor["provider"] not in {"pi", "pi_metered"}:
+        return None
+    from orchestrator.providers.adapters import PI
+
+    adapter = PI.require()
+    adapter.fork_policy(descriptor["policy"])
+    previous = snapshot.active_commits.get(proof["predecessor"])
+    prior = {} if previous is None else previous.data["proof"]
+    before = None if previous is None else NativePosition.from_record(prior["position"])
+    if previous is not None and prior["locator"] != proof["locator"]:
+        return None
+    root = capture.authority.run_root
+    workspace = workspace or _workspace(capture.authority, None)
+    if workspace is None:
+        return None
+    marker = workspace_relative_path(workspace, root / node.result_path)
+    prompt = capture.files.read(Path(node.result_path).with_name("prompt.txt"), max_bytes=PI_CHECKPOINT_MAX_BYTES)
+    if _exchange_digest(prompt) != row["input_parts"]["prompt"]:
+        return None
+    raw = adapter.native_store(proof["adapter"]).checked_checkpoint(
+        proof, after=before, prior_checkpoint=prior.get("checkpoint"), marker=marker,
+        prompt=prompt.decode("utf-8"), result_digest=row["result_digest"])
+    if _exchange_digest(capture.files.read(node.result_path, max_bytes=_EXCHANGE_LIMIT)) != node.result_digest:
+        return None
+    binding = canonical_sha256([node.key, row, descriptor])
+    return binding, raw, descriptor["policy"]
+
+
+def _with_forks(capture, projection, workspace):
+    if capture.active or capture.status != "completed":
+        return projection
+    heads = {session.turns[-1] for session in projection.sessions if session.turns}
+
+    def decorate(node):
+        if node.key in heads:
+            try:
+                source = _fork_source(capture, node, workspace)
+            except (OSError, SafeTreeError, ValueError, TypeError, KeyError, RecursionError):
+                return node
+            if source is not None:
+                return replace(node, fork_binding=source[0], actions=node.actions | {"fork"})
+        return node
+
+    return replace(projection, nodes=tuple(decorate(node) for node in projection.nodes))
+
+
+def checked_fork(run: Path, workspace: Path, selected: Node):
+    """Never act on the advertised binding alone. Recheck the current run and full native file."""
+    try:
+        with _capture_evaluated_run(run) as capture:
+            projection = _project_history(capture.authority, capture.snapshot, workspace,
+                                          active=capture.active, status=capture.status)
+            node = _select(projection, selected.key, "inspect")
+            source = _fork_source(capture, node, workspace)
+            if (source is not None and source[0] == selected.fork_binding
+                    and run_root_matches_fd(run, capture.files.root_fd)):
+                return source[1:]
+    except (OSError, SafeTreeError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    raise SelectionError("action_unavailable", "the exact Pi checkpoint could not be verified")
 
 
 def _with_controls(projection: Projection, live: Mapping) -> Projection:

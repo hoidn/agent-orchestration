@@ -9,17 +9,23 @@ from pathlib import Path
 import re
 import select
 import shlex
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import termios
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
 
 from orchestrator.dashboard.commands import chat_state
 from orchestrator.run_lock import run_writer_active
-from orchestrator.workflow.evaluated.live_sessions import project, resolve
+from orchestrator.workflow.evaluated import live_control
+from orchestrator.workflow.evaluated.live_interaction import LiveMemo
+from orchestrator.workflow.evaluated.live_sessions import Node, project, resolve
+from orchestrator.workflow.evaluated.memo_reducer import JournalEntry
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests import test_dashboard_terminal as terminals
 from tests.agent_session_shims import closed_path
@@ -206,7 +212,64 @@ def test_joined_launch_error(tmp_path):
     assert not (tmp_path / ".orchestrate/runs").exists()
 
 
-@pytest.mark.parametrize("action", ["quit", "eof", "sigint", "hup", "finish"])
+def test_joined_uses_uninstalled_checkout(tmp_path, monkeypatch):
+    root = tmp_path / "checkout ' with spaces"
+    package = root / "orchestrator"
+    shutil.copytree(Path(live_control.__file__).parents[2], package, ignore=shutil.ignore_patterns("__pycache__"))
+    with (package / "__init__.py").open("a") as stream:
+        stream.write("""
+import sys
+if sys.flags.safe_path:
+    from pathlib import Path
+    Path("executor-import").write_text(__file__)
+""")
+    setup(root, monkeypatch, DIRECT)
+    worker(root)
+    with launching(root, *ARGS, launcher=["/usr/bin/env", "-u", "PYTHONPATH", *command(root)]) as operator:
+        assert operator.finish() == 0, operator.output
+    assert (root / "executor-import").read_text() == str(package / "__init__.py")
+    assert project(run_dir(root)).status == "completed"
+
+
+@pytest.mark.parametrize("failure", [True, False])
+def test_joined_sigint_during_startup(tmp_path, monkeypatch, failure):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "sitecustomize.py").write_text("""
+import sys
+from pathlib import Path
+if sys.flags.safe_path and sys.argv[0] == "-c":
+    from tests.test_live_cli import wait
+    Path("starting").touch()
+    wait(Path("continue").is_file)
+""")
+    args = ("run", "missing.orc") if failure else ARGS
+    path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
+    with launching(tmp_path, *args, PYTHONPATH=path) as operator:
+        try:
+            wait((tmp_path / "starting").is_file)
+            child = executor_pid(operator)
+            operator.process.send_signal(signal.SIGINT)
+            (tmp_path / "continue").touch()
+            assert operator.finish() == int(failure), operator.output
+            assert b"Traceback" not in operator.output
+            if failure:
+                assert b"missing.orc" in operator.output
+                return
+            run = run_dir(tmp_path)
+            assert run.name.encode() in operator.output and b" join " in operator.output
+            for fd in (1, 2):
+                assert os.readlink(f"/proc/{child}/fd/{fd}").encode() in operator.output
+            assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+        finally:
+            (tmp_path / "continue").touch()
+            (tmp_path / "release").touch()
+
+
+@pytest.mark.parametrize("action", ["quit", "eof", "sigint", "hup", "sigterm", "finish"])
 def test_joined_lifetime(tmp_path, monkeypatch, action):
     setup(tmp_path, monkeypatch, DIRECT)
     worker(tmp_path, pause=True)
@@ -220,8 +283,9 @@ def test_joined_lifetime(tmp_path, monkeypatch, action):
             operator.wait_for(b"steer unfinished")
             if action == "finish":
                 (tmp_path / "release").touch()
-            elif action in {"sigint", "hup"}:
-                operator.process.send_signal(signal.SIGINT if action == "sigint" else signal.SIGHUP)
+            elif action in {"sigint", "hup", "sigterm"}:
+                operator.process.send_signal({"sigint": signal.SIGINT, "hup": signal.SIGHUP,
+                                              "sigterm": signal.SIGTERM}[action])
             else:
                 operator.write(b"\x04" if action == "eof" else b"\nquit\n")
             assert operator.finish() == 0
@@ -678,15 +742,102 @@ def test_lead_status(tmp_path, monkeypatch):
         scope, = live["scopes"]
         with joined(tmp_path, run, scope["selection"]) as operator:
             operator.wait_for(b"unopened")
+            assert b"closed" not in operator.output
             (tmp_path / "release").touch()
             wait((tmp_path / "pi-ready").is_file)
             operator.wait_for(b"busy")
+            assert b"closed" not in operator.output
             (tmp_path / "release-lead").touch()
             finished(proc)
             operator.wait_for(b"closed")
             operator.write(b"quit\n")
             assert operator.finish() == 0
     assert len(captures(tmp_path)) == 1
+
+
+def test_closed_scope_keeps_own_predecessor(tmp_path, monkeypatch):
+    turn = "(with-lead lead (lead (draft-work :brief brief)))"
+    setup(tmp_path, monkeypatch, f"(let* ((lead {LEAD}) (first {turn}) (second {turn})) second)")
+    result = cli(tmp_path, *ARGS)
+    assert result.returncode == 0, result.stderr
+    view = project(run_dir(tmp_path))
+    scopes = [node for node in view.nodes if node.kind == "lead"]
+    turns = [node for node in view.nodes if node.effect_class == "agent_turn"]
+    assert len(scopes) == len(turns) == 2
+    assert scopes[0].agent == scopes[1].agent
+    assert [scope.predecessor for scope in scopes] == [turn.key for turn in turns]
+    assert all(scope.status == "closed" and "converse" not in scope.actions for scope in scopes)
+
+
+def test_rights_omit_closed_scopes_on_wire(monkeypatch):
+    live = LiveMemo()
+    leads = []
+    for ordinal in range(901):
+        scope = f"scope-{ordinal}"
+        live.scopes[scope] = JournalEntry(ordinal, ordinal + 1, {"agent": "lead"})
+        live.scope_closes[scope] = JournalEntry(ordinal + 1, ordinal + 2, {})
+        leads.append(Node(scope, "lead", "revision", None, scope, "closed", identity=scope))
+    snapshot = SimpleNamespace(live=live, active_commits={}, terminal=None)
+    targets = live_control._Targets(snapshot, SimpleNamespace(nodes=leads), "generation")
+    monkeypatch.setattr(live_control, "_history", lambda *_: targets)
+    writer = SimpleNamespace(coordinator=SimpleNamespace(authority=None, context={"chat": True}), scopes={})
+    listener = SimpleNamespace(generation="generation", workspace="workspace")
+    rights = live_control.Listener._rights(listener, writer, snapshot)
+    sender, receiver = socket.socketpair()
+    with sender, receiver:
+        live_control._send(sender, rights)
+        assert live_control._receive(receiver) == rights
+    assert not rights["statuses"] and not rights["allowed"]
+    report = targets.report(set(), True, True, rights["statuses"])
+    assert len(report["scopes"]) == 901
+    assert all(row["status"] == "closed" and not row["actions"] for row in report["scopes"])
+
+
+@pytest.mark.parametrize("reply", ["unique operator reply /private/file", {"invalid": "result"}, None])
+def test_joined_conversation_shows_exact_operator_outcome(tmp_path, monkeypatch, reply):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief))) (result {WORK})) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    path = environment(tmp_path)["PYTHONPATH"]
+    if reply is None:
+        # Expire the queued conversation before any service reservation exists.
+        (tmp_path / "sitecustomize.py").write_text("""
+from orchestrator.workflow.evaluated.live_routing import Routes
+def expire(self, agent, scope, expected, nonce, prompt):
+    self.expire_queued_operator(scope, agent)
+Routes._offer_operator = expire
+""")
+        path = os.pathsep.join([path, str(tmp_path)])
+    with launching(tmp_path, *ARGS, PYTHONPATH=path) as operator:
+        try:
+            operator.wait_for(b"converse TEXT\r\n> ")
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            (tmp_path / ".orc-live-pi.json").write_text(json.dumps({"terminal": reply}))
+            operator.write(b"converse explain\n")
+            operator.wait_for(b"queued")
+            if reply is None:
+                operator.wait_for(b"expired", timeout=5)
+                assert len(captures(tmp_path)) == 1
+                (tmp_path / "release").touch()
+                assert operator.finish() == 0
+                return
+            wait(lambda: len(captures(tmp_path)) == 2)
+            service, = [n for n in project(run).nodes if " / operator[" in (n.identity or "")
+                        and n.kind == "attempt"]
+            if isinstance(reply, str):
+                operator.wait_for(b"unique operator reply [redacted]", timeout=5)
+                assert b"Sensitive provider output" in operator.output
+                assert b"/private/file" not in operator.output and b"lead result" not in operator.output
+                wait(lambda: b"converse TEXT" in operator.output.rsplit(service.key.encode(), 1)[-1])
+            else:
+                operator.wait_for(b"agent_turn_result_invalid", timeout=5)
+                assert b"failed" in operator.output.rsplit(service.key.encode(), 1)[-1]
+            (tmp_path / "release").touch()
+            assert operator.finish() == int(not isinstance(reply, str))
+        finally:
+            (tmp_path / "release").touch()
 
 
 def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch):

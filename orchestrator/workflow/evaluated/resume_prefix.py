@@ -157,7 +157,7 @@ def _validate_discovered_prefix(authority, prefix, snapshot, workspace, *, defer
     for reached in () if commits_proven else sorted(prefix.commits, key=lambda reached: reached.commit.offset):
         effect_inputs._replay_committed_effect(authority, reached.node, reached.operands,
             reached.identity, reached.reader, reached.commit, workspace, snapshot, reached.owner,
-            launch_workspace=reached.launch_workspace, confined=confined)
+            launch_workspace=reached.launch_workspace, confined=confined, releases=reached.releases)
     agent_guards.validate_prefix_receipts(authority, snapshot)
     if proof_only:
         return
@@ -170,7 +170,7 @@ def _validate_discovered_prefix(authority, prefix, snapshot, workspace, *, defer
             continue
         effect_inputs._check_resume_boundary(authority, snapshot, reached.node, reached.operands,
             reached.identity, reached.reader, workspace, reached.owner, reached_frontiers=frontiers,
-            launch_workspace=reached.launch_workspace, confined=confined)
+            launch_workspace=reached.launch_workspace, confined=confined, releases=reached.releases)
     if prefix.fault is not None and not (defer_parallel_fault and prefix.fault_in_parallel):
         raise prefix.fault
 
@@ -184,7 +184,7 @@ def _check_managed_boundary(authority, reached, snapshot, workspace):
     launch_cwd = effect_inputs.resolve_launch_cwd(workspace, reached.launch_workspace,
         identity=reached.identity, previous=pending)
     resolve_pending_input(authority, reached.node, reached.operands, reached.identity, snapshot,
-        dict(workspace=workspace, reader=reached.reader, launch_cwd=launch_cwd))
+        dict(workspace=workspace, reader=reached.reader, launch_cwd=launch_cwd, releases=reached.releases))
 
 
 def _resume_refusal(exc: Exception) -> tuple[int, None]:

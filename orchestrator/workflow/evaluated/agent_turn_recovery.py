@@ -386,7 +386,8 @@ def resolve_pending_input(authority, node, operands, identity, snapshot, context
     pending = snapshot.pending_starts[identity]
     resolved, parts, _files = effect_inputs._resolve_effect_input(
         authority, node, operands, identity, context["workspace"], context["reader"], None, pending, None,
-        pending.data["result_path"], owner=None, launch_cwd=context.get("launch_cwd"), snapshot=snapshot)
+        pending.data["result_path"], owner=None, launch_cwd=context.get("launch_cwd"), snapshot=snapshot,
+        releases=context.get("releases", frozenset()))
     parts = replay_parts(parts, pending.data["input_parts"], declaration_subject(node, resolved),
                          written_subject(authority, pending, node, resolved))
     if parts != pending.data["input_parts"] or canonical_sha256(parts) != pending.data["input_digest"]:

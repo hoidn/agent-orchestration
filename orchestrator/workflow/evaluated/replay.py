@@ -33,6 +33,7 @@ class ReachedEffect:
     commit: JournalEntry | None = None
     launch_workspace: EvaluatedValue | None = None
     lead_route: tuple[str, ...] = ()
+    releases: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Prefix:
     fault: PureExprEvaluationError | None = None
     fault_in_parallel: bool = False
     deadlines: set[str] = field(default_factory=set)
+    checks: set[str] = field(default_factory=set)
 
 
 class _Discovery:
@@ -67,6 +69,7 @@ class _Discovery:
         self.agent_cursor = {}
         self.observer_groups = set()
         self.lead_scopes = {}
+        self.scope_releases = {}
         self.agent_workspaces = {}
         self.agent_turns = []
         self.service_sites = {}
@@ -78,16 +81,19 @@ class _Discovery:
                 target = self.starts if row['record'] == 'started' else self.settlements
                 target[key] = entry
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=()):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=(),
+                 releases=frozenset()):
         if identity in self.consumed or identity in self.frontiers:
             raise MemoError('memo_inconsistent', 'effect identity is reached more than once')
         commit = self.snapshot.active_commits.get(identity)
-        reached = ReachedEffect(node, operands, identity, owner, reader, commit, launch_workspace, lead_route)
+        reached = ReachedEffect(node, operands, identity, owner, reader, commit, launch_workspace, lead_route, releases)
+        if node.get('timing_role') == 'predicate' and self._missing_check(reached):
+            return coerce_evaluated_value(False, node['result'])
         if commit is None:
             self._frontier(reached)
             raise MissingCommit(identity)
         self._check_order(commit)
-        dependencies = effect_dependencies(operands, launch_workspace)
+        dependencies = effect_dependencies(operands, launch_workspace, releases)
         if node['class'] == 'agent_turn':
             turn = commit, dependencies, operands[0].json_value()['identity']
             if self.service_turns:
@@ -101,7 +107,53 @@ class _Discovery:
         self.consumed.add(identity)
         self.prefix.commits.append(reached)
         self.order.predecessors = (commit,)
-        return committed_value(self.authority, node, commit, identity, started=self.starts[(identity, commit.data["attempt"])], operands=operands)
+        started = self.starts[(identity, commit.data["attempt"])]
+        self._check_release(reached, started)
+        return committed_value(self.authority, node, commit, identity, started=started, operands=operands, releases=releases)
+
+    def _check_release(self, reached, started):
+        if reached.node['class'] == 'request_input':
+            return
+        from .effect_inputs import release_digest
+        parts = started.data['input_parts']
+        expected = release_digest(self.snapshot, reached.releases) if reached.releases else None
+        if parts.get('wait_releases') != expected:
+            raise MemoError('memo_inconsistent', 'started inputs differ from the reached guard releases')
+
+    def _missing_check(self, reached):
+        from .wait_evidence import binding
+
+        identity = reached.identity
+        state = self.snapshot.deadlines
+        reserved = state.reserved.get(identity)
+        if reserved is None:
+            return False
+        if identity in self.prefix.checks:
+            raise MemoError('memo_inconsistent', 'predicate reached more than once')
+        self.prefix.checks.add(identity)
+        expected = binding(self.authority, self.snapshot, reached.node, reached.operands,
+                           reached.launch_workspace, reached.releases)
+        if reserved.data['binding'] != expected:
+            raise MemoError('memo_inconsistent', 'reservation differs from reached guard inputs')
+        self._check_barrier(reserved)
+        captured = state.captured.get(identity)
+        if captured is None:
+            return False
+        self.order.map_barrier = max(self.order.map_barrier, captured.offset)
+        return None in captured.data['contents']
+
+    def _check_barrier(self, entry):
+        if (entry.offset <= self.order.map_barrier or
+                any(entry.offset <= self._settled_offset(commit) for commit in self.order.predecessors)):
+            raise MemoError('memo_inconsistent', 'predicate precedes its structured predecessor')
+
+    def decision(self, identity, verdict):
+        decision = self.snapshot.deadlines.decided.get(identity)
+        if decision is None:
+            raise MissingCommit(identity)
+        if (decision.data['value'] is True) != verdict.value:
+            raise MemoError('memo_inconsistent', 'decision differs from its reached predicate')
+        self.order.map_barrier = max(self.order.map_barrier, decision.offset)
 
     def deadline(self, identity):
         from .timing import deadline
@@ -135,7 +187,7 @@ class _Discovery:
         if self.snapshot.live.outcomes.get(key) != commit:
             commit = None
         return ReachedEffect(node, operands, key[0], '', None, commit,
-            self.agent_workspaces[row['agent']], self.snapshot.live.routes[key])
+            self.agent_workspaces[row['agent']], self.snapshot.live.routes[key], self.scope_releases[scope])
 
     def _collect_service_history(self):
         for key, reservation in self.service_turns.items():
@@ -150,7 +202,8 @@ class _Discovery:
             dependencies = outcome.data['depends_on']
             if reached is not None:
                 committed_value(self.authority, reached.node, outcome, reached.identity)
-                dependencies = effect_dependencies(reached.operands, reached.launch_workspace)
+                self._check_release(reached, self.starts[key])
+                dependencies = effect_dependencies(reached.operands, reached.launch_workspace, reached.releases)
                 self.prefix.commits.append(reached)
             self.consumed.add(key[0])
             self.agent_turns.append((outcome, dependencies, reservation.data['agent']))
@@ -172,7 +225,8 @@ class _Discovery:
         if pending is not None:
             if reached.node['class'] == 'request_input':
                 from .host_input import validate_checked_request
-                validate_checked_request(self.authority, reached.node, pending, operands=reached.operands)
+                validate_checked_request(self.authority, reached.node, pending, operands=reached.operands, releases=reached.releases)
+            self._check_release(reached, pending)
             self._check_order(pending, committed=False)
 
     def _check_order(self, entry, *, committed=True):
@@ -198,17 +252,19 @@ class _Discovery:
     def parallel_map(self, machine, node, environment, owner, activation, loops):
         source = machine._parallel_source(node, environment, owner, activation, loops)
         outer = self.order
+        barrier = outer.map_barrier
         commits_before = len(self.prefix.commits)
         tails, results, faults = [], [], []
         try:
             for index, item in enumerate(source.value):
-                self.order = _Order(outer.predecessors, True, outer.map_barrier)
+                self.order = _Order(outer.predecessors, True, barrier)
                 try:
                     result = self._item(machine, node, environment, owner, activation, loops, index, item, source)
                     results.append(result)
                 except (MissingCommit, PureExprEvaluationError) as exc:
                     faults.append(exc)
                 tails.extend(self.order.predecessors)
+                outer.map_barrier = max(outer.map_barrier, self.order.map_barrier)
         finally:
             self.order = outer
         self._complete_map(outer, tails, commits_before)
@@ -244,6 +300,7 @@ class _Discovery:
     def lead_scope(self, machine, node, environment, owner, activation, loops):
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
         self.lead_scopes[scope] = reference
+        self.scope_releases[scope] = machine.releases
         entry = self.snapshot.live.scopes.get(scope)
         if entry is not None and entry.data['agent'] != reference.json_value()['identity']:
             raise MemoError('memo_inconsistent', 'recorded lead differs from the reached lexical Agent')
@@ -255,15 +312,17 @@ class _Discovery:
 
     def _named_group(self, machine, node, environment, owner, activation, loops):
         outer, before = self.order, len(self.prefix.commits)
+        barrier = outer.map_barrier
         tails, results, faults = [], [], []
         try:
             for branch in node['branches']:
-                self.order = _Order(outer.predecessors, True, outer.map_barrier)
+                self.order = _Order(outer.predecessors, True, barrier)
                 try:
                     results.append(self._named_branch(machine, branch, environment, owner, activation, loops))
                 except (MissingCommit, PureExprEvaluationError) as exc:
                     faults.append(exc)
                 tails.extend(self.order.predecessors)
+                outer.map_barrier = max(outer.map_barrier, self.order.map_barrier)
         finally:
             self.order = outer
         self._complete_map(outer, tails, before)
@@ -340,6 +399,8 @@ class _Discovery:
         return reviews
 
     def finish(self):
+        if self.snapshot.deadlines.reserved.keys() - self.prefix.checks:
+            raise MemoError('memo_inconsistent', 'a predicate reservation is unreachable from the checked program')
         if self.snapshot.deadlines.settled.keys() - self.prefix.deadlines:
             raise MemoError('memo_inconsistent', 'deadline is unreachable from the checked program')
         groups = set(self.snapshot.observer_opens)
@@ -356,7 +417,7 @@ class _Discovery:
             raise MemoError('memo_inconsistent', 'a pending start is unreachable from the evaluated program')
 
 
-def committed_value(authority, node, commit, identity, *, started=None, operands=None):
+def committed_value(authority, node, commit, identity, *, started=None, operands=None, releases=frozenset()):
     if node['class'] == 'agent':
         descriptor = commit.data['value']
         if not isinstance(descriptor, dict) or (descriptor.get('identity'), descriptor.get('run_id')) != (
@@ -366,7 +427,7 @@ def committed_value(authority, node, commit, identity, *, started=None, operands
         from .host_input import validate_checked_request
         if started is None:
             raise MemoError('memo_inconsistent', 'host replay requires its matching start')
-        validate_checked_request(authority, node, started, commit, operands=operands)
+        validate_checked_request(authority, node, started, commit, operands=operands, releases=releases)
     try:
         return coerce_evaluated_value(commit.data['value'], node['result'],
             dependencies=(*commit.data['depends_on'], identity),

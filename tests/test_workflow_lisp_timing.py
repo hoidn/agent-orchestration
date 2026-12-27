@@ -292,6 +292,18 @@ def test_guard_operand_keeps_the_local_halt_of_a_computed_path(tmp_path, first):
     assert (nodes.index(loop) < nodes.index(other)) == first
 
 
+@pytest.mark.parametrize("arm", ["(if true {} false)", "(if false true {})"])
+@pytest.mark.parametrize("wrapper", ["(let* ((x {})) x)", "(take {})"])
+def test_conditional_guard_local_halts(tmp_path, arm, wrapper):
+    declarations = """(defproc path ((g Guide)) -> Guide g)
+      (defproc take ((value Bool)) -> Bool value)"""
+    guard = GUARD.replace("(guide)", "((path guide))")
+    program = compile_timing(tmp_path, wrapper.format(arm.format(guard)), declarations=declarations)
+    loaded = ClosedProgram.from_artifact(program.artifact())
+    loop, = [node for node in _ast_nodes(loaded.tree["body"]) if "guard" in node]
+    assert loop["body"]["value"]["timing_role"] == "predicate"
+
+
 def test_guard_through_helper_after_effectful_instruction(tmp_path):
     declarations = """(defproc wait ((worker Agent) (g Guide)) -> Bool
         (let* ((instruction (author "instruction")))

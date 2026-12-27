@@ -3863,6 +3863,105 @@ only to branches whose information it can share.
 To intervene from a second terminal, see
 [answer a live question](workflow_monitoring.md#answer-a-live-question).
 
+### 17.6 Open the lead's conversation at launch
+
+A lead that only answers worker questions has no ordinary turn to open.
+To start with a conversation, give the lead a task in the program.
+In the same directory with the Pi and Codex bindings from
+[the preceding example](#175-questions-and-steering), save this as
+`joined.orc`.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule joined) (export run)
+  (defprompt outline (:fills) -> String "Give one topic for a short guide.")
+  (defprompt draft (:fills (brief :text)) -> String "Draft the guide about {brief}.")
+  (defworkflow run () -> String
+    (let* ((lead (agent responder :model "gpt-6-luna" :effort "low")))
+      (with-lead lead
+        (let* ((brief (provider-result lead :prompt (outline) :timeout-sec 120))
+               (article
+                 (parallel
+                   ((work (expose
+                            (provider-result worker :model "gpt-6-luna" :effort "low"
+                                             :prompt (draft :brief brief) :timeout-sec 120))))
+                   work)))
+          article)))))
+```
+
+Check the profiles first. The second command uses your provider accounts
+and needs a terminal.
+
+```bash
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --dry-run
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --join
+```
+
+The navigator follows the first program turn of the unique outer lead.
+While the worker runs, `converse What remains uncertain?` starts another
+metered turn if the lead is idle. That answer can inform later turns.
+The worker still has the original `brief`. To change its instructions
+during this attempt, select the worker and use `steer` when offered.
+The workflow can finish while you type. See
+[launch and rejoin](workflow_monitoring.md#launch-and-rejoin-a-workflow)
+for selection, detaching and reading the committed exchanges.
+
+### 17.7 Wait for evidence before starting work
+
+Use `when-ready` to hold one expression until a reviewer judges the
+evidence ready. This workflow returns `ready for review` only after the
+reviewer finds recovery instructions. It cannot approve a release.
+
+1. Use an empty directory on a trusted Linux host with ORC installed.
+   For a live run, Pi needs a subscription login, access to the selected
+   model and the [tool-free profile](../specs/providers.md#managed-restricted-turns-target-240).
+2. Prepare a guide and check the workflow. The dry run lists the limits
+   without calling the reviewer.
+
+```bash
+mkdir -p out/public
+printf '%s\n' 'To recover, stop the writer and restore the last saved copy.' > out/public/guide
+printf '%s\n' '{"pi":"pi"}' > providers.json
+cat > release.orc <<'ORC'
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule release)
+  (import std/timing :only (when-ready))
+  (export run)
+  (defpath Guide :kind relpath :under "out/public" :must-exist false)
+  (defworkflow run ((guide Guide)) -> String
+    (let* ((reviewer (agent pi :model "gpt-6-luna" :effort "low")))
+      (when-ready
+        (reviewer "Does the latest guide explain how to restore a saved copy?"
+                  :show (guide) :every "30s" :max 3)
+        "ready for review"))))
+ORC
+python -m orchestrator run release.orc --source-root . --input guide=out/public/guide \
+  --no-chat --provider-slots 1 --max-retries 0 --max-cost-usd 0.01 --dry-run
+```
+
+3. To run it, repeat the final command without `--dry-run`. This sends
+   the guide to the provider and allows up to three metered checks.
+   Use [the wait report](workflow_monitoring.md#inspect-a-readiness-check)
+   to see the decision and remaining checks.
+
+The writer checks immediately. A negative answer or a missing file uses
+one check. Missing evidence consumes no provider turn. With checks
+left, the writer waits 30 seconds before capturing the guide again.
+Exhaustion fails without a final sleep. A malformed reply fails the
+check. Publish a changing guide by replacing it atomically. Keep the
+paths relative and free of hidden or symlink components. All files
+together must fit in 16 KiB. Snapshots persist in the private journal.
+
+Use a dedicated reviewer. A literal question uses the library's Boolean
+prompt. A named prompt must declare `-> Bool`. To delay both building
+and publishing, place `(publish (build-docs))` inside the guard in place
+of the final string. Binding the draft before the guard would start
+the build immediately. Ordinary arguments still evaluate left to right.
+Other branches can run while this branch waits. A positive result
+selects the body once and returns its value, including `false`.
+For a decision that only a person can make, use
+[host input](lisp_library_reference.md#host-replies-with-stdhost).
+
 ## 18. Effects
 
 Procedural abstraction must not hide effects.
