@@ -45,8 +45,9 @@ edge that closes a wait cycle. No handler calls into another run.
 `expose` wraps one direct provider or agent call in a named branch. Grant
 only the nearest lead a reference for that attempt. Passing a question
 outward never exports the target. Supply the lead a list of branch paths
-and opaque selection keys. It may send plain text through the scoped
-`steer` tool to one listed key. No label search, focus fallback or broadcast.
+and opaque selection keys. A responder on the [scoped Pi profile](../../specs/providers.md#managed-restricted-turns-target-240)
+can propose plain text through `orc_steer` for one listed key. The writer
+checks the grant again after the service turn. No label search, focus fallback or broadcast.
 A human can independently select a managed call. The program can authorize
 a [timer](live_workflow_timing.md) without exposing that call to a lead.
 Expire all references on closure. Reuse of a session grants no old rights.

@@ -265,6 +265,22 @@ sample with a private installation mask of `077` changed one fixture's
 mode. The fixture and the same seed passed with the normal test
 environment at `67738996e` (2,986 passed, 107 skipped, 156 seconds).
 
+The preflight full suite at `854658f77` on Python 3.11.18
+(`pytest -q -n 16 --dist=worksteal`) reported 30,341 passes, 1,022
+skips, two expected failures and four retry failures. The retry fixture
+omitted the new managed-attempt field. All four reproduced at `3410bc566`.
+`7b015baa3` supplied the ordinary attempt default. All 401 focused checks
+then passed, including both transport modules and the invalidation smoke.
+At `d38dc6106` the shared 10% sample passed 3,011 tests with 99 skips
+(seed 571398). The 3.15 commit check exposed a second outdated test
+double. A recovery test passed no turn to the profile check. With the
+ordinary profile in `4c8c05bce`, the same test and all 156 checks of
+agent turns, recovery and Codex passed. Both corrections were confined
+to tests. The full `python -m scripts.ci.checks commit` rerun on
+3.15.3 at `4c8c05bce` against `7b13da4f4` passed all 513 release contract
+tests and 1,725 changed-module tests. Recheck the full suite with the
+public CLI in place.
+
 ### Task 6. Prove three Codex capabilities separately
 
 **Files** — Create `P/bundled/live_codex.py`, `tests/fixtures/providers/fake_live_codex.py`, `tests/test_live_codex.py`. Modify `P/{types,executor,adapters,usage}.py`, `P/bundled/{adapter,usage}.py`, `E/{providers,agent_turns}.py` and `specs/providers.md`.
