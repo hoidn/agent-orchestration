@@ -959,7 +959,8 @@ class NamedBranch:
     body: "ExprNode"
     result_type_ref: "TypeRef | None" = None
     binding_identity: "BindingIdentity | None" = None
-    timer: TimerSpec | None = field(default=None, metadata={"json_omit_if_none": True})
+    timer: TimerSpec | None = field(
+        default=None, metadata={"json_omit_if_none": True, "semantic_identity_omit_if_none": True})
 
 
 @dataclass(frozen=True)
@@ -1051,7 +1052,8 @@ class ProviderResultExpr:
         default=None,
         metadata={"json_omit_if_none": True},
     )
-    timing_role: str | None = field(default=None, metadata={"json_omit_if_none": True})
+    timing_role: str | None = field(
+        default=None, metadata={"json_omit_if_none": True, "semantic_identity_omit_if_none": True})
     observation_source: str | None = field(default=None, metadata={"json_omit_if_none": True})
     expose: bool | None = field(default=None, metadata={"json_omit_if_none": True})
     agent_origins: tuple[str, ...] | None = field(default=None, metadata={"json_omit_if_none": True})

@@ -433,3 +433,77 @@ def test_timer_cannot_target_a_timer_or_a_cousin(tmp_path):
         with pytest.raises(LispFrontendCompileError) as failure:
             compile_timing(tmp_path, body, "List[VisitOutcome]")
         assert all(d.code != "compiler_defect" for d in failure.value.diagnostics)
+
+
+@pytest.mark.parametrize("kind", ["guard", "timer"])
+def test_timing_ownership_follows_distinct_helper_activations(tmp_path, kind):
+    if kind == "guard":
+        declaration = """(defproc wait ((worker Agent) (g Guide)) -> Bool
+          (let* ((instruction (author "instruction")))
+            (when-ready (worker (ready :q instruction) :show (g) :every "5s" :max 2)
+              (publish (build-docs)))))"""
+        call, result = "(wait reviewer guide)", "Bool"
+    else:
+        visit = TIMER.replace("reviewer", "worker").replace("(steer draft focus)",
+            "(worker (choose-focus) :context ctx)")
+        declaration = f"""(defproc monitor ((worker Agent) (draft-dir String) (test-dir String))
+          -> List[VisitOutcome] {visit})"""
+        call, result = "(monitor reviewer draft-dir test-dir)", "List[VisitOutcome]"
+    repeated = f"(let* ((first {call})) {call})"
+    distinct = f'(let* ((second (agent provider)) (first {call})) {call.replace("reviewer", "second")})'
+    with pytest.raises(LispFrontendCompileError) as failure:
+        compile_timing(tmp_path / "repeated", repeated, result, declaration)
+    assert any(d.code == "timing_ownership" for d in failure.value.diagnostics)
+
+    program = compile_timing(tmp_path / "distinct", distinct, result, declaration)
+    loaded = ClosedProgram.from_artifact(program.artifact())
+    tree = deepcopy(loaded.tree)
+    calls = [node for node in _ast_nodes(tree["body"]) if node["k"] == "call"]
+    assert len(calls) == 2 and calls[0]["callee"] == calls[1]["callee"]
+    assert calls[0]["frame"] != calls[1]["frame"]
+    calls[1]["args"][0] = deepcopy(calls[0]["args"][0])
+    with pytest.raises(ClosedProgramInvalid) as failure:
+        ClosedProgram.from_artifact(json.dumps(tree))
+    assert failure.value.rule == "timing_ownership"
+
+
+@pytest.mark.parametrize("kind", ["group", "explicit", "inferred"])
+def test_ordinary_local_procedure_keeps_its_generated_name(tmp_path, kind):
+    from tests.test_workflow_lisp_let_proc_bindings import (
+        MODULE, _compile_evaluated, _local_bases, _write_case, compile_typed_program,
+    )
+
+    if kind == "group":
+        typed = _compile_evaluated(tmp_path, "(let-proc ((hook ((x Int)) -> Int (parallel ((work x)) work))) (hook 1))")
+        expected = "%let-proc.run.hook.1e18be9bddfb"
+    else:
+        capture = ":captures (offset)" if kind == "explicit" else ""
+        body = f"""(let-proc ((hook ((x Int)) -> Int {capture}
+              (provider-result reviewer :prompt review_prompt :inputs (x offset) :returns Int)))
+              (apply-int (proc-ref hook) offset))"""
+        path = _write_case(tmp_path, body, params="((offset Int) (reviewer String) (review_prompt String))")
+        (tmp_path / "review.md").write_text("Inputs.\n")
+        typed = compile_typed_program(path, entry_workflow=f"{MODULE}::run", source_roots=(tmp_path,),
+            workspace_root=tmp_path, command_boundaries={}, provider_externs={"reviewer": "codex"},
+            prompt_externs={"review_prompt": "review.md"})
+        expected = "%let-proc.run.hook.f99e45714d49"
+    local, = _local_bases(typed)
+    assert local.definition.generated_local_procedure.generated_name == expected
+
+
+def test_present_timing_fields_contribute_to_local_identity(tmp_path):
+    from dataclasses import replace
+    from orchestrator.workflow_lisp.expressions import NamedBranch, ProviderResultExpr, TimerSpec
+    from orchestrator.workflow_lisp.procedure_typecheck import _semantic_identity
+    from tests.test_workflow_lisp_let_proc_bindings import _compile_evaluated, _local_bases
+
+    typed = _compile_evaluated(tmp_path, "(let-proc ((hook ((x Int)) -> Int (parallel ((work x)) work))) (hook 1))")
+    local, = _local_bases(typed)
+    branch = local.typed_body.expr.branches[0]
+    assert isinstance(branch, NamedBranch)
+    timer = TimerSpec(source="work", context="ctx", interval_ms=1000, max_visits=2, action="check")
+    assert _semantic_identity(branch) != _semantic_identity(replace(branch, timer=timer))
+
+    turn = ProviderResultExpr(provider=branch.body, prompt=branch.body, inputs=(), returns_type_name="String",
+        span=branch.body.span, form_path=branch.body.form_path)
+    assert _semantic_identity(turn) != _semantic_identity(replace(turn, timing_role="monitor"))

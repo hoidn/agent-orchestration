@@ -272,7 +272,8 @@ class _AgentOwnership:
         if len(tokens) != 1 or tokens & (self.ordinary | self.repeated | self.aliases):
             self.fail("timing_ownership", "timed work requires an exclusive fresh agent", node)
         token, = tokens
-        owner = self.timer if self.timer is not None else id(node)
+        # A definition may run at multiple call sites. Only turns in one visit share an owner.
+        owner = self.timer if self.timer is not None else object()
         if self.exclusive.setdefault(token, owner) != owner:
             self.fail("timing_ownership", "timed agents cannot cross activations", node)
 
@@ -334,7 +335,7 @@ class _AgentOwnership:
         for branch in group_branches(node):
             branch_uses = set()
             previous = self.timer
-            self.timer = id(branch) if "timer" in branch else None
+            self.timer = object() if "timer" in branch else None
             try:
                 results[branch["name"]] = self.body(branch["body"], env, branch_uses)
             finally:
