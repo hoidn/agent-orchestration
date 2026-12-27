@@ -535,3 +535,65 @@ def test_failed_submission_drains_without_a_phantom_worker(tmp_path, monkeypatch
         snapshot = read_memo(authority.memo_path, sites, run_files=authority.run_files)
         assert snapshot.terminal is None
         assert all(not thread.is_alive() for pool in submissions for thread in pool._threads)
+
+
+@pytest.mark.parametrize('stage', ['callback', 'running'])
+def test_interrupted_admission_unblocks_and_drains(tmp_path, monkeypatch, stage):
+    from orchestrator.workflow.evaluated import parallel
+
+    calls, physical, stale = [], [], []
+    complete = ParallelCoordinator._step_done
+
+    def observe(writer, token, future):
+        if token not in writer.steps:
+            stale.append(token)
+        complete(writer, token, future)
+
+    monkeypatch.setattr(ParallelCoordinator, '_step_done', observe)
+    _install_launcher(monkeypatch, lambda event: 3, calls)
+    submit = parallel.ThreadPoolExecutor.submit
+
+    def capture(pool, *args, **kwargs):
+        future = submit(pool, *args, **kwargs)
+        physical.append(future)
+        if stage == 'callback':
+            register = future.add_done_callback
+
+            def interrupt(callback):
+                register(callback)
+                raise KeyboardInterrupt
+
+            future.add_done_callback = interrupt
+        return future
+
+    monkeypatch.setattr(parallel.ThreadPoolExecutor, 'submit', capture)
+    if stage == 'running':
+        assign = parallel._Step.__setattr__
+
+        def interrupt(step, name, value):
+            assign(step, name, value)
+            if name == 'running' and value:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(parallel._Step, '__setattr__', interrupt)
+
+    class BoundedFuture(Future):
+        def result(self, timeout=None):
+            return super().result(timeout=timeout or 2)
+
+    class BoundedEvent(parallel.Event):
+        def wait(self, timeout=None):
+            if not super().wait(timeout=timeout or 2):
+                raise TimeoutError
+            return True
+
+    monkeypatch.setattr(parallel, 'Future', BoundedFuture)
+    monkeypatch.setattr(parallel, 'Event', BoundedEvent)
+    with replay_case(tmp_path, mapped(LOOP, source='(list "a")')) as authority:
+        sites = _projection(monkeypatch, authority.program)
+        with pytest.raises(KeyboardInterrupt):
+            _run(authority, tmp_path)
+        assert len(physical) == 1 and physical[0].done()
+        assert not isinstance(physical[0].exception(), TimeoutError)
+        assert not stale and not calls
+        assert not read_memo(authority.memo_path, sites, run_files=authority.run_files).entries

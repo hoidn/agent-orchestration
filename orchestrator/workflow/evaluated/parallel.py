@@ -427,21 +427,28 @@ class ParallelCoordinator:
         if step.running or step.result.done():
             return
         # An executor can enqueue work before raising on thread creation. Only acknowledged submissions may run.
-        admitted = Future()
+        admitted = Event()
 
         def evaluate():
-            admitted.result()
-            return _evaluate_item(self, token, self.items[token])
+            admitted.wait()
+            if step.running:
+                return _evaluate_item(self, token, self.items[token])
+
+        def completed(done):
+            if step.running:
+                self.queue.put(('step_done', (token, done), None))
 
         try:
             future = step.pool.submit(evaluate)
-            future.add_done_callback(lambda done: self.queue.put(('step_done', (token, done), None)))
+            future.add_done_callback(completed)
+            step.running = True
+            admitted.set()
         except BaseException as exc:
-            admitted.set_exception(exc)
+            # A released worker still owes its completion. Otherwise discard the step before waking it.
+            if not admitted.is_set():
+                step.running = False
+            admitted.set()
             self._stop(exc)
-            return
-        step.running = True
-        admitted.set_result(None)
 
     def _step_done(self, token, future):
         step = self.steps[token]
