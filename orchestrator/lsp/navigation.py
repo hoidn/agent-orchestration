@@ -1110,8 +1110,7 @@ def _is_form(
     if datum.span in walk.elaborated or not chain:
         return True
     if name == "watch":
-        return any(parent.span in walk.observer_spans and _identifier_at(parent, 0, "parallel") is not None
-                   for parent, _ in chain)
+        return any(_is_explicit_observer_watch(parent, datum, walk) for parent, _ in chain)
     if name == "expose":
         return len(datum.items) == 2 and type(datum.items[1]) is SyntaxList \
             and datum.items[1].span in walk.exposed_call_spans
@@ -1124,6 +1123,21 @@ def _is_form(
         return callee is not None and callee.span in walk.elaborated
     bindings = datum.items[1] if name == "let-proc" and len(datum.items) > 1 else None
     return type(bindings) is SyntaxList and any(item.span in walk.elaborated for item in bindings.items)
+
+
+def _is_explicit_observer_watch(parallel: SyntaxList, watch: SyntaxList, walk: _FormWalk) -> bool:
+    """Only the second branch's expression in a retained observer parallel is its watch form."""
+
+    if parallel.span not in walk.observer_spans or _identifier_at(parallel, 0, "parallel") is None:
+        return False
+    if len(parallel.items) != 3 or type(parallel.items[1]) is not SyntaxList:
+        return False
+    branches = parallel.items[1]
+    if len(branches.items) != 2 or type(branches.items[1]) is not SyntaxList:
+        return False
+    review_branch = branches.items[1]
+    return len(review_branch.items) == 2 and type(review_branch.items[1]) is SyntaxList \
+        and review_branch.items[1].span == watch.span
 
 
 def _keyword_owner(keyword: str, chain: tuple[tuple[SyntaxList, str | None], ...]) -> tuple[str, str] | None:

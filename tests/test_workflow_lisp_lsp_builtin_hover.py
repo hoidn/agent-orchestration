@@ -319,6 +319,39 @@ def test_live_form_heads_and_nested_keywords_have_position_hover(tmp_path: Path)
         assert selected == token
 
 
+def test_observer_source_named_watch_is_not_the_watch_form(tmp_path: Path) -> None:
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule entry) (export run)
+      (defrecord Observed (value String) (reviews List[String]))
+      (defprompt write-guide (:fills) -> String "Write.")
+      (defprompt review-guide (:fills) -> String "Review.")
+      (defworkflow run () -> Observed
+        (let* ((monitor (agent provider)))
+          (parallel
+            ((watch (writer (write-guide)))
+             (reviews (watch (ctx watch) :every "5m" :max 4
+               (monitor (review-guide) :context ctx))))
+            (record Observed :value watch :reviews reviews)))))'''
+    entry = tmp_path / "entry.orc"
+    entry.write_text(source, encoding="utf-8")
+    compiled = compile_stage3_entrypoint(
+        entry.resolve(),
+        source_roots=(tmp_path.resolve(),),
+        provider_externs={"provider": "test-provider", "writer": "writer-provider"},
+        prompt_externs={},
+        command_boundaries={},
+        validate_shared=False,
+        workspace_root=tmp_path.resolve(),
+    )
+    index = build_navigation_index(
+        compiled,
+        frozen_form_completions=project_form_completion_rows(tuple(registered_form_heads())),
+    )
+
+    source_binder_hover = _position_hover(index, entry, source, source.index("((watch") + 2)
+    assert source_binder_hover is None
+
+
 def test_local_callables_named_watch_and_expose_keep_callable_hover(tmp_path: Path) -> None:
     source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
       (defmodule entry) (export run)
