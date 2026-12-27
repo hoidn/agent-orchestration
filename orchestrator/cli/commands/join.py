@@ -159,14 +159,20 @@ class Navigator:
         self.last = rendered
         return True
 
+    def _switch_index(self, expressions):
+        # A queued line may defer the next display. It must never select from the other index.
+        if self.expressions != expressions:
+            self.view = self.displayed_focus = self.owner = self.last = None
+        self.expressions = expressions
+        self.focus = self.lead = self.preview = None
+
     def _expressions(self, capture, view):
         private = tuple(node for node in view.nodes if "edit" in node.actions)
         owner = live_edit.generation(capture, self.workspace) if private else None
         if (owner and (not self.owner or owner == self.owner)
                 and (self.focus is None or any(n.key == self.focus for n in private))):
             return replace(view, nodes=private), owner
-        self.expressions = False
-        self.focus = self.preview = None
+        self._switch_index(False)
         _print("Inspection only · offline edits on ordinary runs use resume --accept-changes")
         return replace(view, nodes=tuple(n for n in view.nodes if n.edit_origin is None)), None
 
@@ -258,6 +264,8 @@ class Navigator:
         return lines
 
     def _select(self, token):
+        if self.view is None:
+            raise SelectionError("selection_absent", "the index changed")
         key = next((k for k, n in self.numbers.items() if str(n) == token), token)
         self.focus = _select(self.view, key, "inspect").key
         self.preview = None
@@ -349,8 +357,7 @@ class Navigator:
         if action == "quit" and not payload:
             return False
         if action == "list" or (action == "expressions" and not payload):
-            self.expressions = action == "expressions"
-            self.focus = self.lead = self.preview = None
+            self._switch_index(action == "expressions")
         elif action in {"edit", "export"} and not payload:
             try:
                 self._edit(action)

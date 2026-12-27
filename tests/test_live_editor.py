@@ -204,6 +204,82 @@ def test_inspection_only_with_no_snapshot_or_input_rights(tmp_path, monkeypatch,
         assert not (tmp_path / "opened").exists()
 
 
+@pytest.mark.parametrize("transition", ["list", "revoked", "expressions"])
+def test_queued_selection_cannot_cross_views(tmp_path, monkeypatch, transition):
+    args = _active(tmp_path, monkeypatch)
+    with launch(tmp_path, *args):
+        run = run_dir(tmp_path)
+        poll(tmp_path, run, lambda state: state["generation"] and state["requests"])
+        view = project(run, workspace=tmp_path)
+        private = next(n.key for n in view.nodes if n.selected_bytes == b'"{brief}"')
+        ordinary = next(n.key for n in view.nodes if n.kind == "attempt")
+        reader, writer = os.pipe()
+        try:
+            navigator = join.Navigator(run, tmp_path, None, reader)
+            navigator.refresh(force=True)
+            old, new = ordinary, private
+            if transition != "expressions":
+                navigator.dispatch("expressions")
+                old, new = private, ordinary
+            navigator.dispatch("select " + old)
+            assert navigator.displayed_focus == old
+            os.write(writer, b"queued")
+            if transition == "revoked":
+                next(run.glob("edits.*.json")).unlink()
+                navigator.refresh()
+            else:
+                navigator.dispatch(transition)
+            os.read(reader, 6)
+            with pytest.raises(join.SelectionError):
+                navigator.dispatch("select " + old)
+            navigator.refresh(force=True)
+            assert navigator.focus is None
+            navigator.dispatch("select " + new)
+            assert navigator.displayed_focus == new
+            assert bool(navigator.owner) == (new == private)
+        finally:
+            os.close(reader)
+            os.close(writer)
+
+
+def test_preview_preserves_reviewer_evidence_paths(tmp_path, monkeypatch):
+    from tests.test_workflow_evaluated_observer_cli import cli, memo
+    from tests.workflow_evaluated_timing_helpers import CHECK, install
+
+    install(tmp_path, monkeypatch, [True])
+    guard = CHECK.replace("((path guide))", "(guide)")
+    (tmp_path / "live.orc").write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        (defmodule live) (import std/timing :only (when-ready)) (export run)
+        (defpath Guide :kind relpath :under "out/public" :must-exist false)
+        (defworkflow run ((guide Guide) (other Guide)) -> Bool
+          (let* ((reviewer (agent pi :model "gpt-6-luna" :effort "low")))
+            (when-ready {guard} false))))""")
+    (tmp_path / "providers.json").write_text('{"pi":"pi"}')
+    (tmp_path / "out/public/other").write_text("other")
+    result = cli(tmp_path, "run", "live.orc", "--source-root", ".", "--editable", "--no-chat",
+                 "--input", "guide=out/public/guide", "--input", "other=out/public/other")
+    assert result.returncode == 0, result.stderr
+    run, _ = memo(tmp_path)
+    launches = (tmp_path / "pi-launches.jsonl").read_bytes()
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        evidence = next(n for n in view.nodes if n.selected_bytes == b"guide")
+        with pytest.raises(ValueError):
+            live_source.preview(capture, tmp_path, evidence, b"other")
+        prompt = next(n for n in view.nodes if n.selected_bytes == b'"Ready?"')
+        assert not live_source.preview(capture, tmp_path, prompt, b'"Check again?"').source_only
+    assert (tmp_path / "pi-launches.jsonl").read_bytes() == launches
+
+
+def test_guard_authority_allows_prompt_text_inside_body(tmp_path):
+    from tests.test_workflow_lisp_timing import GUARD, compile_timing
+
+    body = GUARD.replace("(publish (build-docs))", '(author "draft")')
+    before = compile_timing(tmp_path / "before", body, result="String")
+    after = compile_timing(tmp_path / "after", body.replace('"draft"', '"revise"'), result="String")
+    assert before.digest != after.digest
+    assert live_source._execution_policy(before) == live_source._execution_policy(after)
+
+
 def test_indirect_policy_change_refused(tmp_path, monkeypatch):
     setup(tmp_path, monkeypatch, '(let* ((model "gpt-6-luna")) ' + DIRECT.replace('"gpt-6-luna"', 'model') + ')')
     worker(tmp_path, requests=["ask"])

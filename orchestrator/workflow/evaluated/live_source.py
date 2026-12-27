@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from orchestrator._common.safe_tree import SafeTreeError
+from orchestrator.contracts.closed_program.check_timing import guard_bindings
 from orchestrator.contracts.closed_program.node_walk import _value_nodes, group_branches
 from orchestrator.contracts.closed_program.program import ClosedProgram, strip_provenance
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
@@ -359,6 +360,8 @@ def _dynamic_grant(node):
     operands = list(node.get("policy", {}).values())
     if node["class"] in {"command", "run_ref", "request_input"}:
         operands.append(node)
+    if node["class"] == "agent_turn":
+        operands.extend((node["agent"], *node.get("show", ())))
     if node["class"] in {"provider", "provider_phased", "agent_turn"}:
         operands.extend(fill["value"] for fill in node["prompt"].get("fills", ()) if fill["output_role"] != "none")
         dependencies = node.get("dependencies") or {}
@@ -366,9 +369,23 @@ def _dynamic_grant(node):
     return _has_bindings(operands)
 
 
+def _project_guard_policy(tree):
+    """The timing frontend binds ordinary prompt text separately from evidence paths."""
+    for body in (tree["body"], *(row["body"] for row in tree["definitions"].values())):
+        for loop, bindings in guard_bindings(body):
+            # The checked body itself is compared after removing ordinary prompt text.
+            loop["guard"].pop("body_digest")
+            fills = loop["body"]["value"]["prompt"]["fills"]
+            for binding, fill in zip(bindings[1:], fills):
+                value = binding.get("value", {})
+                if fill["output_role"] == "none" and value.get("k") == "lit":
+                    value.pop("v")
+
+
 def _execution_policy(program):
     """Project grants by owner and site, including control scopes and workspaces."""
     tree = strip_provenance(program.tree)
+    _project_guard_policy(tree)
     grants = []
     dynamic = False
     for owner, node in _closed_nodes(replace(program, tree=tree)):
@@ -382,6 +399,7 @@ def _execution_policy(program):
             dynamic |= _has_bindings(b["workspace"] for b in branches if b.get("workspace"))
         elif kind == "lead-scope":
             grants.append((owner, kind, node["site"], node["agent"]))
+            dynamic |= _has_bindings((node["agent"],))
         elif kind in {"par-map", "loop"}:
             operands = [node[key] for key in ("budget", "source", "workspace") if key in node]
             grants.append((owner, kind, operands))
