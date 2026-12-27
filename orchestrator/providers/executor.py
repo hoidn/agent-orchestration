@@ -477,6 +477,87 @@ class ProviderExecutor:
             provider_name, mode, observation=on_progress is not None, missing=missing,
         )
 
+    def _final_text_admission(
+        self,
+        provider_name: str,
+        *,
+        require_final_text: bool,
+        session_request: Optional[ProviderSessionRequest],
+        fork_session: Optional[str],
+        open_input: Optional[OpenInput],
+        on_progress: Optional[Callable[[str, str], None]],
+        slash_command: Optional[str],
+    ) -> Tuple[bool, bool, Optional[Dict[str, Any]]]:
+        keyed = session_request is not None and session_request.request_key is not None
+        require_final_text = require_final_text or keyed
+        error = self._final_text_capability_error(
+            provider_name, required=require_final_text, session_request=session_request, fork_session=fork_session,
+            open_input=open_input, on_progress=on_progress, slash_command=slash_command,
+        )
+        return keyed, require_final_text, error
+
+    def _reviewer_admission(
+        self,
+        provider_name: str,
+        *,
+        reviewer: bool,
+        session_request: Optional[ProviderSessionRequest],
+        open_input: Optional[OpenInput],
+        fork_session: Optional[str],
+        env: Optional[Dict[str, str]],
+    ) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+        if not reviewer:
+            return None, None
+        try:
+            self.reviewer_preflight(provider_name)
+        except ProviderSessionRefusal as exc:
+            return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
+        if session_request is None or open_input is not None or fork_session is not None:
+            return None, {"type": "observer_reviewer_unsupported", "message": "reviewer turns require closed input and their own session", "context": {"provider": provider_name}}
+        result_path = (env or {}).get("ORCHESTRATOR_OUTPUT_BUNDLE_PATH")
+        if not result_path or not Path(result_path).is_absolute():
+            return None, {"type": "observer_reviewer_result_invalid", "message": "reviewer requires an absolute private result path", "context": {"provider": provider_name}}
+        return result_path, None
+
+    def _keyed_codex_admission(
+        self,
+        command: List[str],
+        prepared_provider_policy: PreparedProviderPolicy,
+        session_request: Optional[ProviderSessionRequest],
+        *,
+        keyed: bool,
+        metadata_mode: Optional[str],
+        open_input: Optional[OpenInput],
+        fork_session: Optional[str],
+        reviewer: bool,
+        slash_command: Optional[str],
+        input_mode: InputMode,
+        prompt_content: Optional[str],
+        command_variant: str,
+        provider_name: str,
+        env_unset: Tuple[str, ...],
+    ) -> Tuple[Optional[List[str]], Tuple[str, ...], Optional[Dict[str, Any]]]:
+        if not keyed:
+            return command, env_unset, None
+        from .bundled.live_codex import keyed_command
+
+        try:
+            if (session_request is None
+                    or metadata_mode != ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
+                    or open_input is not None or fork_session is not None or reviewer or slash_command is not None
+                    or input_mode != InputMode.STDIN or not isinstance(prompt_content, str)
+                    or session_request.mode not in {ProviderSessionMode.FRESH, ProviderSessionMode.RESUME}
+                    or (session_request.mode == ProviderSessionMode.FRESH and session_request.session_id is not None)):
+                raise ValueError("no keyed Codex closed-input session route")
+            command = keyed_command(command, prepared_provider_policy, session_request)
+        except (TypeError, ValueError) as exc:
+            return None, env_unset, {
+                "type": "provider_keyed_turn_unsupported",
+                "message": str(exc),
+                "context": {"provider": provider_name, "mode": command_variant},
+            }
+        return command, (*env_unset, "ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY"), None
+
     def prepare_invocation(
         self,
         provider_name: str,
@@ -524,12 +605,14 @@ class ProviderExecutor:
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
         """
-        keyed = session_request is not None and session_request.request_key is not None
-        if keyed:
-            require_final_text = True
-        capability_error = self._final_text_capability_error(
-            provider_name, required=require_final_text, session_request=session_request, fork_session=fork_session,
-            open_input=open_input, on_progress=on_progress, slash_command=slash_command,
+        keyed, require_final_text, capability_error = self._final_text_admission(
+            provider_name,
+            require_final_text=require_final_text,
+            session_request=session_request,
+            fork_session=fork_session,
+            open_input=open_input,
+            on_progress=on_progress,
+            slash_command=slash_command,
         )
         if capability_error is not None:
             return None, capability_error
@@ -551,16 +634,16 @@ class ProviderExecutor:
                 "context": {"provider": provider_name}
             }
 
-        if reviewer:
-            try:
-                self.reviewer_preflight(provider_name)
-            except ProviderSessionRefusal as exc:
-                return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
-            if session_request is None or open_input is not None or fork_session is not None:
-                return None, {"type": "observer_reviewer_unsupported", "message": "reviewer turns require closed input and their own session", "context": {"provider": provider_name}}
-            result_path = (env or {}).get("ORCHESTRATOR_OUTPUT_BUNDLE_PATH")
-            if not result_path or not Path(result_path).is_absolute():
-                return None, {"type": "observer_reviewer_result_invalid", "message": "reviewer requires an absolute private result path", "context": {"provider": provider_name}}
+        result_path, reviewer_error = self._reviewer_admission(
+            provider_name,
+            reviewer=reviewer,
+            session_request=session_request,
+            open_input=open_input,
+            fork_session=fork_session,
+            env=env,
+        )
+        if reviewer_error is not None:
+            return None, reviewer_error
 
         translated_policy: Dict[str, str] = {}
         policy_fragments: Dict[str, Tuple[str, ...]] = {}
@@ -736,28 +819,29 @@ class ProviderExecutor:
                 "context": {"missing_placeholders": missing_placeholders}
             }
 
-        if keyed:
-            from .bundled.live_codex import keyed_command
-
-            try:
-                if (metadata_mode != ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
-                        or open_input is not None or fork_session is not None or reviewer or slash_command is not None
-                        or input_mode != InputMode.STDIN or not isinstance(prompt_content, str)
-                        or session_request.mode not in {ProviderSessionMode.FRESH, ProviderSessionMode.RESUME}
-                        or (session_request.mode == ProviderSessionMode.FRESH and session_request.session_id is not None)):
-                    raise ValueError("no keyed Codex closed-input session route")
-                command = keyed_command(command, prepared_provider_policy, session_request)
-            except (TypeError, ValueError) as exc:
-                return None, {"type": "provider_keyed_turn_unsupported", "message": str(exc),
-                              "context": {"provider": provider_name, "mode": command_variant}}
+        command, env_unset, keyed_error = self._keyed_codex_admission(
+            command,
+            prepared_provider_policy,
+            session_request,
+            keyed=keyed,
+            metadata_mode=metadata_mode,
+            open_input=open_input,
+            fork_session=fork_session,
+            reviewer=reviewer,
+            slash_command=slash_command,
+            input_mode=input_mode,
+            prompt_content=prompt_content,
+            command_variant=command_variant,
+            provider_name=provider_name,
+            env_unset=tuple(provider.env_unset),
+        )
+        if keyed_error is not None:
+            return None, keyed_error
 
         if reviewer:
             command = owner_for_mode(metadata_mode).require().reviewer_argv(command, result_path)
 
         stdin_prompt = prompt_content
-        env_unset = tuple(provider.env_unset)
-        if keyed:
-            env_unset += ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY")
         if slash_adapter is not None:
             command, stdin_prompt = slash_adapter.prepare_slash(
                 metadata_mode, command, slash_command, slash_argument, prompt_content, prepared_provider_policy,
@@ -1980,11 +2064,7 @@ class ProviderExecutor:
             )
 
         try:
-            stdin_input = None
-            if self._keyed_codex(invocation):
-                stdin_input = json.dumps(invocation.prompt).encode("ascii")
-            elif invocation.input_mode == InputMode.STDIN and invocation.prompt:
-                stdin_input = invocation.prompt.encode("utf-8")
+            stdin_input = self._provider_stdin_input(invocation)
             logger.debug(f"Executing command: {invocation.command}")
             if invocation.input_mode == InputMode.STDIN:
                 logger.debug(
@@ -2120,6 +2200,14 @@ class ProviderExecutor:
                 if not isinstance(exc, Exception):
                     raise
                 return failure_result
+
+    @staticmethod
+    def _provider_stdin_input(invocation: ProviderInvocation) -> Optional[bytes]:
+        if ProviderExecutor._keyed_codex(invocation):
+            return json.dumps(invocation.prompt).encode("ascii")
+        if invocation.input_mode == InputMode.STDIN and invocation.prompt:
+            return invocation.prompt.encode("utf-8")
+        return None
 
     @staticmethod
     def _controlled_launch_failure_result(
@@ -3603,15 +3691,7 @@ class ProviderExecutor:
             if error is None and provider_session is not None:
                 normalized_stdout, error = self._normalize_session_stdout(invocation, accumulator, provider_session)
                 if error is None and invocation.require_final_text:
-                    final_text = terminal_assistant_text(accumulator, provider_session)
-                    if final_text is not None and self._keyed_codex(invocation):
-                        from .bundled.live_codex import terminal_turn_id
-
-                        turn_id = terminal_turn_id(raw_stdout)
-                        if turn_id is None:
-                            final_text = None
-                        else:
-                            provider_session["native_turn_id"] = turn_id
+                    final_text = self._verified_terminal_text(invocation, accumulator, provider_session, raw_stdout)
 
         if invocation.slash_command is not None:
             error = self._settle_slash_text(invocation.slash_command, accumulator, provider_session,
@@ -3620,16 +3700,7 @@ class ProviderExecutor:
             invocation.metadata_mode, invocation.session_request
         ):
             error = None  # a plain metered call: usage reads `unknown`, the result file decides
-        if invocation.require_final_text and error is None and final_text is None:
-            mode = ("continuation" if invocation.command_variant == "resume_command" else
-                    "fresh_session" if invocation.command_variant == "fresh_command" else "plain")
-            adapter = invocation.command[0] if invocation.command else "unknown"
-            missing = "one successful terminal assistant reply for the dispatched request"
-            error = {
-                "type": "provider_final_text_missing",
-                "message": f"provider adapter {adapter!r} invocation mode {mode!r} lacks {missing}",
-                "context": {"adapter": adapter, "mode": mode, "missing_capability": missing},
-            }
+        error = self._missing_terminal_text_error(invocation, final_text, error)
         if error is not None and exit_code == 0:
             exit_code = 2
 
@@ -3644,6 +3715,42 @@ class ProviderExecutor:
             error=error,
             final_text=final_text if exit_code == 0 and error is None else None,
         )
+
+    def _verified_terminal_text(
+        self,
+        invocation: ProviderInvocation,
+        accumulator: SessionTransportAccumulator,
+        provider_session: Dict[str, Any],
+        raw_stdout: bytes,
+    ) -> Optional[str]:
+        final_text = terminal_assistant_text(accumulator, provider_session)
+        if final_text is None or not self._keyed_codex(invocation):
+            return final_text
+        from .bundled.live_codex import terminal_turn_id
+
+        turn_id = terminal_turn_id(raw_stdout)
+        if turn_id is None:
+            return None
+        provider_session["native_turn_id"] = turn_id
+        return final_text
+
+    @staticmethod
+    def _missing_terminal_text_error(
+        invocation: ProviderInvocation,
+        final_text: Optional[str],
+        error: Optional[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        if not invocation.require_final_text or error is not None or final_text is not None:
+            return error
+        mode = ("continuation" if invocation.command_variant == "resume_command" else
+                "fresh_session" if invocation.command_variant == "fresh_command" else "plain")
+        adapter = invocation.command[0] if invocation.command else "unknown"
+        missing = "one successful terminal assistant reply for the dispatched request"
+        return {
+            "type": "provider_final_text_missing",
+            "message": f"provider adapter {adapter!r} invocation mode {mode!r} lacks {missing}",
+            "context": {"adapter": adapter, "mode": mode, "missing_capability": missing},
+        }
 
     def _normalize_session_stdout(
         self, invocation: ProviderInvocation, accumulator: SessionTransportAccumulator, session: dict[str, Any],
