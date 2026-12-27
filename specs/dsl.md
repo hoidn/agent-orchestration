@@ -1349,9 +1349,15 @@ their branch bodies.
 
 ## Checked timing forms (target 2.40)
 
-The compiler and artifact reader check the forms below. The writer
-admits `when-ready` and `every` with dedicated, tool-free Pi Agents.
-Steering requires a managed Codex destination.
+The compiler and artifact reader check the forms below. Use a dedicated
+tool-free Pi Agent for readiness decisions and periodic String prompts.
+A skill checker uses its own Codex Agent. Plain steering requires a
+managed Codex destination. Skill steering is unavailable.
+
+In both forms DURATION is a literal string containing a positive integer
+and `ms`, `s`, `m` or `h`. N is a positive integer literal. Both the
+interval in milliseconds and N must fit a signed 64-bit integer. Timing
+prompts require a declared result and cannot use document or output slots.
 Dry runs show sites and per-activation limits. Plan cards refuse both
 forms, including through helpers. See [timing design](../docs/design/live_workflow_timing.md)
 and [compiler expansion rules](../docs/design/workflow_lisp_frontend_specification.md#target-239-source-admission).
@@ -1372,9 +1378,11 @@ every effect inside BODY and of the returned value. A caller discarding
 that value still waits for BODY to finish. See the
 [timing journal](state.md#elapsed-deadline-records).
 
-A version 2 `parallel` branch can contain
+Import `VisitOutcome` from `std/timing` for periodic work. A version 2
+`parallel` branch can contain
 `(every (CTX SOURCE) :interval DURATION :max N VISIT)`. SOURCE is a distinct
-non-timer sibling. A visit can sequence direct Agent calls with
+non-timer sibling. Omit `:workspace` on the timer branch. A visit can
+sequence direct Agent calls with
 `:context CTX` and end in a String checker turn or `(steer SOURCE TEXT)`.
 The text is a literal or the last checked String result. Steering requires
 a direct provider or Agent source and binds its exact site. Compound
@@ -1386,7 +1394,8 @@ arguments.
 
 Only the final action of a visit can request a native command.
 `(CHECKER /skill:name [ARG])` starts a separate read-only Agent turn and
-returns its exact String reply. The checker has its own allocation.
+returns its exact String reply. The checker has its own allocation in
+the invocation workspace. A fixed skill call needs no monitor.
 `(steer SOURCE /skill:name [ARG])` requires independent native steering
 support for the exact attempt. Both forms accept an optional String
 argument. For steering, use a literal or the last checked String monitor

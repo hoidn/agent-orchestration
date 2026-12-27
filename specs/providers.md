@@ -1514,8 +1514,10 @@ substitution or conversion into CLI flags. The CLI can trim or parse that data.
 
 The `_plain` variants, `gemini`, OMP and custom templates (including
 overrides of built-in names) have no native route. No terminal keystrokes
-are synthesized. A native command is a direct Provider call with the
-[limited call policies](dsl.md#native-provider-command-syntax).
+are synthesized. These headless commands use a direct Provider call with
+[limited call policies](dsl.md#native-provider-command-syntax). A
+[periodic skill checker](#managed-restricted-turns-target-240) instead uses
+a dedicated Codex Agent with a local skill and a verified catalog entry.
 Installed command definitions, CLI versions and user settings are external
 to the program digest. See the
 [host access boundary](security.md#provider-access-threat-model).
@@ -1526,7 +1528,7 @@ as ordinary text and spend a turn. When [Claude Code reports its command
 list](https://code.claude.com/docs/en/agent-sdk/skills#dispatch-commands-by-name)
 in `system/init`, an absent name fails the attempt even if a reply follows.
 This check occurs after launch. There is no equivalent catalog check for
-Codex mentions, [agy skills](https://antigravity.google/docs/skills/) or
+headless Codex mentions, [agy skills](https://antigravity.google/docs/skills/) or
 [Pi skills](https://github.com/badlogic/pi-mono/blob/v0.84.2/packages/coding-agent/docs/skills.md).
 Success means the transport completed with a String. It cannot attest to
 the specific actions taken by a skill.
@@ -2371,11 +2373,11 @@ include surrounding whitespace or Unicode escapes. The result digest
 covers those exact bytes.
 
 For [every](dsl.md#checked-timing-forms-target-240), the same tool-free
-Pi profile carries the checked String prompts of monitor and checker turns. Each visit
-uses the saved observation as untrusted JSON data. The writer enforces the
-Agent's exclusive session, advancing native predecessor, metering, spend
-cap and a timeout of at most 600 seconds per turn. A monitor failure can
-be advisory only when the session history is intact. A malformed result
+Pi profile carries checked String prompts in monitor and checker turns.
+A monitor receives its saved observation as untrusted JSON data. The
+writer enforces the Agent's exclusive session, advancing native predecessor,
+metering, spend cap and a timeout of at most 600 seconds per turn.
+A monitor failure can be advisory only when the session history is intact. A malformed result
 or uncertain native append blocks continuation. Plain steering requires
 the managed Codex profile with exact-turn delivery. The writer offers
 bounded text through the checked delivery channel and waits for evidence
@@ -2383,8 +2385,9 @@ of acceptance. A headless command or a tool-enabled reviewer requires
 separate admission.
 
 A final checker call may use a bare `/skill:name` and an optional String
-argument. The built-in Codex checker profile `codex-checker-skill.v1`
-requires a dedicated Agent, model and effort. Before any launch the writer
+argument. A fixed skill call needs no Pi monitor. The built-in Codex
+checker profile `codex-checker-skill.v1` requires a dedicated Agent, model
+and effort in the invocation workspace. Before any launch the writer
 checks the local skill and any literal argument. At dispatch the adapter
 rechecks the exact bytes, registers the selected skill root and requires
 one enabled catalog entry with the same name and path, no plugins and no
