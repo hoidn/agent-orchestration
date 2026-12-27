@@ -75,7 +75,7 @@ class ClaudeStreamJsonAccumulator:
         self._tool_uses: dict[str, str] = {}
         self._terminal: dict[str, Any] | None = None
         self._slash_commands: set[str] | None = None
-        self._multiple_results = False
+        self._work_after_result = False
         self._event_count = 0
         self._line_number = 0
         self._invalid: dict[str, Any] | None = None
@@ -99,7 +99,7 @@ class ClaudeStreamJsonAccumulator:
             subtype = terminal.get("subtype")
             result = terminal.get("result")
             success = subtype == "success" or (subtype is None and terminal.get("is_error") is False)
-            if self._multiple_results or not success:
+            if self._work_after_result or not success:
                 return None
             return result if isinstance(result, str) else None
 
@@ -219,16 +219,18 @@ class ClaudeStreamJsonAccumulator:
         session_id = event.get("session_id")
         if isinstance(session_id, str) and session_id:
             self._session_ids.add(session_id)
-        if event["type"] == "system" and event.get("subtype") == "init":
+        kind = event["type"]
+        if self._terminal is not None and kind in ("assistant", "user", "stream_event", "tool_progress", _TERMINAL_TYPE):
+            self._work_after_result = True
+        if kind == "system" and event.get("subtype") == "init":
             commands = event.get("slash_commands")
             if self._slash_commands is None and isinstance(commands, list):
                 self._slash_commands = {command for command in commands if isinstance(command, str)}
-        if event["type"] == _TERMINAL_TYPE:
-            self._multiple_results = self._terminal is not None
+        if kind == _TERMINAL_TYPE:
             self._terminal = event
             self._tool_uses.clear()
             return "", [*_failure_events(event), ("acknowledgment", _acknowledged(event))]
-        text = _assistant_text(event) if event["type"] == "assistant" else ""
+        text = _assistant_text(event) if kind == "assistant" else ""
         if text:
             self._text_parts.append(text)
         return text, self._stream_events(event, text)

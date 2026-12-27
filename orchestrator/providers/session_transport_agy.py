@@ -79,10 +79,8 @@ class AgyStreamJsonAccumulator:
             terminal = self._terminal or {}
             if self._output_after_result or terminal.get("status") != "SUCCESS":
                 return None
-            if "response" in terminal:
-                response = terminal["response"]
-                return response if isinstance(response, str) else None
-            return self.normalized_stdout if self._text_parts else None
+            response = terminal.get("response")
+            return response if isinstance(response, str) else None
 
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
@@ -203,6 +201,9 @@ class AgyStreamJsonAccumulator:
             return [*_failure_events(payload), ("acknowledgment", taken)]
         if event["event"] != "step_update":
             return []
+        self._output_after_result |= self._terminal is not None and payload.get("step_type") in (
+            "user_input", "agent_response", "tool",
+        )
         self._note_user_input(payload)
         return self._step_events(payload)
 
@@ -214,11 +215,10 @@ class AgyStreamJsonAccumulator:
     def _step_events(self, step: Mapping[str, Any]) -> list[tuple[str, str]]:
         kind = step.get("step_type")
         if kind == "agent_response":
-            self._output_after_result |= self._terminal is not None
             text = step.get("text_delta")
-            if isinstance(text, str):
+            if isinstance(text, str) and text:
                 self._text_parts.append(text)
-                return [("text", text)] if text else []
+                return [("text", text)]
             return []
         index, name, state = step.get("step_index"), step.get("tool_name"), step.get("state")
         if kind != "tool" or type(index) is not int or not isinstance(name, str) or not name:

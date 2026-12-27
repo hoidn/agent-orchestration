@@ -293,6 +293,7 @@ class CodexExecJsonlAccumulator:
         self._text_parts: list[str] = []
         self._latest_completed_reply: str | None = None
         self._last_assistant_text: str | None = None
+        self._work_after_completion = False
         self._terminal_seen = False
         self._resume_boundary_seen = False
         self._event_count = 0
@@ -446,7 +447,7 @@ class CodexExecJsonlAccumulator:
     @property
     def last_assistant_text(self) -> str | None:
         with self._lock:
-            return self._last_assistant_text
+            return None if self._work_after_completion else self._last_assistant_text
 
     def _consume_line(self, raw_line: bytes) -> tuple[str | None, str | None]:
         if not raw_line.strip():
@@ -496,6 +497,9 @@ class CodexExecJsonlAccumulator:
             return None, None
 
         event_type = event.get("type")
+        self._work_after_completion |= self._turns_completed > 0 and event_type in (
+            "turn.started", "turn.completed", "item.started", "item.updated", "item.completed",
+        )
         if event_type == _FAILED_TERMINAL_EVENT_TYPE:
             self._terminal_seen = True
             self._failed_turn_line = self._line_number      # invalid after this line's events are shown
@@ -513,7 +517,6 @@ class CodexExecJsonlAccumulator:
             self._tool_items.clear()
         elif event_type == _RESUME_BOUNDARY_EVENT_TYPE:
             self._latest_completed_reply = None
-            self._last_assistant_text = None
             if len(self._session_ids) == 1 and not self._terminal_seen:
                 self._resume_boundary_seen = True
 
@@ -528,12 +531,11 @@ class CodexExecJsonlAccumulator:
                 )
                 return None, None
             self._text_parts.append(assistant_text)
-            self._last_assistant_text = None
+            self._work_after_completion |= self._turns_completed > 0
             item = event.get("item")
             if (event_type == "item.completed" and isinstance(item, dict)
-                    and item.get("type") == "agent_message" and isinstance(item.get("text"), str)
-                    and item.get("phase") in (None, "final_answer")):
-                self._latest_completed_reply = assistant_text
+                    and item.get("type") == "agent_message" and isinstance(item.get("text"), str)):
+                self._latest_completed_reply = assistant_text if item.get("phase") in (None, "final_answer") else None
         tool_activity = self._tool_activity(event)
         self._collect_progress(event, tool_activity is not None)
         return assistant_text, tool_activity
