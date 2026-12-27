@@ -1402,6 +1402,8 @@ spelling of `--accept-changes` on that history.
   corrected value. Earlier steps may have supplied the value or simply
   run before it. Check each candidate separately and offer only the
   permitted invalidations. A blocked candidate can precede a valid one.
+  With more than three candidates, show the first permitted step in
+  journal order and explain that the source may be later.
 
 | Code | Recovery lines name | Commands printed |
 | --- | --- | --- |
