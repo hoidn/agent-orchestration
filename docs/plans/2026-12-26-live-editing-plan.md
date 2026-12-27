@@ -216,13 +216,13 @@ describe the remaining cleanup obligation.
 needed, and the recovery and script retry tests. Align the recovery
 table in `specs/cli.md`, the drafting guide and the lifecycle guide.
 
-- [ ] Reproduce `effect_input_diverged` with a changed command script
+- [x] Reproduce `effect_input_diverged` with a changed command script
   on a run launched with `--editable`. For both a committed script
   and an unfinished attempt without a clean failure, follow the printed
   acceptance instructions. They currently fail with
   `resume_editable_acceptance`. Exercise a shared file and the dynamic
   timeout correction too.
-- [ ] Use the recorded launch mode to offer only applicable actions.
+- [x] Use the recorded launch mode to offer only applicable actions.
   Keep both `--accept-changes` forms refused for editable history.
   A command file is outside the pinned source. Offer to restore it
   before resuming or start a new run from the checkout when the change
@@ -230,11 +230,53 @@ table in `specs/cli.md`, the drafting guide and the lifecycle guide.
   calls where permitted. Respect committed coordinator, repeat and
   shared-file restrictions. Do not suggest an offline edit for a
   source timeout fixed by the run’s snapshot.
-- [ ] Exercise the printed commands and check history on refusal.
+- [x] Exercise the printed commands and check history on refusal.
   Collect and run the new cases, `tests/test_cli_recovery_messages.py`,
   `tests/test_workflow_evaluated_script_fix_retry.py` and
   `tests/test_live_source.py`. Keep ordinary recovery unchanged.
-- [ ] Commit `fix: scope recovery advice to the run's source policy`.
+- [x] Commit `fix: scope recovery advice to the run's source policy`.
+
+**Evidence** — The first public checks at `9bb33e64c` exercised a committed
+script, an unproved attempt and a committed child. Independent review
+identified different rules for plan acceptance and explicit invalidation,
+a hidden unfinished attempt, the actual pinned rebuild codes and a
+timeout derived from a committed child. At `b3c3d4e14` recovery advice
+uses the journal's read-only invalidation checks and the shared guard
+for unfinished protected commands. `4219b4175`, `728d46dd5`, `4f3d9e98a` and `9f90dcbba` update the recovery
+table and both guides. The four modules (the three named here and
+`tests/test_workflow_evaluated_provider_timeout.py`) passed all 99
+cases across the two revisions. The adjacent invalidation and edit suites passed 156 tests
+at `fa94961a5`. Independent shell checks executed the suggested
+commands, including an explicit repeat of the chosen protected step,
+recovered a parent and child with unchanged history and refused
+invalidations across a protected suffix. The child-supplied timeout
+launched no worker. A protected unfinished attempt remained blocked
+after restoration. The editor cache checks on the preceding change
+also caught a stale test wrapper. `23e0472e7` corrected the forwarded
+preview offset. All 15 memo checks and the same 10% sample (seed
+911185, 3,071 passed, 91 skipped) then passed. These checks used local
+commands and closed provider stand-ins.
+
+A second review exposed missing advice after a failed configuration
+read, and a timeout with both a committed child and a legal later
+supplier. The CLI now retains the original frontend code and span
+when a recorded read proves a change. It can offer the later command
+even when the first candidate cannot be invalidated. The coordinator
+checked that two damaged manifests were identified in read order,
+a well-formed manifest missing a command contract could be restored,
+and the suggested commands worked with both two and four dependencies.
+Invalid UTF-8 and a directory in place of a manifest both retained
+`resume_preflight_failed` and offered restoration. The final 65
+CLI and live-source checks passed. The [operator
+guide](../runtime_execution_lifecycle.md#edit-a-prompt-and-continue)
+distinguishes ordinary and editable recovery.
+The four adjacent frontend modules passed 213 checks. The Python 3.15.3 compiler comparison against
+`7b13da4f4` at `6f88e1469` found no changes to the generated,
+compile or digest outputs. The 540 complementary cases included
+204 timing programs with no unexpected outcomes. All 2,245 frozen
+files matched. The last change extended error handling only. The
+coordinator reran the 213 frontend checks and the damaged and unread
+manifest cases.
 
 ### Task 6. Publish once and recover through replay
 
