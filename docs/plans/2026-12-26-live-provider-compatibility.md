@@ -589,3 +589,22 @@ It never started or steered a turn. All eight checks together added
 zero dispatches and USD 0. This establishes a local clone operation.
 ORC still needs a completion-bound checkpoint, consent, isolation and a
 live exercise before offering it to users.
+
+### Launched navigator through Pi
+
+After the closed-PATH launch and replay pass, the coordinator authorizes
+one synthetic `run --join` on Pi 1.10.0 with the scoped lead profile.
+Use only the existing OpenAI Codex subscription, `gpt-6-luna`, low
+effort. Two dispatches maximum. The first is a checked program turn
+with a 120 second timeout. The second is an explicit `converse`
+request after terminal loss and reattachment, subject to the writer's
+300 second service limit. Use `--max-retries 0 --max-cost-usd 0.01`.
+The cost guard can stop later admission. It cannot bound an in-flight
+reply. Count any cutoff as a dispatch. Stop on quota, an uncertain
+outcome or missing proof. No model fallback or retries.
+
+Hold the scope open with a local command. Check one native history,
+the response to the second turn, the earlier verified exchange, the
+original workflow output and byte-stable replay. Use private temporary
+files and keep all source and output synthetic. Do not invoke a test
+runner with a real provider. No quality comparison.
