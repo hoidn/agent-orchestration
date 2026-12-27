@@ -515,16 +515,22 @@ class _ManagedTurn(_Turn):
         self.client_request_id = 3
 
     def server(self, frame):
-        if "id" in frame and "method" in frame:
-            return self.question(frame)
         try:
+            if "method" not in frame:
+                return self.steer_response(frame)
+            method = _identity(frame["method"])
+            if frame.keys() & {"result", "error"}:
+                raise AppServerConflict("managed Codex request or notification carries a response field")
             if "id" not in frame:
-                return self.notice(*_notification(frame))
-            return self.steer_response(frame)
+                return self.notice(method, _object(frame.get("params", {})))
+            rpc_id = _rpc_id(frame["id"])
+            params = _object(frame.get("params"))
         except AppServerConflict:
             raise
         except (KeyError, TypeError, ValueError, RecursionError) as exc:
             raise AppServerConflict("managed Codex received contradictory turn evidence") from exc
+        # A failed refusal write is transport loss after a well-formed request.
+        return self.question(method, rpc_id, params)
 
     def notice(self, method, row):
         if method == "serverRequest/resolved":
@@ -542,25 +548,23 @@ class _ManagedTurn(_Turn):
         elif method == "turn/completed":
             _emit("orc.closed")
 
-    def question(self, frame):
-        rpc_id = _rpc_id(frame["id"])
-        row = _object(frame.get("params"))
+    def question(self, method, rpc_id, row):
         if rpc_id in self.server_calls or len(self.server_calls) >= 128:
             raise AppServerConflict("ambiguous or excessive managed Codex callbacks")
         self.server_calls[rpc_id] = None
-        if not self._ordinary_question(frame, row):
-            _reply_error(self.rpc, frame["id"])
+        if not self._ordinary_question(method, row):
+            _reply_error(self.rpc, rpc_id[1])
             return
         call_id = row["callId"]
         if call_id in self.questions or len(self.questions) >= 64:
             raise AppServerConflict("repeated or excessive managed Codex question")
         self.server_calls[rpc_id] = call_id
-        self.questions[call_id] = _QuestionCall(frame["id"], row["arguments"])
+        self.questions[call_id] = _QuestionCall(rpc_id[1], row["arguments"])
         _emit("orc.question", native_turn=self.turn_id, request_id=call_id, arguments=row["arguments"])
 
-    def _ordinary_question(self, frame, row):
+    def _ordinary_question(self, method, row):
         return (self.opening["questions"] is True and self.started and not self.complete and self.final is None
-                and frame["method"] == "item/tool/call" and row.get("threadId") == self.thread_id
+                and method == "item/tool/call" and row.get("threadId") == self.thread_id
                 and row.get("turnId") == self.turn_id and row.get("tool") == QUESTION_TOOL["name"]
                 and row.get("namespace") is None and row.get("supportedResultFormat") in (None, "structuredContent")
                 and _wire_text(row.get("callId"), 128) and question_arguments(row.get("arguments")) is not None)

@@ -168,7 +168,16 @@ class AppServer:
         assert params["expectedTurnId"] == self.turn
         self.steers += 1
         response = self.plan.get("steer_response")
-        if response == "error":
+        if self.plan.get("collide_receipts"):
+            self.ask(msg["id"], "item/tool/requestUserInput")
+            self.ask(str(msg["id"]), "item/commandExecution/requestApproval")
+        if "steer_frame" in self.plan:
+            self.steer_reply = {"id": msg["id"], **self.plan["steer_frame"]}
+            if self.steer_reply["id"] is None:
+                self.steer_reply.pop("id")
+            if isinstance(self.steer_reply.get("result"), dict):
+                self.steer_reply["result"] = {**self.steer_reply["result"], "turnId": self.turn}
+        elif response == "error":
             self.steer_reply = {"id": msg["id"], "error": {"code": -32600, "message": "the turn was refused"}}
         elif response == "malformed":
             self.steer_reply = {"id": msg["id"]}
