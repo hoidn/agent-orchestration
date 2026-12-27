@@ -9,6 +9,7 @@ import time
 import pytest
 
 from orchestrator.workflow.evaluated import live_sessions
+from orchestrator.workflow.evaluated.authority import RunAuthorityError
 from orchestrator.workflow.evaluated.live_sessions import project, resolve
 from orchestrator.workflow.evaluated.memo import MemoError
 from orchestrator.workflow.evaluated.views import load_evaluated_view
@@ -179,11 +180,36 @@ def test_workspace_context_and_scanned_directory_bind_selections(tmp_path):
     assert resolve(run, bound.key, "inspect", workspace=root) == bound
     with pytest.raises(ValueError, match="workspace"):
         resolve(run, bound.key, "inspect", workspace=tmp_path)
+    file_context = tmp_path / "context"
+    file_context.touch()
+    with pytest.raises(RunAuthorityError, match="workspace.*directory"):
+        project(run, workspace=file_context)
 
     alias = run.with_name("alias")
     alias.symlink_to(run, target_is_directory=True)
     with pytest.raises(ValueError, match="run directory"):
         resolve(alias, bound.key, "inspect", workspace=root)
+
+
+@pytest.mark.parametrize("reader", ["project", "resolve"])
+def test_legacy_workspace_context_matches_the_scanned_layout(completed, tmp_path, reader):
+    root, run = _copy(completed(serial), tmp_path)
+    header = run / "run.json"
+    legacy = json.loads(header.read_bytes())
+    del legacy["result_root"]
+    header.write_text(json.dumps(legacy))
+
+    implicit = project(run)
+    assert project(run, workspace=root) == implicit
+    selected = next(n for n in implicit.nodes if n.kind == "attempt")
+    assert resolve(run, selected.key, "inspect", workspace=root) == selected
+    assert resolve(run, selected.key, "inspect") == selected
+
+    with pytest.raises(RunAuthorityError, match="workspace"):
+        if reader == "project":
+            project(run, workspace=tmp_path)
+        else:
+            resolve(run, selected.key, "inspect", workspace=tmp_path)
 
 
 def test_retired_state_only_run_has_the_existing_reader_refusal(tmp_path):

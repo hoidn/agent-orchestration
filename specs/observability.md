@@ -439,12 +439,15 @@ They carry no pinned source bytes or editing authority.
 
 `resolve(run, selection, "inspect")` requires one exact match. Keys bind the
 checked header and scoped run location to a revision occurrence and node
-identity. Other effects' progress does not rotate a key. A caller inspecting a
-run in an external state directory can supply its canonical workspace. A
-legacy header may give only a relative result locator, in which case inspection
-without caller context leaves the workspace unknown. Unreadable evaluated
-authority refuses inspection. Projection grants inspection only and never
-dispatches, resumes or repairs a run.
+identity. Other effects' progress does not rotate a key. A supplied workspace
+must resolve to a directory and agree with the recorded result locator and any
+workspace inferred from the run location. For an older run without a result
+locator, the conventional `WORKSPACE/.orchestrate/runs/RUN` layout identifies
+its workspace. An external state directory can leave the original workspace
+ambiguous. In that case the supplied directory serves only as client context
+for the selection key. Without client context the workspace stays unknown.
+Unreadable evaluated authority refuses inspection. Projection grants inspection
+only and never dispatches, resumes or repairs a run.
 
 ## Evaluated Host-Input Observation (Target 2.40)
 

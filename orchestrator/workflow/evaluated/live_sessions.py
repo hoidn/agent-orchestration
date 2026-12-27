@@ -110,18 +110,25 @@ class _RetiredRunError(RunAuthorityError):
 def _workspace(authority: RunAuthority, supplied: Path | None) -> Path | None:
     root = authority.run_root
     locator = authority.header.get("result_root")
-    if supplied is not None:
-        workspace = supplied.resolve(strict=True)
-        if locator is not None and os.path.relpath(root, workspace) != locator:
-            raise RunAuthorityError("run directory disagrees with the checked workspace locator")
-        return workspace
+    inferred = None
     if locator is None:
-        return root.parents[2] if root.parent.parts[-2:] == (".orchestrate", "runs") else None
-    parts = Path(locator).parts
-    if root.parts[-len(parts):] == parts and len(root.parts) > len(parts):
-        return root.parents[len(parts) - 1]
-    # A legacy external state directory's relative locator can omit the workspace's name.
-    return None
+        if root.parent.parts[-2:] == (".orchestrate", "runs"):
+            inferred = root.parents[2]
+    else:
+        parts = Path(locator).parts
+        if root.parts[-len(parts):] == parts:
+            inferred = root.parents[len(parts) - 1]
+    if supplied is None:
+        return inferred
+
+    workspace = supplied.resolve(strict=True)
+    if not workspace.is_dir():
+        raise RunAuthorityError("supplied workspace must be a directory")
+    if inferred is not None and workspace != inferred:
+        raise RunAuthorityError("run directory disagrees with the inferred workspace")
+    if locator is not None and os.path.relpath(root, workspace) != locator:
+        raise RunAuthorityError("run directory disagrees with the checked workspace locator")
+    return workspace
 
 
 def _origin(node: Mapping) -> Origin | None:
