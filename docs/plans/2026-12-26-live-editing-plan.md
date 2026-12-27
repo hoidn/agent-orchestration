@@ -200,7 +200,7 @@ test through the public adapter and scheduler. Use only closed stand-ins.
 - [ ] Keep the change in `orchestrator/providers/bundled/live_codex.py`
   and `E/live_codex.py` with the existing completion and retry checks.
   Extend the adjacent control or channel only where needed to carry
-  trustworthy evidence. Add stand-in scenarios in `tests/fake_live_codex.py`
+  trustworthy evidence. Add stand-in scenarios in `tests/fixtures/providers/fake_live_codex.py`
   and focused provider and live CLI tests. Collect and run these plus
   the managed recovery and retry suites. Update the provider contract.
   Record installed support only if demonstrated independently. The
