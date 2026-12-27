@@ -143,7 +143,7 @@ fresh-fixture repeats passed. The dashboard scans its local workspace.
 
 **Interfaces** — Add `launch_joined(args: Namespace) -> int` in `join.py`, calling the ordinary run path in a child.
 
-- [ ] In `test_disconnect_then_rejoin`, use `Pty` from `tests/test_dashboard_terminal.py` with a live-target variant of the kit's two-item workflow. Disconnect after publication, release one sibling, rejoin the other and exercise Task 3's retry race using `converse_block_fail` followed by success. Release workers and reap test processes in teardown.
+- [x] In `test_disconnect_then_rejoin`, use `Pty` from `tests/test_dashboard_terminal.py` with a live-target variant of the kit's two-item workflow. Disconnect after publication, release one sibling, rejoin the other and exercise Task 3's retry race using `converse_block_fail` followed by success. Release workers and reap test processes in teardown.
 
 ```python
 assert run_writer_active(run) and kit.launches("item0") == 1
@@ -153,11 +153,28 @@ assert executor_done.wait(timeout=60)
 assert project(run).status == "completed"
 ```
 
-- [ ] Run `pytest -q tests/test_live_join.py -k disconnect_then_rejoin`. Expect unknown `--join`.
-- [ ] Reject nonterminals, dry runs and either explicit chat flag before spawning. Give the child its own OS session, disconnected stdin, private logs and both locks. Report errors or identity and logs over a private startup channel at `publish_run_authority`. Print rejoin instructions before attachment and on attachment failure.
-- [ ] Follow only a unique outer entry lead when its first program turn starts. Preserve manual focus. Test absent, ambiguous and unused leads without synthetic turns. Restore terminal settings and release input on EOF, detach, Ctrl-C or loss. Clean detach returns zero. While attached propagate executor exit.
-- [ ] Run `pytest -q tests/test_live_join.py tests/test_launch_and_messages.py tests/test_run_lock.py`. Require progress with a client attached and after terminal loss.
-- [ ] Commit `feat: detach the workflow executor from its launching navigator`.
+- [x] Run `pytest -q tests/test_live_join.py -k disconnect_then_rejoin`. Expect unknown `--join`.
+- [x] Reject nonterminals, dry runs and either explicit chat flag before spawning. Give the child its own OS session, disconnected stdin, private logs and both locks. Report errors or identity and logs over a private startup channel at `publish_run_authority`. Print rejoin instructions before attachment and on attachment failure.
+- [x] Follow only a unique outer entry lead when its first program turn starts. Preserve manual focus. Test absent, ambiguous and unused leads without synthetic turns. Restore terminal settings and release input on EOF, detach, Ctrl-C or loss. Clean detach returns zero. While attached propagate executor exit.
+- [x] Run `pytest -q tests/test_live_join.py tests/test_launch_and_messages.py tests/test_run_lock.py`. Require progress with a client attached and after terminal loss.
+- [x] Commit `feat: detach the workflow executor from its launching navigator`.
+
+**Evidence** — The launcher at `2408d57f7` passed the disconnect, same-terminal
+rejoin, signal, streaming, preflight and exit checks. Review caught a
+false focus when a worker asked a responder that had no program turn.
+The regression failed before `b2b83eae3` and then passed. The writer's
+reservation now proves the exact agent even on a failed first turn.
+The reviewer approved, and 129 tests passed across joins, controls,
+sessions and agent turns, including `test_managed_routes` with the L1
+admission fix.
+
+The first coordinator rehearsal hung because the test reader retained
+a blocking descriptor on an idle terminal. The silent-child regression
+and all 405 dashboard tests passed after `0e241b8e5`. With that change
+integrated at `272b04fe7`, the public CLI passed launch, hangup, rejoin,
+lead conversation, historical inspection and replay on the stand-in.
+The [installed Pi rehearsal](2026-12-26-live-provider-compatibility.md#launched-navigator-through-pi)
+also passed. Native access is separate.
 
 ### Task 5. Qualify optional adapter actions separately
 
