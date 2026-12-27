@@ -121,7 +121,7 @@ assert changed == raw[:node.start] + replacement_expression + raw[node.end:]
 
 **Interfaces** — Add `edit_expression(original: bytes) -> bytes` in `live_edit.py`. Pass its output to Task 3's splice, then rebuild through Task 1 and regenerate the Task 2 index.
 
-- [ ] In `test_editor_save`, use executable stand-ins with quoted arguments, atomic replacement and a symlink swap.
+- [x] In `test_editor_save`, use executable stand-ins with quoted arguments, atomic replacement and a symlink swap.
 
 ```python
 assert edit_expression(original) == saved
@@ -130,11 +130,13 @@ with pytest.raises(ValueError):
     edit_expression(unsafe_case)
 ```
 
-- [ ] Run `pytest -q tests/test_live_editor.py`. Expect missing editor.
-- [ ] Offer **Edit expression** only for authorized selections with a snapshot. Otherwise show inspection and offline guidance. Open just the selected bytes in a private directory outside provider worktrees and run directories. Choose `$VISUAL`, then `$EDITOR`, then `vi`. Use `shlex.split` and argv. Reopen without following links, require a regular UTF-8 file whose encoded command fits the writer's 64 KiB frame limit and reject failed exits. Clean up and restore the terminal on every exit.
-- [ ] Rebuild the entire graph locally without holding dispatch. Preserve entry, target, representation, inputs, interpreter pins, frozen bindings, external manifests and execution policy. Reject added imports, configuration drift and expanded permissions. Keep errors local. For unchanged program digests offer separate diff export only.
-- [ ] Require `pytest -q tests/test_live_editor.py tests/test_live_source.py` to pass including invalid bytes, oversize, editor failure, shell metacharacters and zero preview launches.
-- [ ] Commit `feat: preview private expression edits in the navigator`.
+- [x] Run `pytest -q tests/test_live_editor.py`. Expect missing editor.
+- [x] Offer **Edit expression** only for authorized selections with a snapshot. Otherwise show inspection and offline guidance. Open just the selected bytes in a private directory outside provider worktrees and run directories. Choose `$VISUAL`, then `$EDITOR`, then `vi`. Use `shlex.split` and argv. Reopen without following links, require a regular UTF-8 file whose encoded command fits the writer's 64 KiB frame limit and reject failed exits. Clean up and restore the terminal on every exit.
+- [x] Rebuild the entire graph locally without holding dispatch. Preserve entry, target, representation, inputs, interpreter pins, frozen bindings, external manifests and execution policy. Reject added imports, configuration drift and expanded permissions. Keep errors local. For unchanged program digests offer separate diff export only.
+- [x] Require `pytest -q tests/test_live_editor.py tests/test_live_source.py` to pass including invalid bytes, oversize, editor failure, shell metacharacters and zero preview launches.
+- [x] Commit `feat: preview private expression edits in the navigator`.
+
+**Evidence** — `53c1b86d1` added private selection, edit and source diff preview. The first 96 integration cases passed. Independent review and coordinator reproductions caught a stale private selection after queued input and an unchecked change to the evidence passed to a reviewer. `fd9ac74c4` closes both and permits prompt changes inside a guard without changing the evidence. Re-review approved. The expanded check passed 221 cases. A coordinator used Vi and Neovim in noninteractive edit mode through a real navigator pseudoterminal. Each changed only the copy, showed both versions, restored terminal settings, removed its temporary file and left the run, checkout and call count unchanged. A queued selection after switching views or losing the pinned companion returned to ordinary history. Unproven changes to computed authority can still refuse. Publication is separate.
 
 ### Task 5. Hold dispatch and prove full reuse
 
