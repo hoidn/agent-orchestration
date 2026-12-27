@@ -75,6 +75,25 @@ def response(command, fault, sid, path, entries, messages):
     return {}
 
 
+def turn_messages(text, answer, fault):
+    user = {"role": "user", "content": text}
+    if not fault.startswith("patch"):
+        return [user, answer]
+    patch = {"role": "system", "content": "", "timestamp": 1798290000000,
+             "sections": {"cwd": f"<cwd>\n{Path.cwd()}\n</cwd>"}}
+    if fault == "patch-extra":
+        patch["sections"]["instructions"] = "unexpected"
+    if fault == "patch-dir":
+        patch["sections"]["cwd"] = f"<cwd>\n{Path.cwd().parent}\n</cwd>"
+    if fault == "patch-time":
+        patch["timestamp"] = True
+    if fault == "patch-late":
+        return [user, patch, answer]
+    if fault == "patch-twice":
+        return [patch, patch, user, answer]
+    return [patch, user, answer]
+
+
 def respond(path, entries, messages, text, fault):
     answer = {"role": "assistant", "stopReason": "stop", "provider": "openai-codex", "model": "gpt-6-luna",
               "content": [{"type": "text", "text": "amethyst reply"}],
@@ -86,16 +105,26 @@ def respond(path, entries, messages, text, fault):
     emit({"type": "agent_start"})
     if fault == "tool":
         emit({"type": "tool_execution_start", "toolName": "write", "toolCallId": "unexpected"})
-    for message in ({"role": "user", "content": text}, answer):
-        emit(dict(type="message_start", message=message))
-        native = dict(message, content="changed") if fault == "unbound" and message["role"] == "user" else message
+    emit({"type": "turn_start"})
+    turn = turn_messages(text, answer, fault)
+    for message in turn:
+        started = dict(message, timestamp=0) if fault == "patch-start" and message["role"] == "system" else message
+        emit(dict(type="message_start", message=started))
+        native = message
+        if fault == "unbound" and message["role"] == "user":
+            native = dict(message, content="changed")
+        if fault == "patch-native" and message["role"] == "system":
+            native = dict(message, timestamp=0)
+        if fault == "patch-user" and message["role"] == "user":
+            native = dict(message, timestamp=0)
         entry = dict(type="message", id=uuid4().hex[:8], parentId=entries[-1]["id"], message=native)
         entries.append(entry)
         messages.append(message)
         with path.open("a") as stream:
             stream.write(json.dumps(entry) + "\n")
         emit(dict(type="message_end", message=message))
-    emit(dict(type="agent_end", messages=messages[-2:]))
+    emit(dict(type="turn_end", message=answer))
+    emit(dict(type="agent_end", messages=turn))
     emit(dict(type="agent_settled", aborted=fault == "aborted"))
 
 

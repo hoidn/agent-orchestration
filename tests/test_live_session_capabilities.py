@@ -204,13 +204,15 @@ def fork_pty(run, turn):
     return joined(run.parents[2], run, turn.key)
 
 
-@pytest.mark.parametrize("completed", ["ordinary", "omitted-lf", "continued"], indirect=True)
-def test_confirmation_and_unchanged_replay(completed):
+@pytest.mark.parametrize("completed", ["ordinary", "omitted-lf", "continued", "patch"], indirect=True)
+def test_confirmation_and_unchanged_replay(completed, request):
     run, path = completed
     root = run.parents[2]
     turn = selected(run)
     original = path.read_bytes()
     prior_calls = captures(root)
+    if request.node.callspec.params["completed"] == "patch":
+        (root / "fault").write_text("patch")
     before = _tree_bytes(run)
     with fork_pty(run, turn) as client:
         client.wait_for(b"> ")
@@ -367,7 +369,9 @@ def test_recovery_cannot_backfill_checkpoint(tmp_path, monkeypatch):
     assert "checkpoint" not in original["proof"]
 
 
-@pytest.mark.parametrize("fault", ["aborted", "usage", "tool", "identity", "unbound", "broken-block"])
+@pytest.mark.parametrize("fault", ["aborted", "usage", "tool", "identity", "unbound", "broken-block",
+                                   "patch-extra", "patch-dir", "patch-time", "patch-late", "patch-twice",
+                                   "patch-start", "patch-native", "patch-user"])
 def test_failed_separate_turn_stops_without_replay(completed, fault):
     run, path = completed
     root = run.parents[2]

@@ -11,6 +11,7 @@ import tempfile
 from time import monotonic
 from uuid import uuid4
 
+from ...workflow.run_ref.contracts import canonical_json_bytes
 from ...workflow.workspace_files import WorkspaceFiles
 from ..native_store import PI_CHECKPOINT_MAX_BYTES
 from ..usage import usage_from_stdout
@@ -22,6 +23,22 @@ from .transport import PiJsonAccumulator, parse_pi_event
 def _require(condition):
     if not condition:
         raise ValueError("Pi clone verification failed")
+
+
+def _check_message(messages, started, message, text, cwd):
+    """Pi may report its new cwd once before consuming the fork prompt."""
+    role = message["role"]
+    if role == "system":
+        _require(not messages and canonical_json_bytes(started) == canonical_json_bytes(message))
+        _require(set(message) == {"role", "content", "timestamp", "sections"}
+                 and message["content"] == "" and type(message["timestamp"]) is int
+                 and message["sections"] == {"cwd": f"<cwd>\n{cwd}\n</cwd>"})
+    elif role == "user":
+        _require(not messages or messages[-1]["role"] == "system")
+        _require(_submitted_text(dict(type="message", message=message)) == text)
+    else:
+        _require(role == "assistant" and messages and messages[-1]["role"] == "user" and _reply_text(message))
+    messages.append(message)
 
 
 def _environment(directory, sessions):
@@ -152,20 +169,22 @@ class _Clone:
         recheck()
         _require(not select.select([self.child.stdout], [], [], 0)[0])
         self._send("prompt", identifier, message=text)
-        reply, usage = self._completion(state, text, identifier)
+        messages, usage = self._completion(state, text, identifier)
         raw, active = self._inspect(self._request("get_state")[1])
-        _require(raw.startswith(idle) and len(active) == len(self.records) + 1)
-        user, assistant = active[-2][1], active[-1][1]
-        _require(_submitted_text(user) == text and _reply_text(assistant["message"]) == reply
-                 and assistant["message"]["provider"] == "openai-codex"
-                 and assistant["message"]["model"] == self.policy["model"])
-        return reply, usage
+        _require(raw.startswith(idle))
+        added = [row for _, row in active[len(self.records) - 1:]]
+        _require(all(row["type"] == "message" for row in added))
+        _require(canonical_json_bytes([row["message"] for row in added]) == canonical_json_bytes(messages))
+        assistant = messages[-1]
+        _require(assistant["provider"] == "openai-codex" and assistant["model"] == self.policy["model"])
+        return _reply_text(assistant), usage
 
     def _completion(self, state, text, identifier):
         codec = PiJsonAccumulator()
         stream = bytearray(state)
         codec.feed(state)
-        prompt = False
+        messages = []
+        started = None
         while not codec.snapshot().terminal_seen:
             raw, event = self._next()
             stream.extend(raw)
@@ -175,19 +194,17 @@ class _Clone:
             kind = event["type"]
             if kind == "response":
                 _require(event.get("id") == identifier and event.get("command") == "prompt")
-            elif kind == "message_end" and event["message"]["role"] == "user":
-                _require(not prompt and _submitted_text(dict(type="message", message=event["message"])) == text)
-                prompt = True
+            elif kind == "message_start":
+                started = event["message"]
             elif kind == "message_end":
-                message = event["message"]
-                _require(prompt and message.get("role") == "assistant" and _reply_text(message))
+                _check_message(messages, started, event["message"], text, self.source.parent / "work")
+                started = None
             elif kind == "agent_settled":
                 _require(event.get("aborted", False) is False)
             else:
-                _require(kind in {"agent_start", "agent_end", "turn_start", "turn_end", "message_start",
-                                  "message_update"})
+                _require(kind in {"agent_start", "agent_end", "turn_start", "turn_end", "message_update"})
         result, error = codec.finalize(expected_session_id=self.sid, require_terminal=True)
-        _require(error is None and prompt and result["turns_completed"] == 1 and result["last_assistant_text"])
+        _require(error is None and result["turns_completed"] == 1 and result["last_assistant_text"])
         usage = usage_from_stdout(self.store.metadata_mode, bytes(stream), model=self.policy["model"])
         _require(usage.get("complete") is True and [r["model"] for r in usage["rows"]] == [self.policy["model"]])
-        return result["last_assistant_text"], usage["rows"][0]["tokens"]
+        return messages, usage["rows"][0]["tokens"]

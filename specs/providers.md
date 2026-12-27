@@ -2364,9 +2364,12 @@ completed tool-free managed Pi agent turn with a
 must be complete and have no active writer. The adapter checks a unique
 regular file under its configured session root, the full bytes, the header
 identity, the exact successor of the recorded predecessor, the attempt
-marker, prompt and reply. Missing or changed evidence, a linked or
-relocated file, and additional rows preclude the action. The navigator
-never truncates a later history.
+marker, prompt and reply. It verifies the complete `prompt.txt` against
+the committed input digest. Pi 1.10.0 may omit one final LF from the
+native user text. Every other byte must match. A continuation needs its
+predecessor's checkpoint and the same bytes through that closed position.
+Missing or changed evidence, a linked or relocated file, and additional
+rows preclude the action. The navigator never truncates a later history.
 
 After explicit confirmation of context disclosure and separate provider
 spend, the adapter starts `pi --mode rpc --fork FILE` with a private copy,
@@ -2387,6 +2390,15 @@ stable identity and closed successor before displaying a reply. A refused
 or uncertain dispatch ends the fork without a retry. The private session
 is discarded on exit. No workflow budget, result, journal or native
 source changes through this route.
+
+Pi 1.10.0 may emit one system message before the new user message to
+record the clone's private working directory. Its start and end must
+match. The message has exactly the system role, empty content, an integer
+timestamp and a single `cwd` section containing the absolute private
+directory between `<cwd>` and `</cwd>` on separate lines. The closed
+file must retain the entire idle clone and append exactly the observed
+messages in order. These comprise the optional directory update, one
+user message and one assistant reply.
 
 The scoped Pi lead, ordinary session continuation, Codex and agy lack
 this proof. Managed profiles have no separately attachable native viewing
