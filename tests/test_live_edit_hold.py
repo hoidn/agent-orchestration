@@ -34,7 +34,7 @@ def _arm_editor(root, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(root.parent))
 
 
-def _draft(root, run, operator):
+def _draft(root, run, operator, *, editor_open=None):
     selected, = [node for node in project(run, workspace=root).nodes if node.selected_bytes == b'"future"']
     operator.wait_for(b"> ")
     operator.write(b"expressions\n")
@@ -42,6 +42,9 @@ def _draft(root, run, operator):
     operator.write(b"select " + selected.key.encode() + b"\n")
     operator.wait_for(b"Edit expression")
     operator.write(b"edit\n")
+    if editor_open is not None:
+        wait((root / "opened").is_file)
+        editor_open()
     operator.wait_for(b"Private preview")
 
 
@@ -85,13 +88,13 @@ def test_serial_owner_holds_before_second_launch(tmp_path, monkeypatch, finish):
                 operator.kill()
             else:
                 operator.write(b"cancel\n" if finish == "cancel" else b"confirm " + token + b"\n")
-                operator.wait_for(b"cancelled" if finish == "cancel" else b"installation unavailable")
+                operator.wait_for(b"cancelled" if finish == "cancel" else b"Edit applied")
                 operator.write(b"quit\n")
                 assert operator.finish() == 0
         finished(proc)
     assert len((root / "calls.log").read_text().splitlines()) == 2
     assert (root / "main.orc").read_bytes() == source
-    assert not any(row["record"] == "rebased" for row in rows(run))
+    assert sum(row["record"] == "rebased" for row in rows(run)) == (finish == "confirm")
 
 
 def test_parallel_siblings_and_human_input_drain_before_hold(tmp_path, monkeypatch):
@@ -165,10 +168,25 @@ def _confirmation_result(request):
     return wait(ready)
 
 
-@pytest.mark.parametrize("tamper", ["config", "journal"])
+@pytest.mark.parametrize("tamper", ["config", "journal", "late-config"])
 def test_confirmation_rechecks_external_configuration_and_prefix(tmp_path, monkeypatch, tamper):
     args = _serial(tmp_path, monkeypatch)
-    with launch(tmp_path, *args) as proc:
+    hook = '''
+from pathlib import Path
+from threading import current_thread, main_thread
+from orchestrator.workflow.evaluated import rebase
+compute = rebase.compute_plan
+def tamper(*args, **kwargs):
+    plan = compute(*args, **kwargs)
+    if kwargs.get("full_reuse") and current_thread() is main_thread():
+        with Path("providers.json").open("a") as stream:
+            stream.write("\\n")
+        Path("late-change").touch()
+    return plan
+rebase.compute_plan = tamper
+'''
+    invocation = _launch_hook(tmp_path, args, hook) if tamper == "late-config" else launch(tmp_path, *args)
+    with invocation as proc:
         run = run_dir(tmp_path)
         wait((tmp_path / "calls.log").is_file)
         generation, selection = _selection(tmp_path, run)
@@ -179,7 +197,7 @@ def test_confirmation_rechecks_external_configuration_and_prefix(tmp_path, monke
             if tamper == "config":
                 with (tmp_path / "providers.json").open("a") as stream:
                     stream.write("\n")
-            else:
+            elif tamper == "journal":
                 memo = run / "memo.jsonl"
                 raw = memo.read_bytes()
                 updated = re.sub(rb'"time":([0-9]+)\.[0-9]+', rb'"time":\1.0', raw, count=1)
@@ -190,6 +208,8 @@ def test_confirmation_rechecks_external_configuration_and_prefix(tmp_path, monke
             assert reply["state"] == "refused", reply
             if tamper == "journal":
                 assert reply["code"] == "live_edit_stale"
+            if tamper == "late-config":
+                assert (tmp_path / "late-change").is_file()
         finished(proc)
     assert not any(row["record"] == "rebased" for row in rows(run))
 
@@ -458,12 +478,10 @@ live_edit.monotonic = lambda: float(Path("clock").read_text())
 @pytest.mark.parametrize("action", ["finish", "cancel"])
 def test_slow_confirmation_keeps_poll_and_cancel_available(tmp_path, monkeypatch, action):
     args = _serial(tmp_path, monkeypatch)
-    if action == "cancel":
-        (tmp_path / "record-install").touch()
     hook = '''
 from pathlib import Path
 from time import monotonic, sleep
-from orchestrator.workflow.evaluated import live_control, live_edit
+from orchestrator.workflow.evaluated import live_edit
 build = live_edit.Hold._build
 def gate(hold, proposal):
     if proposal.proof is not None:
@@ -473,11 +491,6 @@ def gate(hold, proposal):
             sleep(.01)
     return build(hold, proposal)
 live_edit.Hold._build = gate
-if Path("record-install").exists():
-    init = live_control.Listener.__init__
-    def listener_with_installer(listener, coordinator, **kwargs):
-        init(listener, coordinator, **kwargs, install_edit=lambda *_: Path("installed").touch())
-    live_control.Listener.__init__ = listener_with_installer
 '''
     with _launch_hook(tmp_path, args, hook) as proc:
         run = run_dir(tmp_path)
@@ -496,10 +509,9 @@ if Path("record-install").exists():
                 wait(lambda: len(calls.read_text().splitlines()) == 2)
             (tmp_path / "finish-confirmation").touch()
             if action == "finish":
-                assert _confirmation_result(request)["state"] == "unavailable"
+                assert _confirmation_result(request)["state"] == "applied"
         finished(proc)
-    assert not (tmp_path / "installed").exists()
-    assert not any(row["record"] == "rebased" for row in rows(run))
+    assert sum(row["record"] == "rebased" for row in rows(run)) == (action == "finish")
 
 
 @pytest.mark.parametrize("barrier", ["child", "setup"])

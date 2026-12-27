@@ -429,6 +429,8 @@ def _project_history(authority, snapshot, workspace, *, active, status, edit_fil
                 reservation = snapshot.live.turns.get((entry.data["identity"], entry.data["attempt"]))
                 history.start(revision.start(entry), reservation)
             else:
+                if authority.source_lineage and entry.data["scope"] not in snapshot.live.scope_closes:
+                    revision = revisions[-1]
                 leads.append(revision.lead(entry, snapshot, history))
         else:
             history.apply(entry)

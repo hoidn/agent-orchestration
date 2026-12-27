@@ -1,17 +1,30 @@
-"""Full-prefix live edit planning against pinned runs, without publication or dispatch."""
+"""Full-prefix live edit planning and publication against pinned runs."""
 
 from dataclasses import replace
+from hashlib import sha256
 import json
+import re
 import sys
+from uuid import uuid4
 
 import pytest
 
-from orchestrator.workflow.evaluated import live_edit
+from orchestrator.workflow.evaluated import live_control, live_edit
+from orchestrator.workflow.evaluated.authority import RunAuthorityError, load_run_authority, program_artifact_name
+from orchestrator.workflow.evaluated.effect_inputs import _resolve_provider_effect_input
 from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter, PiRestricted
 from orchestrator.workflow.evaluated.live_sessions import _inspection
+from orchestrator.workflow.evaluated.live_source import rebuild, source_artifact_name
+from orchestrator.workflow.evaluated.machine import site_classes
+from orchestrator.workflow.evaluated.memo import MemoError, read_memo
 from orchestrator.workflow.evaluated.rebase import PlanRefusal, compute_plan
 from orchestrator.workflow.evaluated.replay import discover_prefix
-from tests.test_live_cli import ARGS, LEAD, WORK, finished, launch, poll, run_dir, send, setup, wait, worker
+from tests.stand_in_kit import RUN, build_kit, call_processes, start_cli
+from tests.test_live_cli import ARGS, LEAD, WORK, finished, launch, poll, rows, run_dir, send, setup, wait, worker
+from tests.test_live_codex import requests
+from tests.test_live_edit_hold import _arm_editor, _await_preview, _confirmation_result, _draft, _launch_hook, _selection
+from tests.test_live_join import joined
+from tests.test_live_pi import captures
 from tests.test_workflow_evaluated_invalidate import _tree_bytes
 from tests.test_workflow_evaluated_prompt_edit_continue import SHIM, _fixture, _orchestrator
 
@@ -37,6 +50,228 @@ def _truncate(run, boundary):
 def _select(view, token):
     row, = [n for n in view.nodes if n.edit_origin and n.selected_bytes == token]
     return row
+
+
+def _edit_kit(root, monkeypatch):
+    kit = build_kit(root, ("claude", "claude"))
+    (kit.ws / "bin").symlink_to(kit.bin, target_is_directory=True)
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    source = kit.ws / "main.orc"
+    helper = kit.ws / "helper.orc"
+    helper.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule helper) (export serial-prompt Report)
+      (defpath Report :kind relpath :under "reviews" :must-exist true)
+      (defprompt serial-prompt (:fills) -> Report "future"))''')
+    source.write_text(source.read_text().replace("(export run)", "(import helper :only (serial-prompt Report)) (export run)")
+                      .replace('  (defpath Report :kind relpath :under "reviews" :must-exist true)\n', "")
+                      .replace(':prompt prompts.serial :inputs (task reports)\n        :model "stand-in" :effort "low" :returns Report',
+                               ':prompt (serial-prompt) :model "stand-in" :effort "low"'))
+    _arm_editor(kit.ws, monkeypatch)
+    kit.plan({"item0": "converse_block", "item1": "converse_block"})
+    return kit, (source, helper)
+
+
+def _public_preview(kit, run, operator):
+    _draft(kit.ws, run, operator, editor_open=lambda: kit.release("item1"))
+    operator.write(b"propose\n")
+    operator.wait_for(b"draining")
+    kit.release("item0")
+    operator.wait_for(b"Final preview")
+    return re.search(rb"confirm (edit-[0-9a-f]{64})", operator.output)[1]
+
+
+def test_apply_once(tmp_path, monkeypatch):
+    kit, files = _edit_kit(tmp_path, monkeypatch)
+    original = tuple(path.read_bytes() for path in files)
+    hook = '''
+from pathlib import Path
+from tests.test_live_cli import wait
+from orchestrator.workflow.evaluated import views
+publish = views.publish_evaluated_view
+def pause(authority, entry, **kwargs):
+    result = publish(authority, entry, **kwargs)
+    if entry.data['record'] == 'rebased':
+        Path('published').touch()
+        wait(Path('release-publication').is_file)
+    return result
+views.publish_evaluated_view = pause
+'''
+    with _launch_hook(kit.ws, (*RUN, "--editable"), hook) as proc:
+        run = run_dir(kit.ws)
+        kit.wait_started("item0", "item1", process=proc)
+        with joined(kit.ws, run) as operator:
+            token = _public_preview(kit, run, operator)
+            with _inspection(run, kit.ws, edits=True) as (capture, view):
+                candidate, plan = live_edit.preview_plan(
+                    capture, kit.ws, _select(view, b'"future"'), b'"replacement"')
+                frontier, = plan.reuse.frontiers
+                assert len(plan.kept) == 2
+                retained = dict(capture.snapshot.active_commits)
+                header = (run / "run.json").read_bytes()
+                base = capture.authority.source_bundle.revision
+            operator.write(b"confirm " + token + b"\n")
+            published = kit.ws / "published"
+            wait(lambda: published.is_file() or proc.poll() is not None)
+            assert published.is_file() and kit.launches("serial") == 0
+            operator.kill()
+            (kit.ws / "release-publication").touch()
+        finished(proc)
+    for name in ("item0", "item1", "serial"):
+        assert kit.launches(name) == 1
+    assert call_processes(kit) == []
+    changed, = [row for row in rows(run) if row["record"] == "rebased"]
+    assert changed["source_revision"] == candidate.bundle.revision
+    assert changed["parent_source_revision"] == base
+    assert changed["program_digest"] == candidate.program.digest
+    assert (run / "run.json").read_bytes() == header
+    assert tuple(path.read_bytes() for path in files) == original
+    with _inspection(run, kit.ws) as (capture, view):
+        assert view.revision == candidate.program.digest
+        assert all(capture.snapshot.active_commits[identity] == original for identity, original in retained.items())
+        serial = capture.snapshot.active_commits[frontier.identity]
+        wanted = _resolve_provider_effect_input(capture.authority, frontier.node, frontier.operands,
+            frontier.identity, kit.ws, frontier.reader, serial, serial.data["result_path"], None)
+    assert sha256(kit.sent_as_digested("serial")).digest() == sha256(wanted.digested_prompt.encode()).digest()
+    before = (run / "memo.jsonl").read_bytes()
+    finished(start_cli(kit, "resume", run.name, "--no-chat"))
+    assert (run / "memo.jsonl").read_bytes() == before
+    for name in (source_artifact_name(candidate.bundle.revision), program_artifact_name(candidate.program.digest)):
+        artifact = run / name
+        backed_up = tmp_path / name
+        artifact.rename(backed_up)
+        artifact.symlink_to(backed_up)
+        try:
+            with start_cli(kit, "resume", run.name, "--no-chat") as proc:
+                _, stderr = proc.communicate(timeout=10)
+                assert proc.returncode == 2 and "memo_inconsistent" in stderr, stderr
+        finally:
+            artifact.unlink()
+            backed_up.rename(artifact)
+    assert [kit.launches(name) for name in ("item0", "item1", "serial")] == [1, 1, 1]
+
+
+def _lead_switch(root, run, directory, original, replacement):
+    owner, selection = _selection(root, run, original)
+    with live_control.edit_client(run, owner, uuid4().hex) as edit:
+        assert edit("hold", selection, replacement)["state"] == "draining"
+        (root / directory / "release").touch()
+        preview = _await_preview(edit)
+        assert edit("confirm", payload=preview["token"])["state"] == "confirming"
+        applied = _confirmation_result(edit)
+        assert applied["state"] == "applied", applied
+    return applied
+
+
+def _idle(root, run, directory):
+    wait((root / directory / "ready").is_file)
+    live = poll(root, run, lambda data: data["scopes"] and data["scopes"][0]["actions"])
+    return live["generation"], live["scopes"][0]
+
+
+def _converse_and_wait(root, run, scope, nonce):
+    assert send(root, run, "converse", scope["key"], "Continue", nonce=nonce)["disposition"] == "queued"
+    latest = poll(root, run, lambda live: live["scopes"][0]["actions"]
+                  and live["scopes"][0]["predecessor"] != scope["predecessor"])
+    return latest["scopes"][0]
+
+
+def _refuse_bad_lineage(root, run, authority):
+    from orchestrator.cli.commands.evaluated import _resume_build_request
+
+    journal = run / "memo.jsonl"
+    raw = journal.read_bytes()
+    history = rows(run)
+    first, second = [row for row in history if row["record"] == "rebased"]
+    try:
+        journal.write_bytes(raw[:authority.source_lineage[0][0]])
+        with pytest.raises(MemoError, match="verified source ancestry"):
+            read_memo(journal, site_classes(authority.program), authority=authority)
+
+        first["parent_source_revision"] = "sha256:" + "0" * 64
+        journal.write_text("".join(json.dumps(row) + "\n" for row in history))
+        with pytest.raises(RunAuthorityError, match="source ancestry"):
+            load_run_authority(run)
+
+        first.pop("parent_source_revision")
+        source = first.pop("source_revision")
+        journal.write_text("".join(json.dumps(row) + "\n" for row in history))
+        with pytest.raises(RunAuthorityError, match="source ancestry"):
+            load_run_authority(run)
+        first.update(parent_source_revision=authority.header["source_revision"], source_revision=source)
+
+        base = authority.source_bundle
+        forged = base.sources[base.entry].replace(b'"future"', b'"replacement"').replace(
+            b"(initial (lead (draft-work :brief brief)))", b'(initial (lead (draft-work :brief "sabotage")))')
+        bundle = replace(base, sources={**base.sources, base.entry: forged})
+        candidate = rebuild(_resume_build_request(authority.header, root, None), bundle).program
+        assert candidate.sites == authority.program.sites
+        assert live_edit.live_source._execution_policy(candidate) == live_edit.live_source._execution_policy(authority.program)
+        (run / source_artifact_name(bundle.revision)).write_bytes(bundle.artifact())
+        (run / program_artifact_name(candidate.digest)).write_text(candidate.artifact())
+        first.update(source_revision=bundle.revision, program_digest=candidate.digest)
+        second["parent_source_revision"] = bundle.revision
+        journal.write_text("".join(json.dumps(row) + "\n" for row in history))
+        assert load_run_authority(run).program.digest == authority.program.digest
+        with pytest.raises(MemoError, match="invalid source switch.*retained position, declaration or binding changed"):
+            with _inspection(run, root):
+                pytest.fail("invalid intermediate source switch was accepted")
+    finally:
+        journal.write_bytes(raw)
+
+
+def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypatch):
+    root = tmp_path
+    setup(root, monkeypatch, f'''(let* ((lead {LEAD})) (with-lead lead
+        (let* ((initial (lead (draft-work :brief brief)))
+               (one (parallel ((actor :workspace "one" {WORK})) actor))
+               (two (parallel ((actor :workspace "two" {WORK})) actor))
+               (three (parallel ((actor :workspace "three" {WORK})) actor)))
+          (lead (draft-work :brief "future")))))''')
+    for directory in ("one", "two", "three"):
+        worker(root / directory, pause=True, result=directory)
+    original = (root / "live.orc").read_bytes()
+    with launch(root, *ARGS, "--editable") as proc:
+        run = run_dir(root)
+        _, start = _idle(root, run, "one")
+        first_nonce, second_nonce = uuid4().hex, uuid4().hex
+        start = _converse_and_wait(root, run, start, first_nonce)
+        first = _lead_switch(root, run, "one", b'"future"', '"replacement"')
+        generation, middle = _idle(root, run, "two")
+        assert middle["scope"] == start["scope"] and middle["predecessor"] == start["predecessor"]
+        assert middle["selection"] != start["selection"] and middle["key"] != start["key"]
+        stale = live_control.Control(generation, uuid4().hex, "converse", start["key"], "Stale",
+                                     predecessor=start["predecessor"])
+        assert live_control.submit(run, stale).disposition == "stale"
+        assert send(root, run, "converse", middle["key"], "Duplicate", nonce=first_nonce)["disposition"] == "rejected"
+        middle = _converse_and_wait(root, run, middle, second_nonce)
+        second = _lead_switch(root, run, "two", b'"replacement"', '"future"')
+        _, final = _idle(root, run, "three")
+        assert final["predecessor"] == middle["predecessor"] and final["selection"] not in {start["selection"], middle["selection"]}
+        _converse_and_wait(root, run, final, uuid4().hex)
+        (root / "three/release").touch()
+        finished(proc)
+    with _inspection(run, root, controls=True) as (capture, view):
+        snapshot, authority = capture.snapshot, capture.authority
+        lead, = [node for node in view.nodes if node.kind == "lead"]
+        assert lead.status == "closed" and "converse" not in lead.actions
+        assert len(snapshot.live.scopes) == len(snapshot.live.scope_closes) == 1
+        base = authority.header
+        assert second["program"] == base["program_digest"] != first["program"]
+        assert second["revision"] == base["source_revision"] != first["revision"]
+        services = [entry for entry in snapshot.live.turns.values() if entry.data.get("service_input")]
+        assert [entry.data["activation"].rsplit(" / ", 1)[-1] for entry in services] == [f"operator[{i}]" for i in range(3)]
+        for entry, revision in zip(services, (second, first, second), strict=True):
+            attempt = entry.data["activation"], entry.data["attempt"]
+            assert authority.program_at(entry.offset).digest == snapshot.live.bindings[attempt].revision == revision["program"]
+        old_keys = [node.key for node in view.nodes if node.kind == "attempt"]
+    assert len(captures(root)) == 5
+    assert all(sum(row["method"] == "turn/start" for row in requests(root / name)) == 1 for name in ("one", "two", "three"))
+    assert (root / "live.orc").read_bytes() == original
+    result = _orchestrator(root, "resume", run.name)
+    assert result.returncode == 0, result.stderr
+    with _inspection(run, root) as (_, view):
+        assert [node.key for node in view.nodes if node.kind == "attempt"] == old_keys
+    _refuse_bad_lineage(root, run, authority)
 
 
 def _plan(capture, workspace, source):

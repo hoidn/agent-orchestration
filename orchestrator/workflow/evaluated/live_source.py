@@ -155,6 +155,13 @@ def verified_source(read_artifact, revision: str) -> SourceBundle:
         raise RunAuthorityError(f"invalid source bundle: {exc}") from exc
 
 
+def check_source_transition(previous: SourceBundle, current: SourceBundle) -> None:
+    """A switch edits one authorized file within the same pinned recipe and graph."""
+    changed = {path for path, raw in current.sources.items() if previous.sources.get(path) != raw}
+    if replace(current, sources=previous.sources) != previous or len(changed) != 1 or not changed <= previous.editable:
+        raise RunAuthorityError("source switch changes its pinned recipe, graph or read-only source")
+
+
 def publish_source(run_files, bundle: SourceBundle) -> str:
     payload = bundle.artifact()
     revision = _digest(payload)
@@ -190,14 +197,18 @@ def _index_artifact(index: EditOriginIndex) -> bytes:
 def publish_edit_index(run_files, bundle: SourceBundle, built: ClosedProgramBuildResult) -> EditOriginIndex:
     """Publish a private companion for a new revision or restore a missing one under the writer lock."""
     index = build_edit_index(bundle, built)
-    name = edit_index_name(bundle.revision, built.program.digest)
+    store_edit_index(run_files, index)
+    return index
+
+
+def store_edit_index(run_files, index: EditOriginIndex) -> None:
+    name = edit_index_name(index.revision, index.program_digest)
     payload = _index_artifact(index)
     try:
         run_files.publish_new(name, payload)
     except FileExistsError:
         if run_files.read(name) != payload:
             raise RunAuthorityError("existing edit index differs from the pinned build")
-    return index
 
 
 def _read_origin(record, revision, file_digests, owners, sites, items):
@@ -452,6 +463,13 @@ def _execution_policy(program):
     return canonical_json_bytes(tree if dynamic else grants)
 
 
+def check_program_transition(previous, current):
+    if (any(current.tree.get(key) != previous.tree.get(key) for key in
+            ("entry", "target", "representation", "params", "defaults", "configuration", "children"))
+            or _execution_policy(current) != _execution_policy(previous)):
+        raise RunAuthorityError("candidate changes execution policy or IO authority")
+
+
 def _check_preview(capture, workspace, request, base, candidate):
     from orchestrator.cli.commands.evaluated import _checked_inputs
     from .authority import frozen_closure_baseline
@@ -468,10 +486,8 @@ def _check_preview(capture, workspace, request, base, candidate):
         raise RunAuthorityError("command interpreter changed")
     if frozen_closure_baseline(program, workspace) != authority.header.get("frozen_closures"):
         raise RunAuthorityError("frozen command evidence changed")
-    if (any(program.tree.get(key) != base.program.tree.get(key)
-            for key in ("params", "defaults", "configuration", "children"))
-            or candidate.provider_io.calls != base.provider_io.calls
-            or _execution_policy(program) != _execution_policy(base.program)):
+    check_program_transition(base.program, program)
+    if candidate.provider_io.calls != base.provider_io.calls:
         raise RunAuthorityError("candidate changes execution policy or IO authority")
     return inputs
 

@@ -38,6 +38,7 @@ from .replay import MissingCommit, _Discovery, discover_prefix
 
 if TYPE_CHECKING:
     from .live_edit import Reuse
+    from .live_source import SourceBundle
 
 logger = logging.getLogger(__name__)
 
@@ -638,28 +639,48 @@ def plan_token_argument(text: str) -> str:
 
 
 def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, workspace: Path, provider_io,
-                report=None):
+                report=None, source_bundle: SourceBundle | None = None, adapter=None, interactive=False,
+                before_write=None):
     """Accept the plan `token` names, under the run writer lock the caller holds; return the authority in force.
 
     The plan is recomputed with the full strict pass and compared with the token here, at one place, before any
     write (design §6). Then the edited program is published, or a verified artifact of its digest reused; a torn
     tail is repaired; the record is appended and synchronized; the view is published under the program in force.
+    A `source_bundle` requires full retention and the writer's `before_write` boundary check before publication.
     `report(plan)` runs once the record is durable. A failed sync, or any failure after the record, carries
     `change_in_force` ("may" or "is"): the caller stops, dispatches nothing and says so."""
-    from .resume_prefix import RESUME_EXEMPT, refuse_live_attempts
-    refuse_live_attempts(authority.run_root.name, read_memo(authority.memo_path, site_classes(authority.program),
-                                              run_files=authority.run_files),
-                         exempt=RESUME_EXEMPT, run_root=authority.run_root)   # design P2, before any write
-    plan = compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
+    live = source_bundle is not None
+    if live != (authority.source_bundle is not None) or live != (before_write is not None):
+        raise PlanRefusal("live_edit_conflict", "a pinned rebase requires the writer's source and boundary proof")
+    if live:
+        from .live_control import _owns_lock
+        from .live_source import check_source_transition
+        if authority.run_files is None or not _owns_lock(authority.run_files, os.getpid()):
+            raise PlanRefusal("live_edit_stale", "live publication requires the retained writer lock")
+        check_source_transition(authority.source_bundle, source_bundle)
+    else:
+        from .resume_prefix import RESUME_EXEMPT, refuse_live_attempts
+        snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
+        refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
+    plan = compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io,
+                        full_reuse=live, adapter=adapter, interactive=interactive)
     changed = token_difference(token, plan.token)
     if changed:
         raise _stale(authority, candidate, plan, changed)
-    entry = _write(authority, plan)
+    if live:
+        from .live_edit import require_reuse
+        require_reuse(plan)
+        before_write(plan)
+    entry = _write(authority, plan, source_bundle=source_bundle)
     from .authority import load_run_authority
     from .memo import remember_tables
 
     try:
-        current = load_run_authority(authority.run_root, header=dict(authority.header), run_files=authority.run_files)
+        current = load_run_authority(authority.run_root, run_files=authority.run_files,
+                                     header=None if live else dict(authority.header))
+        if live and (current.header != authority.header or current.source_bundle.revision != source_bundle.revision
+                     or current.program.digest != plan.program.digest):
+            raise PlanRefusal("memo_inconsistent", "published source or program differs from the accepted revision")
         remember_tables(current)
         logger.warning("[changes_accepted] %s: record %s at journal byte %d", token, plan.record, entry.offset)
         if report is not None:
@@ -716,21 +737,35 @@ def _stale(authority, candidate, plan, changed) -> PlanRefusal:
     return error
 
 
-def _write(authority, plan) -> JournalEntry:
-    """Store the program (W1, W2), repair a torn tail (W3), append and synchronize the record (W4). Any failure
-    after the program is stored carries `change_in_force = "may"`."""
+def _write(authority, plan, *, source_bundle=None) -> JournalEntry:
+    """Store pinned source if supplied and the program before appending and syncing the record (W1–W4)."""
     from . import memo
 
     files = authority.run_files
     if files is None:
         raise ValueError("accepting a plan requires the run's retained file owner")
-    snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=files)
+    snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=files, authority=authority)
+    if source_bundle is not None:
+        from . import live_edit, live_source
+        if (snapshot.tail or snapshot.complete_bytes != plan.reuse.journal_bytes
+                or live_edit._digest(snapshot) != plan.reuse.journal_digest):
+            raise PlanRefusal("live_edit_stale", "the checked journal prefix changed before publication")
     os.close(memo._open_append(authority.memo_path, files))   # a journal that cannot take the record refuses first
+    source = {} if source_bundle is None else {
+        "parent_source_revision": authority.source_bundle.revision,
+        "source_revision": live_source.publish_source(files, source_bundle),
+    }
     if plan.record == "rebased":
         _store(authority, plan.program)
-        row = {"record": "rebased", "program_digest": plan.program.digest, "from_offset": plan.cut, "time": time.time()}
+        row = {"record": "rebased", "program_digest": plan.program.digest, "from_offset": plan.cut,
+               "time": time.time(), **source}
     else:
         row = {"record": "invalidated", "from_commit": plan.cut, "time": time.time()}
+    if source_bundle is not None:
+        from .authority import _require_retained_root
+        _require_retained_root(files)
+        if files.read(authority.memo_path) != snapshot.raw:
+            raise PlanRefusal("live_edit_stale", "the checked journal prefix changed during artifact publication")
     try:
         memo.repair_torn_tail(authority.memo_path, snapshot, run_files=files)
         return memo.append_record(authority.memo_path, row, run_files=files)

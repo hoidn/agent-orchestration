@@ -267,11 +267,14 @@ def submit(run_root: Path, command: Control, *, selection=False, fresh=False) ->
 class Listener:
     """The socket worker handles only bounded I/O. The run writer alone decides."""
 
-    def __init__(self, coordinator, *, editable=False, install_edit=None):
+    def __init__(self, coordinator, *, editable=False):
         self.coordinator = coordinator
         self.files = coordinator.authority.run_files
         self.workspace = _digest(os.fspath(coordinator.context["workspace"]))
-        self.generation = _digest(uuid4().hex, self.workspace)
+        authority = coordinator.authority
+        source = authority.source_bundle
+        binding = () if source is None else (authority.program.digest, source.revision, authority.source_lineage)
+        self.generation = _digest(uuid4().hex, self.workspace, *binding)
         self.decisions = {}
         self.closing = Event()
         self.edit_socket = None
@@ -279,7 +282,7 @@ class Listener:
         self.hold = None
         if editable:
             from .live_edit import Hold
-            self.hold = Hold(self, install=install_edit)
+            self.hold = Hold(self)
         self.socket = socket.socket(socket.AF_UNIX)
         try:
             if not _owns_lock(self.files, os.getpid()):
@@ -429,9 +432,13 @@ class Listener:
         # Only an admitted command can wait for durable publication beyond the queue deadline.
         if type(value) is not int:
             ready.set()
+        if self.hold is not None and self.hold.retiring:
+            return self._retired_result(value)
         writer = getattr(self.coordinator, "live", None)
         snapshot = self.coordinator._snapshot() if writer is None else writer.snapshot()
         if type(value) is _EditMessage:
+            if getattr(self.coordinator, "replay_edit", None) is not None:
+                return dict(nonce=value.command.nonce, state="denied")
             return self.hold.submit(value.command, value.peer, snapshot)
         if type(value) is int:
             if value != snapshot.complete_bytes:
@@ -440,13 +447,22 @@ class Listener:
             if writer is not None and operator in writer.routes.operator_nonces:
                 rights["operator"] = writer.routes.operator_nonces[operator][1]
             return rights
-        if writer is None:
+        if writer is None or getattr(self.coordinator, "replay_edit", None) is not None:
             return asdict(Decision(value.nonce, "denied"))
         return asdict(self._decide(writer, snapshot, value))
+
+    def _retired_result(self, value):
+        peer, result = self.hold.finished
+        if (type(value) is _EditMessage and peer is value.peer and result["nonce"] == value.command.nonce
+                and value.command.generation == self.generation):
+            return result
+        return asdict(Decision(value.nonce, "stale")) if type(value) is Control else {}
 
     def _rights(self, writer, snapshot):
         rights = dict(generation=self.generation, allowed=[], chat=self.coordinator.context["chat"],
                       workspace=self.workspace, statuses={})
+        if getattr(self.coordinator, "replay_edit", None) is not None:
+            return rights
         if self.hold is not None:
             rights["editable"] = True
         if writer is None:
@@ -468,7 +484,8 @@ class Listener:
         if nonce in self.decisions:
             saved, initial = self.decisions[nonce]
             return initial if saved == fingerprint else Decision(nonce, "rejected")
-        if nonce in snapshot.live.actions or nonce in writer.routes.operator_nonces:
+        from .live_routing import used_operator_nonce
+        if nonce in snapshot.live.actions or nonce in writer.routes.operator_nonces or used_operator_nonce(snapshot.live, nonce):
             return Decision(nonce, "rejected")
         projection = _history(self.coordinator.authority, snapshot, self.generation)
         decision = projection.submit(writer, command)
@@ -536,7 +553,7 @@ class _Targets:
         previous = predecessor_commit(self.snapshot, agent, before_offset=close.offset if close else None)
         predecessor = None if previous is None else self.attempts[
             previous.data["identity"], previous.data["attempt"]].key
-        key = _digest(self.generation, "converse", scope, agent, entry.offset, predecessor)
+        key = _digest(self.generation, "converse", self.leads[scope].key, agent, entry.offset, predecessor)
         self.scopes[key] = dict(key=key, selection=self.leads[scope].key, scope=scope, agent=agent,
                                 predecessor=predecessor, status=self.leads[scope].status, actions=[])
 

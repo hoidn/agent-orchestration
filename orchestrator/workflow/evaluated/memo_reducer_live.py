@@ -801,6 +801,10 @@ def check_switch(reducer: _Reducer) -> None:
     from .memo_reducer_observer import check_terminal as check_observers
 
     if (reducer.terminal or reducer.pending or reducer.unsettled or reducer.suspensions
+            or reducer.deadlines.pending or reducer.deadlines.reserved.keys() - reducer.deadlines.decided.keys()
+            or any(timer.closed is None or timer.active for timer in reducer.deadlines.timers.values())
+            or any(action.disposition not in {"acknowledged", "rejected", "expired"}
+                   for action in reducer.live.actions.values())
             or reducer.live.turns.keys() != reducer.live.closes.keys()
             or reducer.live.turns.keys() != reducer.live.outcomes.keys()):
         raise _inconsistent("source switch crosses an unfinished obligation")

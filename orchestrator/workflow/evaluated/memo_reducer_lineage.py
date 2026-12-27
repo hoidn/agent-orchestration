@@ -6,8 +6,7 @@ record. `Lineage.class_at` answers for any historical row by the row's own offse
 row: an identity can change class across a record.
 
 Depends on: `memo_reducer` (row validators) and `memo_reducer_agents` (the agent rule of C8). Pure: the loaders
-(`authority.py`, `memo.read_memo`) find and verify the programs. No command writes the record yet (Phase 3b T7);
-readers accept a journal that holds one.
+(`authority.py`, `memo.read_memo`) find and verify the programs and pinned source ancestry.
 """
 
 from __future__ import annotations
@@ -19,13 +18,14 @@ from dataclasses import dataclass
 from . import memo_reducer_agents as agents
 from .live_interaction import LiveSiteClasses
 from .memo_reducer import (
-    _CLASSES, _DYNAMIC_INDEX, _decode_line, _digest, _finite_time, _inconsistent, _shape, class_in,
+    _CLASSES, _DYNAMIC_INDEX, _decode_line, _digest, _finite_time, _inconsistent, _shape, JournalEntry, class_in,
     is_coordinator_class,
 )
 
 _SITE_CLASSES = _CLASSES | {"lead_scope"}
 
 _FIELDS = {"record", "program_digest", "from_offset", "time"}
+_SOURCE_FIELDS = {"parent_source_revision", "source_revision"}
 
 
 def class_at(tables, record_offsets, offset: int, identity: str) -> str:
@@ -76,12 +76,23 @@ def fold_continues(cached, reducer) -> bool:
     )
 
 
-def apply_rebased(reducer, entry) -> None:
-    """Check the cut with every row read under its own program, apply it as a C8 range does, then switch tables."""
-    row = entry.data
-    _shape(row, _FIELDS)
+def source_switch(row) -> bool:
+    """Validate the record shape before selecting the offline or pinned source rules."""
+    source = bool(_SOURCE_FIELDS & row.keys())
+    _shape(row, _FIELDS | _SOURCE_FIELDS if source else _FIELDS)
     _digest(row["program_digest"], "program_digest")
     _finite_time(row["time"])
+    if source:
+        for field in _SOURCE_FIELDS:
+            _digest(row[field], field)
+        if row["from_offset"] is not None or row["source_revision"] == row["parent_source_revision"]:
+            raise _inconsistent("source switch requires a new pinned revision and full retention")
+    return source
+
+
+def apply_rebased(reducer, entry) -> None:
+    """Apply a checked cut as a C8 range does, then switch tables."""
+    row = entry.data
     index = len(reducer.record_offsets) + 1
     if index >= len(reducer.tables):
         raise _inconsistent("rebased record names a program whose site table was not supplied")
@@ -113,7 +124,11 @@ def _check_cut(reducer, cut) -> None:
 
 
 def rebased_records(raw: bytes, start: int = 0) -> list[tuple[int, str]]:
-    """(offset, program digest) of each complete `rebased` record from byte `start` on, in journal order.
+    return [(entry.offset, entry.data["program_digest"]) for entry in rebased_entries(raw, start)]
+
+
+def rebased_entries(raw: bytes, start: int = 0) -> list[JournalEntry]:
+    """The complete `rebased` records from byte `start` onward, in journal order.
 
     Only lines holding the text `rebased` are decoded, so a journal without it costs one scan; a torn tail is not a
     record (M3). The digest is checked before any caller turns it into a file name. A caller passes `start` only
@@ -126,7 +141,8 @@ def rebased_records(raw: bytes, start: int = 0) -> list[tuple[int, str]]:
             break
         row = _decode_line(raw[start:end + 1], start)
         if row.get("record") == "rebased":
-            records.append((start, _digest(row.get("program_digest"), "program_digest")))
+            source_switch(row)
+            records.append(JournalEntry(start, end + 1, row))
         at = raw.find(b"rebased", end)
     return records
 

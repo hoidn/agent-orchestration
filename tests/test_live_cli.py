@@ -442,7 +442,7 @@ def test_expired_queued_control_has_no_effect(tmp_path):
 
     with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
         queue = Queue()
-        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files),
+        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files, source_bundle=None),
                                       context={"workspace": tmp_path}, queue=queue)
         listener = live_control.Listener(coordinator)
         try:

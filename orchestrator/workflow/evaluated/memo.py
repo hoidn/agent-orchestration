@@ -25,7 +25,7 @@ from .memo_reducer import (
     is_coordinator_class,
     reduce_memo,
 )
-from .memo_reducer_lineage import current_program_digest, lineage_digests, rebased_records
+from .memo_reducer_lineage import current_program_digest, lineage_digests, rebased_entries
 
 
 def _read_bytes(path: Path, run_files: WorkspaceFiles | None = None) -> bytes:
@@ -60,13 +60,14 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
     """
     path = Path(path)
     raw = _read_bytes(path, run_files)
-    records = rebased_records(raw, _unscanned(raw))
+    records = rebased_entries(raw, _unscanned(raw))
     earlier = ()
     if records:
         *earlier, site_classes = _lineage_tables(path.parent, records, site_classes, run_files)
-    if authority is None and any(
+    source_switch = bool(records and "source_revision" in records[-1].data)
+    if authority is None and (source_switch or any(
             getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites or table.authority.timers)
-            for table in (site_classes, *earlier)):
+            for table in (site_classes, *earlier))):
         authority = _load_live_authority(path.parent, raw, site_classes, run_files)
     return reduce_memo(raw, site_classes, earlier, run=path.parent.name, authority=authority)
 
@@ -116,7 +117,10 @@ def _lineage_tables(root: Path, records, site_classes, run_files) -> tuple[dict[
     from .authority import PROGRAM_FILENAME, _read_file, load_run_header, verified_program
 
     header = load_run_header(root, run_files=run_files)
-    digests = lineage_digests(header["program_digest"], [digest for _offset, digest in records])
+    editable = "source_revision" in header
+    if any(("source_revision" in entry.data) != editable for entry in records):
+        raise _inconsistent("journal mixes ordinary rebases and pinned source authority")
+    digests = lineage_digests(header["program_digest"], [entry.data["program_digest"] for entry in records])
     read = lambda name: _read_file(root / name, run_files)  # noqa: E731
     first = lambda: verified_program(read, digests[0], PROGRAM_FILENAME)  # noqa: E731
     tables = [_site_table(root, digests[0], first),

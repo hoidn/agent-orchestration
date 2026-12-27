@@ -7,6 +7,7 @@ durable, and the next `resume` does what the design's table says. Commands are l
 """
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -19,8 +20,18 @@ import time
 
 import pytest
 
+from orchestrator.workflow.evaluated.authority import load_run_authority
+from orchestrator.workflow.evaluated.effect_inputs import _resolve_provider_effect_input
+from orchestrator.workflow.evaluated.live_edit import preview_plan
+from orchestrator.workflow.evaluated.live_sessions import _inspection
+from orchestrator.workflow.evaluated.live_source import edit_index_name, source_artifact_name
 from orchestrator.workflow.evaluated.memo import current_digest
 from tests import rebased_fixture as fx
+from tests.stand_in_kit import RUN, call_processes, start_cli
+from tests.test_live_cli import finished, run_dir, wait
+from tests.test_live_edit import _edit_kit, _public_preview, _select
+from tests.test_live_edit_hold import _launch_hook
+from tests.test_live_join import joined
 from tests.test_workflow_evaluated_edit_resume_plan import NEW, cmd, edit, run, serial, tree
 from tests.workflow_inprocess_cli_helpers import cli_inprocess
 
@@ -47,10 +58,11 @@ def rebased(row):
 from orchestrator.workflow import workspace_files
 from orchestrator.workflow.evaluated import memo, views, runtime
 
-if window == "W1":                       # the temporary file is synced, its name not yet taken
+if window in {"W0", "W1"}:              # the temporary file is synced, its name not yet taken
     real_rename = workspace_files.rename_noreplace_at
     def rename(*args):
-        if args[3].startswith("closed_program."):
+        prefix = "source." if window == "W0" else "closed_program."
+        if args[3].startswith(prefix) and ("--editable" not in sys.argv or Path("confirming-edit").is_file()):
             stop()
         return real_rename(*args)
     workspace_files.rename_noreplace_at = rename
@@ -69,12 +81,15 @@ elif window in {"W3", "W4"}:             # half a record; a complete record whos
             journal.write(encoded[: len(encoded) // 2] if window == "W3" else encoded)
         stop()
     memo.append_record = append
-elif window == "W5":                     # the record is durable, the view is still the old program's
+elif window in {"W5", "W6"}:            # the record is durable, before or after view publication
     real_publish = views.publish_evaluated_view
     def publish(authority, entry, **kwargs):
-        if rebased(entry.data):
+        if window == "W5" and rebased(entry.data):
             stop()
-        return real_publish(authority, entry, **kwargs)
+        result = real_publish(authority, entry, **kwargs)
+        if window == "W6" and rebased(entry.data):
+            stop()
+        return result
     views.publish_evaluated_view = publish
 elif window == "commit":                 # after each committed step: the kill suite's window
     real_runtime_append = runtime.append_record
@@ -85,8 +100,6 @@ elif window == "commit":                 # after each committed step: the kill s
         return entry
     runtime.append_record = committed
 
-from orchestrator.cli import main
-raise SystemExit(main())
 '''
 
 
@@ -98,7 +111,7 @@ def killed(root: Path, window: str, *args: str) -> None:
     """Run `orchestrator ARGS` until it reaches `window`, then kill its process group."""
     control = root.parent / f"control-{window}-{time.monotonic_ns()}"
     control.mkdir()
-    (control / "gate.py").write_text(_GATE)
+    (control / "gate.py").write_text(_GATE + "\nfrom orchestrator.cli import main\nraise SystemExit(main())\n")
     marker = control / "reached"
     process = subprocess.Popen([sys.executable, str(control / "gate.py"), *args], cwd=root,
                                env={**env(), "ORC_TEST_WINDOW": window, "ORC_TEST_MARKER": str(marker)},
@@ -145,6 +158,114 @@ def edited(tmp_path: Path) -> tuple[Path, Path, str]:
 
 
 IN_FORCE = {"W1": "old", "W2": "old", "W3": "old", "W4": "new", "W5": "new"}
+
+
+def _live_candidate(kit, run):
+    with _inspection(run, kit.ws, edits=True) as (capture, view):
+        candidate, plan = preview_plan(capture, kit.ws, _select(view, b'"future"'), b'"replacement"')
+        previous, = capture.prefix.frontiers
+        updated, = plan.reuse.frontiers
+        return candidate, previous, updated
+
+
+@pytest.mark.parametrize("window", ["W0", *IN_FORCE, "W6"])
+def test_live_edit_kill_recovers_exactly_one_source_and_program(tmp_path, monkeypatch, window):
+    kit, files = _edit_kit(tmp_path, monkeypatch)
+    original = tuple(path.read_bytes() for path in files)
+    marker = tmp_path / "reached"
+    monkeypatch.setenv("ORC_TEST_WINDOW", window)
+    monkeypatch.setenv("ORC_TEST_MARKER", str(marker))
+    with _launch_hook(kit.ws, (*RUN, "--editable"), _GATE) as proc:
+        try:
+            run = run_dir(kit.ws)
+            kit.wait_started("item0", "item1", process=proc)
+            header = (run / "run.json").read_bytes()
+            with joined(kit.ws, run) as operator:
+                token = _public_preview(kit, run, operator)
+                candidate, previous, updated = _live_candidate(kit, run)
+                (kit.ws / "confirming-edit").touch()
+                operator.write(b"confirm " + token + b"\n")
+                wait(lambda: marker.is_file() or proc.poll() is not None)
+                assert marker.read_text() == window
+                assert kit.launches("serial") == 0 and call_processes(kit) == []
+                proc.kill()
+                _, stderr = proc.communicate(timeout=10)
+                assert proc.returncode == -signal.SIGKILL, stderr
+        finally:
+            kit.release("item0")
+            kit.release("item1")
+    accepted = window in {"W4", "W5", "W6"}
+    source_path = run / source_artifact_name(candidate.bundle.revision)
+    index_path = run / edit_index_name(candidate.bundle.revision, candidate.program.digest)
+    assert source_path.exists() == (window != "W0")
+    assert index_path.is_file()
+    assert len(records(run, "rebased")) == accepted
+    authority = load_run_authority(run)
+    assert (authority.program.digest, authority.source_bundle.revision) == (
+        (candidate.program.digest, candidate.bundle.revision) if accepted
+        else (authority.header["program_digest"], authority.header["source_revision"]))
+    if accepted:
+        index = index_path.read_bytes()
+        index_path.unlink()
+    else:
+        # Even hostile bytes at an orphan name give the previous revision no new authority.
+        source_path.write_bytes(b"orphan source")
+        index_path.write_bytes(b"orphan index")
+    finished(start_cli(kit, "resume", run.name, "--no-chat"))
+    assert len(records(run, "rebased")) == accepted
+    assert [kit.launches(name) for name in ("item0", "item1", "serial")] == [1, 1, 1]
+    frontier = updated if accepted else previous
+    with _inspection(run, kit.ws) as (capture, _):
+        serial = capture.snapshot.active_commits[frontier.identity]
+        wanted = _resolve_provider_effect_input(capture.authority, frontier.node, frontier.operands,
+            frontier.identity, kit.ws, frontier.reader, serial, serial.data["result_path"], None)
+    assert sha256(kit.sent_as_digested("serial")).digest() == sha256(wanted.digested_prompt.encode()).digest()
+    assert (run / "run.json").read_bytes() == header
+    assert tuple(path.read_bytes() for path in files) == original
+    if accepted:
+        assert index_path.read_bytes() == index
+
+
+@pytest.mark.parametrize("failure", ["sync", "view"])
+def test_live_edit_publication_failure_stops_old_writer(tmp_path, monkeypatch, failure):
+    kit, _ = _edit_kit(tmp_path, monkeypatch)
+    monkeypatch.setenv("ORC_TEST_FAILURE", failure)
+    hook = '''
+import os
+from pathlib import Path
+from orchestrator.workflow.evaluated import views
+
+failure = os.environ["ORC_TEST_FAILURE"]
+fsync, publish = os.fsync, views.publish_evaluated_view
+def fail_sync(fd):
+    if failure == "sync" and Path("confirming-edit").is_file() and os.readlink(f"/proc/self/fd/{fd}").endswith("/memo.jsonl"):
+        raise OSError(5, "injected memo sync failure")
+    return fsync(fd)
+def fail_view(authority, entry, **kwargs):
+    if failure == "view" and entry.data["record"] == "rebased":
+        raise OSError(5, "injected view failure")
+    return publish(authority, entry, **kwargs)
+os.fsync, views.publish_evaluated_view = fail_sync, fail_view
+'''
+    with _launch_hook(kit.ws, (*RUN, "--editable"), hook) as proc:
+        try:
+            run = run_dir(kit.ws)
+            kit.wait_started("item0", "item1", process=proc)
+            with joined(kit.ws, run) as operator:
+                token = _public_preview(kit, run, operator)
+                (kit.ws / "confirming-edit").touch()
+                operator.write(b"confirm " + token + b"\n")
+                operator.wait_for(b"change may be in force" if failure == "sync" else b"change is in force")
+            _, stderr = proc.communicate(timeout=10)
+            assert proc.returncode == 2, stderr
+            assert "nothing was dispatched" in stderr
+        finally:
+            kit.release("item0")
+            kit.release("item1")
+    assert kit.launches("serial") == 0 and call_processes(kit) == []
+    assert len(records(run, "rebased")) == 1 and not records(run, "terminal")
+    finished(start_cli(kit, "resume", run.name, "--no-chat"))
+    assert [kit.launches(name) for name in ("item0", "item1", "serial")] == [1, 1, 1]
 
 
 @pytest.mark.parametrize("window", list(IN_FORCE))
