@@ -8,12 +8,19 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from orchestrator._common.safe_tree import SafeTreeError
+from orchestrator.contracts.closed_program.node_walk import _value_nodes, group_branches
+from orchestrator.contracts.closed_program.program import ClosedProgram, strip_provenance
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
-from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult, prepare_closed_program_bundle
+from orchestrator.workflow_lisp.closed.artifact import (
+    ClosedProgramBuildResult, prepare_closed_program_bundle, refuse_confined_run_ref_sites, require_extern_targets,
+)
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from orchestrator.workflow_lisp.reader import SourceReadTrace, read_expression_bytes
-from orchestrator.workflow_lisp.source_sites import EditOrigin, EditOriginIndex, EditUse, _items, build_edit_origin_index
+from orchestrator.workflow_lisp.reader import SourceChangedDuringReadError, SourceReadTrace, read_expression_bytes
+from orchestrator.workflow_lisp.source_sites import (
+    EditOrigin, EditOriginIndex, EditUse, _closed_nodes, _items, build_edit_origin_index,
+)
 from orchestrator.workflow_lisp.spans import SourcePosition
 
 from .run_header import RunAuthorityError, _decode_header_json, _valid_digest, _validate_locator
@@ -320,3 +327,117 @@ def rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgra
             or observed.configuration != bundle.configuration):
         raise RunAuthorityError("pinned source graph or configuration has changed")
     return built
+
+
+@dataclass(frozen=True)
+class Preview:
+    bundle: SourceBundle
+    program: ClosedProgram
+    index: EditOriginIndex
+    row: EditOrigin
+    source_only: bool
+
+
+def _effect_policy(node):
+    """Keep dispatch and IO authority. Only ordinary prompt content may vary."""
+    if node["class"] in {"provider", "provider_phased", "agent_turn"}:
+        prompt = node["prompt"]
+        if "template" in prompt:
+            prompt.pop("template")
+            for fill in prompt.get("fills", ()):
+                if fill["output_role"] == "none":
+                    fill.pop("value")
+        node.pop("inputs")
+    return node
+
+
+def _has_bindings(operands):
+    return any(value.get("k") in {"name", "call"} for operand in operands for value in _value_nodes(operand))
+
+
+def _dynamic_grant(node):
+    operands = list(node.get("policy", {}).values())
+    if node["class"] in {"command", "run_ref", "request_input"}:
+        operands.append(node)
+    if node["class"] in {"provider", "provider_phased", "agent_turn"}:
+        operands.extend(fill["value"] for fill in node["prompt"].get("fills", ()) if fill["output_role"] != "none")
+        dependencies = node.get("dependencies") or {}
+        operands.extend((*dependencies.get("required", ()), *dependencies.get("optional", ())))
+    return _has_bindings(operands)
+
+
+def _execution_policy(program):
+    """Project grants by owner and site, including control scopes and workspaces."""
+    tree = strip_provenance(program.tree)
+    grants = []
+    dynamic = False
+    for owner, node in _closed_nodes(replace(program, tree=tree)):
+        kind = node["k"]
+        if kind == "perform":
+            dynamic |= _dynamic_grant(node)
+            grants.append((owner, _effect_policy(node)))
+        elif kind == "par-group":
+            branches = group_branches(node)
+            grants.append((owner, kind, [(b.get("site"), b.get("workspace"), b.get("timer")) for b in branches]))
+            dynamic |= _has_bindings(b["workspace"] for b in branches if b.get("workspace"))
+        elif kind == "lead-scope":
+            grants.append((owner, kind, node["site"], node["agent"]))
+        elif kind in {"par-map", "loop"}:
+            operands = [node[key] for key in ("budget", "source", "workspace") if key in node]
+            grants.append((owner, kind, operands))
+            dynamic |= _has_bindings(operands)
+    # A policy can refer to a local or a function. Keep its entire checked binding
+    # environment unless the operands are self-contained. Inline text is already elided.
+    return canonical_json_bytes(tree if dynamic else grants)
+
+
+def _check_preview(capture, workspace, request, base, candidate):
+    from orchestrator.cli.commands.evaluated import _checked_inputs
+    from .authority import frozen_closure_baseline
+    from .interpreters import check_command_interpreter
+    from .rebase import _check_candidate
+
+    authority = capture.authority
+    program = candidate.program
+    _check_candidate(authority, program)
+    refuse_confined_run_ref_sites(program)
+    _checked_inputs(program, authority.header, workspace, capture.files)
+    require_extern_targets(candidate, request)
+    if any(check_command_interpreter(pin) for pin in authority.header["interpreters"].values()):
+        raise RunAuthorityError("command interpreter changed")
+    if frozen_closure_baseline(program, workspace) != authority.header.get("frozen_closures"):
+        raise RunAuthorityError("frozen command evidence changed")
+    if (any(program.tree.get(key) != base.program.tree.get(key)
+            for key in ("params", "defaults", "configuration", "children"))
+            or candidate.provider_io.calls != base.provider_io.calls
+            or _execution_policy(program) != _execution_policy(base.program)):
+        raise RunAuthorityError("candidate changes execution policy or IO authority")
+
+
+def preview(capture, workspace: Path, node: Node, replacement: bytes) -> Preview:
+    """Rebuild both graphs without publishing, claiming the writer lock or replaying effects."""
+    from orchestrator.cli.commands.evaluated import _resume_build_request
+
+    authority = capture.authority
+    bundle = authority.source_bundle
+    if bundle is None:
+        raise RunAuthorityError("run has no pinned source")
+    request = _resume_build_request(authority.header, workspace, capture.files)
+    changed = splice(bundle, node, replacement)
+    try:
+        base = rebuild(request, bundle)
+        original = build_edit_index(bundle, base)
+        name = edit_index_name(bundle.revision, authority.program.digest)
+        if (base.program.digest != authority.program.digest or not original.editable(node.edit_origin)
+                or _index_artifact(original) != capture.files.read(name)):
+            raise RunAuthorityError("selection differs from the checked pinned build")
+        candidate = rebuild(request, changed)
+        _check_preview(capture, workspace, request, base, candidate)
+        index = build_edit_index(changed, candidate)
+    except (LispFrontendCompileError, SafeTreeError, SourceChangedDuringReadError) as exc:
+        raise RunAuthorityError(str(exc)) from exc
+    selected = node.edit_origin
+    rows = [row for row in index.rows if (row.file, row.form_path) == (selected.file, selected.form_path)]
+    if len(rows) != 1:
+        raise RunAuthorityError("candidate has no unambiguous authored selection")
+    return Preview(changed, candidate.program, index, rows[0], candidate.program.digest == authority.program.digest)

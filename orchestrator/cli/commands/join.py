@@ -2,6 +2,7 @@
 
 from argparse import Namespace
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import datetime, timezone
 import errno
 import html
@@ -26,11 +27,13 @@ from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_rep
 from orchestrator.workflow.evaluated.live_sessions import (
     SelectionError, _exchange_for, _inspection, _redact_display, _select, checked_fork, native_actions, recent_activity,
 )
+from . import live_edit
 from .human_input import _run_root
 
 
 HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
 steer TEXT | answer N CHOICE... | converse TEXT
+expressions lists private selections for an authorized editable run.
 Choose one numbered option per question, or =text for free text. Quote spaces.
 Ctrl-C or Ctrl-D detaches. Native viewing and direct typing are unavailable.
 fork opens a separate, confirmed Pi conversation when the checked head is available."""
@@ -123,22 +126,22 @@ class Navigator:
         self.conversation = None
         self.view = None
         self.last = None
+        self.expressions = False
+        self.owner = None
+        self.preview = None
 
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
         nonce = self.conversation[1] if self.conversation and self.focus == self.conversation[0] else None
-        with _inspection(self.run, self.workspace, controls=True, operator=nonce) as (capture, view):
-            if self.lead is not None:
-                self._follow(view)
-            if self.focus is None:
-                lines = self._index(view)
-            else:
-                node = _select(view, self.focus, "inspect")
-                lines = self._focused(capture.files, node, view, exchange)
-            rendered = "\n".join(lines)
+        with _inspection(self.run, self.workspace, controls=True, operator=nonce,
+                         edits=self.expressions) as (capture, view):
+            owner = None
+            if self.expressions:
+                view, owner = self._expressions(capture, view)
+            rendered = self._render(capture.files, view, exchange)
         if not force and select.select([self.fd], [], [], 0)[0]:
             return False
-        if force or rendered != self.last or self.focus != self.displayed_focus:
+        if force or rendered != self.last or self.focus != self.displayed_focus or owner != self.owner:
             _print(f"{self.run.name} · {view.status} · frontier {view.frontier}\n{rendered}")
         elif prior != view.frontier:
             _print(f"{view.status} · frontier {view.frontier}")
@@ -151,9 +154,31 @@ class Navigator:
                 self.view = view
             return True
         self.view = view
+        self.owner = owner
         self.displayed_focus = self.focus
         self.last = rendered
         return True
+
+    def _expressions(self, capture, view):
+        private = tuple(node for node in view.nodes if "edit" in node.actions)
+        owner = live_edit.generation(capture, self.workspace) if private else None
+        if (owner and (not self.owner or owner == self.owner)
+                and (self.focus is None or any(n.key == self.focus for n in private))):
+            return replace(view, nodes=private), owner
+        self.expressions = False
+        self.focus = self.preview = None
+        _print("Inspection only · offline edits on ordinary runs use resume --accept-changes")
+        return replace(view, nodes=tuple(n for n in view.nodes if n.edit_origin is None)), None
+
+    def _render(self, files, view, exchange):
+        if self.lead is not None:
+            self._follow(view)
+        if self.focus is None:
+            lines = self._index(view)
+        else:
+            node = _select(view, self.focus, "inspect")
+            lines = self._focused(files, node, view, exchange)
+        return "\n".join(lines)
 
     def _follow(self, view):
         lead = next((n for n in view.nodes if n.kind == "lead" and n.identity == self.lead), None)
@@ -170,15 +195,19 @@ class Navigator:
     def _index(self, view):
         lines = []
         for node in view.nodes:
-            if node.kind == "source" and not node.sites:
+            if node.kind == "source" and not node.sites and not self.expressions:
                 continue
             number = self.numbers.setdefault(node.key, len(self.numbers) + 1)
             lines.append(f"{number} {_summary(node)}")
+            if self.expressions:
+                lines.append(node.selected_bytes.decode())
         return lines or ["Waiting for the first occurrence."]
 
     def _focused(self, files, node, view, exchange):
         live = view.controls
         lines = _details(node)
+        if node.edit_origin is not None:
+            return [*lines, *live_edit.edited_lines(node), "Edit expression · edit"]
         if exchange:
             lines.extend(_exchange_lines(files, node))
         elif activity := recent_activity(files, node):
@@ -231,6 +260,7 @@ class Navigator:
     def _select(self, token):
         key = next((k for k, n in self.numbers.items() if str(n) == token), token)
         self.focus = _select(self.view, key, "inspect").key
+        self.preview = None
         self.lead = None
 
     def _command(self, action, payload):
@@ -298,13 +328,34 @@ class Navigator:
             _print(f"Sensitive provider output · separate fork\n{_redact_display(reply, (clone.original, clone.sid))}")
             _print("Separate usage · " + json.dumps(usage))
 
+    def _edit(self, action):
+        if not self.owner or not self.expressions or not self.focus or self.displayed_focus != self.focus:
+            raise ValueError("select an authorized expression first")
+        node = _select(self.view, self.focus, "edit")
+        if action == "export":
+            if self.preview is None or not self.preview.source_only:
+                raise ValueError("no source-only diff to export")
+            with _inspection(self.run, self.workspace, edits=True) as (capture, view):
+                live_edit._current(capture, view, self.workspace, node, self.owner)
+            _print(live_edit.diff(node, self.preview))
+            return
+        self.preview = None
+        candidate = live_edit.prepare(self.run, self.workspace, node, self.owner)
+        _print("\n".join(live_edit.preview_lines(node, candidate)))
+        self.preview = candidate
+
     def dispatch(self, line):
         action, _, payload = line.partition(" ")
         if action == "quit" and not payload:
             return False
-        if action == "list":
-            self.focus = None
-            self.lead = None
+        if action == "list" or (action == "expressions" and not payload):
+            self.expressions = action == "expressions"
+            self.focus = self.lead = self.preview = None
+        elif action in {"edit", "export"} and not payload:
+            try:
+                self._edit(action)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+                _print(f"invalid · private preview unavailable · {exc} · refresh")
         elif action == "select":
             self._select(payload.strip())
         elif action in {"steer", "answer", "converse"}:

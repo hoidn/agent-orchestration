@@ -703,3 +703,33 @@ state. The clone has private files, no model tools and no writer access.
 Socket isolation does not sandbox the host executable. The operator
 authorizes a separate turn and its cost. The workflow cannot observe
 its reply or use it to replace any value.
+
+### Private expression preview
+
+An editable run's pinned sources and expression companion are sensitive
+operator data. The navigator's `expressions` command requires the current
+writer's authenticated inspection response for the checked workspace and
+journal frontier, with operator input enabled. Today this listener serves
+managed workflows. `edit` requires the displayed source selection and
+writer generation. The navigator rechecks both before opening the editor,
+after the editor closes and after rebuilding. A missing companion or lost
+authority returns the user to ordinary inspection. Local numbers and
+companion checksums alone grant no access.
+
+Trust the configured editor and its environment as operator code. The
+navigator chooses `VISUAL`, then `EDITOR`, then `vi`. It splits the command
+into an argument vector and passes the temporary file path as one argument.
+The private directory lies outside the run, workspace and reached worker
+directories. The file initially contains only the selected source bytes.
+The navigator restores the terminal and removes that directory on exit.
+It reopens the saved file relative to the retained directory descriptor,
+rejects links and nonregular entries, and bounds the UTF-8 JSON payload
+including the owner envelope. An atomic regular-file replacement is valid.
+
+The preview checks the pinned build and authored index again, then
+compiles the spliced graph locally within the recorded input, binding
+and execution policy. It sends no writer command, publishes no artifact
+and dispatches no provider. A source-only change offers `export` for
+a separate terminal-safe diff. A private preview grants no right to
+replace the running program. As with other owner controls, processes
+running as the same user remain inside the trusted-host boundary.
