@@ -62,6 +62,7 @@ from orchestrator.observability.review_report import (
     severity_counts,
     usage_line,
 )
+from orchestrator.providers.control import restore_run_signals
 from orchestrator.providers.host_access import HostProviderWarnings
 from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.workflow.evaluated.views import load_evaluated_view
@@ -105,20 +106,33 @@ class Signals:
         self.host_provider_warnings = HostProviderWarnings()
 
     def __call__(self, signum: int, _frame: Any) -> None:
+        if self.received is not None:
+            return
+        self.received = signum
         if not self.deferred:
             raise Ended(signum)
-        if self.received is None:
-            self.received = signum
-            if self.child is not None and self.child.poll() is None:
-                self.child.send_signal(signum)
+        if self.child is not None and self.child.poll() is None:
+            self.child.send_signal(signum)
 
 
 def review_command(args: argparse.Namespace) -> int:
     if args.check:
         return check_vendors()
     signals = Signals()
-    for signum in ENDING:
-        signal.signal(signum, signals)
+    previous = {}
+    try:
+        for signum in ENDING:
+            previous[signum] = signal.getsignal(signum)
+            signal.signal(signum, signals)
+        return _review(args, signals)
+    except Ended as ended:
+        print(f"interrupted ({ended}); nothing was started", file=sys.stderr)
+        return 128 + ended.signum
+    finally:
+        restore_run_signals(previous, interrupted=signals.received is not None)
+
+
+def _review(args: argparse.Namespace, signals: Signals) -> int:
     if args.resume:
         return _resume(args, signals)
     try:
@@ -135,9 +149,6 @@ def review_command(args: argparse.Namespace) -> int:
     except Refusal as refusal:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
-    except Ended as ended:
-        print(f"interrupted ({ended}); nothing was started", file=sys.stderr)
-        return 128 + ended.signum
     _prepare(folder, (name, data), standard, seats, author, (args.rounds, args.cross_examine))
     facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
