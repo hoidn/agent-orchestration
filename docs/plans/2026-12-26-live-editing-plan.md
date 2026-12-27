@@ -445,10 +445,66 @@ inside and outside the lead scope, retaining six commits. The providers
 were stand-ins on a closed PATH. These checks cover process failure
 and operation ordering. Physical power loss was not simulated.
 
+The broad sample at `d2d0e9257` found a validation-order regression.
+A phased provider in a parallel item could reach the edit replay
+check before the unconditional `parallel_provider_boundary` rejection.
+`48c978791` moved that rejection first. The regression and all 226
+phased, edit and recovery cases passed. Repeating the failed sample
+with `pytest -q -n 16 --dist=worksteal --sample 10` (seed 47486)
+passed 3,021 tests with 97 skips. Ruff F and C901 at 12 found no
+additional or increased findings. Links on 43 pages and 1,676 incoming
+links from 326 pages passed.
+
+At the same revision the guide's named branches returned `alpha/beta`.
+A lead answered one worker question, and a positive check released its
+body once. Eight interval runs covered fast completion, steering,
+insufficient capacity and a separate skill with a supplied, fixed or
+omitted argument. The timed runs used a shorter interval. All provider
+routes used closed stand-ins. Replays of the question and timed cases
+kept their journals and launch counts.
+
 **Task 6c, public acceptance**
 
-- [ ] Collect and run the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance)
+- [x] Collect and run the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance)
   in `tests/test_live_workflow_cli.py` against 6a and 6b. Preserve real
   process checks, disposition, retry and durable replay. Use the fake
   elapsed clock only for readiness and periodic scheduling. Retain a
   redacted trace and the usage and launch counts.
+
+**Evidence for 6c** — The combined [CLI test](../../tests/test_live_workflow_cli.py)
+failed at `26baa5937`, before publication. At `87eb15548`,
+`pytest --collect-only -q tests/test_live_workflow_cli.py` collected
+one test and
+`pytest -q tests/test_live_workflow_cli.py::test_live_workflow_lifecycle`
+passed. The neighboring live checks passed 366 cases.
+The independent review improved two assertions on persisted bytes.
+The new check reads the recorded `from_offset` and compares the
+checkout and header before and after replay. Four simultaneous runs
+at `206140828` passed. Three additional repetitions at `4878e19ef` passed,
+along with 135 public CLI, phased recovery and invalidation checks.
+
+
+The trace below omits prompts, run IDs, local paths and native identifiers.
+It uses target 2.40 and an explicitly checked `String` publisher.
+
+| Boundary | Observation |
+| --- | --- |
+| Launch with `--join --editable` | The draft and checks workers held two questions. The lead and the reviewer overlapped those workers in four slots. The guard found no guide. |
+| First draft attempt | The lead answer and steer were acknowledged. A confirmed overload closed the attempt. A fresh retry started while the timed visit still named the first turn. |
+| Rejoin | The first terminal closed. A new navigator found the failed draft and opened the verified earlier service exchange. The delayed visit expired. No proposal or instruction reached the retry. |
+| Drain and confirm | A human answered the passed question. The guide became available and the predicate returned true. One timer closed. Nine commits matched, the scope closed and one rebase recorded both new digests. |
+| Kill after journal sync | The writer died before the next view publication. Seven attempts remained in the report. The old token and authored key could no longer apply the edit. |
+| Resume and replay | The eighth launch used the updated prompt digest and original operands. Its checked value matched the workflow result. Replay kept the journal, usage and launches fixed. |
+
+The eight calls comprise two draft attempts, one checks worker, two
+lead service turns, one reviewer, one predicate and one publisher.
+Before the restart the report counted 45 input, 14 output and 16
+cache-read tokens. The total rose to 55, 17 and 18 with no cache
+writes, including 9, 3 and 6 across the two lead turns. The
+simulated cost rose from USD 0.00001166 to USD 0.00001418.
+The failed attempt remained partial, with no unknown attempts.
+These are fixture counters. The CLI used pseudoterminals, process
+checks and journal writes. Only elapsed scheduling and the W5 stop
+used injected hooks. All providers were stand-ins on a closed path.
+The [results plan](2026-12-26-live-results-plan.md) owns the 2.41
+repeat with implicit text.
