@@ -220,3 +220,21 @@ It grants no input authority, checkpoint for an advanced history or
 interactive fork capability. L2 must still check an immutable boundary,
 isolation, explicit confirmation and unchanged workflow replay through
 the implemented path.
+
+### Persistent managed interaction probe
+
+The coordinator authorizes up to two new Codex 0.180.0 turns, each on
+`gpt-6-luna` low with the ChatGPT subscription, for the managed worker
+boundary. Keep the read-only, offline workspace sandbox, disabled
+approvals, minimal tools, 120-second timeout, no fallback, host-only
+credential and cutoff rules above. Count every attempted dispatch,
+including incomplete turns. Do not retry an uncertain action. No agent
+other than the coordinator may spend this allowance.
+
+Check a dedicated ordinary question, reply completion and a keyed steer
+on a persistent thread. Restart the server for a continuation. Send the
+previous turn's stale target while the new turn is waiting and check
+whether the old steer could enter that turn. Compare the app-server and
+native events, with particular attention to the number, order and keys
+of user items in each turn. These checks are protocol evidence, separate
+from ORC adapter qualification.
