@@ -618,6 +618,35 @@ and preserves the existing directory. The identity digest of attempt
 directories (`sha256(identity)`) differs from the coordinator step id
 `root.<canonical_sha256(identity)>`, which hashes the JSON-quoted text.
 
+A completed managed provider or agent turn can bind an owner-only
+`exchange.txt` in that exact attempt directory. The writer publishes it
+durably before `committed`. The row carries a top-level `exchange_digest`
+(SHA-256 of the file bytes) and `exchange_omissions` together. The reducer
+checks the pair and its managed turn independently of the result digest
+and coordinator proof. It also admits older commits with neither field.
+
+The attachment holds at most 64 KiB of UTF-8 display text from the
+resolved task and the validated reply or typed result. Its sorted
+omissions include `contract` for generated output instructions,
+`interaction` for other messages, and `transport` for transport and
+native store data. The list also records `prompt` when the resolved task
+has no separate task slice, `sanitized` when escape or redaction changes
+the text, and `truncated` when either section exceeds its budget and is
+omitted in full. Treat the remaining authored and provider text as
+sensitive. It is historical
+display evidence, with any native action requiring a separate proof.
+
+Verified recovery of a pending turn can reuse an identical staged file after
+synchronizing the file and attempt directory, or publish it from the
+revalidated task input and completion of that ordinal. A publication failure
+leaves the attempt pending.
+Readers use the checked occurrence's committed row and the fixed file name
+under its descriptor-rooted attempt directory. A completed occurrence with
+both fields can report verified or truncated text, absent bytes as missing,
+and invalid, mismatched or unsafe bytes as corrupt. Earlier commits and
+attempts without a commit report unavailable. The result is validated and
+replayed independently of the attachment.
+
 ### Coordinator records and child runs
 
 A run reference commits as `committed` with `effect_class: "run_ref"` and

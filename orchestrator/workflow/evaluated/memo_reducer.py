@@ -24,6 +24,8 @@ _RECORDS = {"started", "committed", "failed", "suspended", "settled", "invalidat
 _CLASSES = {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}
 
 COORDINATOR_CLASSES = frozenset({"run_ref", "agent_turn", "provider_phased"})
+EXCHANGE_BASE_OMISSIONS = frozenset({"contract", "interaction", "transport"})
+EXCHANGE_OMISSIONS = EXCHANGE_BASE_OMISSIONS | {"prompt", "sanitized", "truncated"}
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
@@ -327,7 +329,8 @@ class _Reducer:
 
     def committed(self, entry: JournalEntry) -> None:
         row = entry.data
-        _shape(row, {"record", "identity", "attempt", "input_digest", "input_parts", "value", "result_path", "result_digest", "implementation_files", "depends_on", "effect_class", "time"}, {"proof", "host_reply"})
+        _shape(row, {"record", "identity", "attempt", "input_digest", "input_parts", "value", "result_path", "result_digest", "implementation_files", "depends_on", "effect_class", "time"},
+               {"proof", "host_reply", "exchange_digest", "exchange_omissions"})
         identity, attempt, expected_class = self.identity_attempt(row)
         started = self.pending.get(identity)
         if started is None or started.data["attempt"] != attempt:
@@ -345,6 +348,7 @@ class _Reducer:
         self._dependencies(identity, row["depends_on"])
         if row["effect_class"] != expected_class:
             raise _inconsistent("effect class disagrees with the checked site")
+        self._check_exchange(row, (identity, attempt), expected_class)
         self._check_host_commit(row, started, identity, expected_class)
         if expected_class == "run_ref":
             self._run_ref_proof(row.get("proof"), identity)
@@ -362,6 +366,19 @@ class _Reducer:
         self.active[identity] = entry
         self.pending.pop(identity)
         self._record_outcome((identity, attempt), entry)
+
+    def _check_exchange(self, row, key, expected_class):
+        if "exchange_digest" not in row and "exchange_omissions" not in row:
+            return
+        _digest(row.get("exchange_digest"), "exchange_digest")
+        if expected_class not in {"provider", "agent_turn"} or key not in self.live.turns:
+            raise _inconsistent("exchange evidence requires an exact managed provider or agent turn")
+        omissions = row.get("exchange_omissions")
+        if (not isinstance(omissions, list)
+                or any(not isinstance(item, str) for item in omissions)
+                or omissions != sorted(set(omissions))
+                or not EXCHANGE_BASE_OMISSIONS <= set(omissions) <= EXCHANGE_OMISSIONS):
+            raise _inconsistent("exchange omissions are not canonical")
 
     def _record_outcome(self, key: tuple[str, int], entry: JournalEntry) -> None:
         if key in self.live.turns:
