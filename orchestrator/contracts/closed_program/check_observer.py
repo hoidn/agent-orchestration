@@ -101,6 +101,8 @@ def check_group(checker, node, env, **context):
         checker._validate_descriptor(descriptor, node=node)
     _source_sequence(checker, source["body"])
     reviewer = _direct_turn(checker, watch["body"], "agent_turn")
+    if reviewer.get("result_mode") == "text":
+        checker.fail("observer_result_mode", "observer reviewer requires a checked result contract", reviewer)
     reference = {"source": source["name"], "site": source["site"]}
     if reviewer.get("observation") != reference:
         checker.fail("observer_context", "reviewer must consume this source's Observation", reviewer)

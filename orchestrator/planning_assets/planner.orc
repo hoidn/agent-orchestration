@@ -1,4 +1,4 @@
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule planner)
   (export run)
   (defrecord Draft (source String) (declined Bool) (reason String) (missing List[String]))

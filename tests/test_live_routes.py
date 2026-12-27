@@ -126,7 +126,7 @@ def _install_restricted_pi(root, monkeypatch, *, mismatch=False, terminal='"chec
 def _pi_program(root, result_type="String"):
     from tests.workflow_lisp_closed_program_helpers import build
 
-    return build(root, f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return build(root, f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule restricted) (export run)
       (defprompt task (:fills) -> {result_type} "Consider the supplied evidence.")
       (defworkflow run () -> {result_type}

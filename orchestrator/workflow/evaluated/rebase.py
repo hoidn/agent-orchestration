@@ -143,6 +143,7 @@ def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path
     rebased = candidate.digest != authority.program.digest
     if rebased:
         _check_candidate(authority, candidate)
+        _require_candidate_text_routes(candidate)
         _check_artifact(authority, candidate)
     snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
     planning = _planning_authority(authority, candidate, snapshot) if rebased else authority
@@ -404,6 +405,13 @@ def _pending_changed(planning, snapshot, reached, pending, workspace) -> str | N
 
 
 # ---- refusals (design §5) ----------------------------------------------------------------------------------------
+
+def _require_candidate_text_routes(candidate):
+    try:
+        effect_inputs.require_text_routes(candidate)
+    except effect_inputs._PreflightRefusal as exc:
+        raise PlanRefusal(exc.code, str(exc), exc.identity) from exc
+
 
 def _check_candidate(authority, candidate) -> None:
     """A run keeps its entry workflow, target and representation, and its frozen bindings (attested_runs F5), and a

@@ -1216,7 +1216,7 @@ class Builder:
         perform: WccPerform,
         d: Definition,
     ) -> None:
-        if not self._contains_run_ref(perform.metadata.type_ref):
+        if node.get("result_mode") == "text" or not self._contains_run_ref(perform.metadata.type_ref):
             return
         producer_context = tuple(
             dict.fromkeys(

@@ -34,7 +34,7 @@ from tests.test_workflow_evaluated_resume_kills import _cli as _env_cli, _env
 
 
 _REPLY = json.dumps("Here is the move:\n\n   " + "e2e4 " * 80)
-_ROOT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_ROOT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run ((message String)) -> String
     (provider-result providers.review :prompt prompts.base
@@ -383,7 +383,7 @@ def test_public_missing_result_names_the_reply_head_and_resume_retries(tmp_path,
 def test_public_file2_nested_guided_calls_compile_run_and_resume_without_dispatch(tmp_path):
     from tests.test_workflow_evaluated_resume import _snapshot
 
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defpath Report :kind relpath :under "artifacts/review" :must-exist false)
       (defrecord Notes (notes String :description "call one leaf"))
@@ -435,9 +435,9 @@ def test_public_file2_nested_guided_calls_compile_run_and_resume_without_dispatc
         assert (tmp_path / 'requests.jsonl').read_bytes() == requests_before
 
 
-_TEXT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_TEXT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
-  (defprompt brief (:fills) -> String "Draft a brief.")
+  (defprompt brief (:fills) "Draft a brief.")
   (defprompt check (:fills (answer :text)) -> String "Check {answer}")
   (defworkflow run ((task String)) -> String
     (let* ((text1 (provider-result providers.codex :prompt (brief) :model "gpt-6-luna" :effort "low"))
@@ -449,10 +449,6 @@ _TEXT_DRIVER = r"""
 import json, os
 from pathlib import Path
 from orchestrator.workflow.evaluated import effect_inputs, replay, runtime
-from tests.test_workflow_evaluated_provider_delivery import _private_result_mode
-
-_private_result_mode(set(os.environ.get("TEXT_NODES", "text1").split(",")))
-
 def watch(function, stage, identity_arg):
     def observed(*args, **kwargs):
         identity = identity_arg(args)
@@ -473,21 +469,6 @@ replay.committed_value = watch(replay.committed_value, "replay", lambda args: ar
 from orchestrator.cli import main
 raise SystemExit(main())
 """
-
-
-def _private_result_mode(names):
-    from orchestrator.workflow.evaluated.machine import _Machine
-
-    dispatch = _Machine._dispatch
-
-    def with_text_mode(machine, node, operands, identity, owner, reader):
-        if identity.rsplit("/ ", 1)[-1] in names:
-            # Inject at dispatch only, leaving the authored and persisted 2.40 program checked.
-            node = {**node, "result_mode": "text"}
-            del node["contract"]
-        return dispatch(machine, node, operands, identity, owner, reader)
-
-    _Machine._dispatch = with_text_mode
 
 
 def _text_cli(root, *args, **overrides):
@@ -625,36 +606,15 @@ def test_inline_has_no_bundle_and_reuses_interrupted_prefix(tmp_path, text_run):
     assert len(shim_requests(tmp_path)) == 2
 
 
-@pytest.mark.parametrize("initial", ["text1", "absent"], ids=["text-as-checked", "checked-as-text"])
-def test_text_publication_refuses_changed_delivery_on_resume(tmp_path, text_run, initial):
-    from tests.agent_session_shims import shim_requests
-    from tests.test_workflow_evaluated_agent_turns import memo_of
-
-    result = {"exec_text": "same"} if initial == "text1" else {"result": "same"}
-    args = text_run({"codex": [result, {"result": "checked"}]})
-    stopped = _text_cli(tmp_path, "run", *args, TEXT_NODES=initial, STOP_AFTER_TEXT="1")
-    assert stopped.returncode == 75, stopped.stderr
-    run_root, _authority, _classes, _before = memo_of(tmp_path)
-    memo = (run_root / "memo.jsonl").read_bytes()
-    changed = _text_cli(tmp_path, "resume", run_root.name, TEXT_NODES="absent" if initial == "text1" else "text1")
-    assert changed.returncode == 2 and "effect_input_diverged" in changed.stderr
-    assert (run_root / "memo.jsonl").read_bytes() == memo
-    assert len(shim_requests(tmp_path)) == 1
-
-
-@pytest.mark.parametrize("provider", ["codex_plain", "claude_unrestricted_workspace", "agy"])
+@pytest.mark.parametrize("provider", ["codex_plain", "claude_unrestricted_workspace", "agy", "pi"])
 def test_text_publication_refuses_unproven_routes_before_start(tmp_path, text_run, provider):
-    from tests.test_workflow_evaluated_agent_turns import memo_of
-
     args = text_run({})
     (tmp_path / "providers.json").write_text(json.dumps({"providers.codex": provider}))
     run = _text_cli(tmp_path, "run", *args)
     assert run.returncode != 0 and "provider_final_text_unsupported" in run.stderr
     assert provider in run.stderr
-    run_root, _authority, _classes, memo = memo_of(tmp_path)
-    assert not memo.latest_starts
+    assert not (tmp_path / ".orchestrate" / "runs").exists()
     assert not list((tmp_path / "bin").glob(".*.calls"))
-    assert not (run_root / "effects").exists()
 
 
 @pytest.mark.parametrize("pending", [False, True], ids=["missing-terminal", "writer-interrupted"])
@@ -735,10 +695,10 @@ def test_text_publication_keeps_document_and_workspace_input(tmp_path):
     from orchestrator.workflow.evaluated.providers import resolve_provider_input, text_result
     from tests.test_workflow_evaluated_provider_reads import _direct_program
 
-    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defpath Note :kind relpath :under "docs" :must-exist true)
-      (defprompt brief (:fills (task :text) (note :doc Note)) -> String "Draft {task}")
+      (defprompt brief (:fills (task :text) (note :doc Note)) "Draft {task}")
       (defworkflow run ((task String) (note Note)) -> String
         (provider-result provider :prompt (brief :task task :note note))))"""
     program, provider_io = _direct_program(tmp_path, {}, source)
@@ -748,9 +708,7 @@ def test_text_publication_keeps_document_and_workspace_input(tmp_path):
     captured = []
 
     def handle(node, operands, _identity, _owner, reader):
-        text_node = {**node, "result_mode": "text"}
-        del text_node["contract"]
-        captured.append(resolve_provider_input(text_node, operands, workspace=tmp_path, reader=reader,
+        captured.append(resolve_provider_input(node, operands, workspace=tmp_path, reader=reader,
             result_path="attempts/one/result.json", delivery_name="text/1", logical_workspace=True))
         return text_result("done")[0]
 
@@ -780,3 +738,37 @@ def test_text_publication_reducer_refuses_mismatched_inline_proof(tmp_path, text
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     with pytest.raises(MemoError, match="memo_inconsistent"):
         memo_of(tmp_path)
+
+
+def test_parallel_text_dispatch_uses_logical_cwd_and_document(tmp_path, text_run):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+    from orchestrator.workflow.run_ref.contracts import canonical_sha256
+
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule main) (export run)
+      (defpath Note :kind relpath :under "docs" :must-exist true)
+      (defprompt brief (:fills (task :text) (note :doc Note)) "Draft {task}")
+      (defworkflow run ((task String) (note Note)) -> List[String]
+        (list/map-effect ((repo (list "one" "two"))) :max 2 :parallel 2 :workspace repo
+          (provider-result providers.codex :prompt (brief :task task :note note)))))"""
+    for child in ("one", "two", "docs"):
+        (tmp_path / child).mkdir()
+    doc = tmp_path / "docs" / "note.md"
+    doc.write_text("Captured document Ω")
+    args = text_run({"codex": [{"exec_text": "done"}, {"exec_text": "done"}]}, source)
+
+    done = _text_cli(tmp_path, "run", *args, "--input", "note=docs/note.md")
+
+    assert done.returncode == 0, done.stderr
+    run_root, _, _, memo = memo_of(tmp_path)
+    requests = [request for child in ("one", "two") for request in shim_requests(tmp_path / child)]
+    assert {request["cwd"] for request in requests} == {str(tmp_path / "one"), str(tmp_path / "two")}
+    assert all(request["workspace"] == str(tmp_path) and not request["has_bundle"] for request in requests)
+    assert memo.terminal.data["value"] == ["done", "done"]
+    assert len(memo.active_commits) == 2
+    for entry in memo.active_commits.values():
+        result = run_root / entry.data["result_path"]
+        assert not result.exists() and "Captured document Ω" in result.with_name("prompt.txt").read_text()
+        assert entry.data["input_parts"]["delivery"] == canonical_sha256("text/1")
+        assert entry.data["input_parts"]["dependency:docs/note.md"] == "sha256:" + hashlib.sha256(doc.read_bytes()).hexdigest()

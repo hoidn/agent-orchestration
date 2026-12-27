@@ -16,18 +16,20 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from tests.test_workflow_evaluated_provider_usage import _env, _memo, _orchestrator, _workspace
 from tests.stand_in_kit import kill_processes_under
 from tests.agent_session_shims import install_agent_shims, shim_requests
 from tests.test_workflow_evaluated_agent_turns import fixture as _agent_fixture, memo_of as _agent_memo, turns as _agent_turns
 from tests.test_workflow_evaluated_invalidate import _cli
 
-LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib) (export wrap)
   (defproc wrap :forall (T) ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
     (provider-result who :model model :effort effort :timeout-sec timeout :prompt prompt)))
 '''
-MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (import lib :only (wrap)) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
@@ -93,13 +95,13 @@ def test_wrapper_calls_have_the_policy_parts_and_prompt_texts_of_calls_written_i
         assert _prompt_text(roots["wrapped"], through) == _prompt_text(roots["in-place"], written)
 
 
-PAIR_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PAIR_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib) (export pair)
   (defproc pair :forall (T) ((p__x Prompt[T]) (p Prompt[T])) -> T
     (let* ((first (provider-result providers.review :model "claude-haiku-5-5" :prompt p__x)))
       (provider-result providers.review :model "claude-haiku-5-5" :prompt p))))
 '''
-PAIR_MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PAIR_MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (import lib :only (pair)) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
@@ -157,7 +159,7 @@ def test_edited_role_literal_plans_a_cut_at_that_roles_first_step(tmp_path):
     assert f"the cut is at {second}: its input changed (parts: policy, values; files: none)" in lines
 
 
-SPELLED_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SPELLED_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib) (export spelled)
   (defproc spelled :forall (T) ((p Prompt[T]) (%prompt__0__0 String)) -> T
     (provider-result providers.review :model %prompt__0__0 :prompt p)))
@@ -216,7 +218,7 @@ def test_kill_inside_a_wrapper_call_resumes_with_one_dispatch(tmp_path):
     assert (len(starts), _launches(root), _memo(root)[-1]["outcome"]) == (2, 3, "completed")
 
 
-CALLABLE_AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+CALLABLE_AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Response (ok Bool))
   (defprompt review (:fills (doc :text)) -> (result Response :description "Return a structured response.")
@@ -267,33 +269,150 @@ def test_callable_agent_matches_provider_result(tmp_path, monkeypatch):
     assert callable_rendered == explicit_rendered
 
 
-CALLABLE_LITERAL_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+CALLABLE_LITERAL_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defprompt literal (:fills) -> String "Literal {{value}}.")
   (defworkflow run ((task String)) -> String
     (let* ((reviewer (agent providers.codex)) (answer CALL)) answer)))'''
 
 
-def test_callable_agent_literal_prompt_matches_a_zero_fill_prompt(tmp_path, monkeypatch):
-    spellings = {
-        "literal": '(reviewer "Literal {value}.")',
-        "zero-fill": '(provider-result reviewer :prompt (literal))',
-    }
-    prompts = {}
-    for label, call in spellings.items():
-        root = tmp_path / label
-        root.mkdir()
-        install_agent_shims(
-            root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude",
-            plan={"codex": [{"mode": "success", "result": "done"}]},
-        )
-        run = _cli(root, "run", *_agent_fixture(root, CALLABLE_LITERAL_SOURCE.replace("CALL", call)))
-        assert run.returncode == 0, run.stderr
-        _run_root, _authority, classes, memo = _agent_memo(root)
-        (turn,) = _agent_turns(memo, classes).values()
-        prompts[label] = _prompt_text(root, turn)
+@pytest.mark.parametrize(("call", "step", "expected_mode", "expected"), [
+    ('(reviewer "Literal {value}.")', {"text": '"yes"'}, "text", '"yes"'),
+    ('(provider-result reviewer :prompt (literal))', {"result": "yes"}, "checked", "yes"),
+])
+def test_callable_agent_literal_and_declared_string_have_distinct_delivery(
+        tmp_path, monkeypatch, call, step, expected_mode, expected):
+    install_agent_shims(
+        tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex", claude_home=tmp_path / "claude",
+        plan={"codex": [step]},
+    )
+    run = _cli(tmp_path, "run", *_agent_fixture(tmp_path, CALLABLE_LITERAL_SOURCE.replace("CALL", call)))
+    assert run.returncode == 0, run.stderr
+    run_root, authority, classes, memo = _agent_memo(tmp_path)
+    (node,) = [node for node in _json_nodes(authority.program.tree) if node.get("class") == "agent_turn"]
+    (turn,) = _agent_turns(memo, classes).values()
 
-    assert prompts["literal"] == prompts["zero-fill"]
+    assert node["result_mode"] == expected_mode
+    assert (run_root / turn["result_path"]).is_file() == (expected_mode == "checked")
+    assert turn["value"] == memo.terminal.data["value"] == expected
+    assert _cli(tmp_path, "resume", run_root.name).returncode == 0
+    assert len(shim_requests(tmp_path)) == 1
+
+
+_MODE_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule main) (import lib :only (wrap)) (export run)
+  (defprompt answer (:fills (task :text)) DECLARATION "Reply to {task}.")
+  (defworkflow run ((task String)) -> RESULT BODY))'''
+_MODE_CALL = '(wrap providers.codex "gpt-6-luna" "low" 30 (answer :task task))'
+_MODE_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule lib) (export wrap)
+  (defproc wrap :forall (T) ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+    (let* ((text1 (provider-result who :model model :effort effort :timeout-sec timeout :prompt prompt))) text1)))
+'''
+
+
+def _wrapper_source(arrow, result, body=_MODE_CALL):
+    return _MODE_SOURCE.replace("DECLARATION", arrow).replace("RESULT", result).replace("BODY", body)
+
+
+def _install_mode_wrapper(root, monkeypatch, plan, arrow, result="String"):
+    install_agent_shims(root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude",
+                        plan={"codex": plan})
+    (root / "lib.orc").write_text(_MODE_LIB)
+    return _agent_fixture(root, _wrapper_source(arrow, result))
+
+
+@pytest.mark.parametrize(("arrow", "result", "bundle", "expected"), [
+    ("", "String", {"decoy": True}, '"yes"'),
+    ("-> String", "String", "yes", "yes"),
+    ("-> Value", "Value", {"ok": True}, {"ok": True}),
+])
+def test_wrapper_modes(tmp_path, monkeypatch, arrow, result, bundle, expected):
+    args = _install_mode_wrapper(tmp_path, monkeypatch, [{"exec_text": '"yes"', "result": bundle}], arrow, result)
+    dry = _cli(tmp_path, "run", *args, "--dry-run")
+    mode = "checked" if arrow else "text"
+    lines = [line for line in dry.stderr.splitlines() if line.startswith("[provider_result_mode]")]
+    assert dry.returncode == 0 and [line.split(" | ")[1] for line in lines] == [mode], dry.stderr
+    assert not shim_requests(tmp_path)
+
+    run = _cli(tmp_path, "run", *args)
+    assert run.returncode == 0, run.stderr
+    run_root, authority, _classes, memo = _agent_memo(tmp_path)
+    (node,) = [node for node in _json_nodes(authority.program.tree) if node.get("class") == "provider"]
+    (commit,) = [entry.data for entry in memo.active_commits.values()]
+    (request,) = shim_requests(tmp_path)
+
+    assert node["result_mode"] == mode and ("contract" in node) == bool(arrow)
+    assert request["has_bundle"] is bool(arrow)
+    locator = run_root / commit["result_path"]
+    assert locator.is_file() == bool(arrow)
+    if arrow:
+        assert json.loads(locator.read_bytes()) == bundle
+    assert commit["value"] == memo.terminal.data["value"] == expected
+    assert _cli(tmp_path, "resume", run_root.name).returncode == 0
+    assert shim_requests(tmp_path) == [request]
+
+
+def test_checked_wrapper_requires_a_bundle_despite_terminal_text(tmp_path, monkeypatch):
+    args = _install_mode_wrapper(tmp_path, monkeypatch, [{"exec_text": '"yes"'}], "-> String")
+
+    run = _cli(tmp_path, "run", *args)
+
+    assert run.returncode != 0
+    _, _, _, memo = _agent_memo(tmp_path)
+    assert not memo.active_commits and memo.terminal.data["code"] == "provider_result_missing"
+
+
+@pytest.mark.parametrize(("old_arrow", "new_arrow"), [("", "-> String"), ("-> String", "")])
+@pytest.mark.parametrize("editable", [False, True])
+def test_wrapper_mode_only_edit_changes_delivery_and_cannot_reuse(tmp_path, monkeypatch, old_arrow, new_arrow, editable):
+    from orchestrator.workflow.evaluated.rebase import PlanRefusal, compute_plan, plan_resume
+    from orchestrator.workflow.run_ref.contracts import canonical_sha256
+    from orchestrator.workflow_lisp.build import FrontendBuildRequest
+    from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
+
+    args = _install_mode_wrapper(tmp_path, monkeypatch, [{"exec_text": "same", "result": "same"}], old_arrow)
+    if editable:
+        from tests.test_workflow_evaluated_provider_delivery import _text_cli
+
+        original = _text_cli(tmp_path, "run", *args, "--editable", STOP_AFTER_TEXT="1")
+        assert original.returncode == 75, original.stderr
+    else:
+        original = _cli(tmp_path, "run", *args)
+        assert original.returncode == 0, original.stderr
+    run_root, authority, _, memo = _agent_memo(tmp_path)
+    (commit,) = memo.active_commits.values()
+    identity = commit.data["identity"]
+    assert commit.data["value"] == "same"
+    assert commit.data["input_parts"]["delivery"] == canonical_sha256("file/2" if old_arrow else "text/1")
+    journal = authority.memo_path.read_bytes()
+    source_path = tmp_path / "main.orc"
+    source_path.write_text(_wrapper_source(new_arrow, "String"))
+
+    if editable:
+        candidate = build_closed_program_bundle(FrontendBuildRequest(
+            source_path=source_path, source_roots=(tmp_path,), workspace_root=tmp_path,
+            provider_externs_path=tmp_path / "providers.json",
+        ))
+        from orchestrator.workflow.evaluated.authority import RunAuthorityError
+        from orchestrator.workflow.evaluated.live_source import check_program_transition
+
+        with pytest.raises(RunAuthorityError):
+            check_program_transition(authority.program, candidate.program)
+        with pytest.raises(PlanRefusal) as stopped:
+            compute_plan(authority, candidate.program, {"task": "t"}, workspace=tmp_path,
+                         provider_io=candidate.provider_io.bind(candidate.program), full_reuse=True)
+        assert stopped.value.code == "effect_input_diverged"
+        assert stopped.value.identity == identity and stopped.value.changed_parts == ["delivery"]
+    else:
+        plan = plan_resume(run_root, tmp_path)
+
+        assert plan.program.digest != authority.program.digest and plan.program.sites == authority.program.sites
+        assert plan.runs_first == (identity,)
+        assert not plan.kept and [entry.data["identity"] for entry in plan.cancelled] == [identity]
+        assert "delivery" in plan.cut_reason
+        assert plan.divergence.changed_parts == ["delivery"]
+    assert authority.memo_path.read_bytes() == journal and len(shim_requests(tmp_path)) == 1
 
 
 def _json_nodes(value):
@@ -304,3 +423,30 @@ def _json_nodes(value):
     elif isinstance(value, list):
         for child in value:
             yield from _json_nodes(child)
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_wrapper_edit_to_unavailable_text_has_no_plan_or_write(tmp_path, monkeypatch, managed):
+    from orchestrator.workflow.evaluated.rebase import plan_resume
+
+    args = _install_mode_wrapper(tmp_path, monkeypatch, [{"result": "same"}], "-> String")
+    providers = tmp_path / "providers.json"
+    providers.write_text(json.dumps({"providers.codex": "codex" if managed else "codex_plain", "responder": "pi"}))
+    initial = _cli(tmp_path, "run", *args)
+    assert initial.returncode == 0, initial.stderr
+    run_root, authority, _, memo = _agent_memo(tmp_path)
+    assert memo.terminal.data["value"] == "same"
+    journal = authority.memo_path.read_bytes()
+    body = (f'(let* ((lead (agent responder :model "m" :effort "low"))) '
+            f'(with-lead lead (let* ((selected {_MODE_CALL})) selected)))' if managed else _MODE_CALL)
+    (tmp_path / "main.orc").write_text(_wrapper_source("", "String", body))
+
+    with pytest.raises(ValueError) as refused:
+        plan_resume(run_root, tmp_path)
+    assert refused.value.code == "provider_final_text_unsupported"
+    assert ("invocation mode 'managed'" if managed else "codex_plain") in str(refused.value)
+    for flag in ("--accept-changes", "--accept-changes=plan-00000000-00000000-00000000-00000000"):
+        result = _cli(tmp_path, "resume", run_root.name, flag)
+        assert result.returncode != 0 and "provider_final_text_unsupported" in result.stderr
+        assert "orchestrator resume --accept-changes=" not in result.stderr
+    assert authority.memo_path.read_bytes() == journal and len(shim_requests(tmp_path)) == 1

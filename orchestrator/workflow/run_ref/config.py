@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 import re
 from typing import Any, TypeAlias
 
+from orchestrator.contracts.closed_program.targets import READABLE_PROGRAM_TARGET_DSL_VERSIONS
 from orchestrator.workflow.type_descriptor import (
     validate_compiler_normalized_type_descriptor,
 )
@@ -25,7 +26,6 @@ from .source import SourceRequest, canonical_source_request, source_request_from
 RUN_REF_STATIC_CONFIG_SCHEMA = "run_ref_static_config.v1"
 RUN_REF_BUNDLE_CAPSULE_BINDING_SCHEMA = "run_ref_bundle_capsule_binding.v1"
 _DEFAULT_TARGET_DSL_VERSION = "2.35"
-_SUPPORTED_TARGET_DSL_VERSIONS = frozenset({"2.35", "2.36", "2.37", "2.38", "2.39", "2.40"})
 _LOWERING_ROUTE = "wcc_m4"
 _LOWERING_SCHEMA_VERSION = 2
 _PATH_ENVIRONMENT = "deterministic-effect-free"
@@ -453,7 +453,7 @@ def build_run_ref_static_config(
         raise ValueError("run-ref site digest must be 64 lowercase hexadecimal characters")
     if (
         type(target_dsl_version) is not str
-        or target_dsl_version not in _SUPPORTED_TARGET_DSL_VERSIONS
+        or target_dsl_version not in READABLE_PROGRAM_TARGET_DSL_VERSIONS
     ):
         raise ValueError("run-ref target DSL version is unsupported")
 
@@ -593,7 +593,7 @@ def decode_run_ref_static_config(payload: bytes) -> RunRefStaticConfig:
     )
     if (
         type(row["target_dsl_version"]) is not str
-        or row["target_dsl_version"] not in _SUPPORTED_TARGET_DSL_VERSIONS
+        or row["target_dsl_version"] not in READABLE_PROGRAM_TARGET_DSL_VERSIONS
     ):
         raise ValueError("run-ref static config target_dsl_version is invalid")
 

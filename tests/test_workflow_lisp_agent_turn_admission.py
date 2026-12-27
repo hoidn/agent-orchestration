@@ -15,7 +15,7 @@ from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bund
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.effects import UsesProviderEffect
 
-HEADER = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule main) (export run)\n'
+HEADER = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41") (defmodule main) (export run)\n'
           '(defrecord Note (text String)) (defrecord Team (lead Agent) (label String))\n'
           '(defprompt ask (:fills (task :text)) -> Note "Task: {task}")\n')
 TWO_AGENTS = HEADER + '''(defproc turn ((who Agent) (task String)) -> Note
@@ -112,6 +112,8 @@ def test_agent_operand_shapes_compile_with_their_origins(tmp_path: Path, body: s
 @pytest.mark.parametrize("mutate, rule", [
     (lambda turn: turn.update(origins=[]), "effect_shape"),
     (lambda turn: turn.update(origins=[CODEX]), "agent_origin_mismatch"),
+    (lambda turn: turn.pop("result_mode"), "effect_shape"),
+    (lambda turn: turn.update(result_mode="text"), "effect_shape"),
 ])
 def test_checker_refuses_empty_or_mismatched_origins(tmp_path: Path, mutate, rule: str) -> None:
     tree = deepcopy(build_closed_program_bundle(_request(tmp_path, ALIAS)).program.tree)

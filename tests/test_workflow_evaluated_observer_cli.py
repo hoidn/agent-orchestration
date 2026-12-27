@@ -22,7 +22,10 @@ def fixture(root, monkeypatch, *, spelling='short', early=False, result='Unresol
     shim = root / 'bin' / 'codex'
     header, body = shim.read_text().split('\n', 1)
     shim.write_text(header + '\n' + PROBE + body)
-    text = LIVE.read_text().replace(':every "5m"', ':every "50ms"')
+    text = LIVE.read_text().replace('(:target-dsl "2.40")', '(:target-dsl "2.41")')
+    text = text.replace('"Run $consistency-quality-pass if warranted. Defer work in progress."', '(review-inline)')
+    text = text.replace('(export run)', '(export run) (defprompt review-inline (:fills) -> String "Run $consistency-quality-pass if warranted. Defer work in progress.")')
+    text = text.replace(':every "5m"', ':every "50ms"')
     if early:
         text = text.replace(':max 4', ':max 1')
     if spelling == 'explicit':
@@ -30,7 +33,7 @@ def fixture(root, monkeypatch, *, spelling='short', early=False, result='Unresol
         end = text.index('))))\n', start)
         text = text[:start] + '''(parallel
           ((work (providers.codex (write-guide :brief brief)))
-           (reviews (watch (ctx work) :every "50ms" :max 4 (monitor "Review." :context ctx))))
+           (reviews (watch (ctx work) :every "50ms" :max 4 (monitor (review-inline) :context ctx))))
           (record Observed :value work :reviews reviews))''' + text[end + 2:]
     (root / 'live.orc').write_text(text)
     (root / 'providers.json').write_text(json.dumps({'providers.codex': 'codex'}))
@@ -155,7 +158,7 @@ def test_timeout_refuses_before_writer(tmp_path, monkeypatch, side):
         body = body.replace('(writer (write-guide))', '(provider-result writer :prompt (write-guide) :timeout-sec limit)')
     else:
         body = LONG.replace(':every "5m"', ':every "50ms"').replace(
-            '(monitor "Review." :context ctx)', '(provider-result monitor :prompt (consistency-check) :context ctx :timeout-sec limit)')
+            '(monitor (consistency-check) :context ctx)', '(provider-result monitor :prompt (consistency-check) :context ctx :timeout-sec limit)')
     (root / 'live.orc').write_text(source(body).replace('run ()', 'run ((limit Int))').replace('(defmodule observer)', '(defmodule live)'))
     (root / 'providers.json').write_text(json.dumps({'provider': 'codex', 'writer': 'codex'}))
     done = cli(root, 'run', '--no-chat', 'live.orc', '--input', 'limit=0')

@@ -3,12 +3,14 @@ from collections.abc import Mapping
 
 from orchestrator.workflow.type_descriptor import is_transportable_type_descriptor
 
+from .targets import LIVE_CONTROL_MIN_TARGET_DSL_VERSION
+
 _STRING = {"kind": "primitive", "name": "String"}
 _INT = {"kind": "primitive", "name": "Int"}
 
 
 def check_request_input(checker, node, env, **walk):
-    if checker.tree['target'] != '2.40':
+    if checker.tree['target'] < LIVE_CONTROL_MIN_TARGET_DSL_VERSION:
         checker.fail('effect_class', 'host input requires target 2.40', node)
     required = {'k', 'class', 'result', 'answer', 'repeat', 'show'}
     if not required <= set(node) or set(node) - required - {'site', '@', 'question', 'prompt', 'timeout_sec'}:

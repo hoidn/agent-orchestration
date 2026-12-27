@@ -4,7 +4,7 @@ Design: `docs/design/workflow_lisp_staged_workflow_authoring.md` §4.1 (prompt v
 `Prompt[...]` may be written) and §4.4 (a provider is a value only as an argument). Nothing consumes a prompt
 value yet, so every position outside `:prompt` refuses with `prompt_value_escape`, a call included.
 
-Each program is workflow `run` of module `m` at target 2.40, built in process through the public build with a
+Each program is workflow `run` of module `m` at target 2.41, built in process through the public build with a
 provider externs file naming `providers.a` and `providers.b`. Digests named "recorded by the base build" were
 read from builds of these sources on an export of `main` at `497853b3` (`git archive`), never on a tree with
 this change.
@@ -23,7 +23,7 @@ from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bund
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.workflow_lisp_closed_program_helpers import build_outcome
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule m)IMPORTS (export run)
   (defrecord Pair (a Int))
   (defrecord Note (text String))
@@ -43,7 +43,7 @@ def build(root: Path, body: str, *definitions: str, result: str = "Int", lib: st
     source = SOURCE.replace("DEFINITIONS", "\n  ".join(definitions)).replace("RESULT", result).replace("BODY", body)
     source = source.replace("IMPORTS", "" if lib is None else f" (import lib :as lib :only ({' '.join(_defined(lib))}))")
     if lib is not None:
-        (root / "lib.orc").write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule lib) '
+        (root / "lib.orc").write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule lib) '
                                       f"(export {' '.join(_defined(lib))})\n  {lib})\n", encoding="utf-8")
     (root / "m.orc").write_text(source, encoding="utf-8")
     (root / "providers.json").write_text(json.dumps({"providers.a": "codex", "providers.b": "codex"}))
@@ -772,3 +772,114 @@ def test_callable_provider_effect_introduced_by_macro_is_refused(tmp_path):
 
     assert outcome(tmp_path, "(ask-with " + ASK + ")", macro, result="Pair") == (
         "refused", "macro_hidden_effect")
+
+
+def test_equal_string_types_keep_origin(tmp_path):
+    implicit = '(defprompt implicit (:fills) "Reply.")'
+    explicit = '(defprompt explicit (:fills) -> String "Reply.")'
+    built = build(tmp_path, '(let* ((a (providers.a (implicit))) (b (provider-result providers.a :prompt (explicit)))) a)',
+                  implicit, explicit, result="String")
+    nodes = sorted(_performs(built), key=lambda node: node["site"])
+
+    assert [node["result_mode"] for node in nodes] == ["text", "checked"]
+    assert "contract" not in nodes[0] and "contract" in nodes[1]
+
+
+@pytest.mark.parametrize(("arrow", "projection", "allowed"), [
+    ("", "v", False), ("", "x", False), ("-> String", "x", False), ("-> String", "v", True),
+])
+def test_bundle_path_requires_direct_checked_origin(tmp_path, arrow, projection, allowed):
+    body = f"(let* ((v (providers.a (note))) (x v) (p (provider-bundle-path {projection} :as Results))) v)"
+    expected = ("builds",) if allowed else ("refused", "provider_bundle_path_source_invalid")
+
+    assert build_outcome(lambda: build(
+        tmp_path, body, f'(defprompt note (:fills) {arrow} "Reply.")',
+        '(defpath Results :kind relpath :under ".orchestrate/runs" :must-exist false)', result="String",
+    )) == expected
+
+
+@pytest.mark.parametrize(("option", "span_text"), [
+    (":delivery :two-turn", ":two-turn"),
+    (":delivery :phased", ":phased"),
+    (":delivery :phased :materialization-attempts 2", "2"),
+])
+def test_text_provider_refuses_contract_delivery_options(tmp_path, option, span_text):
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, f"(provider-result providers.a :prompt (note) {option})",
+              '(defprompt note (:fills) "Reply.")', result="String")
+    (diagnostic,) = stopped.value.diagnostics
+    source = (tmp_path / "m.orc").read_text()
+
+    assert diagnostic.code == "provider_text_delivery_unsupported"
+    assert source[diagnostic.span.start.offset:diagnostic.span.end.offset] == span_text
+
+
+def test_text_provider_refuses_an_output_slot_at_its_declaration(tmp_path):
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, "(provider-result providers.a :prompt (note :outpath output))",
+              '(defprompt note (:fills (outpath :path :out)) "{outpath}")',
+              '(defpath Output :kind relpath :under "." :must-exist false)',
+              result="String")
+    (diagnostic,) = stopped.value.diagnostics
+    source = (tmp_path / "m.orc").read_text()
+
+    assert diagnostic.code == "provider_text_output_slot_unsupported"
+    assert source[diagnostic.span.start.offset:diagnostic.span.end.offset] == ":out"
+
+
+@pytest.mark.parametrize("arrow", ["", "-> String"])
+def test_forwarded_bundle_origin_requires_checking(tmp_path, arrow):
+    wrapper = """(defproc inner ((p Prompt[String])) -> String
+        (let* ((v (providers.a p)) (path (provider-bundle-path v :as Results))) v))
+      (defproc outer ((p Prompt[String])) -> String (inner p))"""
+    expected = ("builds",) if arrow else ("refused", "provider_bundle_path_source_invalid")
+    assert build_outcome(lambda: build(
+        tmp_path, "(outer (note))", wrapper, f'(defprompt note (:fills) {arrow} "Reply.")',
+        '(defpath Results :kind relpath :under ".orchestrate/runs" :must-exist false)', result="String",
+    )) == expected
+
+
+def test_typed_import_retains_independent_string_delivery_modes(tmp_path):
+    from orchestrator.contracts.closed_program.program import ClosedProgram
+    from orchestrator.workflow_lisp.closed.build import build_closed_program
+    from orchestrator.workflow_lisp.closed.frontend import compile_typed_program
+
+    provider = {"providers.a": "codex"}
+    producer = tmp_path / "producer.orc"
+    producer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule producer) (export collect)
+      (defprompt open (:fills) "Reply.")
+      (defprompt checked (:fills) -> String "Reply.")
+      (defworkflow collect () -> String
+        (let* ((a (providers.a (open))) (b (provider-result providers.a :prompt (checked)))) a)))''')
+    consumer = tmp_path / "consumer.orc"
+    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule consumer) (export run)
+      (defworkflow run () -> String (call upstream)))''')
+    typed_producer = compile_typed_program(producer, entry_workflow="collect", source_roots=(tmp_path,),
+                                          command_boundaries={}, provider_externs=provider, workspace_root=tmp_path)
+    typed_consumer = compile_typed_program(consumer, entry_workflow="run", source_roots=(tmp_path,),
+                                          command_boundaries={}, provider_externs={},
+                                          imported_programs={"upstream": typed_producer}, workspace_root=tmp_path)
+
+    program = build_closed_program(typed_consumer)
+    loaded = ClosedProgram.from_artifact(program.artifact())
+    nodes = sorted((node for node in _tree_nodes(loaded.tree) if node.get("class") == "provider"),
+                   key=lambda node: node["site"])
+    assert [node["result_mode"] for node in nodes] == ["text", "checked"]
+    assert loaded.digest == program.digest
+
+
+def test_ordinary_extern_prompt_retains_its_explicit_contract(tmp_path):
+    from tests.workflow_lisp_closed_program_helpers import build as build_source
+
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule m) (export run)
+      (defworkflow run ((task String)) -> String
+        (provider-result provider :prompt prompt :inputs (task) :returns String)))'''
+    program = build_source(tmp_path, source)
+    (node,) = [node for node in _tree_nodes(program.tree) if node.get("class") == "provider"]
+
+    assert node["result_mode"] == "checked" and "contract" in node
+    for operand in (" :inputs (task)", " :returns String"):
+        assert build_outcome(lambda: build_source(tmp_path, source.replace(operand, "")))[0] == "refused"

@@ -22,7 +22,7 @@ from orchestrator.workflow.evaluated.authority import (
 )
 from orchestrator.workflow.evaluated.closure import FrozenBaselineRefused
 from orchestrator.workflow.evaluated.commands import workspace_relative_path
-from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
+from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal, require_text_routes
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.evaluated.machine import _checked_sites, site_classes
@@ -436,6 +436,7 @@ def run_evaluated_workflow(
     try:
         interactive = getattr(args, 'chat', False) is True
         require_enabled(built.program, interactive=interactive)
+        require_text_routes(built.program, chat=chat_flags(getattr(args, "chat", False))[0])
         _preflight_managed_launch(built.program, interactive, workspace)
     except (ValueError, _PreflightRefusal) as exc:
         logger.error("[%s] %s", getattr(exc, 'code', 'observer_preflight_failed'), exc)
@@ -501,6 +502,9 @@ def run_evaluated_workflow(
 def _describe_dry_run_access(program) -> None:
     nodes, _, timing = _checked_sites(program)
     sites = nodes.values()
+    for identity, node in nodes.items():
+        if "result_mode" in node:
+            say(f"[provider_result_mode] {identity} | {node['result_mode']}")
     for site, (node, activation) in timing.items():
         prefix = " / ".join(activation)
         if "guard" in node:

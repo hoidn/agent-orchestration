@@ -441,7 +441,12 @@ def check_text_dispatch(executor, node, identity, policy, *, mode="plain", chat=
     """Refuse before starting an attempt that cannot obtain an inline terminal proof."""
     if not is_text_result(node):
         return
-    registry, provider = executor.registry, node["provider"]
+    require_text_route(executor.registry, node["provider"], identity, policy, mode=mode, chat=chat,
+                       reviewer=reviewer, managed=managed)
+
+
+def require_text_route(registry, provider, identity, policy, *, mode="plain", chat=False, reviewer=False,
+                       managed=False, observation=False):
     if managed:
         mode = "managed"
     elif reviewer:
@@ -452,8 +457,34 @@ def check_text_dispatch(executor, node, identity, policy, *, mode="plain", chat=
         mode = "session_append"
     elif chat and registry.opens_input(provider):
         mode = "open_input"
-    if error := registry.final_text_capability_error(provider, mode):
+    if error := registry.final_text_capability_error(provider, mode, observation=observation):
         raise _PreflightRefusal(error["type"], f"{identity}: {error['message']}", identity=identity)
+
+
+def require_text_routes(program, *, chat=False):
+    """Check text routes on a new program before dispatch or edit publication."""
+    from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+    from orchestrator.providers.registry import ProviderRegistry
+    from .machine import _ScopeAllocations, _checked_sites, site_classes
+    from .observer import groups
+
+    text_calls = [(identity, node) for identity, node in _checked_sites(program)[0].items()
+                  if node.get("result_mode") == "text"]
+    if not text_calls:
+        return
+    registry = ProviderRegistry()
+    authority = site_classes(program).authority
+    managed_agents = frozenset().union(*authority.scope_allocations.values())
+    turns = _ScopeAllocations(program).turns if managed_agents else {}
+    observed = {id(node) for group in groups(program) for node in _ast_nodes(group["source"]["body"])}
+    for identity, node in text_calls:
+        managed = authority.manages_site(identity) or not managed_agents.isdisjoint(turns.get(identity, ()))
+        origins = node.get("origins")
+        modes = ("fresh_session", "continuation") if origins else ("plain",)
+        for provider in origins or (node["provider"],):
+            for mode in modes:
+                require_text_route(registry, provider, identity, node["policy"] or {}, mode=mode,
+                                   chat=chat and mode == "plain", managed=managed, observation=id(node) in observed)
 
 
 def committed_result_locator(authority, node, result_path):

@@ -9,7 +9,7 @@ from tests.workflow_lisp_closed_program_helpers import build
 
 
 def source(body, declarations=""):
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule observer) (export run)
       (defrecord Observed (value String) (reviews List[String]))
       (defprompt write-guide (:fills) -> String "Write.")
@@ -21,9 +21,9 @@ def source(body, declarations=""):
           (record Observed :value observed.value :reviews observed.reviews))))'''
 
 
-SHORT = '(with-observer (monitor :every "5m" :max 4) "Review." (writer (write-guide)))'
+SHORT = '(with-observer (monitor :every "5m" :max 4) (consistency-check) (writer (write-guide)))'
 LONG = '''(parallel ((work (writer (write-guide)))
-    (reviews (watch (ctx work) :every "5m" :max 4 (monitor "Review." :context ctx))))
+    (reviews (watch (ctx work) :every "5m" :max 4 (monitor (consistency-check) :context ctx))))
     (record Observed :value work :reviews reviews))'''
 
 
@@ -34,7 +34,7 @@ def groups(program):
 
 def test_observer_expansion(tmp_path):
     signatures = []
-    for index, body in enumerate((SHORT, LONG, LONG.replace('(monitor "Review." :context ctx)',
+    for index, body in enumerate((SHORT, LONG, LONG.replace('(monitor (consistency-check) :context ctx)',
             '(provider-result monitor :prompt (consistency-check) :context ctx)'))):
         program = build(tmp_path / str(index), source(body), providers={"provider": "probe-provider", "writer": "writer-provider"})
         loaded = ClosedProgram.from_artifact(program.artifact())
@@ -88,7 +88,7 @@ def test_relocated_and_whitespace_identity(tmp_path):
 
 @pytest.mark.parametrize('name', ['watch', 'parallel', 'with-observer'])
 def test_existing_procedure_names(tmp_path, name):
-    text = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    text = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
        (defmodule names) (export run)
        (defproc {name} ((x Int)) -> Int (+ x 1))
        (defworkflow run () -> Int ({name} 1)))'''
@@ -96,7 +96,7 @@ def test_existing_procedure_names(tmp_path, name):
 
 
 def test_named_prompt_preserves_result(tmp_path):
-    observed = SHORT.replace('"Review."', 'p')
+    observed = SHORT.replace('(consistency-check)', 'p')
     declarations = f'''(defrecord Review (needed Bool))
       (defproc observe ((monitor Agent) (p Prompt[Review])) -> Observed
         (let* ((r {observed})) (record Observed :value r.value :reviews r.reviews)))'''
@@ -118,8 +118,8 @@ def test_named_prompt_preserves_result(tmp_path):
     LONG.replace('(ctx work)', '(ctx absent)'),
     LONG.replace(':context ctx', ':context "bytes"'),
     LONG.replace(':context ctx', ''),
-    LONG.replace('(monitor "Review." :context ctx)', '(let* ((alias ctx)) (monitor "Review." :context alias))'),
-    LONG.replace('(monitor "Review." :context ctx)', '(monitor (consistency-check) :context ctx :capture-context :portable)'),
+    LONG.replace('(monitor (consistency-check) :context ctx)', '(let* ((alias ctx)) (monitor (consistency-check) :context alias))'),
+    LONG.replace('(monitor (consistency-check) :context ctx)', '(monitor (consistency-check) :context ctx :capture-context :portable)'),
     LONG.replace('(record Observed :value work :reviews reviews)', '(writer (write-guide))'),
     SHORT.replace('(writer (write-guide))', '(monitor (write-guide))'),
     SHORT.replace('(writer (write-guide))', '"pure"'),
@@ -168,7 +168,7 @@ def test_artifact_mutations_rechecked(tmp_path, mutation):
 
 def test_sibling_names_do_not_capture_outer_prompt_fills(tmp_path):
     body = '(let* ((work "outer") (seed work)) ' + LONG.replace(
-        '"Review."', '(inspect :brief seed)') + ')'
+        '(consistency-check)', '(inspect :brief seed)') + ')'
     declarations = '(defprompt inspect (:fills (brief :text)) -> String "Inspect {brief}.")'
     program = compile_observer(tmp_path, body, declarations)
     group, = groups(program)
@@ -180,7 +180,7 @@ def test_sibling_names_do_not_capture_outer_prompt_fills(tmp_path):
 
 def test_observation_cannot_fill_a_prompt(tmp_path):
     from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-    body = LONG.replace('"Review."', '(inspect :brief ctx)')
+    body = LONG.replace('(consistency-check)', '(inspect :brief ctx)')
     with pytest.raises(LispFrontendCompileError) as raised:
         compile_observer(tmp_path, body,
             '(defprompt inspect (:fills (brief :text)) -> String "Inspect {brief}.")')
@@ -236,9 +236,31 @@ def test_sequential_spellings_share_checked_sites(tmp_path):
 @pytest.mark.parametrize('sequence', [
     '(if true (writer (write-guide)) (writer (write-guide)))',
     '(let* ((draft (writer (write-guide)))) (monitor (write-guide)))',
-    '(let* ((draft (writer (write-guide)))) (with-observer (monitor :every "5m" :max 2) "Review." (writer (write-guide))))',
+    '(let* ((draft (writer (write-guide)))) (with-observer (monitor :every "5m" :max 2) (consistency-check) (writer (write-guide))))',
 ])
 def test_sequential_source_keeps_other_ownership_exclusions(tmp_path, sequence):
     from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
     with pytest.raises(LispFrontendCompileError):
         compile_observer(tmp_path, SHORT.replace('(writer (write-guide))', sequence))
+
+
+@pytest.mark.parametrize('body', [SHORT, LONG])
+def test_text_observation_source_is_distinct_from_checked_reviewer(tmp_path, body):
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+
+    text = source(body).replace('(defprompt write-guide (:fills) -> String', '(defprompt write-guide (:fills)')
+    program = compile_observer(tmp_path, text=text)
+    group, = groups(program)
+    writer, = [node for node in _ast_nodes(group['source']['body']) if node.get('class') == 'provider']
+    reviewer, = [node for node in _ast_nodes(group['watch']['body']) if node.get('class') == 'agent_turn']
+    assert writer['result_mode'] == 'text' and reviewer['result_mode'] == 'checked'
+
+    reviewer['result_mode'] = 'text'
+    del reviewer['contract']
+    with pytest.raises(ClosedProgramInvalid, match='observer_result_mode'):
+        ClosedProgram.from_artifact(program.artifact())
+
+    text = text.replace('(defprompt consistency-check (:fills) -> String', '(defprompt consistency-check (:fills)')
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        compile_observer(tmp_path, text=text)
+    assert stopped.value.diagnostics[0].code == 'observer_result_mode'

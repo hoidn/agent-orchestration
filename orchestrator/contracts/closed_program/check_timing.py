@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from ..provider_slash import is_provider_slash_command
 from .node_walk import _ast_nodes, _value_nodes
-from .targets import CURRENT_TARGET_DSL_VERSION
+from .targets import LIVE_CONTROL_MIN_TARGET_DSL_VERSION
 
 _INT = {"kind": "primitive", "name": "Int"}
 _STRING = {"kind": "primitive", "name": "String"}
@@ -27,7 +27,7 @@ def _read(node, name):
 
 def _turn(node, role, *, checker=False):
     _require(node.get("k") == "perform" and node.get("class") == "agent_turn"
-        and node.get("timing_role") == role and node.get("agent", {}).get("k") == "name"
+        and node.get("result_mode") != "text" and node.get("timing_role") == role and node.get("agent", {}).get("k") == "name"
         and node.get("result") == (_BOOL if role == "predicate" else _STRING),
         "invalid timing turn")
     _require(node.get("dependencies") is None and node.get("policy") == {}
@@ -129,7 +129,7 @@ def check_guard(checker, loop, env):
     if "guard" not in loop:
         return
     try:
-        _require(checker.tree["target"] == CURRENT_TARGET_DSL_VERSION, "unsupported timing target")
+        _require(checker.tree["target"] >= LIVE_CONTROL_MIN_TARGET_DSL_VERSION, "unsupported timing target")
         turn, success = _guard_header(loop)
         if not hasattr(checker, "_guard_bindings"):
             roots = (checker.tree["body"], *(row["body"] for row in checker.definitions.values()))

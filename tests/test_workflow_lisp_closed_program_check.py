@@ -3282,3 +3282,52 @@ def test_run_ref_origin_cycles_include_phantom_applied_identity_dependencies():
     tree["sites"] = [list(row) for row in assign_sites(tree)]
 
     _rule(tree, "run_ref_cycle")
+
+
+@pytest.mark.parametrize("mode", [None, "unknown", "text", "checked", [], {}])
+def test_bad_result_modes_refuse_ordinary_provider(mode):
+    tree, provider, _ = _provider_result_path_tree()
+    string = {"kind": "primitive", "name": "String"}
+    tree.update(target="2.41", result=string, body={
+        "k": "let", "name": "answer", "value": provider, "body": _halt(_name("answer")),
+    })
+    if mode is not None:
+        provider["result_mode"] = mode
+    if mode == "checked":
+        del provider["contract"]
+    tree["sites"] = [list(row) for row in assign_sites(tree)]
+
+    _rule(tree, "effect_shape")
+
+
+def test_text_provider_has_no_bundle_origin():
+    tree, provider, path = _provider_result_path_tree()
+    tree.update(target="2.41", body={
+        "k": "let", "name": "answer", "value": provider,
+        "body": _halt({"k": "result_path", "n": "answer", "type": path}),
+    })
+    tree["sites"] = [list(row) for row in assign_sites(tree)]
+    provider["result_mode"] = "checked"
+    validate(tree)
+
+    provider["result_mode"] = "text"
+    del provider["contract"]
+    _rule(tree, "provider_result_path")
+    tree["result"] = provider["result"]
+    tree["body"]["body"] = _halt(_name("answer"))
+    validate(tree)
+
+    provider["result"] = INT
+    _rule(tree, "effect_shape")
+
+
+def test_previous_target_requires_the_previous_provider_shape():
+    tree, provider, _ = _provider_result_path_tree()
+    tree.update(target="2.40", result=provider["result"], body={
+        "k": "let", "name": "answer", "value": provider, "body": _halt(_name("answer")),
+    })
+    tree["sites"] = [list(row) for row in assign_sites(tree)]
+    validate(tree)
+
+    provider["result_mode"] = "checked"
+    _rule(tree, "effect_shape")

@@ -25,7 +25,7 @@ from tests.test_workflow_evaluated_observer_cli import cli, command, environment
 
 WORK = '(provider-result worker :prompt (draft-work :brief brief) :model "gpt-6-luna" :effort "low")'
 LEAD = '(agent responder :model "gpt-6-luna" :effort "low")'
-PROGRAM = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROGRAM = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule live) (export run)
   (defrecord Result (draft String) (checks String))
   (defprompt draft-work (:fills (brief :text)) -> String "{{brief}}")

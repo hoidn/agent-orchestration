@@ -169,9 +169,8 @@ def test_slash_prefixed_enum_passes_to_an_ordinary_procedure_reference(tmp_path)
     ]}}},
 ])
 def test_closed_checker_refuses_a_forged_slash_command_effect(tmp_path, mutation):
-    program = compile_call(tmp_path, '(providers.codex "work")')
+    program = compile_call(tmp_path, "(providers.codex /review)")
     (node,) = provider_nodes(program.tree)
-    node["prompt"] = {"slash_command": "/review"}
     assert ClosedProgram.from_artifact(program.artifact()).sites == program.sites
     node.update(mutation)
     with pytest.raises(ClosedProgramInvalid) as refusal:
@@ -185,3 +184,15 @@ def test_closed_checker_refuses_a_slash_command_on_an_agent_turn(tmp_path):
     turn["prompt"] = {"slash_command": "/review"}
     with pytest.raises(ClosedProgramInvalid):
         ClosedProgram.from_artifact(program.artifact())
+
+
+def test_bare_command_can_project_its_result_but_quoted_data_cannot(tmp_path):
+    declarations = '(defpath Results :kind relpath :under ".orchestrate/runs" :must-exist false)'
+    template = "(let* ((r (providers.codex {}))) (provider-bundle-path r :as Results))"
+    program = compile_call(tmp_path, template.format("/review"), declarations=declarations, returns="Results")
+    (node,) = provider_nodes(program.tree)
+    assert "contract" in node and "result_mode" not in node
+
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        compile_call(tmp_path, template.format('"/review ok"'), declarations=declarations, returns="Results")
+    assert stopped.value.diagnostics[0].code == "provider_bundle_path_source_invalid"

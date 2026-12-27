@@ -26,7 +26,7 @@ from orchestrator.workflow.run_ref.contracts import (
     canonical_sha256,
 )
 from orchestrator.contracts.closed_program.program import ClosedProgram, REPRESENTATION
-from orchestrator.contracts.closed_program.targets import RETIRED_TARGETS_RELEASE, target_dsl_is_retired_label
+from orchestrator.contracts.closed_program.targets import retired_release, target_dsl_is_retired_label
 from orchestrator.contracts.closed_program.sites import _ast_nodes
 from orchestrator.workflow.evaluated.interpreters import (
     image_resolvable,
@@ -147,13 +147,13 @@ def _read_file(path: Path, run_files: WorkspaceFiles | None = None) -> bytes:
 
 
 class RunTargetRetiredError(ValueError):
-    """A run recorded at a 2.35-2.39 label: readable, never continued or rewritten (stage 4, ruling R3)."""
+    """A run recorded at a readable target that cannot be continued or rewritten."""
 
     code = "run_target_retired"
 
     def __init__(self, run_id: str, target: str) -> None:
         super().__init__(f"run {run_id} was recorded at target DSL {target}, which this release reads but no longer "
-                         f"continues; finish it with the release tagged {RETIRED_TARGETS_RELEASE}, "
+                         f"continues; finish it with the release tagged {retired_release(target)}, "
                          "or start a new run from migrated source; `report` still reads it")
 
 

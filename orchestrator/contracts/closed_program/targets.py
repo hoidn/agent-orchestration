@@ -1,6 +1,8 @@
 """Existing target admission and compiler schema facts shared without source access."""
 
-CURRENT_TARGET_DSL_VERSION = "2.40"
+CURRENT_TARGET_DSL_VERSION = "2.41"
+ORDINARY_RESULT_MODE_MIN_TARGET_DSL_VERSION = "2.41"
+LIVE_CONTROL_MIN_TARGET_DSL_VERSION = "2.40"
 EVALUATED_EXECUTION_MIN_TARGET_DSL_VERSION = "2.35"
 # A wire value, not a source target: every path-mode run-reference config records this string, and the
 # checker requires it. It is spelled on its own so that moving the evaluated-execution floor does not
@@ -15,20 +17,26 @@ DEFAULT_LOWERING_SCHEMA = 2
 SUPPORTED_TARGET_DSL_VERSIONS = frozenset({CURRENT_TARGET_DSL_VERSION})
 # Read-only labels (ruling R3): the checker reads a stored program at any of these targets, so `report`, the
 # dashboard and the monitor read every recorded run; only a run at the current target is continued or rewritten.
-READABLE_PROGRAM_TARGET_DSL_VERSIONS = frozenset({"2.35", "2.36", "2.37", "2.38", "2.39", CURRENT_TARGET_DSL_VERSION})
-# The last release that compiles 2.35-2.39 source and continues runs recorded at those targets.
-RETIRED_TARGETS_RELEASE = "v0.2.1"
+_RETIRED_TARGET_RELEASES = {
+    "2.35": "v0.2.1",
+    "2.36": "v0.2.1",
+    "2.37": "v0.2.1",
+    "2.38": "v0.2.1",
+    "2.39": "v0.2.1",
+    "2.40": "archive/last-2.40-b014f8486",
+}
+READABLE_PROGRAM_TARGET_DSL_VERSIONS = frozenset({*_RETIRED_TARGET_RELEASES, CURRENT_TARGET_DSL_VERSION})
 MIGRATION_SECTION = "docs/lisp_workflow_drafting_guide.md#migrating-from-an-older-target"
 
 
 def target_dsl_is_retired_label(target: object) -> bool:
     """Whether `target` is an older target this release reads in a stored program but no longer compiles."""
 
-    return target in READABLE_PROGRAM_TARGET_DSL_VERSIONS and target != CURRENT_TARGET_DSL_VERSION
+    return isinstance(target, str) and target in _RETIRED_TARGET_RELEASES
 
 
 def target_dsl_is_retired_entry(target: str) -> bool:
-    """An executable entry at a retired target: 2.14 to 2.34 (no evaluated execution) or a 2.35-2.39 label."""
+    """An executable entry at a retired target: 2.14 to 2.34 (no evaluated execution) or a readable retired label."""
 
     try:
         major, minor = (int(part) for part in target.split("."))
@@ -37,11 +45,16 @@ def target_dsl_is_retired_entry(target: str) -> bool:
     return (target == f"{major}.{minor}" and major == 2 and 14 <= minor < 35) or target_dsl_is_retired_label(target)
 
 
+def retired_release(target: str) -> str:
+    """Return the last compatible release for a readable retired target."""
+    return _RETIRED_TARGET_RELEASES[target]
+
+
 def retired_target_migration(target: str) -> str:
-    """The sentence a refusal of 2.35-2.39 source adds: how to migrate, and which release still compiles it."""
+    """Explain how to migrate the source and which release still compiles it."""
 
     return (f"target DSL {target} is no longer compiled; migrate the source to {CURRENT_TARGET_DSL_VERSION} "
-            f"({MIGRATION_SECTION}), or use the release tagged {RETIRED_TARGETS_RELEASE}")
+            f"({MIGRATION_SECTION}), or use the release tagged {retired_release(target)}")
 
 
 def target_dsl_supports_parallel_map(target_dsl_version: str) -> bool:

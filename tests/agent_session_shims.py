@@ -215,6 +215,8 @@ if mode == "interrupted":
 if mode == "nonzero":
     sys.exit(9)
 if "exec_text" in step:
+    if "result" in step and "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in os.environ:
+        write_result()
     if step.get("stray_bundle"):
         Path(os.environ["ORCHESTRATOR_ATTEMPT_PROMPT_PATH"]).with_name("result.json").write_text('"stray"')
     if not step.get("omit_final"):

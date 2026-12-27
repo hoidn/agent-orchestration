@@ -77,7 +77,7 @@ from ..procedures import (
     TypedProcedureDef,
     procedure_type_env_for,
 )
-from ..prompts import PromptApplicationExpr
+from ..prompts import PromptApplicationExpr, result_mode
 from ..prompt_values import compile_time_kind, refuse_provider_value
 from ..procedure_refs import ResolvedProcRefValue
 from ..phase import (
@@ -6366,6 +6366,10 @@ def _elaborate_command_perform(
 
 def _provider_result_payload(expr: ProviderResultExpr) -> dict:
     payload = {"return_spec": expr.return_spec}
+    if not isinstance(expr.prompt, ProviderSlashCommand) and getattr(expr.delivery, "value", None) != "phased":
+        payload["result_mode"] = (
+            result_mode(expr.prompt.prompt.declaration) if isinstance(expr.prompt, PromptApplicationExpr) else "checked"
+        )
     if expr.timing_role is not None:
         payload["timing_role"] = expr.timing_role
     if expr.observation_source is not None:

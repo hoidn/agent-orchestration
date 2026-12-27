@@ -26,7 +26,7 @@ STRING = {"kind": "primitive", "name": "String"}
 
 
 def _program(root, body, declarations=''):
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule managed) (export run)
       (defprompt job (:fills) -> String "Run the job.")
       {declarations}

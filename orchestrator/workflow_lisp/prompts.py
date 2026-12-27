@@ -8,7 +8,7 @@ from enum import Enum
 from hashlib import sha256
 import json
 import re
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from orchestrator.workflow.prompt_fragment_contract import (
     COMPILER_PROMPT_ATTEMPT_BINDING_PLAN_SCHEMA,
@@ -93,6 +93,11 @@ class PromptDef:
         return self.return_spec.type_name
 
 
+def result_mode(declaration: PromptDef) -> Literal["text", "checked"]:
+    """Select ordinary delivery using the authored declaration."""
+    return "checked" if declaration.return_contract_declared else "text"
+
+
 @dataclass(frozen=True)
 class ResolvedPromptSlot:
     """One declaration slot with its optional refinement resolved."""
@@ -170,6 +175,7 @@ def literal_prompt_application(value) -> PromptApplicationExpr:
         span=span,
         form_path=value.form_path,
         expansion_stack=value.expansion_stack,
+        return_contract_declared=False,
     )
     prompt = ResolvedPromptDef(
         qualified_name="std::literal",
@@ -977,7 +983,7 @@ def _elaborate_prompt_definition(
     tail = datum.items[3:]
     if len(tail) == 1:
         return_spec = ReturnSpec(
-            type_name="Value",
+            type_name="String",
             guidance=None,
             span=form.span,
         )

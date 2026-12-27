@@ -113,6 +113,10 @@ class SiteAuthority:
         object.__setattr__(self, "scope_origins", MappingProxyType(dict(self.scope_origins)))
         object.__setattr__(self, "scope_allocations", MappingProxyType(dict(self.scope_allocations)))
 
+    def manages_site(self, identity: str) -> bool:
+        return identity in self.managed or any(
+            identity.startswith(f"{scope} / body / ") for scope in self.scope_origins)
+
 
 class LiveSiteClasses(dict[str, str]):
     """The usual site classes plus checked metadata used only by live records."""

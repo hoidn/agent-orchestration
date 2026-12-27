@@ -179,6 +179,10 @@ def _check_reviewer(expr, context, recurse):
             refuse(expr, "observer requires a persistent Agent", "observer_agent")
         review = replace(review, expr=replace(review.expr,
             agent_origins=typecheck_agent_turn(review.expr, context=context, recurse=recurse)))
+    from .prompts import PromptApplicationExpr, result_mode
+    prompt = review.expr.prompt
+    if isinstance(prompt, PromptApplicationExpr) and result_mode(prompt.prompt.declaration) == "text":
+        refuse(prompt, "observer reviewer requires a checked result contract", "observer_result_mode")
     return review
 
 

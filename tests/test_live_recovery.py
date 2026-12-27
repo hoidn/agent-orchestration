@@ -131,7 +131,7 @@ def test_failed_lead_body_resumes_inside_scope_with_committed_sibling(tmp_path, 
     (tmp_path / "checks").mkdir()
     (tmp_path / "draft" / ".orc-live-pi.json").write_text('{"stop_after_header": true}')
     (tmp_path / "checks" / ".orc-live-codex.json").write_text('{"result": "sibling"}')
-    program = build(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    program = build(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule incomplete-lead) (export run)
       (defprompt job (:fills) -> String "Run the job.")
       (defworkflow run () -> String
