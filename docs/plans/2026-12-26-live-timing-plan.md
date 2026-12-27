@@ -41,20 +41,22 @@ Paths below use `E` for `orchestrator/workflow/evaluated/` (writer and replay), 
 `F/closed/{build,command_templates}.py`,
 `F/wcc/{model,analysis,anf,elaborate}.py` and the existing live compiler tests.
 
-- [ ] Establish the complexity baseline with Ruff F and C901 at limit 12
+- [x] Establish the complexity baseline with Ruff F and C901 at limit 12
   over the changed functions against `main`. Check the binding identity
   annotation on `NamedBranch` against the typechecker.
-- [ ] Use the existing child and group traversals where their semantics
+- [x] Use the existing child and group traversals where their semantics
   agree. Keep effect order, lexical scope, proof and capture handling,
   independent artifact checks and source provenance intact. Preserve
   both group versions. Resolve the new undefined name. Keep new helpers
   at or below 12. No complexity increases over existing exceptions,
   lint suppressions, unrelated rewrites or timing admission.
-- [ ] Run `pytest -q tests/test_workflow_lisp_{live,observer}.py`,
+- [x] Run `pytest -q tests/test_workflow_lisp_{live,observer}.py`,
   a CLI smoke and the affected closed-program, WCC, shadowing and
   specialization cases. Review independently and compare against the
   existing generated cases, named groups and CI differential before
   building timing syntax on these paths.
+
+**Evidence** — Independent traversal review accepted `11091ee31` after the missing-join regression and the original four group identities were checked. Ruff F / C901 at 12 shows no new compiler findings relative to `7b13da4f4`. The live, observer, closed-program, WCC and CLI selectors passed 579 cases. Generated corpora matched (220/205/136, 36/36/24 and 80/70/50 generated, admitted and replayed). The 58-export comparison reloaded 12 accepted artifacts, including 40 checked call sites. All 2,245 frozen files stayed unchanged. On Python 3.15.3 `python -m scripts.ci.checks compiler --base 7b13da4f4` reported zero changes in each of generated, compile and digests. The shared 10% run found a pre-existing decoder fixture issue on both this branch and clean main. Python 3.15.3 decodes 10,000 nested levels before rejecting the canonical form. `89b9dac8b` deepens just the decode fixture, retaining both distinct reasons and counts. The ledger passed 174 on 3.15 and all four depth cases on 3.11.18. The identical sample (seed 359419) passed 3,040 with 109 skipped on 3.15. No new syntax or scheduling here.
 
 ### Task 1. Recover deadlines without occupying a worker
 
