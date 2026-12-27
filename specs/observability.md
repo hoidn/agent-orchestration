@@ -580,7 +580,8 @@ one `run.waits` entry and the live projection includes the same entry in
 as a Boolean, `missing` or null before the first decision. A positive
 decision sets `remaining` to zero. A pending deadline carries `boot` and
 `deadline_ms` in elapsed milliseconds. Both are null otherwise.
-The report and exchange display omit the private snapshot bytes. The
+The report and exchange display omit the private snapshot bytes and
+the original terminal JSON spelling. The
 [timing journal](state.md#elapsed-deadline-records) supplies these fields
 without reading current evidence files or consulting a clock.
 

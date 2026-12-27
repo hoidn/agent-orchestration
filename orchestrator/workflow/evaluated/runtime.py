@@ -649,7 +649,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
             attempt.confined.runner.check_evidence(extra_bytes=len(canonical_json_bytes(committed)) + 1)
         if node['class'] == 'provider_phased':
             phased_providers.verify_phased_precommit(prepared)
-        _attach_live_exchange(attempt, committed)
+        _attach_live_exchange(attempt, committed, outcome)
         _append_effect_commit(authority, committed, fatal_publication)
         if prepared is not None:
             if node['class'] == 'provider_phased':
@@ -690,7 +690,9 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
         attempt.attempt_files.close()
 
 
-def _attach_live_exchange(attempt, committed):
+def _attach_live_exchange(attempt, committed, outcome):
+    if attempt.node.get('timing_role') in {'predicate', 'monitor'}:
+        committed['timing_terminal'] = outcome.terminal_json.decode('utf-8')
     if attempt.node['class'] not in {'provider', 'agent_turn'} or (attempt.managed is None and not attempt.recovered):
         return
     authority = attempt.authority

@@ -2365,7 +2365,10 @@ fails the check. Only the same activation's prior checks may contribute
 session history. No user input, lead tools, document reads or delegation
 are available to this reviewer. Missing evidence consumes a check without
 dispatch. The [journal](state.md#elapsed-deadline-records) binds the actual
-prompt and snapshot to the turn.
+prompt and snapshot to the turn. The private commit preserves the actual
+terminal JSON for predicates and monitors. A valid JSON spelling can
+include surrounding whitespace or Unicode escapes. The result digest
+covers those exact bytes.
 
 For [every](dsl.md#checked-timing-forms-target-240), the same tool-free
 Pi profile carries the checked String monitor and checker turns. Each visit

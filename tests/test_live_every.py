@@ -87,6 +87,61 @@ def test_steer(tmp_path, monkeypatch, action):
     assert len({row["clientUserMessageId"] for row in sent}) == 2
 
 
+def test_busy_tick_and_padded_unicode_result(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from threading import Event
+    from orchestrator.workflow.evaluated import parallel
+    from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
+    from tests.workflow_evaluated_timing_helpers import _records
+
+    install(tmp_path, monkeypatch, pause=True)
+    shim = tmp_path / "bin/pi"
+    raw = '  "café\\u0021"  '
+    shim.write_text(shim.read_text().replace('"text": json.dumps(terminal)', f'"text": {raw!r}'))
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+    perform = IntegratedManagedAdapter.perform
+    poll = parallel.ParallelCoordinator._poll_elapsed
+    skipped = Event()
+
+    def advance(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            now = 1100
+        if row["record"] == "live_turn_bound" and "visit[1]" in row["turn"]["activation"]:
+            now = 1200
+        if row["record"] == "timing_visit_settled":
+            if row["ordinal"] == 1:
+                now = 1300
+            else:
+                (tmp_path / "release").touch()
+
+    def observe(writer):
+        delay = poll(writer)
+        if now == 1200 and any(wake.due_ms == 1300 for wake in writer.elapsed.values()):
+            skipped.set()
+        return delay
+
+    def hold(adapter, attempt, channel):
+        result = perform(adapter, attempt, channel)
+        if "visit[1]" in attempt.identity:
+            assert skipped.wait(3)
+        return result
+
+    monkeypatch.setattr(IntegratedManagedAdapter, "perform", hold)
+    monkeypatch.setattr(parallel.ParallelCoordinator, "_poll_elapsed", observe)
+    with _publish(tmp_path, program(tmp_path), inputs={}) as authority:
+        result, errors = call(tmp_path, replace(authority, observer=advance), {}, provider_slots=2)
+        assert errors == [] and [v["slot"] for v in result[1]] == [1, 3]
+        assert [v["outcome"]["text"] for v in result[1]] == ["café!"] * 2
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        commits = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+        assert all(row["result_digest"] == "sha256:" + sha256(raw.encode()).hexdigest() for row in commits)
+        assert all(row["timing_terminal"] == raw for row in commits)
+        assert call(tmp_path, authority, {}, provider_slots=2, resume=True) == (result, [])
+        assert len(captures(tmp_path)) == 2
+
+
 def test_ordered_monitor_chain(tmp_path, monkeypatch):
     action = '(let* ((first (reviewer (focus) :context ctx))) (reviewer (focus) :context ctx))'
     visits, rows = run(tmp_path, monkeypatch, action=action, plan={"pause": True})
@@ -212,6 +267,29 @@ def test_forged_outcome_and_origin(tmp_path, monkeypatch):
             _replay(authority, altered)
 
 
+@pytest.mark.parametrize("changed", ["digest", "value", "missing", "terminal"])
+def test_monitor_commit_evidence(tmp_path, monkeypatch, changed):
+    from tests.workflow_evaluated_timing_helpers import _replay, _records
+    from orchestrator.workflow.evaluated.memo import MemoError
+
+    _, rows = run(tmp_path, monkeypatch, plan={"pause": True})
+    commit = next(row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn")
+    if changed == "digest":
+        commit["result_digest"] = "sha256:" + "0" * 64
+    elif changed == "missing":
+        commit.pop("timing_terminal")
+    elif changed == "terminal":
+        commit["timing_terminal"] = ' "check" '
+    else:
+        commit["value"] = "different"
+        _records(rows, "timing_visit_ready")[0]["text"] = commit["value"]
+        _records(rows, "timing_visit_settled")[0]["outcome"]["text"] = commit["value"]
+        _records(rows, "terminal")[0]["value"][0]["outcome"]["text"] = commit["value"]
+    with _publish(tmp_path / "copy", program(tmp_path / "copy"), inputs={}) as authority:
+        with pytest.raises(MemoError, match="timing terminal"):
+            _replay(authority, rows)
+
+
 def test_unknown_delivery_blocks_join(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch, steers=1, steer_response="missing")
     now = 1000
@@ -232,6 +310,60 @@ def test_unknown_delivery_blocks_join(tmp_path, monkeypatch):
         assert result[0] and errors
         assert requests(tmp_path) == before
         assert "timing_visit_settled" not in authority.memo_path.read_text()
+
+
+def test_recover_literal_after_monitor_settlement(tmp_path, monkeypatch):
+    from threading import Event
+    from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
+    from tests.workflow_evaluated_timing_helpers import Interrupted, _records
+
+    install(tmp_path, monkeypatch, pause=True)
+    action = '(let* ((x (reviewer (focus) :context ctx))) (steer work "plain"))'
+    checked = program(tmp_path, action=action, cap=1)
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+    from orchestrator.workflow.evaluated import parallel
+    perform = IntegratedManagedAdapter.perform
+    completed = Event()
+    done = parallel.ParallelCoordinator._step_done
+
+    def stagger(adapter, attempt, channel):
+        outcome = perform(adapter, attempt, channel)
+        if "visit[1]" in attempt.identity:
+            assert completed.wait(5)
+        return outcome
+
+    def delay_source(writer, token, future):
+        if token in writer.sources and not completed.is_set():
+            # Model a process cut after the source commit but before its closure callback.
+            writer.steps[token].running = False
+            completed.set()
+            return
+        return done(writer, token, future)
+
+    def advance(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            now += 100
+        if row["record"] == "timing_visit_started":
+            (tmp_path / "release").touch()
+        if row["record"] == "settled" and "visit[1]" in row["identity"]:
+            raise Interrupted
+
+    monkeypatch.setattr(IntegratedManagedAdapter, "perform", stagger)
+    monkeypatch.setattr(parallel.ParallelCoordinator, "_step_done", delay_source)
+    with _publish(tmp_path, checked, inputs={}) as authority:
+        with pytest.raises(Interrupted):
+            call(tmp_path, replace(authority, observer=advance), {}, provider_slots=2)
+        before = requests(tmp_path)
+        result, errors = call(tmp_path, authority, {}, provider_slots=2, resume=True)
+        assert errors == [] and result[0] == 0, (result, errors)
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        ready, = _records(rows, "timing_visit_ready")
+        assert ready["text"] == "plain"
+        assert not _records(rows, "live_proposed")
+        assert requests(tmp_path) == before and len(captures(tmp_path)) == 1
+        assert call(tmp_path, authority, {}, provider_slots=2, resume=True) == (result, [])
 
 
 def test_recovery_after_commit(tmp_path, monkeypatch):
@@ -298,6 +430,12 @@ def test_closure_during_review(tmp_path, monkeypatch):
         assert len([row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]) == 1
         assert not _records(rows, "live_proposed")
         assert call(tmp_path, authority, {}, provider_slots=2, resume=True) == (result, [])
+        from orchestrator.workflow.evaluated.memo import MemoError
+        from tests.workflow_evaluated_timing_helpers import _replay
+        monitor, = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+        monitor["value"] = "changed"
+        with pytest.raises(MemoError, match="timing terminal"):
+            _replay(authority, rows)
         assert len(captures(tmp_path)) == 1
 
 
@@ -448,13 +586,17 @@ def test_retry_during_review(tmp_path, monkeypatch):
         assert len(_records(rows, "timing_timer_opened")) == 1
 
 
-def test_targets(tmp_path, monkeypatch):
+@pytest.mark.parametrize("lost_ack", [False, True])
+def test_targets(tmp_path, monkeypatch, lost_ack):
     from tests.workflow_evaluated_timing_helpers import _records
 
     install(tmp_path, monkeypatch)
     for directory in ("one", "two"):
         (tmp_path / directory).mkdir()
-        (tmp_path / directory / ".orc-live-codex.json").write_text(json.dumps({"steers": 1}))
+        plan = {"steers": 1}
+        if lost_ack and directory == "two":
+            plan.update(steer_response="missing", pause_terminal=True)
+        (tmp_path / directory / ".orc-live-codex.json").write_text(json.dumps(plan))
     body = script(action='(steer work "focus")', cap=1)
     body = body.replace('(defworkflow run ()', '(defproc child ()')
     body = body[:-1] + '''(defworkflow run () -> List[VisitOutcome]
@@ -470,15 +612,49 @@ def test_targets(tmp_path, monkeypatch):
             targets.append(row["turn"]["native_turn"])
             if len(targets) == 2:
                 now += 100
+        if row["record"] == "committed" and "branch:left" in row["identity"] and row["effect_class"] == "provider":
+            (tmp_path / "two/release").touch()
 
     with _publish(tmp_path, checked, inputs={}) as authority:
-        result, errors = call(tmp_path, replace(authority, observer=advance), {}, provider_slots=2)
-        assert errors == [] and result[0] == 0, (errors, result)
+        active = replace(authority, observer=advance)
+        if lost_ack:
+            from orchestrator.workflow.evaluated.live_routing import Routes
+            from tests.workflow_evaluated_timing_helpers import Interrupted
+
+            record = Routes._record
+
+            def cut(routes, target, nonce, disposition, evidence=None):
+                if disposition == "uncertain" and "branch:right" in target.activation:
+                    raise Interrupted
+                return record(routes, target, nonce, disposition, evidence)
+
+            with monkeypatch.context() as interruption:
+                interruption.setattr(Routes, "_record", cut)
+                with pytest.raises(Interrupted):
+                    call(tmp_path, active, {}, provider_slots=2)
+        else:
+            result, errors = call(tmp_path, active, {}, provider_slots=2)
+            assert errors == [] and result[0] == 0, (errors, result)
         rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
         offers = _records(rows, "live_proposed")
         assert len(set(targets)) == len(offers) == 2
         assert {row["turn"]["native_turn"] for row in offers} == set(targets)
         for directory in ("one", "two"):
             sent, = [row for row in requests(tmp_path / directory) if row["method"] == "turn/steer"]
-            assert sent["expectedTurnId"] in targets
-        assert call(tmp_path, authority, {}, provider_slots=2, resume=True) == (result, [])
+            native, = [row for row in requests(tmp_path / directory) if row["method"] == "turn/start"]
+            assert sent["expectedTurnId"] == native["turn"]
+            label = {"one": "left", "two": "right"}[directory]
+            offer, = [row for row in offers if f"branch:{label}" in row["turn"]["activation"]]
+            assert offer["turn"]["native_turn"] == native["turn"]
+        before = [requests(tmp_path / directory) for directory in ("one", "two")]
+        resumed, errors = call(tmp_path, authority, {}, provider_slots=2, resume=True)
+        if lost_ack:
+            assert resumed[0] and errors
+            assert not _records(rows, "terminal")
+            decisions = _records(rows, "live_decision")
+            assert [row["disposition"] for row in decisions if "branch:right" in row["turn"]["activation"]] == ["offered"]
+            assert any(row["disposition"] == "acknowledged" for row in decisions)
+            assert any(row["record"] == "committed" and "branch:left" in row["identity"] for row in rows)
+        else:
+            assert (resumed, errors) == (result, [])
+        assert before == [requests(tmp_path / directory) for directory in ("one", "two")]

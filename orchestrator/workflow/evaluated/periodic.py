@@ -213,15 +213,18 @@ class Periodic:
             self.settle('FAILED', code='invalid_steer')
 
     def recover_turns(self, snapshot):
-        turns = [turn for turn, _ in self.descriptor.monitor_turns(self.site, self.ordinal)]
-        if turns and all(turn in snapshot.active_commits for turn in turns):
-            text = snapshot.active_commits[turns[-1]].data['value']
+        from .replay import discover_prefix
+
+        prefix = discover_prefix(self.writer.authority, snapshot)
+        text = prefix.visit_text.get((self.site, self.ordinal))
+        if text is not None:
             self.record('visit_ready', ordinal=self.ordinal, text=text)
             if self.descriptor.target:
                 self.expire(text)
             else:
                 self.settle('COMPLETED', text=text)
             return
+        turns = {turn for turn, _ in self.descriptor.monitor_turns(self.site, self.ordinal)}
         failed = [entry for (turn, _), entry in snapshot.live.outcomes.items()
                   if turn in turns and entry.data['record'] == 'failed']
         self.settle('FAILED', code=failed[-1].data['code'] if failed else 'interrupted')
