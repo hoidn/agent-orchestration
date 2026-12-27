@@ -278,10 +278,23 @@ def test_frame_limit(tmp_path, monkeypatch):
         finished(proc)
 
 
-@pytest.mark.parametrize("stalled", [False, True], ids=["slow", "stalled"])
-def test_admitted_answer_commit(tmp_path, monkeypatch, stalled):
+@pytest.mark.parametrize(("stalled", "hide_global_lock_row"),
+                         [(False, False), (True, False), (False, True)],
+                         ids=["slow", "stalled", "fdinfo-fallback"])
+def test_admitted_answer_commit(tmp_path, monkeypatch, stalled, hide_global_lock_row):
     install_live_codex(tmp_path, monkeypatch)
     worker(tmp_path, requests=["ask"], pause_terminal=True)
+    if hide_global_lock_row:
+        from io import StringIO
+
+        real_open = open
+
+        def without_global_lock_row(path, *args, **kwargs):
+            if os.fspath(path) == "/proc/locks":
+                return StringIO("")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(live_control, "open", without_global_lock_row, raising=False)
     append = runtime.append_record
     release = Event()
 
@@ -341,37 +354,37 @@ def test_expired_queued_control_has_no_effect(tmp_path):
             listener.close()
 
 
-def test_lock_ownership_uses_exact_fdinfo_for_writer_and_client(tmp_path, monkeypatch):
+def test_fdinfo_fallback_reads_only_run_lock_descriptors(tmp_path, monkeypatch):
     from io import StringIO
-    from queue import Queue
-    from types import SimpleNamespace
 
     from orchestrator.run_lock import run_writer_lock
 
+    pid = os.getpid()
     real_open = open
-
-    def without_global_lock_rows(path, *args, **kwargs):
-        if os.fspath(path) == "/proc/locks":
-            return StringIO("")
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(live_control, "open", without_global_lock_rows, raising=False)
+    read_fds = set()
     with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
-        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files),
-                                      context={"workspace": tmp_path}, queue=Queue())
-        listener = live_control.Listener(coordinator)
-        listener.close()
-        assert live_control._owns_lock(files, os.getpid())
+        info = os.stat("run.lock", dir_fd=files.root_fd, follow_symlinks=False)
+        lock_fds = set()
+        with os.scandir(f"/proc/{pid}/fd") as entries:
+            for entry in entries:
+                target = os.stat(entry.path)
+                if (target.st_dev, target.st_ino) == (info.st_dev, info.st_ino):
+                    lock_fds.add(entry.name)
+        assert lock_fds
 
-        monkeypatch.setattr(live_control, "_FRAME_TIMEOUT", .05)
-        with socket.socket(socket.AF_UNIX) as server:
-            server.bind(live_control._address(files))
-            server.listen()
-            with pytest.raises(TimeoutError):
-                live_control._exchange(files, frontier=0)
-            server.settimeout(1)
-            with server.accept()[0] as client:
-                assert live_control._receive(client)["frontier"] == 0
+        def only_open_lock_fdinfo(path, *args, **kwargs):
+            path = os.fspath(path)
+            if path == "/proc/locks":
+                return StringIO("")
+            if path.startswith(f"/proc/{pid}/fdinfo/"):
+                fd = path.rsplit("/", 1)[1]
+                assert fd in lock_fds
+                read_fds.add(fd)
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(live_control, "open", only_open_lock_fdinfo, raising=False)
+        assert live_control._owns_lock(files, os.getpid())
+        assert read_fds and read_fds <= lock_fds
 
 
 def test_lock_ownership_rejects_another_pid_and_an_unlocked_file(tmp_path, monkeypatch):
@@ -388,9 +401,9 @@ def test_lock_ownership_rejects_another_pid_and_an_unlocked_file(tmp_path, monke
 
     unlocked = tmp_path / "unlocked"
     unlocked.mkdir()
-    (unlocked / "run.lock").touch()
-    with closing(WorkspaceFiles(unlocked)) as files:
-        assert not live_control._owns_lock(files, os.getpid())
+    with (unlocked / "run.lock").open("w"):
+        with closing(WorkspaceFiles(unlocked)) as files:
+            assert not live_control._owns_lock(files, os.getpid())
 
 
 def test_lock_ownership_rechecks_lock_file_after_fdinfo_scan(tmp_path, monkeypatch):
@@ -423,6 +436,7 @@ def test_lock_ownership_rechecks_lock_file_after_fdinfo_scan(tmp_path, monkeypat
     "lock: 1: FLOCK ADVISORY WRITE {other_pid} {identity} 0 EOF\n",
     "lock: 1: FLOCK ADVISORY WRITE {pid} 00:00:1 0 EOF\n",
     "lock: 1: FLOCK ADVISORY WRITE\n",
+    "lock: 1: FLOCK ADVISORY WRITE {pid} {identity} 0 EOF",
 ])
 def test_lock_ownership_ignores_invalid_fdinfo_records(tmp_path, monkeypatch, lock_line):
     from io import StringIO
@@ -445,6 +459,31 @@ def test_lock_ownership_ignores_invalid_fdinfo_records(tmp_path, monkeypatch, lo
             return real_open(path, *args, **kwargs)
 
         monkeypatch.setattr(live_control, "open", invalid_records, raising=False)
+        assert not live_control._owns_lock(files, pid)
+
+
+def test_lock_ownership_rejects_a_record_beyond_the_fdinfo_byte_limit(tmp_path, monkeypatch):
+    from io import StringIO
+
+    from orchestrator.run_lock import run_writer_lock
+
+    pid = os.getpid()
+    real_open = open
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
+        info = os.stat("run.lock", dir_fd=files.root_fd, follow_symlinks=False)
+        identity = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+        exact = f"lock: 1: FLOCK ADVISORY WRITE {pid} {identity} 0 EOF\n"
+        record = ("unrelated: " + "x" * 48 + "\n") * 200 + exact
+
+        def oversized_fdinfo(path, *args, **kwargs):
+            path = os.fspath(path)
+            if path == "/proc/locks":
+                return StringIO("")
+            if path.startswith(f"/proc/{pid}/fdinfo/"):
+                return StringIO(record)
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(live_control, "open", oversized_fdinfo, raising=False)
         assert not live_control._owns_lock(files, pid)
 
 

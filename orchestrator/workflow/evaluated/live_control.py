@@ -24,6 +24,7 @@ _QUEUE_TIMEOUT = .8
 _COMMAND_TIMEOUT = 3
 _FRAME_TIMEOUT = 1
 _MAX_LOCK_FDS = 4096
+_MAX_FDINFO_BYTES = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +51,7 @@ def _address(files):
     return "\0orc-live-" + _run(files)
 
 
-def _fdinfo_owns_lock(pid, fields):
+def _fdinfo_owns_lock(pid, fields, lock_info):
     try:
         with os.scandir(f"/proc/{pid}/fdinfo") as entries:
             for index, entry in enumerate(entries):
@@ -59,8 +60,14 @@ def _fdinfo_owns_lock(pid, fields):
                 if not entry.name.isascii() or not entry.name.isdecimal():
                     continue
                 try:
+                    target = os.stat(f"/proc/{pid}/fd/{entry.name}")
+                    if (target.st_dev, target.st_ino) != (lock_info.st_dev, lock_info.st_ino):
+                        continue
                     with open(entry.path, encoding="ascii") as info:
-                        if any(row.startswith("lock:") and row.split()[2:] == fields for row in info):
+                        record = info.read(_MAX_FDINFO_BYTES + 1)
+                        if len(record) <= _MAX_FDINFO_BYTES and record.endswith("\n") and any(
+                                row.startswith("lock:") and row.split()[2:] == fields
+                                for row in record.split("\n")[:-1]):
                             return True
                 except (OSError, UnicodeError):
                     continue
@@ -82,7 +89,7 @@ def _owns_lock(files, pid):
     with open("/proc/locks", encoding="ascii") as locks:
         if any(row.split()[1:] == fields for row in locks):
             return True
-    if not _fdinfo_owns_lock(pid, fields):
+    if not _fdinfo_owns_lock(pid, fields, info):
         return False
     try:
         current = os.stat("run.lock", dir_fd=files.root_fd, follow_symlinks=False)
