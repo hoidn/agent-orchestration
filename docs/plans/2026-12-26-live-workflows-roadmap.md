@@ -68,10 +68,9 @@ ordinary provider call and a native agent turn returning text.
 L3 Tasks 1–4 work with checked prompts and plain actions. Task 5 reuses
 the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands)
 with a separate argument. Verify live dispatch independently. Starting a
-skill in a distinct agent also needs L5 Tasks
-1–2 for a receipt independent of output instructions. Steering an existing
-turn needs exact native acknowledgement instead. Neither requires the
-L5 public target change.
+skill in a distinct agent also needs L5 Tasks 1–2 for a receipt independent
+of output instructions. Steering an existing turn needs exact native
+acknowledgement. Neither requires the L5 public target change.
 
 ## Contract decisions
 
@@ -116,8 +115,8 @@ closed PATH. Use tmux for long commands.
 - Record revision, commands, counts, exclusions, adapter versions and
   remaining risks under the owning plan. Keep stand-in behavior,
   installed-provider proof and release qualification separate. Any live
-  exercise belongs to a separately scoped ledger under the repository's
-  spend rules. These tasks use stand-ins.
+  exercise belongs to a [separate compatibility ledger](2026-12-26-live-provider-compatibility.md)
+  under the repository's spend rules. These tasks use stand-ins.
 
 ## Combined acceptance
 
