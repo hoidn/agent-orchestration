@@ -162,6 +162,32 @@ assert expired_at - preview_at == 60
 - [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_edit_resume_plan.py` to pass including stale frontier, changed lead and forged confirmation.
 - [ ] Commit `feat: reserve a safe boundary for future-only changes`.
 
+### Task 5c. Offer recovery commands that apply to pinned source
+
+**Files** — Modify `C/recovery.py`, `C/commands/evaluated.py` if
+needed, and the recovery and script retry tests. Align the recovery
+table in `specs/cli.md`, the drafting guide and the lifecycle guide.
+
+- [ ] Reproduce `effect_input_diverged` with a changed command script
+  on a run launched with `--editable`. For both a committed script
+  and an unfinished attempt without a clean failure, follow the printed
+  acceptance instructions. They currently fail with
+  `resume_editable_acceptance`. Exercise a shared file and the dynamic
+  timeout correction too.
+- [ ] Use the recorded launch mode to offer only applicable actions.
+  Keep both `--accept-changes` forms refused for editable history.
+  A command file is outside the pinned source. Offer to restore it
+  before resuming or start a new run from the checkout when the change
+  is unproved. Retain a valid explicit invalidation path for committed
+  calls where permitted. Respect committed coordinator, repeat and
+  shared-file restrictions. Do not suggest an offline edit for a
+  source timeout fixed by the run’s snapshot.
+- [ ] Exercise the printed commands and check history on refusal.
+  Collect and run the new cases, `tests/test_cli_recovery_messages.py`,
+  `tests/test_workflow_evaluated_script_fix_retry.py` and
+  `tests/test_live_source.py`. Keep ordinary recovery unchanged.
+- [ ] Commit `fix: scope recovery advice to the run's source policy`.
+
 ### Task 6. Publish once and recover through replay
 
 **Files** — Modify `E/{live_edit,rebase,authority,memo_reducer_lineage,memo_reducer_live,live_interaction,live_control,live_sessions,replay,parallel,runtime,views}.py`, `C/commands/{evaluated,live_edit}.py`, `tests/test_{live_edit,workflow_evaluated_edit_resume_kills}.py`, `specs/state.md`, `docs/{runtime_execution_lifecycle,capability_status_matrix}.md`.
