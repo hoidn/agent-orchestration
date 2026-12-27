@@ -55,14 +55,9 @@ def terminal_turn_id(stdout: bytes) -> str | None:
 def captured_reply(stdout: bytes, *, thread_id: str) -> tuple[str, str] | None:
     """Read already captured bridge evidence after the child has quiesced."""
     complete = stdout[:stdout.rfind(b"\n") + 1]
-    rows = [_object(json.loads(line, object_pairs_hook=_unique_object)) for line in complete.splitlines()]
-    if any(row.get("type") == "turn.failed" and row.get("contradiction") is True for row in rows):
-        raise AppServerConflict("live Codex completion reported conflicting protocol evidence")
-    finals = [row for row in rows if _is_final_frame(row)]
-    completed = [row for row in rows if row.get("type") == "turn.completed"]
+    sessions, finals, completed = _captured_frames(complete)
     if not finals and not completed:
         return None
-    sessions = [row.get("thread_id") for row in rows if row.get("type") == "thread.started"]
     if sessions != [thread_id] or len(finals) != 1 or len(completed) > 1:
         raise AppServerConflict("live Codex completion is ambiguous")
     final = finals[0]
@@ -71,6 +66,22 @@ def captured_reply(stdout: bytes, *, thread_id: str) -> tuple[str, str] | None:
         return _validated_captured_terminal(complete, thread_id, final_id)
     # The bridge emits a final frame only after native terminal success. A crash can cut its following usage frame.
     return None if final_id is None else (_identity(final_id), _string(final["item"].get("text")))
+
+
+def _captured_frames(stdout):
+    sessions, finals, completed = [], [], []
+    for line in stdout.splitlines():
+        row = _object(json.loads(line, object_pairs_hook=_unique_object))
+        kind = row.get("type")
+        if kind == "thread.started":
+            sessions.append(row.get("thread_id"))
+        elif kind == "turn.completed":
+            completed.append(row)
+        elif kind == "turn.failed" and row.get("contradiction") is True:
+            raise AppServerConflict("live Codex completion reported conflicting protocol evidence")
+        elif _is_final_frame(row):
+            finals.append(row)
+    return sessions, finals, completed
 
 
 def _validated_captured_terminal(stdout, thread_id, final_id):

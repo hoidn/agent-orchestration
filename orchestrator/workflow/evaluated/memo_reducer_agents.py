@@ -59,8 +59,16 @@ def _check_text_proof(reducer, row, proof, latest, same_agent) -> None:
     except (TypeError, ValueError) as exc:
         raise reducer.inconsistent("agent text proof has a malformed key or predecessor position") from exc
     previous = None if latest is None else latest.data["proof"]
+    _check_text_predecessor(reducer, proof, previous)
+    if any(commit.data["proof"].get("request_key") == key for commit in same_agent):
+        raise reducer.inconsistent("agent text proof repeats a request key")
+    if not isinstance(row["value"], str) or canonical_sha256(row["value"]) != row["result_digest"]:
+        raise reducer.inconsistent("agent text proof disagrees with the inline result digest")
+
+
+def _check_text_predecessor(reducer, proof, previous) -> None:
     if previous is None:
-        if proof["position_before"] is not None or proof["generation"] != key:
+        if proof["position_before"] is not None or proof["generation"] != proof["request_key"]:
             raise reducer.inconsistent("agent text proof lacks a fresh native generation")
     elif (proof["generation"], proof["locator"], proof["position_before"], proof["adapter"]) != (
             previous["locator"], previous["locator"], previous["position"], previous["adapter"]):
@@ -68,10 +76,6 @@ def _check_text_proof(reducer, row, proof, latest, same_agent) -> None:
     elif (proof["position"]["turn_id"] == previous["position"]["turn_id"]
           or proof["position"]["end_line"] <= previous["position"]["end_line"]):
         raise reducer.inconsistent("agent text proof does not advance its predecessor")
-    if any(commit.data["proof"].get("request_key") == key for commit in same_agent):
-        raise reducer.inconsistent("agent text proof repeats a request key")
-    if not isinstance(row["value"], str) or canonical_sha256(row["value"]) != row["result_digest"]:
-        raise reducer.inconsistent("agent text proof disagrees with the inline result digest")
 
 
 def check_invalidation_cut(reducer, anchor: int) -> None:
