@@ -7,11 +7,12 @@ import json
 from math import ceil
 from uuid import uuid4
 
-from orchestrator.providers.types import Question
+from orchestrator.providers.types import Question, RestrictedProfile
 
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import (REPLY_CONTRACT, REPLY_RESULT, STRING, Delivery, bounded_json,
-                            checked_reply, finite_time, question_rows, read_reply, reply_payload, responder_prompt, text)
+                            checked_reply, finite_time, question_rows, read_reply, reply_payload, responder_prompt,
+                            scope_selection_key, text)
 
 _INTERACTION_LIMIT = 300
 
@@ -173,7 +174,12 @@ class Routes:
         anchor = dict(scope=scope, turn=asdict(target), request_id=request_id, generation=generation)
         question = request.opened.data
         data = {"questions": question["questions"], "evidence": question["evidence"]}
+        if self.writer.snapshot().live.scopes[scope].data.get("profile") == RestrictedProfile.PI_SCOPED_LEAD_V1:
+            data["steering_targets"] = self._scope_selections(scope)
         prompt = responder_prompt(data)
+        if bounded_json(data) is None or not text(prompt, 140_000):
+            self._handoff(key, request, "unavailable")
+            return
         timeout = max(1, ceil(self.slices[key] - self._now()))
         try:
             self.writer.schedule_service(scope, "responder", anchor, prompt, REPLY_RESULT,
@@ -249,6 +255,9 @@ class Routes:
         scope = self._sender_scope(channel, live)
         if scope is None:
             return {}
+        return self._scope_selections(scope)
+
+    def _scope_selections(self, scope):
         return {key: target.activation for key, (granted, target) in self.selection_keys.items()
                 if granted == scope and self._active(target) is not None}
 
@@ -261,7 +270,7 @@ class Routes:
         scopes = self.writer.scopes
         scope = next((path for path in _body_ancestors(key.activation) if path in scopes), None)
         if scope is not None and scope not in self.writer.closing:
-            self.selection_keys[uuid4().hex] = (scope, key)
+            self.selection_keys[scope_selection_key(scope, key)] = (scope, key)
 
     def steer_from(self, channel, selection, payload):
         live = self.writer.snapshot().live
@@ -269,7 +278,21 @@ class Routes:
         granted = self.selection_keys.get(selection) if text(selection, 128) else None
         if scope is None or granted is None or granted[0] != scope:
             return Decision("", "denied")
+        if channel.profile == RestrictedProfile.PI_SCOPED_LEAD_V1 and not self._responder_grant(
+                live, channel.key, selection, granted[1]):
+            return Decision("", "denied")
         return self.offer_steer(granted[1], payload, scope=scope)
+
+    def _responder_grant(self, live, sender, selection, target):
+        reservation = live.turns[(sender.activation, sender.attempt)].data
+        inputs = reservation.get("service_input")
+        if inputs is None or inputs["payload"].get("steering_targets", {}).get(selection) != target.activation:
+            return False
+        anchor = reservation["anchor"]
+        key = TurnKey(**anchor["turn"]), anchor["request_id"]
+        request = live.requests[key]
+        return (request.generation == anchor["generation"] and request.responder == anchor["scope"]
+                and request.winner is None and not request.cancelled and self._now() < self.slices[key])
 
     def offer_steer(self, target, payload, *, scope=None):
         if type(payload) is not Steer or not text(payload.nonce, 128) or not text(payload.text):

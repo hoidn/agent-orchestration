@@ -253,7 +253,9 @@ class LiveWriter:
             return None  # legacy in-process adapter fixtures
         snapshot = self.snapshot()
         pinned = snapshot.live.profiles.get(agent)
-        profile = select(node, resolved, restricted=restricted or pinned is not None)
+        allocations = self.coordinator.context["site_classes"].authority.scope_allocations
+        lead = restricted or any(checked_site(agent) in candidates for candidates in allocations.values())
+        profile = select(node, resolved, restricted=lead)
         if (restricted and profile is None) or (pinned is not None and pinned != profile):
             raise _PreflightRefusal('live_profile_unsupported', 'lead allocation requires its checked restricted profile')
         if profile is not None and pinned is None:

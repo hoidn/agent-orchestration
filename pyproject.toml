@@ -36,7 +36,7 @@ exclude = ["orchestrator.demo", "orchestrator.demo.*"]
 
 [tool.setuptools.package-data]
 "orchestrator.providers" = ["price_table.json"]
-"orchestrator.providers.pi" = ["pi_interactive_extension.mjs"]
+"orchestrator.providers.pi" = ["pi_interactive_extension.mjs", "pi_steer_extension.mjs"]
 "orchestrator.providers.schemas" = ["*.json"]
 "orchestrator.providers.inference_assets" = ["*.json"]
 "orchestrator.workflow_lisp" = ["stdlib_modules/**/*.orc"]

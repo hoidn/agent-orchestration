@@ -1276,14 +1276,20 @@ class ProviderExecutor:
                 executable = self.registry.get(provider_name).command[0]
                 command = managed_command(executable, invocation.prepared_provider_policy, session_request)
             else:
-                command = [*invocation.command, "--no-tools", "--no-mcp", "--no-themes", "--offline"]
+                tools = (PI.require().scoped_lead_flags() if profile == RestrictedProfile.PI_SCOPED_LEAD_V1
+                         else ["--no-tools"])
+                command = [*invocation.command, *tools, "--no-mcp", "--no-themes", "--offline"]
             command = socket_scoped_command(command)
         except ValueError as exc:
             return None, {"type": "live_profile_unsupported", "message": str(exc)}
         drop = ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY")
         if profile == RestrictedProfile.CODEX_MANAGED_V1:
             drop += ("CHATGPT_BASE_URL", *[name for name in os.environ if name.startswith("OPENAI_")])
-        return replace(invocation, command=command, env_unset=(*invocation.env_unset, *drop)), None
+        if profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
+            drop += ("NODE_OPTIONS", "NODE_PATH", "CHATGPT_BASE_URL",
+                     *[name for name in os.environ if name.startswith("OPENAI_")])
+        return replace(invocation, command=command, env_unset=(*invocation.env_unset, *drop),
+                       private_stderr=profile == RestrictedProfile.PI_SCOPED_LEAD_V1), None
 
     @staticmethod
     def restricted_preflight(registry, name, profile):
@@ -1292,13 +1298,20 @@ class ProviderExecutor:
 
         if profile == RestrictedProfile.CODEX_MANAGED_V1:
             return ProviderExecutor._managed_codex_preflight(registry, name)
-        if profile == RestrictedProfile.PI_JSON_V1 and name in {"pi", "pi_metered"}:
+        if profile in {RestrictedProfile.PI_JSON_V1, RestrictedProfile.PI_SCOPED_LEAD_V1} and name in {"pi", "pi_metered"}:
             try:
-                expected = PI.require().make_templates()[name]
+                adapter = PI.require()
+                expected = adapter.make_templates()[name]
+                if profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
+                    adapter.scoped_lead_flags()
+                    if shutil.which(expected.command[0]) is None:
+                        raise ValueError("the scoped Pi profile requires an installed Pi CLI")
                 if registry.is_builtin(name) and registry.get(name) == expected and socket_scope_available():
                     return
             except ProviderAdapterError as exc:
                 raise ProviderSessionRefusal(exc.code, str(exc)) from exc
+            except ValueError as exc:
+                raise ProviderSessionRefusal("live_profile_unsupported", str(exc)) from exc
         raise ProviderSessionRefusal("live_profile_unsupported",
             "restricted Pi JSON requires the built-in session template and Linux Landlock ABI 6")
 
@@ -2367,7 +2380,9 @@ class ProviderExecutor:
                 "capture_outcomes": capture_outcomes,
                 "capture_outcome_lock": capture_outcome_lock,
                 "control": control,
-                "out_stream": self._console(invocation, "stderr") if stream_output else None,
+                "out_stream": (
+                    self._console(invocation, "stderr") if stream_output and not invocation.private_stderr else None
+                ),
                 "chunk_callback": self._live_output_first(invocation, "stderr", None),
             },
             daemon=True,

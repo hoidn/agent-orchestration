@@ -141,7 +141,7 @@ def _classify_quiescent(authority, pending, workspace, resolved, receipt, result
         from .live_codex import classify_pending
         return classify_pending(authority, pending, snapshot, resolved, receipt)
     if resolved.restricted_profile is not None:
-        return _classify_restricted(authority.run_files, pending, receipt, resolved.adapter, marker)
+        return _classify_restricted(authority.run_files, pending, receipt, resolved, marker)
     try:
         live = _captured_live_reply(authority.run_files, pending, receipt)
     except ValueError as exc:
@@ -149,11 +149,11 @@ def _classify_quiescent(authority, pending, workspace, resolved, receipt, result
     return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present, live)
 
 
-def _classify_restricted(run_files, pending, receipt, adapter, marker):
+def _classify_restricted(run_files, pending, receipt, resolved, marker):
     """A checked terminal needs both a captured Pi completion and the exact native successor."""
-    from .live_protocol import MAX_BYTES
-
-    session = _restricted_terminal(run_files, pending, receipt)
+    adapter = resolved.adapter
+    scoped = resolved.restricted_profile == RestrictedProfile.PI_SCOPED_LEAD_V1
+    session, raw, diagnostics = _restricted_terminal(run_files, pending, receipt, scoped=scoped)
     locator = receipt.locator if session is None else session["session_id"]
     before = None if receipt.position_before is None else NativePosition.from_record(receipt.position_before)
     try:
@@ -161,33 +161,32 @@ def _classify_restricted(run_files, pending, receipt, adapter, marker):
         if located is None or located.path is None:
             return PendingTurn("unresolved", receipt, None, "restricted session is missing or ambiguous")
         head = adapter.head(located.path)
-        facts = adapter.completed_reply(located.path, after=before, prompt_marker=marker)
-    except NativeStoreError:
+        facts = agent_turns.restricted_pi_completion(resolved, located.path, before, marker, session, raw, diagnostics)
+    except (NativeStoreError, ValueError):
         return PendingTurn("unresolved", receipt, None, "restricted native store is unreadable")
     if head.locator == locator and facts is None and _head_unchanged(receipt, head, before):
         return PendingTurn("not_dispatched", receipt, None, "head unchanged, process group quiescent")
-    if session is not None and facts is not None and head.locator == locator:
-        turn, text = facts
-        if text == session["last_assistant_text"] and _agrees(receipt, turn, text):
-            raw = text.encode("utf-8")
-            if len(raw) <= MAX_BYTES:
-                return PendingTurn("recoverable", replace(receipt, locator=locator), turn,
-                    "restricted native completion confirmed", terminal_json=raw)
+    if facts is not None and head.locator == locator:
+        turn, reply, _proposals = facts
+        if _agrees(receipt, turn, reply.decode("utf-8")):
+            return PendingTurn("recoverable", replace(receipt, locator=locator), turn,
+                               "restricted native completion confirmed", terminal_json=reply)
     return PendingTurn("unresolved", receipt, None, "restricted terminal and native successor do not agree")
 
 
-def _restricted_terminal(run_files, pending, receipt):
+def _restricted_terminal(run_files, pending, receipt, *, scoped):
     from orchestrator.providers.pi.transport import PiJsonAccumulator
 
     try:
         with _attempt_files(run_files, pending) as files:
             raw = files.read("stdout.txt")
+            diagnostics = files.read("stderr.txt") if scoped else b""
     except (OSError, ValueError):
-        return None
+        return None, b"", b""
     codec = PiJsonAccumulator()
     codec.feed(raw)
     session, _ = codec.finalize(expected_session_id=receipt.locator, require_terminal=True)
-    return session if session is not None and session["turns_completed"] == 1 else None
+    return session, raw, diagnostics
 
 
 def _captured_live_reply(run_files, pending, receipt):

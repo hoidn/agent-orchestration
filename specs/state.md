@@ -2403,9 +2403,12 @@ Provider and agent turns reached within a named branch require a reservation,
 including calls through helper frames. A managed retry requires an ordinary
 outcome for the exact previous attempt. Queued responder and operator service
 use allocation identity for ordering, including when two scopes alias one
-agent. Each request or steering grant still identifies its exact scope. The
-checked writer validates ordinary appends against outstanding live obligations
-before sync.
+agent. Each request or steering grant still identifies its exact scope.
+Scoped Pi responder reservations bind their `steering_targets` map into
+the frozen service payload and prompt. Each key refers to an open native
+binding at a checked exposed call in that scope. Replay validates those
+references and recomputes the reserved input. The checked writer validates
+ordinary appends against outstanding live obligations before sync.
 
 A complete reservation, native binding or offer may be the last record of
 an interrupted prefix. Recovery reconstructs each checked service at its

@@ -58,6 +58,7 @@ class ExternalOutcome:
     phased: Any = None
     slash_text: str | None = None
     terminal_json: bytes | None = None
+    steering_proposals: tuple = ()
 
 
 def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:

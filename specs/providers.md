@@ -2354,6 +2354,33 @@ result and publishes them to the private attempt directory. A restricted profile
 tool. Pi implements this checked result channel independently of question intake, reply delivery and steering.
 Public managed provider dispatch depends on a qualified runtime adapter.
 
+The code-owned `pi-scoped-lead-json.v1` profile pins a Pi lead allocation
+for its entire session. It uses the same closed input and context
+exclusions, with `--tools orc_steer` and one packaged extension. The
+extension's startup record confirms that the registered and active tool
+sets each contain only `orc_steer`. The adapter checks that record in
+the attempt diagnostics. Missing or ambiguous startup evidence leaves
+the result unproven. The tool-free profile remains available for checks
+that require no tools.
+
+A responder input includes a frozen map of selection keys to activation
+paths for the active exposed workers granted to its scope. The
+`orc_steer` tool records a proposal with a selection key and bounded
+plain text. The adapter matches the marked user successor, all
+assistant messages and tool results to the native session and captured
+JSON events. Each call needs exact execution start, successful end and
+fixed proposal result. The final assistant message supplies the checked
+JSON result. All assistant calls contribute usage and the extension
+declines background prompt-cache refreshes. The adapter retains
+the exact closing native position, including trailing metadata.
+
+After result verification, the writer checks the response generation,
+scope and frozen selection before it offers any proposal to its still
+active worker. The target adapter establishes delivery independently.
+The Pi tool reports only that it recorded a proposal. Recovery can
+reconstruct the checked result from retained evidence and reconciles
+previous offers without submitting proposals again.
+
 A response with a valid checked result and an unknown choice advances native history and leaves the question open
 for the next responder. An unproven terminal reply or continuation leaves the native turn pending. Service turns
 use the allocation's model, metering and cap. The writer bounds each responder's timeout by its assigned share of the

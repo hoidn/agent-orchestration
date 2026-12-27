@@ -54,9 +54,9 @@ class PiRestricted:
         self._require_provider(resolved.agent.provider)
 
     @staticmethod
-    def _require_provider(name):
+    def _require_provider(name, profile=RestrictedProfile.PI_JSON_V1):
         try:
-            ProviderExecutor.restricted_preflight(ProviderRegistry(), name, RestrictedProfile.PI_JSON_V1)
+            ProviderExecutor.restricted_preflight(ProviderRegistry(), name, profile)
         except ProviderSessionRefusal as exc:
             raise _PreflightRefusal(exc.code, str(exc)) from exc
 
@@ -114,7 +114,7 @@ class IntegratedManagedAdapter:
         allocations = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
         for origins in scopes.values():
             for provider in origins:
-                self.pi._require_provider(provider)
+                self.pi._require_provider(provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
         for identity, node in sites.items():
             managed = identity in classes.authority.managed or any(identity.startswith(f"{scope} / body / ") for scope in scopes)
             self._preflight_site(identity, node, managed, allocations)
@@ -163,23 +163,33 @@ class IntegratedManagedAdapter:
             raise _PreflightRefusal("live_profile_unsupported", "managed Codex requires explicit model and effort on a checked call")
 
     def checked_profile(self, node, resolved, *, restricted):
-        if node["class"] == "lead_scope" or (node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider)):
-            return self.pi.checked_profile(node, resolved, restricted=restricted)
+        if node["class"] == "lead_scope":
+            return RestrictedProfile.PI_SCOPED_LEAD_V1.value
+        if node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider):
+            if restricted:
+                self.pi._require_provider(resolved.agent.provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
+                return RestrictedProfile.PI_SCOPED_LEAD_V1.value
+            return RestrictedProfile.PI_JSON_V1.value
         return RestrictedProfile.CODEX_MANAGED_V1.value
 
     def capabilities(self, attempt):
         if attempt.resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
             return self.codex_capabilities
+        if attempt.resolved.restricted_profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
+            return ("scoped_steer",)
         return ()
 
     def perform(self, attempt, channel):
         from .effect_execution import perform_external
         from .confined_dispatch import EFFECT_UNSUPPORTED, ConfinedDispatchRefusal
 
-        if channel.profile != RestrictedProfile.CODEX_MANAGED_V1:
-            return self.pi.perform(attempt, channel)
         if attempt.confined is not None:
             raise ConfinedDispatchRefusal(EFFECT_UNSUPPORTED)
+        if channel.profile != RestrictedProfile.CODEX_MANAGED_V1:
+            outcome = self.pi.perform(attempt, channel)
+            if outcome.steering_proposals and not attempt.recovered:
+                _offer_pi_proposals(attempt, channel, outcome)
+            return outcome
         return perform_external(attempt)
 
     @staticmethod
@@ -187,3 +197,17 @@ class IntegratedManagedAdapter:
         from .live_codex import reconcile_delivery
 
         return reconcile_delivery(delivery, attempt)
+
+
+def _offer_pi_proposals(attempt, channel, outcome):
+    from .live_interaction import Steer
+    from .live_protocol import checked_terminal_json, native_delivery_key
+    from .providers import ProviderPerformerError
+
+    try:
+        checked_terminal_json(outcome.terminal_json, attempt.node["result"])
+    except ProviderPerformerError:
+        return  # The writer records the invalid result through normal publication.
+    for proposal in outcome.steering_proposals:
+        nonce = native_delivery_key(channel.key, proposal.call_id, "pi-scoped-steer")
+        channel.steer(proposal.selection, Steer(nonce, proposal.text))

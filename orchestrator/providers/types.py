@@ -160,6 +160,7 @@ class ProviderSessionMetadataMode(str, Enum):
 
 class RestrictedProfile(str, Enum):
     PI_JSON_V1 = "pi-restricted-json.v1"
+    PI_SCOPED_LEAD_V1 = "pi-scoped-lead-json.v1"
     CODEX_MANAGED_V1 = "codex-managed-json.v1"
 
 
@@ -948,6 +949,7 @@ class ProviderInvocation:
     slash_command: Optional[str] = None
     require_final_text: bool = False
     managed_io: Any = None  # trusted closed-input app-server control, never template data
+    private_stderr: bool = False  # retain diagnostics without streaming a private adapter receipt
 
 
 @dataclass(frozen=True, slots=True)
