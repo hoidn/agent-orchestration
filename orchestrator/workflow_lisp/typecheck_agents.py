@@ -302,20 +302,14 @@ def require_no_agent(type_ref, *, where: str, span, form_path, expansion_stack=(
 
 
 def check_parallel_body(expr, typed_body, context) -> None:
-    """Keep Agent values local to live map workers and forbid them in legacy workers."""
+    """Keep Agent values local to map workers; the closed call graph checks their effects."""
 
-    from .expression_traversal import free_expr_names, walk_expr
-    from .expressions import LeadScopeExpr, NamedParallelExpr, ProviderResultExpr
+    from .expression_traversal import free_expr_names
 
     free = free_expr_names(expr.body_expr, bound=frozenset({expr.binder_name}))
-    nodes = tuple(walk_expr(typed_body.expr))
-    managed = any(isinstance(node, (LeadScopeExpr, NamedParallelExpr)) for node in nodes)
     if (
         contains_agent(typed_body.type_ref)
         or any(contains_agent(context.value_env[name]) for name in free if name in context.value_env)
-        or not managed and any(isinstance(node, AgentExpr)
-               or isinstance(node, ProviderResultExpr) and node.agent_origins is not None
-               for node in nodes)
     ):
         raise_error(
             "a parallel worker cannot capture or return an `Agent`, and agent effects require live work",
