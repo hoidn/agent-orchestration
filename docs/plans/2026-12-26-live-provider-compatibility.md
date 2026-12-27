@@ -749,3 +749,27 @@ tokens. At frozen prices they total USD 0.00013770. Cumulative
 compatibility traffic is 36 dispatches, 34 metered for USD 0.01170095
 plus two unknowns. This checks the mechanism and grants no general
 claim about predicate judgment.
+
+### Periodic checker through the public CLI
+
+The coordinator authorizes one synthetic CLI run of at most two
+Codex 0.180.0 turns with ChatGPT subscription login. Use only
+`gpt-6-luna` at low effort with the restricted skill profile on the
+host. The bound is USD 0.01 in priced tokens, two provider slots,
+no chat, no retries and 250 seconds for visits. One branch waits on
+a local marker. The other uses `every` with a 300 ms interval, a
+separate checker, one fixed skill and one short argument. Give the
+model no tools, repository content or task data. Only the synthetic
+skill body contains the expected reply. Check the new request key
+and predecessor on the second turn. Remove the skill before replay.
+
+A failed or incomplete attempt counts. Stop on mismatch or usage
+limit. Keep raw records private. No active-turn skill steer, second
+provider or quality comparison is authorized by this check. The
+installed catalog check and readback of the two saved skill turns
+required zero model calls. The readback used the original byte prefix
+verified by its saved hash for the earlier turn. Both passed and
+rejected a different path, argument or digest. The stand-in harness
+initially waited for the wrong journal event. After correcting that
+name it verified two visits and replay without the local skill or
+native store.
