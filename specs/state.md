@@ -618,6 +618,8 @@ and preserves the existing directory. The identity digest of attempt
 directories (`sha256(identity)`) differs from the coordinator step id
 `root.<canonical_sha256(identity)>`, which hashes the JSON-quoted text.
 
+### Recorded exchanges
+
 A completed managed provider or agent turn can bind an owner-only
 `exchange.txt` in that exact attempt directory. The writer publishes it
 durably before `committed`. The row carries a top-level `exchange_digest`
@@ -633,8 +635,7 @@ native store data. The list also records `prompt` when the resolved task
 has no separate task slice, `sanitized` when escape or redaction changes
 the text, and `truncated` when either section exceeds its budget and is
 omitted in full. Treat the remaining authored and provider text as
-sensitive. It is historical
-display evidence, with any native action requiring a separate proof.
+sensitive. Any native action requires a separate proof.
 
 Verified recovery of a pending turn can reuse an identical staged file after
 synchronizing the file and attempt directory, or publish it from the

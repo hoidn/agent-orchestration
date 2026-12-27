@@ -1,7 +1,9 @@
 # Joining a live workflow
 
 **Partial · L2.** The [attempt reader](../../specs/observability.md#evaluated-occurrence-history)
-projects verified history. This design expands
+projects verified history. Where a managed turn includes a
+[recorded exchange](../../specs/state.md#recorded-exchanges), readers
+can inspect it independently of the current session. This design expands
 [Joining, leaving and returning](../superpowers/specs/2026-12-26-live-workflows-design.md#joining-leaving-and-returning).
 The commands below are proposals. For runnable instructions use
 [monitoring](../workflow_monitoring.md#watch-a-running-run) and the
