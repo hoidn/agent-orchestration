@@ -276,7 +276,11 @@ compile or digest outputs. The 540 complementary cases included
 204 timing programs with no unexpected outcomes. All 2,245 frozen
 files matched. The last change extended error handling only. The
 coordinator reran the 213 frontend checks and the damaged and unread
-manifest cases.
+manifest cases. At `f1e7ec88d`, the Python 3.11 sample with seed 273629
+passed 3,123 tests with 106 skips. The checks found no new Ruff F or
+C901 findings and no broken links on the 42 changed pages. An earlier
+check at `4f3d9e98a` also verified all 1,675 links into those pages
+across 327 documentation files.
 
 ### Task 6. Publish once and recover through replay
 
@@ -291,15 +295,15 @@ The first check of 6b must still fail for missing publication before
 implementing it. All three changes are required for acceptance.
 
 **Task 6a, definite failure before the combined retry** — The timer
-tests inject a transient error. The public managed worker currently keeps
+tests inject a transient error. The initial public managed worker kept
 all transport failures pending. The combined test needs an ordinary
 retry while a visit still refers to the previous attempt. Preserve that
 test through the public adapter and scheduler. Use only closed stand-ins.
 
-- [ ] Demonstrate the missing retry with a fresh direct Codex provider
+- [x] Demonstrate the missing retry with a fresh direct Codex provider
   through the real CLI. Require a proven close, an ordinary failed
   outcome with a retry time and a new native binding.
-- [ ] Limit this path to an exact request, thread, started turn and
+- [x] Limit this path to an exact request, thread, started turn and
   keyed user item. Require a single terminal `serverOverloaded` error
   with `willRetry` false, the same error on a failed completion, no
   contrary terminal or delivery evidence, stream exhaustion, successful
@@ -307,13 +311,13 @@ test through the public adapter and scheduler. Use only closed stand-ins.
   receipt with the same identity and a distinct failure exit. Keep
   partial usage incomplete and never persist arbitrary failure text in
   the receipt. Do not infer closure from a stale file during recovery.
-- [ ] Preserve pending outcomes for missing or contradictory evidence,
+- [x] Preserve pending outcomes for missing or contradictory evidence,
   interrupted work, unknown delivery and unverified cleanup. Exercise
   limit, timeout, crossed identity, malformed frame, live descendant,
   missing acknowledgement and late event cases. Prove that attendance,
   repeat policy, remaining budget and allocation still constrain retry.
   Never enable retries of Agent, checker or responder turns.
-- [ ] Keep the change in `orchestrator/providers/bundled/live_codex.py`
+- [x] Keep the change in `orchestrator/providers/bundled/live_codex.py`
   and `E/live_codex.py` with the existing completion and retry checks.
   Extend the adjacent control or channel only where needed to carry
   trustworthy evidence. Add stand-in scenarios in `tests/fixtures/providers/fake_live_codex.py`
@@ -321,6 +325,26 @@ test through the public adapter and scheduler. Use only closed stand-ins.
   the managed recovery and retry suites. Update the provider contract.
   Record installed support only if demonstrated independently. The
   installed schema alone establishes no failure ordering.
+
+**Evidence for 6a** — Before this change a complete overload report
+left one pending worker and no retry. The same public CLI now starts
+a fresh native turn after an acknowledged lead answer and steer. A human answer
+or a spend cap stops the retry. Missing acknowledgement leaves the
+original attempt pending. One retry followed by a second overload
+starts exactly two attempts. Resuming a settled success changes neither
+the memo nor the launch count. Recovery refuses to infer settlement
+from a captured receipt alone.
+
+Review of `d394c216f` found that contradictory root or caller
+identity and unmatched user item starts could still allow retry.
+Eighteen new cases failed before `811677000`. With the correction,
+all 62 focused checks, 437 adjacent provider, retry and recovery
+checks and 33 joined and checker tests passed. Using the original
+stand-in the coordinator exercised 22 identity cases, 27 protocol
+cases and four interaction paths through the CLI. A matching start
+and completion allowed retry. A changed item ID, key or text did not.
+These use local stand-ins. The installed Codex 0.180.0 schema constrains
+the permitted envelopes. No installed-provider overload was induced.
 
 **Task 6b, publication and recovery**
 
