@@ -44,7 +44,7 @@ C=orchestrator/contracts/closed_program
 
 **Interfaces** — Add `ProviderExecutionResult.final_text: str | None` and `verified_final_text(execution: ProviderExecutionResult) -> str` in `executor.py`. Absence is distinct from empty.
 
-- [ ] Extend the transport fixtures with split Unicode chunks, tool results, reasoning and progress before the final event. Parameterize missing, conflicting, truncated, failed, malformed and foreign completions.
+- [x] Extend the transport fixtures with split Unicode chunks, tool results, reasoning and progress before the final event. Parameterize missing, conflicting, truncated, failed, malformed and foreign completions.
 
 ```python
 def test_final_text_preserves_terminal_payload(execution, terminal):
@@ -55,10 +55,22 @@ def test_final_text_requires_unique_success(invalid_execution):
         verified_final_text(invalid_execution)
 ```
 
-- [ ] Run `pytest -q tests/test_provider_session_transport.py -k final_text`. Expect a missing extractor.
-- [ ] Separate terminal evidence from the accumulated activity stream. Require one successful final for the dispatched request. Check capabilities by adapter and invocation mode before launch, including open input, observation, fork and continuation. Exercise quoted slash data. Reject possible command execution or missing evidence support with adapter, mode and missing capability in the diagnostic.
-- [ ] Run `pytest -q tests/test_provider_{session_transport,open_input,observation}.py`. Require all green.
-- [ ] Commit with `git commit -m "Verify terminal assistant replies" -- $P/{session_transport,executor,registry,bundled/codec}.py tests/test_provider_session_transport.py`.
+- [x] Run `pytest -q tests/test_provider_session_transport.py -k final_text`. Expect a missing extractor.
+- [x] Separate terminal evidence from the accumulated activity stream. Require one successful final for the dispatched request. Check capabilities by adapter and invocation mode before launch, including open input, observation, fork and continuation. Exercise quoted slash data. Reject possible command execution or missing evidence support with adapter, mode and missing capability in the diagnostic.
+- [x] Run `pytest -q tests/test_provider_{session_transport,open_input,observation}.py`. Require all green.
+- [x] Commit with `git commit -m "Verify terminal assistant replies" -- $P/{session_transport,executor,registry,bundled/codec}.py tests/test_provider_session_transport.py`.
+
+**Evidence** — The closed-input capability is opt-in. `dae664398` introduced
+the extractor and `e6b97f26a`, `edd1573a4` and `7a0f1836c` closed review
+findings about duplicate terminals, missing starts, unverified fallbacks,
+preflight and mixed assistant content on a completion event. Stand-ins
+exercised prepared Codex plain, observed, fresh and continuation routes.
+The transport, open-input, observation, Claude fixture and slash modules
+passed 304 tests before the last correction. After that change all 152
+transport tests passed and re-review cleared it. The 10% sample on
+`edd1573a4` passed 3,012 with 106 skips, seed 420124. See the
+[installed evidence](2026-12-26-live-provider-compatibility.md#ordinary-terminal-extraction)
+for the narrower real check. Native agent text still requires Task 2.
 
 ### Task 2. Recover one native append
 

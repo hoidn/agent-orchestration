@@ -36,6 +36,62 @@ def _codex_failure_notice(event: Mapping[str, Any]) -> str | None:
     return None
 
 
+class _CodexFinalReply:
+    """Track one final message through a single successful Codex turn."""
+
+    def __init__(self) -> None:
+        self._state = "before"
+        self._text: str | None = None
+
+    @property
+    def text(self) -> str | None:
+        return self._text if self._state == "complete" else None
+
+    def observe(self, event: Mapping[str, Any]) -> None:
+        event_type = event.get("type")
+        if self._state in {"complete", "invalid"}:
+            self._state = "invalid"
+        elif event_type in (_FAILED_TERMINAL_EVENT_TYPE, "response.completed"):
+            self._state = "invalid"
+        elif event_type == "turn.started":
+            self._state = "started" if self._state == "before" else "invalid"
+        elif event_type == "turn.completed":
+            self._state = (
+                "complete"
+                if self._state == "candidate" and extract_codex_assistant_text(event) is None
+                else "invalid"
+            )
+        elif self._is_final_message(event):
+            self._observe_final_message(event)
+        elif self._state == "candidate":
+            self._state = "invalid"
+
+    @staticmethod
+    def _is_final_message(event: Mapping[str, Any]) -> bool:
+        item = event.get("item")
+        return (
+            event.get("type") == "item.completed"
+            and isinstance(item, Mapping)
+            and item.get("type") == "agent_message"
+            and item.get("phase") == "final_answer"
+        )
+
+    def _observe_final_message(self, event: Mapping[str, Any]) -> None:
+        item = event.get("item")
+        assert isinstance(item, Mapping)
+        text, item_id = item.get("text"), item.get("id")
+        if (
+            self._state != "started"
+            or not isinstance(item_id, str)
+            or not item_id
+            or not isinstance(text, str)
+        ):
+            self._state = "invalid"
+        else:
+            self._state = "candidate"
+            self._text = text
+
+
 def extract_codex_assistant_text(event: Mapping[str, Any]) -> str | None:
     """Extract normalized assistant text from one supported Codex JSONL event."""
     if event.get("type") == "item.completed":
@@ -293,6 +349,7 @@ class CodexExecJsonlAccumulator:
         self._text_parts: list[str] = []
         self._latest_completed_reply: str | None = None
         self._last_assistant_text: str | None = None
+        self._final_reply = _CodexFinalReply()
         self._work_after_completion = False
         self._terminal_seen = False
         self._resume_boundary_seen = False
@@ -449,6 +506,14 @@ class CodexExecJsonlAccumulator:
         with self._lock:
             return None if self._work_after_completion else self._last_assistant_text
 
+    @property
+    def final_text(self) -> str | None:
+        """Return only assistant text bound to a completed Codex turn."""
+        with self._lock:
+            if self._invalid_error is not None:
+                return None
+            return self._final_reply.text
+
     def _consume_line(self, raw_line: bytes) -> tuple[str | None, str | None]:
         if not raw_line.strip():
             return None, None
@@ -497,9 +562,10 @@ class CodexExecJsonlAccumulator:
             return None, None
 
         event_type = event.get("type")
+        self._final_reply.observe(event)
         if event_type == _FAILED_TERMINAL_EVENT_TYPE:
             self._terminal_seen = True
-            self._failed_turn_line = self._line_number      # invalid after this line's events are shown
+            self._failed_turn_line = self._line_number      # a `turn.failed` invalidates once its notice is emitted
             self._tool_items.clear()
             return None, self._failure_notice(event)
         if (

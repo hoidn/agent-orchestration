@@ -937,3 +937,4 @@ class ProviderInvocation:
     open_input: Optional[OpenInput] = None
     on_progress: Optional[Callable[[str, str], None]] = None
     slash_command: Optional[str] = None
+    require_final_text: bool = False
