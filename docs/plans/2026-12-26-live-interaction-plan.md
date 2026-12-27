@@ -79,7 +79,7 @@ editor assets.
 
 **Interfaces** — Define immutable `TurnKey(run, revision, site, activation, attempt, session_generation, native_turn)`, `Steer(nonce, text)`, `Decision(nonce, disposition)` in `live_interaction.py`. Implement `memo_reducer_live.accept(reducer: _Reducer, entry: JournalEntry) -> None`.
 
-- [ ] In `test_each_prefix`, adapt `_fresh` from `tests/test_workflow_evaluated_memo_incremental.py` to valid, torn and replaced histories. In `test_bad_history` insert an unmatched start, cross-activation reply, repeated winner, invalid cut or premature success.
+- [x] In `test_each_prefix`, adapt `_fresh` from `tests/test_workflow_evaluated_memo_incremental.py` to valid, torn and replaced histories. In `test_bad_history` insert an unmatched start, cross-activation reply, repeated winner, invalid cut or premature success.
 
 ```python
 for raw in prefixes:
@@ -88,10 +88,24 @@ with pytest.raises(MemoError):
     reduce_memo(corrupt, sites)
 ```
 
-- [ ] Run `pytest -q tests/test_live_memo.py`. Expect unknown records.
-- [ ] Record scope entry and checked activation before dispatch. Require attempt start and native binding before request open. Freeze question, evidence, route and deadline. Validate handoffs and nonce-bound dispositions. Anchor service work to an open attempt or operator scope. Only committed effects enter dependencies. Bind history in a distinct close record preserving `_same_input`. Update snapshot and cached `_STATE` together.
-- [ ] Repeat with `tests/test_workflow_evaluated_memo{,_incremental,_agent_classes}.py`. Expect PASS.
-- [ ] Commit `feat: validate interaction ownership in memo reduction`.
+- [x] Run `pytest -q tests/test_live_memo.py`. Expect unknown records.
+- [x] Record scope entry and checked activation before dispatch. Require attempt start and native binding before request open. Freeze question, evidence, route and deadline. Validate handoffs and nonce-bound dispositions. Anchor service work to an open attempt or operator scope. Only committed effects enter dependencies. Bind history in a distinct close record preserving `_same_input`. Update snapshot and cached `_STATE` together.
+- [x] Repeat with `tests/test_workflow_evaluated_memo{,_incremental,_agent_classes}.py`. Expect PASS.
+- [x] Commit `feat: validate interaction ownership in memo reduction`.
+
+**Evidence** — The memo and scope projection in `77ff94059` passed the initial
+174-test selector and 115 smoke tests. Independent review then exposed
+four gaps. `fe0fe57e4` requires a prior outcome for the exact managed
+attempt and a reservation for each named-branch turn. It binds scopes
+to checked allocations, orders service by agent across aliases and
+rejects a missing interaction close before writing a commit. The revised
+selector passed 183 tests, including 43 live journal cases. The expanded
+smoke run passed 276. Independent re-review cleared all four findings.
+
+A raw fold without bound inputs refuses a scope with multiple active
+candidate agents. Check input-dependent selection during evaluation and
+replay before using it. Keep preflight scans off the ordinary append path
+when adding managed dispatch.
 
 ### Task 3. Schedule managed sequential and concurrent work
 
