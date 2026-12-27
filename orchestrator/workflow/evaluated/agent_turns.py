@@ -366,8 +366,8 @@ def perform_turn(attempt, *, views=None):
     try:
         execution = _launch(attempt, resolved, request, handle)
         session = execution.provider_session or {}
-        turn, terminal_json = _native_outcome(attempt, resolved, intent, execution,
-                                              session.get("session_id") or locator, before)
+        turn, terminal_json, proposals = _native_outcome(attempt, resolved, intent, execution,
+                                                        session.get("session_id") or locator, before)
         if session.get("is_error"):     # Claude `is_error: true` finalizes as metadata, never as a valid result
             raise _result_invalid(resolved)
     except ProviderPerformerError as exc:
@@ -379,41 +379,60 @@ def perform_turn(attempt, *, views=None):
     finally:
         if views is not None:
             views.idle(resolved.agent.identity)
-    return ExternalOutcome(result_path=_result_path(attempt), agent_turn=turn, terminal_json=terminal_json)
+    return ExternalOutcome(result_path=_result_path(attempt), agent_turn=turn, terminal_json=terminal_json,
+                           steering_proposals=proposals)
 
 
 def _native_outcome(attempt, resolved, intent, execution, session_id, before):
     if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
         from .live_codex import verify_completion
-        return verify_completion(attempt, resolved, execution, before)
+        turn, raw = verify_completion(attempt, resolved, execution, before)
+        return turn, raw, ()
     if resolved.restricted_profile is not None:
-        return _verify_restricted_completion(attempt, resolved, session_id, before, execution.provider_session or {})
+        return _verify_restricted_completion(attempt, resolved, session_id, before, execution)
     if intent.request_key is not None:
         live_text = verified_final_text(execution)
         live_turn_id = (execution.provider_session or {}).get("native_turn_id")
         return _verify_completion(attempt, resolved, session_id, before,
-                                  live_text=live_text, live_turn_id=live_turn_id), None
-    return _verify_completion(attempt, resolved, session_id, before), None
+                                  live_text=live_text, live_turn_id=live_turn_id), None, ()
+    return _verify_completion(attempt, resolved, session_id, before), None, ()
 
 
-def _verify_restricted_completion(attempt, resolved, session_id, before, session):
-    from .live_protocol import MAX_BYTES
-
+def _verify_restricted_completion(attempt, resolved, session_id, before, execution):
     located = resolved.adapter.locate(session_id) if session_id else None
     if located is None or located.path is None:
         raise _unresolved(attempt, session_id, "restricted turn has no unique native store")
-    facts = resolved.adapter.completed_reply(located.path, after=before, prompt_marker=_result_path(attempt))
-    text = session.get("last_assistant_text")
-    if facts is None or session.get("turns_completed") != 1 or not isinstance(text, str):
-        raise _unresolved(attempt, session_id, "restricted turn has no single terminal reply")
-    turn, native_text = facts
-    if text != native_text or session_id != session.get("session_id"):
+    verified = restricted_pi_completion(resolved, located.path, before, _result_path(attempt),
+                                        execution.provider_session, execution.raw_stdout, execution.stderr)
+    if verified is None:
         raise _unresolved(attempt, session_id, "restricted terminal reply differs from its native successor")
-    raw = text.encode("utf-8")
-    if len(raw) > MAX_BYTES:
-        raise _unresolved(attempt, session_id, "restricted terminal reply exceeds its size limit")
+    turn, raw, proposals = verified
     _record_receipt(attempt, update_receipt, locator=session_id, position_after=turn.position.record(), completion="completed")
-    return turn, raw
+    return turn, raw, proposals
+
+
+def restricted_pi_completion(resolved, path, before, marker, session, raw, diagnostics):
+    """Use the same live and quiescent recovery proof for a restricted Pi terminal."""
+    from .live_protocol import MAX_BYTES
+
+    if session is None:
+        return None
+    locator = session["session_id"]
+    if resolved.restricted_profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
+        facts = resolved.adapter.scoped_reply(path, after=before, prompt_marker=marker, raw=raw,
+                                             diagnostics=diagnostics, session_id=locator)
+    elif session.get("turns_completed") == 1:
+        facts = resolved.adapter.completed_reply(path, after=before, prompt_marker=marker)
+    else:
+        return None
+    if facts is None:
+        return None
+    turn, text, *scoped = facts
+    if text != session.get("last_assistant_text"):
+        return None
+    raw_reply = text.encode("utf-8")
+    if len(raw_reply) <= MAX_BYTES:
+        return turn, raw_reply, scoped[0] if scoped else ()
 
 
 def _after_launch(attempt, exc: Exception) -> Exception:

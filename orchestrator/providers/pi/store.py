@@ -24,8 +24,8 @@ def _identity(value) -> bool:
     return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
 
 
-def _lineage(path: Path):
-    records = _read_jsonl(path)
+def _lineage(path: Path, *, require_complete=False):
+    records = _read_jsonl(path, require_complete=require_complete)
     header = records[0][1]
     if header.get("type") != "session" or type(header.get("version")) is not int or header["version"] != 3 \
             or not isinstance(header.get("id"), str) or not _UUID.fullmatch(header["id"]):
@@ -187,23 +187,43 @@ class PiNativeStore:
         facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
         if facts is None:
             return None
-        turn, messages = facts
-        if len(messages) != 1 or messages[0].get("role") != "assistant":
-            return None
-        content = messages[0]["content"]
-        if any(block.get("type") not in {"text", "thinking"} for block in content):
-            return None
-        parts = [block.get("text") for block in content if block.get("type") == "text"]
-        if not parts or not all(isinstance(part, str) for part in parts):
-            return None
-        return turn, "".join(parts)
+        turn, (_, *messages) = facts
+        text = _reply_text(messages[0]) if len(messages) == 1 else None
+        return None if text is None else (turn, text)
 
-    def _completed_successor(self, path, *, after, prompt_marker):
-        _locator, records, active = _lineage(path)
+    def scoped_reply(self, path: Path, *, after, prompt_marker, raw, diagnostics, session_id):
+        from .scoped_lead import checked_proposals
+
+        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker,
+                                          session_id=session_id)
+        if facts is None:
+            return None
+        turn, messages = facts
+        proposals = checked_proposals(raw, diagnostics, messages, session_id)
+        text = _reply_text(messages[-1])
+        return None if text is None or proposals is None else (turn, text, proposals)
+
+    def _completed_successor(self, path, *, after, prompt_marker, session_id=None):
+        locator, records, active = _lineage(path, require_complete=session_id is not None)
+        if session_id is not None and locator != session_id:
+            return None
         completed, users, opened = _turns(active)
         target = None if opened else _successor(completed, after)
         matches = [line for line, row in records if _has_marker(_submitted_text(row), prompt_marker)]
         if target is None or len(matches) != 1 or matches[0] != users[-1]:
             return None
-        messages = [_message(row) for line, row in active if line > matches[0] and row["type"] == "message"]
+        start = matches[0] - 1
+        if session_id is not None:
+            start = 0 if after is None else after.end_line
+        messages = [_message(row) for line, row in active if line > start and row["type"] == "message"]
         return NativeTurn(target, matches[0]), messages
+
+
+def _reply_text(message):
+    if message["role"] != "assistant":
+        return None
+    content = message["content"]
+    if any(block.get("type") not in ("text", "thinking") for block in content):
+        return None
+    parts = [block.get("text") for block in content if block.get("type") == "text"]
+    return "".join(parts) if parts and all(isinstance(part, str) for part in parts) else None

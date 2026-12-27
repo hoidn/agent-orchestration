@@ -254,11 +254,11 @@ def _check_reservation_metadata(reducer, row, service):
     if "service_input" in row:
         if service is None:
             raise _inconsistent("ordinary turn carries service inputs")
-        _check_service_input(row, service.group("kind"), reducer.live)
+        _check_service_input(row, service.group("kind"), reducer)
 
 
-def _check_service_input(row, kind, live):
-    from .live_protocol import REPLY_CONTRACT, REPLY_RESULT, STRING, bounded_json, responder_prompt, text
+def _check_service_input(row, kind, reducer):
+    from .live_protocol import STRING, bounded_json, text
 
     service = _object(row["service_input"], "service inputs")
     _shape(service, {"version", "payload", "prompt", "result", "contract", "timeout_sec"})
@@ -267,15 +267,39 @@ def _check_service_input(row, kind, live):
             or not text(service["prompt"], 140_000) or bounded_json(service["payload"]) is None):
         raise _inconsistent("invalid checked service input")
     if kind == "responder":
-        anchor = _object(row["anchor"], "responder anchor")
-        request_id = _text(anchor.get("request_id"), "request ID")
-        request = _request(live, (_turn(anchor.get("turn")), request_id)).opened.data
-        if (service["result"] != REPLY_RESULT or service["contract"] != REPLY_CONTRACT
-                or service["payload"] != {key: request[key] for key in ("questions", "evidence")}
-                or service["prompt"] != responder_prompt(service["payload"])):
-            raise _inconsistent("responder inputs differ from the frozen request")
+        _check_responder_input(row, service, reducer)
     else:
         _check_operator_input(service, row["predecessor"], STRING)
+
+
+def _check_responder_input(row, service, reducer):
+    from orchestrator.providers.types import RestrictedProfile
+    from .live_protocol import REPLY_CONTRACT, REPLY_RESULT, responder_prompt
+
+    anchor = _object(row["anchor"], "responder anchor")
+    request_id = _text(anchor.get("request_id"), "request ID")
+    request = _request(reducer.live, (_turn(anchor.get("turn")), request_id)).opened.data
+    expected = {key: request[key] for key in ("questions", "evidence")}
+    if row.get("profile") == RestrictedProfile.PI_SCOPED_LEAD_V1:
+        payload = _object(service["payload"], "responder payload")
+        targets = _object(payload.get("steering_targets"), "frozen steering targets")
+        _check_steering_targets(reducer, anchor["scope"], targets)
+        expected["steering_targets"] = targets
+    if (service["result"] != REPLY_RESULT or service["contract"] != REPLY_CONTRACT
+            or service["payload"] != expected or service["prompt"] != responder_prompt(expected)):
+        raise _inconsistent("responder inputs differ from the frozen request")
+
+
+def _check_steering_targets(reducer, scope, targets):
+    from .live_protocol import scope_selection_key
+
+    authority = getattr(reducer.site_classes, "authority", None)
+    expected = {scope_selection_key(scope, turn): turn.activation
+                for key, turn in reducer.live.bindings.items() if key not in reducer.live.closes
+                and authority is not None and turn.site in authority.exposed
+                and _scope_paths(reducer, turn.activation)[:1] == (scope,)}
+    if any(expected.get(key) != _text(value, "steering activation") for key, value in targets.items()):
+        raise _inconsistent("frozen steering target lacks a checked exposure to the responder")
 
 
 def _check_operator_input(service, predecessor, result):

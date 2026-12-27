@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.distributions import (
-    CORE, FULL, PI, PI_EXTENSION, REQUIRED_CORE_ASSETS, artifacts, build,
+    CORE, FULL, PI, REQUIRED_CORE_ASSETS, REQUIRED_PI_ASSETS, artifacts, build,
     check_core_imports, package_files, source_files, wheel_files,
 )
 from tests.agent_session_shims import closed_path
@@ -119,7 +119,9 @@ def test_release_archives_partition_matching_package_files(distributions: Path) 
         assert payloads[flavor] == package_files(source_files(sdist))
     full, core, pi = (payloads[flavor] for flavor in (FULL, CORE, PI))
     assert REQUIRED_CORE_ASSETS <= core.keys()
-    assert PI_EXTENSION in pi
+    assert REQUIRED_PI_ASSETS <= pi.keys()
+    extension = "orchestrator/providers/pi/pi_steer_extension.mjs"
+    assert full[extension] == pi[extension] and extension not in core
     assert set(core).isdisjoint(pi)
     assert all(full[path] == content for path, content in (core | pi).items())
     assert "orchestrator/providers/omp_templates.py" in full.keys() - core.keys() - pi.keys()

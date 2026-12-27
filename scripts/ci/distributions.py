@@ -49,7 +49,9 @@ REQUIRED_CORE_ASSETS = {
     "orchestrator/review_assets/review_panel.orc",
     "orchestrator/workflow_lisp/stdlib_modules/std/improve.orc",
 }
-PI_EXTENSION = f"{PI_PATH}pi_interactive_extension.mjs"
+REQUIRED_PI_ASSETS = {f"{PI_PATH}{name}" for name in (
+    "__init__.py", "pi_interactive_extension.mjs", "pi_steer_extension.mjs",
+)}
 FORBIDDEN_IMPORTS = {
     "artifacts", "demo", "docs", "editors", "examples", "experiments",
     "prompts", "reports", "scripts", "tests", "workflows",
@@ -208,7 +210,7 @@ def build(source: Path, output: Path, *, isolation: bool = True) -> None:
     version, python_floor = config["version"], config["requires-python"]
     _check_build(output, FULL, full, version, python_floor)
     core, pi = ({path: data for path, data in full.items() if owner(path) == flavor} for flavor in (CORE, PI))
-    if REQUIRED_CORE_ASSETS - core.keys() or PI_EXTENSION not in pi or f"{PI_PATH}__init__.py" not in pi:
+    if REQUIRED_CORE_ASSETS - core.keys() or REQUIRED_PI_ASSETS - pi.keys():
         raise ValueError("Required core or Pi assets are absent from the full source archive")
     check_core_imports(core)
     with TemporaryDirectory(prefix="orc-components-") as directory:

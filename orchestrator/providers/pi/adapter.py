@@ -16,6 +16,15 @@ _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _PI_CONTEXT_FLAGS = ("--system-prompt", "", "--append-system-prompt", "", "--no-context-files",
                      "--no-skills", "--no-prompt-templates", "--no-extensions", "--no-approve")
 _EXTENSION = Path(__file__).with_name("pi_interactive_extension.mjs")
+_STEER_EXTENSION = Path(__file__).resolve().with_name("pi_steer_extension.mjs")
+
+
+def scoped_lead_flags():
+    from .scoped_lead import TOOL_NAME
+
+    if not _STEER_EXTENSION.is_file():
+        raise ValueError("the packaged Pi steering extension is unavailable")
+    return ["--tools", TOOL_NAME, "-e", str(_STEER_EXTENSION)]
 _PI_TUI = ("pi", "--provider", "openai-codex", "--model", "${model}", *_PI_CONTEXT_FLAGS,
            "--session-id", "${SESSION_ID}", "-e", str(_EXTENSION),
            "${PROMPT}")
