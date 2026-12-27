@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event
 from time import monotonic, sleep
 
 import pytest
@@ -716,8 +717,25 @@ def test_restricted_pending_requires_agreeing_terminal_and_native_reply(tmp_path
     assert len((tmp_path / "pi-launches.jsonl").read_text().splitlines()) == (1 if crossed else 2)
 
 
-def test_superseded_invalid_responder_blocks_the_join(tmp_path, monkeypatch):
+@pytest.mark.parametrize("delivery_state", ["acknowledged", "offered"])
+def test_superseded_invalid_responder_blocks_the_join(tmp_path, monkeypatch, delivery_state):
     from orchestrator.providers.types import Answer
+
+    boundary = Event()
+    finish = live_interaction.ManagedChannel.finish_delivery
+
+    def finish_delivery(channel, delivery, disposition, evidence):
+        if delivery_state == "offered":
+            # The worker has offered the reply. Let the bad continuation stop
+            # the writer before the worker can report an acknowledgement.
+            boundary.set()
+            assert channel.stopping.wait(5)
+        decision = finish(channel, delivery, disposition, evidence)
+        assert decision.disposition == "acknowledged"
+        boundary.set()
+        return decision
+
+    monkeypatch.setattr(live_interaction.ManagedChannel, "finish_delivery", finish_delivery)
 
     class Takeover(_RouteAdapter):
         def perform(self, attempt, channel):
@@ -733,6 +751,7 @@ def test_superseded_invalid_responder_blocks_the_join(tmp_path, monkeypatch):
                 assert decision.disposition == "won"
 
             channel.call(takeover)
+            assert boundary.wait(5)
             return outcome
 
     install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
@@ -743,6 +762,18 @@ def test_superseded_invalid_responder_blocks_the_join(tmp_path, monkeypatch):
     result, errors, _, snapshot = _run(tmp_path, monkeypatch, _service_program(tmp_path), Takeover(tmp_path))
     assert result[0] != 0 and errors[0].code == "agent_turn_result_invalid"
     action = snapshot.live.actions["takeover"]
-    assert action.disposition == "acknowledged"
+    assert action.disposition == delivery_state
+    request, = snapshot.live.requests.values()
+    assert request.winner == "takeover"
+    service, = snapshot.live.services.values()
+    failure = snapshot.live.outcomes[service]
+    assert failure.data["code"] == "agent_turn_result_invalid"
+    assert action.decision.offset < failure.offset
+    if delivery_state == "offered":
+        assert action.decision.data["evidence"] is None
+    else:
+        assert action.decision.data["evidence"]["receipt"] == {"native_reply": "sent"}
     assert not snapshot.terminal or snapshot.terminal.data["outcome"] != "completed"
-    assert _resume_completed(tmp_path)[1][0].code == "agent_turn_result_invalid"
+    resumed, errors = _resume_completed(tmp_path)
+    assert resumed[0] != 0 and errors[0].code == "agent_turn_result_invalid"
+    assert (tmp_path / ".state/runs/run-1/memo.jsonl").read_bytes() == snapshot.raw
