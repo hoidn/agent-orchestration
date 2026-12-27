@@ -415,8 +415,13 @@ class Listener:
         done = Future()
         ready = Event()
         done.add_done_callback(lambda _: ready.set())
-        deadline = monotonic() + _QUEUE_TIMEOUT
+        status = type(value) is _EditMessage and value.command.action == "status"
+        budget = _QUEUE_TIMEOUT + _COMMAND_TIMEOUT if status else _QUEUE_TIMEOUT
+        deadline = monotonic() + budget
         self.coordinator.queue.put_nowait(("operator", (value, deadline, ready), done))
+        if status:
+            # Status can wait behind publication and gets one deadline for the entire poll.
+            return done.result(timeout=max(0, deadline - monotonic()))
         if not ready.wait(_QUEUE_TIMEOUT):
             raise TimeoutError("live control queue timed out")
         return done.result(timeout=_COMMAND_TIMEOUT)

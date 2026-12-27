@@ -10,6 +10,7 @@ import socket
 import struct
 import subprocess
 import sys
+from time import monotonic
 from uuid import uuid4
 
 import pytest
@@ -556,6 +557,87 @@ live_edit.monotonic = lambda: float(Path("clock").read_text())
         (tmp_path / "release-middle").touch()
         finished(proc)
     assert len(calls.read_text().splitlines()) == 3
+
+
+@pytest.mark.parametrize("stage", ["drain", "publish", "timeout"])
+def test_edit_status_while_writer_is_publishing(tmp_path, monkeypatch, stage):
+    args = _serial(tmp_path, monkeypatch)
+    hook = '''
+from pathlib import Path
+from queue import Queue
+from threading import Event
+from time import sleep
+from tests.test_live_cli import wait
+from orchestrator.workflow.evaluated import live_control, live_edit, rebase, runtime
+
+stage = "STAGE"
+blocked = Event()
+polled = Event()
+enqueue = Queue.put_nowait
+def observe(queue, item):
+    enqueue(queue, item)
+    if blocked.is_set() and type(item) is tuple and item[:1] == ("operator",):
+        value = item[1][0]
+        if type(value) is live_control._EditMessage and value.command.action == "status":
+            if polled.is_set():
+                Path("duplicate-poll").touch()
+            polled.set()
+Queue.put_nowait = observe
+
+module, name = (rebase, "_write") if stage == "publish" else (runtime, "_append_effect_commit")
+publish = getattr(module, name)
+def gate(*args, **kwargs):
+    if not polled.is_set():
+        blocked.set()
+        Path("publication-started").touch()
+        assert polled.wait(5)
+        extra = live_control._FRAME_TIMEOUT + .15 if stage == "timeout" else .2
+        sleep(live_control._QUEUE_TIMEOUT + extra)
+        blocked.clear()
+    return publish(*args, **kwargs)
+setattr(module, name, gate)
+
+submit = live_edit.Hold.submit
+def stall(hold, command, peer, snapshot):
+    if stage == "timeout" and polled.is_set() and command.action == "status":
+        Path("status-admitted").touch()
+        wait(Path("release-status").is_file)
+    return submit(hold, command, peer, snapshot)
+live_edit.Hold.submit = stall
+'''
+    with _launch_hook(tmp_path, args, hook.replace("STAGE", stage)) as proc:
+        run = run_dir(tmp_path)
+        calls = tmp_path / "calls.log"
+        wait(calls.is_file)
+        generation, selection = _selection(tmp_path, run)
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release").touch()
+            if stage == "publish":
+                preview = _await_preview(request)
+                assert request("confirm", payload=preview["token"])["state"] == "confirming"
+            wait((tmp_path / "publication-started").is_file)
+            if stage == "timeout":
+                try:
+                    begun = monotonic()
+                    with pytest.raises(ValueError):
+                        request("status")
+                    assert (tmp_path / "status-admitted").is_file()
+                    assert monotonic() - begun >= live_control._QUEUE_TIMEOUT + live_control._COMMAND_TIMEOUT
+                finally:
+                    (tmp_path / "release-status").touch()
+            elif stage == "publish":
+                assert request("status")["state"] == "applied"
+            else:
+                _await_preview(request)
+                assert request("cancel")["state"] == "cancelled"
+        finished(proc)
+    assert not (tmp_path / "duplicate-poll").exists()
+    assert len(calls.read_text().splitlines()) == 2
+    history = rows(run)
+    starts = [row["identity"] for row in history if row["record"] == "started"]
+    assert len(starts) == len(set(starts)) == 2
+    assert sum(row["record"] == "rebased" for row in history) == (stage == "publish")
 
 
 @pytest.mark.parametrize("action", ["finish", "cancel"])
