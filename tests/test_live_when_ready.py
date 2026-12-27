@@ -128,18 +128,10 @@ def test_guard_timeout_reaches_process_deadline(tmp_path, monkeypatch):
 
 def test_public_cli_and_history(tmp_path, monkeypatch):
     from tests.test_workflow_evaluated_observer_cli import cli, memo
-    from tests.workflow_evaluated_timing_helpers import install, source, CHECK, captures
+    from tests.workflow_evaluated_timing_helpers import captures, install_public_guard
     from orchestrator.workflow.evaluated.live_sessions import project
 
-    install(tmp_path, monkeypatch, [False, True])
-    guard = CHECK.replace("((path guide))", "(guide)")
-    source_text = source(f"(when-ready {guard} false)").split("(defproc path", 1)[0]
-    source_text += f'''(defworkflow run ((guide Guide)) -> Bool
-            (let* ((reviewer (agent pi :model "gpt-6-luna" :effort "low")))
-              (when-ready {guard} false))))'''
-    (tmp_path / "live.orc").write_text(source_text)
-    (tmp_path / "providers.json").write_text('{"pi":"pi"}')
-    args = ("run", "live.orc", "--source-root", ".", "--input", "guide=out/public/guide", "--provider-slots", "1")
+    args = install_public_guard(tmp_path, monkeypatch)
     refused = cli(tmp_path, *args, "--chat")
     assert refused.returncode != 0 and not (tmp_path / "pi-launches.jsonl").exists()
     ran = cli(tmp_path, *args, "--no-chat")

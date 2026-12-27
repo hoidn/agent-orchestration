@@ -20,7 +20,6 @@ from .live_protocol import Delivery, DeliveryProof, MAX_BYTES
 
 
 PROFILE = RestrictedProfile.CODEX_MANAGED_V1.value
-CAPABILITIES = frozenset({"question", "reply", "steer"})
 
 
 def action_frame(delivery):
@@ -282,8 +281,6 @@ def verify_completion(attempt, resolved, execution, before):
 
 
 def reconcile_delivery(delivery, attempt):
-    if getattr(attempt.resolved, "restricted_profile", None) != PROFILE:
-        return None
     pending = getattr(attempt.resolved, "pending", None)
     if pending is None or pending.managed_evidence is None or not pending.quiescent:
         return None
