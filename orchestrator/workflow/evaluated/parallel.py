@@ -101,7 +101,8 @@ def _items(machine, node, environment, owner, activation, loops, root, parent=No
 
 
 def _writes(sites):
-    return any(node['class'] in {'provider', 'agent_turn', 'command'} for _, node in sites)
+    return any(node['class'] in {'provider', 'agent_turn', 'command'} and 'timing_role' not in node
+               for _, node in sites)
 
 
 def named_items(machine, node, environment, owner, activation, loops, root, parent=None):

@@ -242,6 +242,9 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
                        confined=None, chat=False, interactive=False, public_live=False, provider_slots=3):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
+    from .machine import has_timing
+    if has_timing(authority.program):
+        raise effect_inputs._PreflightRefusal("timing_runtime_unavailable", "timing requires a qualified writer")
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
     if not has_parallel(authority.program) and not site_classes.authority.timing_sites:

@@ -96,7 +96,7 @@ _BODY_KEYS = {
     "jump": {"k", "join", "args", "@"},
     "loop": {
         "k", "name", "param", "state_type", "result", "budget", "init",
-        "body", "exhausted", "code", "label", "index", "@",
+        "body", "exhausted", "code", "label", "index", "@", "guard",
     },
     "par-map": {"k", "binder", "item_type", "result", "source", "max", "parallel",
         "workspace", "body", "label", "index", "@"},
@@ -120,7 +120,7 @@ _VALUE_KEYS = {
     "perform": {
         "k", "class", "result", "repeat", "site", "@", "boundary", "command",
         "closure", "contract", "argv", "document", "argv_transport", "provider", "prompt", "inputs",
-        "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "observation", "answer", "show", "timeout_sec", "expose",
+        "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "observation", "answer", "show", "timeout_sec", "expose", "timing_role", "timer_site",
     },
 }
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
@@ -1592,6 +1592,12 @@ class _Checker:
                 path = (*group, f"branch:{escape(branch['label'])}")
                 if branch["site"] != " / ".join(path):
                     self.fail("live_group_site", "branch site differs from its lexical owner", body)
+                if "timer" in branch:
+                    path = (*path, "visit[*]")
+                    timer = self._mapping(branch["timer"], "timing_timer")
+                    if (timer.get("visit_site") != " / ".join(path)
+                            or timer.get("action_site") != " / ".join((*path, "action"))):
+                        self.fail("timing_site", "timer sites differ from lexical ownership", body)
                 yield branch["body"], path
         else:
             label = next_label(scope, body["source"]["name"], body["label"])
@@ -1784,7 +1790,10 @@ class _Checker:
                     label = next_label(scope, body["param"], body.get("label"))
                     segment = f"loop:{label}"
                     if in_body:
-                        walk_body(owner, body["body"], (*prefix, f"{segment}[*]"), _SiteLabels())
+                        path = (*prefix, f"{segment}[*]")
+                        from .check_timing import check_guard_sites
+                        check_guard_sites(self, body, path)
+                        walk_body(owner, body["body"], path, _SiteLabels())
                     if in_exhausted:
                         walk_body(owner, exhausted, (*prefix, segment, "exhausted"), _SiteLabels())
 
@@ -3400,7 +3409,10 @@ class _Checker:
             cont_env = dict(env)
             cont_env[param_name] = param_type
             cont_origins = provider_origins - {param_name}
-            body_result = self._body(node.get("body"), inner_env, owner=owner, result=join_result, joins=inner_joins, loops=loops, scope=scope, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
+            isolated = id(node) in vars(self).get("_timing_success", ())
+            body_result = self._body(node.get("body"), inner_env, owner=owner, result=join_result,
+                joins={} if isolated else inner_joins, loops=() if isolated else loops, scope=scope,
+                provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
             cont_result = self._body(node.get("cont"), cont_env, owner=owner, result=result, joins=joins, loops=loops, scope=scope, provider_origins=cont_origins, command_roots=command_roots, command_index=command_index)
             continue_into_continuation = False
             propagated: list[_BodyOutcome] = []
@@ -3464,6 +3476,8 @@ class _Checker:
                     self.fail("command_index", "loop index must be fresh and distinct from state and target", node)
                 body_env[index_name] = {"kind": "primitive", "name": "Int"}
                 body_index = {"k": "name", "n": index_name}
+            from .check_timing import check_guard
+            check_guard(self, node, env)
             current_loop = {"name": loop_name, "param": param_name, "state": state_type, "result": loop_result}
             body_result = self._body(
                 node.get("body"), body_env, owner=owner, result=loop_result,

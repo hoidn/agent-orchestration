@@ -598,6 +598,17 @@ _FORM_SPECS = (
         rationale="The public stdlib review loop stays macro-bindable and must reach the compiler via imported stdlib expansion.",
     ),
     _spec(
+        "__when-ready__",
+        kind=FormKind.TEMP_COMPILER_INTRINSIC,
+        owner_module="stdlib_modules/std/timing.orc",
+        introduced_in="workflow_lisp_timing",
+        remove_by=None,
+        macro_bindable=False,
+        admitted_top_level=False,
+        elaboration_route="when_ready",
+        rationale="Only the packaged timing macro can introduce a guarded body.",
+    ),
+    _spec(
         "__with-phase__",
         kind=FormKind.TEMP_COMPILER_INTRINSIC,
         owner_module="stdlib_modules/std/phase.orc",

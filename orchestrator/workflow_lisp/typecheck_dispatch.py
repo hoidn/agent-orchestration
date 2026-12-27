@@ -18,6 +18,7 @@ from .expressions import (
     BindProcExpr,
     ExposeExpr,
     LeadScopeExpr,
+    WhenReadyExpr,
     NamedParallelExpr,
     ObserverExpr,
     CallExpr,
@@ -439,7 +440,7 @@ def _typecheck(
             session_state.proc_ref_value_env = previous_proc_ref_env
             session_state.value_expr_env = previous_value_expr_env
 
-    if isinstance(expr, (ObserverExpr, ExposeExpr, LeadScopeExpr, NamedParallelExpr)):
+    if isinstance(expr, (ObserverExpr, ExposeExpr, LeadScopeExpr, NamedParallelExpr, WhenReadyExpr)):
         from .live import typecheck_live
         return typecheck_live(expr, context=context, recurse=recurse, typed_factory=_typed, expected_type=expected_type)
     typed_structural_value = typecheck_structural_value_expr(

@@ -5,7 +5,7 @@ from dataclasses import replace
 from .effects import LiveParallelEffect, UsesProviderEffect, effect_summary_from_direct, merge_effect_summaries
 from .expressions import (
     ExposeExpr, LeadScopeExpr, NameExpr, NamedBranch, NamedParallelExpr, ObserverExpr, ProcedureCallExpr,
-    ProviderResultExpr, ProviderSlashCommand, _elaborate,
+    ProviderResultExpr, ProviderSlashCommand, WhenReadyExpr, _elaborate,
 )
 from .syntax import SyntaxIdentifier, SyntaxKeyword, SyntaxList, syntax_head
 from .type_env import PathTypeRef, PrimitiveTypeRef
@@ -43,6 +43,9 @@ def elaborate_live(datum, *, form_path, bound_names, procedure_names, session_st
             procedure_names=procedure_names, session_state=session_state)
 
     metadata = dict(span=datum.span, form_path=form_path, expansion_stack=datum.expansion_stack)
+    if kind == "__when-ready__":
+        from .timing import parse_guard
+        return parse_guard(datum, parse, session_state.prompt_catalog, metadata)
     if kind == "with-lead":
         if len(args) != 2 or not isinstance(args[0], SyntaxIdentifier):
             _refuse(datum, "with-lead requires a lexical Agent name and one body", "lead_scope_shape", form_path)
@@ -53,14 +56,17 @@ def elaborate_live(datum, *, form_path, bound_names, procedure_names, session_st
         return ExposeExpr(call=parse(args[0]), **metadata)
     if len(args) != 2 or not isinstance(args[0], SyntaxList) or not args[0].items:
         _refuse(datum, "parallel requires named branches and a pure join", "live_group_shape", form_path)
-    branches = tuple(_parse_branch(row, parse, form_path) for row in args[0].items)
+    siblings = {row.items[0].resolved_name for row in args[0].items if isinstance(row, SyntaxList)
+        and row.items and isinstance(row.items[0], SyntaxIdentifier)}
+    branches = tuple(_parse_branch(row, parse, form_path, siblings) for row in args[0].items)
     names = {row.name for row in branches}
     if len(names) != len(branches):
         _refuse(datum, "parallel branch names must be distinct", "live_group_shape", form_path)
     return NamedParallelExpr(branches=branches, join_expr=parse(args[1], bound_names | names), **metadata)
 
 
-def _parse_branch(row, parse, form_path):
+def _parse_branch(row, parse, form_path, siblings):
+    from .timing import parse_timer
     if (not isinstance(row, SyntaxList) or len(row.items) not in {2, 4}
             or not isinstance(row.items[0], SyntaxIdentifier)):
         _refuse(row, "parallel branches require a name, optional :workspace and body", "live_group_shape", form_path)
@@ -70,13 +76,20 @@ def _parse_branch(row, parse, form_path):
         if not isinstance(key, SyntaxKeyword) or key.value != ":workspace":
             _refuse(key, "expected :workspace in parallel branch", "live_group_shape", form_path)
         workspace = parse(row.items[2])
-    return NamedBranch(row.items[0].resolved_name, workspace, parse(row.items[-1]))
+    name = row.items[0].resolved_name
+    timer, body = parse_timer(row.items[-1], parse, siblings, name)
+    if timer and workspace is not None:
+        _refuse(row, "a timer is read-only", "timing_workspace")
+    return NamedBranch(name, workspace, body, timer=timer)
 
 
 def typecheck_live(expr, *, context, recurse, typed_factory, expected_type):
     if isinstance(expr, ObserverExpr):
         from .observer import typecheck_observer
         return typecheck_observer(expr, context=context, recurse=recurse, typed_factory=typed_factory)
+    if isinstance(expr, WhenReadyExpr):
+        from .timing import check_guard
+        return check_guard(expr, context, recurse, typed_factory, expected_type)
     if isinstance(expr, ExposeExpr):
         if not isinstance(expr.call, (ProviderResultExpr, ProcedureCallExpr)):
             _refuse(expr, "expose requires one direct provider or agent call", "live_exposure")
@@ -119,6 +132,7 @@ def _require_pure(typed, code):
 
 def _typecheck_branches(expr, context, recurse, typed_factory, expected_type):
     from .typecheck_proofs import _allocate_binding_identity
+    from .timing import check_timer_body
 
     results = [effect_summary_from_direct(direct_effects=(LiveParallelEffect(),))]
     branches = []
@@ -129,8 +143,11 @@ def _typecheck_branches(expr, context, recurse, typed_factory, expected_type):
         identity = branch.binding_identity or _allocate_binding_identity(context.binding_env,
             form_path=expr.form_path, kind="parallel-branch", name=branch.name, node=branch.body)
         results.append(body.effect_summary)
-        branches.append(replace(branch, workspace=workspace, body=body.expr,
-            result_type_ref=body.type_ref, binding_identity=identity))
+        value, result = (check_timer_body(body, branch.timer, context) if branch.timer
+            else (body.expr, body.type_ref))
+        branches.append(replace(branch, workspace=workspace, body=value,
+            result_type_ref=result, binding_identity=identity))
+    _check_timer_sources(branches)
     join = recurse(expr.join_expr,
         value_env={**context.value_env, **{branch.name: branch.result_type_ref for branch in branches}},
         binding_env={**context.binding_env, **{branch.name: branch.binding_identity for branch in branches}},
@@ -140,6 +157,16 @@ def _typecheck_branches(expr, context, recurse, typed_factory, expected_type):
     return typed_factory(expr=replace(expr, branches=tuple(branches), join_expr=join.expr,
         result_type_ref=join.type_ref), type_ref=join.type_ref,
         effect=merge_effect_summaries(*results, join.effect_summary))
+
+
+def _check_timer_sources(branches):
+    siblings = {branch.name: branch for branch in branches}
+    for branch in branches:
+        if branch.timer is None:
+            continue
+        source = siblings[branch.timer.source]
+        if source.timer or (branch.timer.action == "steer" and not isinstance(source.body, ProviderResultExpr)):
+            _refuse(branch.body, "invalid timer source or steering destination", "timing_source")
 
 
 def _typecheck_workspace(workspace, recurse):
@@ -156,6 +183,11 @@ def elaborate_live_body(expr, *, scope, value_env, compile_time_bindings, **inpu
     if isinstance(expr, ObserverExpr):
         from .observer import elaborate_group_body
         return elaborate_group_body(expr, scope=scope, value_env=value_env,
+            compile_time_bindings=compile_time_bindings, **inputs)
+
+    if isinstance(expr, WhenReadyExpr):
+        from .timing import lower_guard
+        return lower_guard(expr, scope=scope, value_env=value_env,
             compile_time_bindings=compile_time_bindings, **inputs)
 
     from .effects import EMPTY_EFFECT_SUMMARY
@@ -183,7 +215,7 @@ def elaborate_live_body(expr, *, scope, value_env, compile_time_bindings, **inpu
             branch.workspace, branch_scope.child_scope("workspace"), pure=True)
         branches.append(WccNamedBranch(name=branch.name, label=branch.name, workspace=workspace,
             body=body(branch.body, branch_scope.child_scope("body")),
-            type_ref=branch.result_type_ref, binding_identity=branch.binding_identity))
+            type_ref=branch.result_type_ref, binding_identity=branch.binding_identity, timer=branch.timer))
     join_env = {**value_env, **{branch.name: branch.result_type_ref for branch in expr.branches}}
     names = {branch.name for branch in expr.branches}
     join_bindings = {name: value for name, value in compile_time_bindings.items() if name not in names}
@@ -216,5 +248,10 @@ def build_live_body(builder, node, d, env):
             "body": builder.body(branch.workspace, d, env)}
         branches.append({"name": name, "label": branch.label, "workspace": workspace,
             "body": builder.body(branch.body, d, env), "result": builder.desc(branch.type_ref, d)})
+    wires = {branch["label"]: branch["name"] for branch in branches}
+    for branch, source in zip(branches, node.branches, strict=True):
+        if (timer := source.timer) is not None:
+            branch["timer"] = {"source": wires[timer.source], "interval_ms": timer.interval_ms,
+                "max_visits": timer.max_visits, "action": timer.action}
     return {"k": "par-group", "version": 2, "label": "parallel", "branches": branches,
         "join": _prepend_lets(builder.body(node.join_body, joined, joined_env), capture_prefix), "result": result}

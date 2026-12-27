@@ -154,6 +154,8 @@ def _provider_value_children(node: dict[str, Any]) -> list[dict[str, Any]]:
     policy = node.get("policy")
     if isinstance(policy, dict):
         children.extend(policy.values())
+    if node.get("class") == "agent_turn" and isinstance(node.get("show"), list):
+        children.extend(node["show"])
     return [child for child in children if isinstance(child, dict)]
 
 

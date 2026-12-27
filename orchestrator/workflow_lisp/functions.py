@@ -46,6 +46,7 @@ from .expressions import (
     ProcRefLiteralExpr,
     ProcedureCallExpr,
     ProviderResultExpr,
+    WhenReadyExpr,
     ProviderSlashCommand,
     RecordUpdateExpr,
     RecordExpr,
@@ -2528,8 +2529,8 @@ def _find_purity_violation(
             if violation is not None:
                 return violation
         return None
-    if isinstance(expr, ProviderResultExpr):
-        return "provider-result"
+    if isinstance(expr, (ProviderResultExpr, WhenReadyExpr)):
+        return "when-ready" if isinstance(expr, WhenReadyExpr) else "provider-result"
     if isinstance(expr, AgentExpr):
         return "agent"
     if isinstance(expr, CommandResultExpr):

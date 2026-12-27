@@ -44,6 +44,14 @@ class _Scope:
         return escaped if self.named[effective] == 1 else f"{escaped}#{self.named[effective]}"
 
 
+def _loop_path(node, prefix, segment):
+    path = (*prefix, f"{segment}[*]")
+    if "guard" in node:
+        node["guard"].update(snapshot_site=SEPARATOR.join((*path, "snapshot")),
+            deadline_site=SEPARATOR.join((*path, "deadline")))
+    return path
+
+
 def assign_sites(tree: dict[str, Any]) -> list[tuple[str, str]]:
     """Write local `site`/`frame` annotations and return perform rows only."""
 
@@ -384,10 +392,11 @@ class _SiteWalker:
                 label = scope.label(node["param"], node.get("label"))
                 segment = f"loop:{label}"
                 if body_has_effect:
+                    path = _loop_path(node, prefix, segment)
                     self.walk_body(
                         definition,
                         node["body"],
-                        (*prefix, f"{segment}[*]"),
+                        path,
                         _Scope(),
                     )
                 if exhausted_has_effect:
@@ -416,7 +425,22 @@ class _SiteWalker:
             for branch in node["branches"]:
                 path = (*group, f"branch:{_escape_label(branch['label'])}")
                 branch["site"] = SEPARATOR.join(path)
+                if "timer" in branch:
+                    path = (*path, "visit[*]")
+                    branch["timer"].update(visit_site=SEPARATOR.join(path),
+                        action_site=SEPARATOR.join((*path, "action")))
+                    for turn in _ast_nodes(branch["body"]):
+                        if turn.get("timing_role") == "monitor":
+                            turn["timer_site"] = branch["site"]
                 self.walk_body(definition, branch["body"], path, _Scope())
+            siblings = {branch["name"]: branch for branch in node["branches"]}
+            for branch in node["branches"]:
+                if (timer := branch.get("timer")) is not None:
+                    source = siblings[timer["source"]]
+                    timer["source_site"] = source["site"]
+                    if timer["action"] == "steer":
+                        timer["source_turn"] = next(turn["site"] for turn in _ast_nodes(source["body"])
+                            if turn.get("class") in {"provider", "agent_turn"})
         else:
             label = scope.label(node["source"]["name"], node["label"])
             group = (*prefix, f"par-group:{label}")

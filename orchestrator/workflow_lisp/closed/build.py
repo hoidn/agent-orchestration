@@ -2248,6 +2248,8 @@ class Builder:
             "exhausted": exhausted,
             "code": node.exhaustion_diagnostic_code,
         }
+        if node.guard_interval_ms is not None:
+            result["guard"] = {"interval_ms": node.guard_interval_ms}
         if node.metadata.binding_label is not None:
             result["label"] = node.metadata.binding_label
         if index_wire is not None:
@@ -4672,6 +4674,15 @@ def _build_with_builder(typed: Any, builder: Builder) -> ClosedProgram:
     refuse_parallel_effects(tree)
     tree["sites"] = [list(row) for row in assign_sites(tree)]
     builder.finalize_run_refs(tree)
+    from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+    for root in (body, *(definition["body"] for definition in builder.definitions.values())):
+        for node in reversed(tuple(_ast_nodes(root))):
+            if "guard" in node:
+                success = node["body"]["body"]["then"]["body"]
+                node["guard"]["body_digest"] = program_digest({"body": success})
+                turn = node["body"]["value"]
+                node["guard"]["inputs"] = [turn["agent"]["n"], *(row["value"]["n"]
+                    for row in turn["prompt"]["fills"]), *(row["n"] for row in turn["show"])]
     validate(tree)
     program = ClosedProgram(
         tree=tree,

@@ -144,7 +144,7 @@ def _closed_perform_payload(perform, builder):
         "continue_session", "delivery",
         "session_artifact", "context_expr", "capture_context", "materialization_attempts", "expose"}
     if kind == "agent_turn":
-        allowed.update({"agent_origins", "observation_source"})
+        allowed.update({"agent_origins", "observation_source", "timing_role", "show"})
     _payload_fields(payload, {"return_spec"}, allowed, "provider")
     application = payload.get("prompt_application")
     if application is not None:

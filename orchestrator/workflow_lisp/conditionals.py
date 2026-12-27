@@ -27,6 +27,7 @@ from .expressions import (
     GeneratedRelpathSeedExpr,
     IfExpr,
     LeadScopeExpr,
+    WhenReadyExpr,
     LetProcExpr,
     LetStarExpr,
     ListExpr,
@@ -239,7 +240,7 @@ _EFFECT_EXPRS: tuple[type, ...] = (
     ProcedureCallExpr,
 )
 
-_LIVE_SCOPE_EXPRS = (LeadScopeExpr, NamedParallelExpr)
+_LIVE_SCOPE_EXPRS = (LeadScopeExpr, NamedParallelExpr, WhenReadyExpr)
 
 # Scope/lifecycle owners are handled by dedicated rebuilders below, never by
 # the generic effect traversal: their body/arm bindings must stay inside

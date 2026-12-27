@@ -10,6 +10,7 @@ from .expressions import (
     AgentExpr,
     ExposeExpr,
     LeadScopeExpr,
+    WhenReadyExpr,
     NamedParallelExpr,
     ObserverExpr,
     BindProcExpr,
@@ -161,6 +162,8 @@ _LEAF_EXPRS = (
 def _control_children(expr):
     if isinstance(expr, ObserverExpr):
         return (expr.source_expr, expr.reviewer_expr, *((expr.join_expr,) if expr.join_expr is not None else ()))
+    if isinstance(expr, WhenReadyExpr):
+        return (expr.predicate, *expr.show, expr.body)
     if isinstance(expr, LeadScopeExpr):
         return (expr.agent, expr.body)
     if isinstance(expr, ExposeExpr):
@@ -172,7 +175,7 @@ def _control_children(expr):
 def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
     """Return the direct child expressions for one authored expression node."""
 
-    if isinstance(expr, (ObserverExpr, LeadScopeExpr, ExposeExpr, NamedParallelExpr)):
+    if isinstance(expr, (ObserverExpr, LeadScopeExpr, ExposeExpr, NamedParallelExpr, WhenReadyExpr)):
         return _control_children(expr)
     if isinstance(expr, _LEAF_EXPRS):
         return ()
