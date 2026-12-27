@@ -141,7 +141,26 @@ def test_editable_phased_interrupt_cleans_resources_while_holding(tmp_path, boun
     assert_public_completed(case, run, ordinal=2, processes=2, turns=1 if boundary == "submit" else 2)
 
 
-@pytest.mark.parametrize("identity", ["owned", "missing", "reused", "unsupported"])
+def _require_pidfd_group_signal(leader):
+    import errno
+    import os
+    import signal
+
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        pytest.skip("Python lacks pidfd signalling")
+    try:
+        fd = os.pidfd_open(leader)
+        try:
+            signal.pidfd_send_signal(fd, 0, None, getattr(signal, "PIDFD_SIGNAL_PROCESS_GROUP", 1 << 2))
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        if exc.errno not in {errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EPERM, errno.EACCES}:
+            raise
+        pytest.skip(f"pidfd group signalling unavailable: {exc}")
+
+
+@pytest.mark.parametrize("identity", ["owned", "missing", "reused", "unsupported", "unavailable"])
 def test_editable_phased_third_signal_checks_ownership(tmp_path, identity):
     import json
     import os
@@ -170,27 +189,34 @@ def seen(signum, frame):
     end(signum, frame)
 control._end_run = seen
 def wait_in_abort(*args, **kwargs):
-    Path("aborting").touch()
+    Path("aborting").write_text(str(len(control._live_invocations)))
     Event().wait()
 InteractiveTerminalTurnQueueAdapter.abort = wait_in_abort
 identity = os.environ["ORC_TEST_EMERGENCY_IDENTITY"]
 if identity != "owned":
     start_token = lifecycle.start_token
+    pins = {}
+    def pin(pid):
+        if identity == "unavailable":
+            raise OSError("pidfd_open unavailable")
+        fd = os.open(os.devnull, os.O_RDONLY)
+        pins[fd] = pid
+        return fd
     def changed_process(pid):
         if Path("aborting").exists() and identity in {"missing", "reused"}:
             return None if identity == "missing" else "1"
         return start_token(pid)
     def signal_spy(*args):
         Path("emergency-signal").touch()
-    def pidfd_spy(*args):
-        if identity == "unsupported":
-            Path("unsupported-group-signal").touch()
-            raise OSError("kernel does not support the guarded signal")
-        signal_spy(*args)
+    def pidfd_spy(fd, signum, info=None, flags=0):
+        with Path("pinned-signals").open("a") as stream:
+            print(pins.get(fd), int(signum), flags, file=stream)
+        if flags:
+            raise OSError("kernel does not support group signalling")
     lifecycle.start_token = changed_process
-    os.killpg = signal_spy
-    if hasattr(signal, "pidfd_send_signal"):
-        signal.pidfd_send_signal = pidfd_spy
+    os.pidfd_open = pin
+    os.kill = os.killpg = signal_spy
+    signal.pidfd_send_signal = pidfd_spy
 run_module("orchestrator", run_name="__main__")
 '''
     cmd = [sys.executable, "-c", hook, *args, "--editable"]
@@ -198,6 +224,8 @@ run_module("orchestrator", run_name="__main__")
                                              "ORC_TEST_EMERGENCY_IDENTITY": identity},
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as process:
         try:
+            if identity == "owned":
+                _require_pidfd_group_signal(process.pid)
             run = run_dir(root)
             _wait_for(lambda: any(row["event"] == "candidates" for row in public_events(root)),
                       process, timeout=30)
@@ -205,6 +233,7 @@ run_module("orchestrator", run_name="__main__")
             receipt, = run.glob("effects/*/attempt-*/phased-attempt.json")
             transport = json.loads(receipt.read_bytes())["transport"]
             reservation = InteractiveTerminalReservation.from_dict(Path("/tmp"), transport)
+            leader = json.loads((reservation.path / "client.json").read_bytes())["leader_pid"]
             server = json.loads((reservation.path / "server.json").read_bytes())["server_pid"]
             os.kill(process.pid, signal.SIGTERM)
             wait((root / "aborting").exists)
@@ -225,9 +254,14 @@ run_module("orchestrator", run_name="__main__")
     if identity == "owned":
         wait(lambda: stopped(provider["pid"]) and stopped(server))
     else:
+        assert (root / "aborting").read_text() == ("0" if identity == "unavailable" else "2")
         assert not (root / "emergency-signal").exists()
     if identity == "unsupported":
-        assert (root / "unsupported-group-signal").exists()
+        assert (root / "pinned-signals").read_text().splitlines() == [
+            f"{leader} {int(signal.SIGKILL)} {1 << 2}", f"{server} {int(signal.SIGKILL)} 0",
+        ]
+    else:
+        assert not (root / "pinned-signals").exists()
     assert [entry.data["record"] for entry in public_snapshot(run).entries] == ["started"]
 
 
@@ -303,6 +337,7 @@ from orchestrator.workflow.evaluated.phased_providers import EvaluatedPhasedBind
 from orchestrator.workflow.provider_phased_delivery.coordinator import PhasedProviderAttemptCoordinator, _runtime_diagnostic
 from orchestrator.workflow.provider_phased_delivery.bindings import PhasedOperationFailure
 window = os.environ["ORC_TEST_PHASED_WINDOW"]
+os.pidfd_open = lambda pid: os.open(os.devnull, os.O_RDONLY)
 if window == "prestart":
     create = EvaluatedPhasedBindings.create_ledger
     def pause_after_ledger(bindings, *args):
