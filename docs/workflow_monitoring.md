@@ -326,6 +326,23 @@ reuses a captured check and its decision. A pending wait needs the
 same clock epoch. Use [ordinary recovery](runtime_execution_lifecycle.md)
 after interruption. See [report fields](../specs/observability.md#readiness-checks-target-240).
 
+## Inspect periodic reviews
+
+Run `python -m orchestrator report --run-id RUN --format json` from the
+workspace. For [periodic work](lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals), match
+`run.timers` by activation and source. The list of visits can be empty.
+A closed timer with remaining budget often means the source finished
+before another review could start.
+
+Each visit records its scheduled slot and its ordinal among starts.
+Gaps between slots are expected when the reviewer is busy or unavailable.
+An outcome of `null` means settlement is pending. `COMPLETED` records
+a separate review. `ACKNOWLEDGED` means the provider accepted a steer.
+Neither indicates that the draft is correct. `EXPIRED` means the
+selected attempt was no longer eligible. For `CANCELLED` or `FAILED`,
+inspect the source and the visit separately. If delivery is uncertain,
+resolve the interrupted run before sending anything else.
+
 ## Answer a live question
 
 For a [managed workflow](lisp_workflow_drafting_guide.md#175-questions-and-steering)

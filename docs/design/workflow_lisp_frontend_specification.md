@@ -788,6 +788,9 @@ entry here or in a heading.
 | `parallel` | A pure join over the [source and watch pair](../../specs/dsl.md#one-call-observation-target-240) or ordered named branches | [Named groups](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) |
 | `with-lead` | Resolve a lexical Agent and install its route while evaluating the body | [Scoped leads](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) |
 | `expose` | Mark one direct call in a named branch for steering by the nearest lead | [Directed steering](live_workflow_interaction.md#two-directions-different-authority) |
+| `when-ready` | Guard one expression with a dedicated reviewer, imported from `std/timing` | [Guarded work](../../specs/dsl.md#checked-timing-forms-target-240) |
+| `every` | A recurring visit to one sibling in a named `parallel` group | [Periodic review](../lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals) |
+| `steer` | Final action of a visit that addresses a direct call in the same group | [Destination and argument](../../specs/dsl.md#checked-timing-forms-target-240) |
 | `watch` | Lexical observation branch inside parallel | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
 | `list/map-effect` | Evaluates a body that may hold effects once per element of a list of at most `:max` elements | [§10.3](#103-target-218-bounded-list-traversal) |
 | `path/join-under` | A path below the root of a named path type | [§10.3](#103-target-218-bounded-list-traversal) |

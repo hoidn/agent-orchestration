@@ -11,8 +11,10 @@ branch for the second. Both share a durable deadline service under the
 
 See the [guarded workflow example](../lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work)
 and [admission rules](../../specs/dsl.md#checked-timing-forms-target-240).
-The periodic example below illustrates the intended skill action.
-Check provider support before relying on it. The [version 1 observation
+The [periodic review example](../lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals) uses plain text.
+The skill variant below requires separate provider support. Codex 0.180.0
+acknowledged a steer without loading the skill body, so native skill
+steering stays disabled. The [version 1 observation
 group](../../specs/dsl.md#one-call-observation-target-240) remains separate.
 Its `watch` reacts to new evidence and reserves a final review.
 
@@ -131,7 +133,8 @@ release of a guarded body.
 ## Periodic visits belong to a named branch
 
 Inside `with-lead`, `expose` lets the nearest lead steer the author's call.
-The timer has its own explicit destination. Here `choose-focus` declares
+The timer has its own explicit destination. For a text steer use
+`(steer draft focus)` below. In this proposed skill variant, `choose-focus` declares
 `-> String`, so the reviewer can choose the argument to a fixed skill.
 The author and tester are provider bindings with distinct writable roots.
 
