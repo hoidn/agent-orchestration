@@ -155,7 +155,8 @@ def test_slash_prefixed_enum_passes_to_an_ordinary_procedure_reference(tmp_path)
     {"prompt": {"slash_command": "/../review"}},
     {"prompt": {"slash_command": 1}},
     {"prompt": {"slash_command": "/review", "fills": []}},
-    {"policy": {"delivery": {"k": "lit", "v": "composed"}}},
+    {"policy": {"delivery": {"k": "lit", "v": "composed", "type": {"kind": "primitive", "name": "String"}}}},
+    {"policy": {"delivery": {"k": "lit", "v": [], "type": {"kind": "primitive", "name": "String"}}}},
     {"dependencies": {"required": [], "optional": [], "position": "append", "instruction": None}},
     {"inputs": [["focus", "canonical-json", {"k": "lit", "v": 1, "type": {"kind": "primitive", "name": "Int"}}]]},
     {"inputs": [["focus", "posix-path-line", {"k": "lit", "v": "src", "type": {
@@ -173,8 +174,9 @@ def test_closed_checker_refuses_a_forged_slash_command_effect(tmp_path, mutation
     node["prompt"] = {"slash_command": "/review"}
     assert ClosedProgram.from_artifact(program.artifact()).sites == program.sites
     node.update(mutation)
-    with pytest.raises(ClosedProgramInvalid):
+    with pytest.raises(ClosedProgramInvalid) as refusal:
         ClosedProgram.from_artifact(json.dumps(program.tree))
+    assert refusal.value.rule in {"effect_shape", "effect_contract"}
 
 
 def test_closed_checker_refuses_a_slash_command_on_an_agent_turn(tmp_path):

@@ -4600,6 +4600,8 @@ class _Checker:
                 self.fail("effect_shape", "provider inputs must be an array", node)
             prompt = node.get("prompt")
             slash = isinstance(prompt, Mapping) and "slash_command" in prompt
+            if slash:
+                self._check_provider_slash_shape(node, prompt, rows)
             names: set[str] = set()
             for row in rows:
                 if not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], str) or not row[0] or row[0] in names:
@@ -4678,7 +4680,6 @@ class _Checker:
             elif effect_class == "provider_phased":
                 self.fail("effect_shape", "phased provider requires a literal policy", node)
             if slash:
-                self._check_provider_slash_shape(node, prompt, rows)
                 return
             if effect_class == "provider_phased":
                 if self.tree["target"] not in {"2.39", "2.40"}:
