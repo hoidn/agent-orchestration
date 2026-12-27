@@ -23,7 +23,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
-from .live_sessions import _inspection, _project_history, _redact_display, _select
+from .live_sessions import _inspection, _project_history, _redact_display, _select, _workspace
 
 _QUEUE_TIMEOUT = .8
 _COMMAND_TIMEOUT = 3
@@ -162,7 +162,7 @@ def _call(connection, files, pid, **message):
     challenge = uuid4().hex
     _send(connection, dict(run=_run(files), challenge=challenge, **message))
     timeout = _FRAME_TIMEOUT
-    if "frontier" not in message:
+    if "frontier" not in message and "workspace" not in message:
         timeout += _QUEUE_TIMEOUT + _COMMAND_TIMEOUT
     result = _receive(connection, timeout)
     if type(result) is not dict or result.pop("challenge", None) != challenge or not _owns_lock(files, pid):
@@ -251,6 +251,22 @@ def _valid(command, *, selection=False):
     if command.action == "steer":
         return command.predecessor is None
     return command.action == "converse" and (selection or text(command.predecessor, 128))
+
+
+def selection_generation(capture, workspace):
+    """Read the current writer generation for a headless selection."""
+    snapshot = capture.snapshot
+    if not snapshot.live.turns and not snapshot.live.scopes and not snapshot.deadlines.reserved:
+        return None
+    _workspace(capture.authority, workspace)
+    if not capture.active:
+        return None
+    try:
+        bound = _digest(os.fspath(workspace.resolve(strict=True)))
+        generation = _exchange(capture.files, workspace=bound).get("generation")
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+    return generation if text(generation, 64) else None
 
 
 def submit(run_root: Path, command: Control, *, selection=False, fresh=False) -> Decision:
@@ -421,6 +437,8 @@ class Listener:
                 if not text(packet["operator"], 128):
                     raise ValueError("invalid operator nonce")
                 value = (value, packet["operator"])
+        elif set(packet) == {"run", "challenge", "workspace"} and text(packet["workspace"], 64):
+            value = packet["workspace"]
         elif set(packet) in ({"run", "challenge", "command"}, {"run", "challenge", "selection"}):
             field = "selection" if "selection" in packet else "command"
             if type(packet[field]) is not dict:
@@ -459,10 +477,12 @@ class Listener:
         if type(value) is tuple:
             value, operator = value
         # Only an admitted command can wait for durable publication beyond the queue deadline.
-        if type(value) is not int:
+        if type(value) not in (int, str):
             ready.set()
         if self.hold is not None and self.hold.retiring:
             return self._retired_result(value)
+        if type(value) is str:
+            return {"generation": self.generation} if value == self.workspace else {}
         writer = getattr(self.coordinator, "live", None)
         snapshot = self.coordinator._snapshot() if writer is None else writer.snapshot()
         if type(value) is _EditMessage:
@@ -470,15 +490,18 @@ class Listener:
                 return dict(nonce=value.command.nonce, state="denied")
             return self.hold.submit(value.command, value.peer, snapshot)
         if type(value) is int:
-            if value != snapshot.complete_bytes:
-                return {}
-            rights = self._rights(writer, snapshot)
-            if writer is not None and operator in writer.routes.operator_nonces:
-                rights["operator"] = writer.routes.operator_nonces[operator][1]
-            return rights
+            return self._frontier_rights(writer, snapshot, value, operator)
         if writer is None or getattr(self.coordinator, "replay_edit", None) is not None:
             return asdict(Decision(value.nonce, "denied"))
         return asdict(self._decide(writer, snapshot, value))
+
+    def _frontier_rights(self, writer, snapshot, frontier, operator):
+        if frontier != snapshot.complete_bytes:
+            return {}
+        rights = self._rights(writer, snapshot)
+        if writer is not None and operator in writer.routes.operator_nonces:
+            rights["operator"] = writer.routes.operator_nonces[operator][1]
+        return rights
 
     def _retired_result(self, value):
         peer, result = self.hold.finished

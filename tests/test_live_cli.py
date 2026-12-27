@@ -757,6 +757,52 @@ def test_idle_lead_conversation(tmp_path, monkeypatch):
     replay(tmp_path, run, tmp_path)
 
 
+def test_headless_answer_survives_unrelated_journal_advance(tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from orchestrator.cli.commands.live import _command
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    setup(root, monkeypatch, DIRECT)
+    worker(root, requests=["ask"], steers=1, pause_terminal=True)
+    monkeypatch.chdir(root)
+    with launch(root, *ARGS, "--state-dir", "../runs") as proc:
+        run = run_dir(root, "../runs")
+        live = poll(root, run, lambda state: state["requests"] and state["requests"][0]["actions"])
+        question, = live["requests"]
+        frontier = (run / "memo.jsonl").stat().st_size
+        connect = live_control._connected
+
+        def advance(files):
+            monkeypatch.setattr(live_control, "_connected", connect)
+            assert send(root, run, "steer", question["target"], "Context", "earlier")["disposition"] == "proposed"
+            later = poll(root, run, lambda state: any(
+                row.get("nonce") == "earlier" and row["disposition"] == "acknowledged" for row in state["deliveries"]))
+            assert later["requests"] == live["requests"] and later["generation"] == live["generation"]
+            assert (run / "memo.jsonl").stat().st_size > frontier
+            assert live_control._exchange(files, frontier=frontier) == {}
+            return connect(files)
+
+        monkeypatch.setattr(live_control, "_connected", advance)
+        args = Namespace(nonce="headless-answer", live_action="answer", key=question["key"])
+        result = _command(args, run, answer())
+        assert result.disposition == "won"
+        wait((root / "ready").is_file)
+        assert _command(args, run, answer()) == result
+        assert _command(args, run, answer(value="no")).disposition == "rejected"
+
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        with monkeypatch.context() as different:
+            different.chdir(sibling)
+            assert _command(args, run, answer()).disposition == "stale"
+        (root / "release").touch()
+        finished(proc)
+    assert sum(row.get("nonce") == args.nonce and row["record"] == "live_proposed" for row in rows(run)) == 1
+    assert sum(row["method"] == "reply" for row in requests(root)) == 1
+
+
 @pytest.mark.parametrize("action", ["answer", "steer"])
 def test_public_retry_after_turn_closes(tmp_path, monkeypatch, action):
     setup(tmp_path, monkeypatch, f'(let* ((first {DIRECT}) (second {DIRECT})) first)')
