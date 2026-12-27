@@ -133,7 +133,7 @@ assert launches_for_invalid_roots == []
 
 **Interfaces** — Add writer methods `respond(target: TurnKey, request_id: str, generation: int, nonce: str, reply: Answer | Pass) -> Decision` and `offer_steer(target: TurnKey, payload: Steer) -> Decision`. Bind sender and grants through authenticated ingress. In `P/types.py` define `Question(target, id, questions, evidence, deadline)`, `Answer(answers)` and `Pass()`. Resolve request IDs within the authenticated turn.
 
-- [ ] In `test_routing`, inject virtual time and race takeover with pass, invalid, busy and late responders. In `test_scoped_grants`, give one lead both roles, pass a question outward and attempt steering from each scope.
+- [x] In `test_routing`, inject virtual time and race takeover with pass, invalid, busy and late responders. In `test_scoped_grants`, give one lead both roles, pass a question outward and attempt steering from each scope.
 
 ```python
 assert winners == ["human"] and late_turn["unused"]
@@ -143,13 +143,29 @@ assert writes_to_retry == [] and max_active_turns_per_agent == 1
 assert expiry_seconds == min(300, call_time_left)
 ```
 
-- [ ] Run `pytest -q tests/test_live_routes.py`. Expect missing decisions.
-- [ ] Serialize all turns by allocation, preserving program order. Queue requests in journal order before at most one pending conversation per lead. Skip self, cycles and repeated responders. Give responders the remaining route. Split the earlier of call deadline and five minutes among remaining candidates including the human. Cancel visibly on expiry. Validate all IDs exactly once, allowed choices and free text. Revoke old generations on handoff.
-- [ ] Use checked service sites with activation-local ordinals, native predecessor proof, metering, caps and timeout. Questions may initialize unused leads. Require first program commit and current predecessor for conversation. Restrict tools and reads before binding, including ordinary turns when per-turn restriction is unavailable. Forward only authorized evidence. Revoke grants, refuse new turns and drain started work on exit.
-- [ ] Extend the trusted reviewer result path for restricted profiles. Bind final JSON to the native turn and validate `Answer | Pass`, `Bool` or checked `String` without agent write tools. In `test_restricted_result` require `assert result.valid and workspace_writes == [] and mismatched_receipts_refused`. Distinguish an invalid option ID on a valid turn from a malformed continuation. Preflight a missing result channel with zero launches.
-- [ ] Check opaque exposed keys independently of reply authority, human selection and L3 timer grants. Journal proposals and the winner before offer. Recheck liveness before I/O. Track offered, acknowledged, rejected, expired and uncertain outcomes. Deduplicate identical nonces and reject changed payloads.
-- [ ] Repeat with `tests/test_workflow_evaluated_{agent_turns,spend_cap}.py`. Expect PASS including unavailable profiles and stale predecessors.
-- [ ] Commit `feat: serialize lead responses and exact-turn steering`.
+- [x] Run `pytest -q tests/test_live_routes.py`. Expect missing decisions.
+- [x] Serialize all turns by allocation, preserving program order. Queue requests in journal order before at most one pending conversation per lead. Skip self, cycles and repeated responders. Give responders the remaining route. Split the earlier of call deadline and five minutes among remaining candidates including the human. Cancel visibly on expiry. Validate all IDs exactly once, allowed choices and free text. Revoke old generations on handoff.
+- [x] Use checked service sites with activation-local ordinals, native predecessor proof, metering, caps and timeout. Questions may initialize unused leads. Require first program commit and current predecessor for conversation. Restrict tools and reads before binding, including ordinary turns when per-turn restriction is unavailable. Forward only authorized evidence. Revoke grants, refuse new turns and drain started work on exit.
+- [x] Extend the trusted reviewer result path for restricted profiles. Bind final JSON to the native turn and validate `Answer | Pass`, `Bool` or checked `String` without agent write tools. In `test_restricted_result` require `assert result.valid and workspace_writes == [] and mismatched_receipts_refused`. Distinguish an invalid option ID on a valid turn from a malformed continuation. Preflight a missing result channel with zero launches.
+- [x] Check opaque exposed keys independently of reply authority, human selection and L3 timer grants. Journal proposals and the winner before offer. Recheck liveness before I/O. Track offered, acknowledged, rejected, expired and uncertain outcomes. Deduplicate identical nonces and reject changed payloads.
+- [x] Repeat with `tests/test_workflow_evaluated_{agent_turns,spend_cap}.py`. Expect PASS including unavailable profiles and stale predecessors.
+- [x] Commit `feat: serialize lead responses and exact-turn steering`.
+
+**Evidence** — Initial checks exposed missing typed delegation and a provider
+dispatch before profile preflight. `1b6401999` passed the 286-case
+selector. Review then exposed a close during proposal recording, a
+queued conversation surviving scope exit and decisions inconsistent with
+the settled service result. Eight failing cases and three passing controls
+covered the fixes in `0bd12c998`. The route and memo modules collected
+and passed all 69 cases. The wider regression passed 297 cases.
+
+In a core-only install, restricted preflight raised an import error.
+`f068bb2d5` now returns the adapter refusal with installation guidance.
+The installation, route and Pi checks passed all 84 cases. Independent
+review cleared all four findings. These results cover stand-ins and
+socket isolation of the launcher and descendant. Checked replay,
+installed qualification and access through the actual owner listener
+remain separate checks.
 
 ### Task 5. Recover interrupted delivery
 
