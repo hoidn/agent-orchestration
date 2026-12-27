@@ -13,6 +13,7 @@ from orchestrator.contracts.closed_program.program import strip_node_provenance,
 from . import live_source
 from .agent_sessions import resolve_agent_reference
 from .agent_turns import predecessor_commit
+from .attempts import retained_attempts
 from .live_interaction import checked_site, requires_management
 from .machine import _checked_sites
 from .rebase import Plan, PlanRefusal, compute_plan
@@ -88,11 +89,8 @@ class Trace:
         self.boundary = None
         self.boundary_route = None
         self.current = None
-        self.attempts = {}
+        self.attempts = retained_attempts(snapshot)
         self.failures = {}
-        for entry in snapshot.entries:
-            if entry.data["record"] == "started":
-                self.attempts.setdefault(entry.data["identity"], []).append(entry.data["attempt"])
 
     @staticmethod
     def refuse(identity, detail):

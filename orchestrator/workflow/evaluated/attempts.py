@@ -206,3 +206,23 @@ def cancelled(snapshot: MemoSnapshot, commit: JournalEntry) -> bool:
     """Whether a later `invalidated` range or `rebased` cut covers `commit` (C8, C10)."""
     return any(entry.offset > commit.offset and (cut := entry.data.get(_CUT_FIELDS.get(entry.data["record"]))) is not None
                and cut <= commit.offset for entry in snapshot.entries)
+
+
+def retained_attempts(snapshot: MemoSnapshot) -> dict[str, list[int]]:
+    """Group starts in the current execution of each site, in attempt order."""
+    attempts: dict[str, list[int]] = {}
+    retired = set()
+    cutoff = snapshot.complete_bytes
+    for entry in reversed(snapshot.entries):
+        row = entry.data
+        kind = row["record"]
+        if (anchor := row.get(_CUT_FIELDS.get(kind))) is not None:
+            cutoff = min(cutoff, anchor)
+        elif kind in {"started", "committed"} and entry.offset >= cutoff:
+            # A covered commit also retires the retries that led to it before the cut.
+            retired.add(row["identity"])
+        elif kind == "started" and row["identity"] not in retired:
+            attempts.setdefault(row["identity"], []).append(row["attempt"])
+    for ordinals in attempts.values():
+        ordinals.reverse()
+    return attempts
