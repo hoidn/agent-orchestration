@@ -110,6 +110,17 @@ interrupted. See the [provider ledger](2026-12-26-live-provider-compatibility.md
 The executable source target is still 2.40. These tests select the new path
 in private fixtures.
 
+**Integration** — Combining session recovery and the scheduler exposed
+receipt writes on worker threads. `16d1b5699` serialized those writes via
+the existing writer callback. The combined selector passed 386 tests.
+A second regression reproduced a hang when locator authorization failed
+without a timeout. `b6016ce53` closes input before releasing any prompt
+and reaps the process on that path. The three focused checks and 366
+covering checks passed, and independent review cleared the fix. The
+retired-run fixture now consults the shared record registry in
+`9f593d978`. The 203 related checks and the repeated sample passed
+(3,016 passed, 104 skipped, one expected failure, seed 180079).
+
 ### Task 3. Publish and replay text
 
 **Files** — Modify the evaluated execution files below. Extend `tests/test_workflow_evaluated_provider_delivery.py` with private node fixtures.

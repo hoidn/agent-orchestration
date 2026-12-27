@@ -73,6 +73,13 @@ language server. Keep syntax and form help aligned with checked admission.
 Use the navigation and form registry tests and regenerate only affected
 editor assets.
 
+**Editor and shared target** — Navigation and hover support in
+`48cbd6771`, `0b52bb36f` and `ba5e0de6c` passed independent review.
+The 458 editor checks included Neovim. After narrowing observer hover
+to the review branch, 193 hover checks passed. A target guard caught a
+private version comparison. `6785f2458` uses the shared current target.
+Include these same forms when L5 adds the prior-target reader.
+
 ### Task 2. Bind interaction evidence to open attempts
 
 **Files** — Create `E/{live_interaction,memo_reducer_live}.py`, `tests/test_live_memo.py`. Modify `E/{memo,memo_reducer,memo_reducer_agents}.py`, `specs/state.md`.
