@@ -93,6 +93,11 @@ passed, including tampering, unavailable native history and zero additional
 dispatches on recovery. The recovery test uses the actual writer's finish
 path. L1 Task 5 still owns interrupted public dispatch.
 
+**Integration** — At `38f618b30` the combined session, interaction, turn,
+memo, reader, view, resume, chat, observation and invalidation selectors
+passed 388 tests. The ten-percent suite passed with 3,001 passed and
+92 skipped (seed 895439). All checks used closed-path stand-ins.
+
 ### Task 3. Join through the writer and close alternate routes
 
 **Files** — Create `C/commands/join.py` and `tests/test_live_join.py`. Modify `C/main.py`, `E/live_sessions.py`, `E/providers.py`, `E/operator_messages.py`, `D/{run_page,commands,server,terminal}.py`, `specs/cli.md` and `specs/security.md`.
