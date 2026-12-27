@@ -13,14 +13,14 @@ from orchestrator.workflow.evaluated.authority import RunAuthorityError
 from orchestrator.workflow.evaluated.live_sessions import project, resolve
 from orchestrator.workflow.evaluated.memo import MemoError
 from orchestrator.workflow.evaluated.views import load_evaluated_view
+from tests import test_workflow_evaluated_edit_resume_plan as edits
 from tests.agent_session_shims import install_agent_shims
 from tests.stand_in_kit import RUN, build_kit, start_cli
 from tests.test_workflow_evaluated_agent_turns import PLAN, fixture, memo_of
 from tests.test_workflow_evaluated_edit_resume_accept import accept_command
-from tests.test_workflow_evaluated_edit_resume_plan import (
-    NEW, RUN_ARGS, _copy, completed, edit, procedure, refused, serial,  # noqa: F401 (completed is a fixture)
-)
 from tests.test_workflow_evaluated_invalidate import _cli, _tree_bytes
+
+completed = edits.completed
 
 
 def test_attempts_survive_retry(tmp_path):
@@ -53,12 +53,12 @@ def test_attempts_survive_retry(tmp_path):
 
 
 def test_attempt_keys_survive_an_accepted_rebase_and_invalidation(completed, tmp_path):
-    root, run = _copy(completed(serial), tmp_path)
+    root, run = edits._copy(completed(edits.serial), tmp_path)
     before = project(run)
     (first,) = [n for n in before.nodes if n.kind == "attempt" and n.label == "s1"]
     (old,) = [n for n in before.nodes if n.kind == "attempt" and n.label == "s2"]
-    edit(root, "           (s2 ", f"           (x {NEW})\n           (s2 ")
-    result = _cli(root, *accept_command(refused(root, run).stderr))
+    edits.edit(root, "           (s2 ", f"           (x {edits.NEW})\n           (s2 ")
+    result = _cli(root, *accept_command(edits.refused(root, run).stderr))
     assert result.returncode == 0, result.stderr
 
     rebased = project(run)
@@ -85,7 +85,7 @@ def test_attempt_keys_survive_an_accepted_rebase_and_invalidation(completed, tmp
 
 
 def test_selections_refuse_cross_root_and_unreadable_authority(completed, tmp_path):
-    _, run = _copy(completed(serial), tmp_path)
+    _, run = edits._copy(completed(edits.serial), tmp_path)
     selection = next(n.key for n in project(run).nodes if n.kind == "attempt")
     other_root = tmp_path / "other-runs" / run.name
     shutil.copytree(run, other_root)
@@ -119,7 +119,7 @@ def test_agents_link_to_the_proven_predecessor_in_turn_order(tmp_path, monkeypat
 
 
 def test_shared_definition_links_every_checked_site_and_attempt(completed, tmp_path):
-    _, run = _copy(completed(procedure), tmp_path)
+    _, run = edits._copy(completed(edits.procedure), tmp_path)
     view = project(run)
 
     sites = [n for n in view.nodes if n.kind == "attempt" and n.label == "u"]
@@ -159,7 +159,7 @@ def test_unrelated_progress_keeps_a_running_attempt_selectable(tmp_path):
 
 
 def test_torn_tail_is_outside_the_projected_frontier(completed, tmp_path):
-    _, run = _copy(completed(serial), tmp_path)
+    _, run = edits._copy(completed(edits.serial), tmp_path)
     original = project(run)
     with (run / "memo.jsonl").open("ab") as journal:
         journal.write(b'{"record":"rebased"')
@@ -170,9 +170,9 @@ def test_torn_tail_is_outside_the_projected_frontier(completed, tmp_path):
 
 
 def test_workspace_context_and_scanned_directory_bind_selections(tmp_path):
-    root = serial(tmp_path / "ws")
+    root = edits.serial(tmp_path / "ws")
     state_dir = tmp_path / "state"
-    result = _cli(root, "run", *RUN_ARGS, "--state-dir", str(state_dir))
+    result = _cli(root, "run", *edits.RUN_ARGS, "--state-dir", str(state_dir))
     assert result.returncode == 0, result.stderr
     (run,) = state_dir.iterdir()
 
@@ -193,7 +193,7 @@ def test_workspace_context_and_scanned_directory_bind_selections(tmp_path):
 
 @pytest.mark.parametrize("reader", ["project", "resolve"])
 def test_legacy_workspace_context_matches_the_scanned_layout(completed, tmp_path, reader):
-    root, run = _copy(completed(serial), tmp_path)
+    root, run = edits._copy(completed(edits.serial), tmp_path)
     header = run / "run.json"
     legacy = json.loads(header.read_bytes())
     del legacy["result_root"]
@@ -224,7 +224,7 @@ def test_retired_state_only_run_has_the_existing_reader_refusal(tmp_path):
 
 
 def test_ambiguous_selection_refuses_without_choosing_a_match(completed, tmp_path, monkeypatch):
-    _, run = _copy(completed(serial), tmp_path)
+    _, run = edits._copy(completed(edits.serial), tmp_path)
     view = project(run)
     node = next(n for n in view.nodes if n.kind == "attempt")
     # Model a duplicate key to exercise the refusal even though produced keys are distinct.
@@ -236,7 +236,7 @@ def test_ambiguous_selection_refuses_without_choosing_a_match(completed, tmp_pat
 
 
 def test_substituted_attempt_result_locator_refuses_inspection(completed, tmp_path):
-    _, run = _copy(completed(serial), tmp_path)
+    _, run = edits._copy(completed(edits.serial), tmp_path)
     view = project(run)
     (first,) = [n for n in view.nodes if n.kind == "attempt" and n.label == "s1"]
     (second,) = [n for n in view.nodes if n.kind == "attempt" and n.label == "s2"]

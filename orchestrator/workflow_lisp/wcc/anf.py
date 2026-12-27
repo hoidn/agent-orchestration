@@ -38,9 +38,8 @@ from .model import (
     WccPureOp,
     WccRecJoin,
     WccParallelMap,
-    WccParallelGroup,
-    WccLeadScope,
-    WccNamedParallel,
+    WccGroup,
+    map_group_bodies,
     WccRecordAtom,
     WccSelect,
     WccValue,
@@ -209,15 +208,8 @@ def _normalize_body(body: WccBody) -> WccBody:
                 normalized_arg = _generated_name_atom(normalized_arg.metadata, purpose=f"jump:{index}")
             args.append(normalized_arg)
         return _wrap_pending_lets(tuple(pending), replace(body, args=tuple(args)))
-    if isinstance(body, WccParallelGroup):
-        return replace(body, source_body=_normalize_body(body.source_body),
-            watch_body=_normalize_body(body.watch_body), join_body=_normalize_body(body.join_body))
-    if isinstance(body, WccLeadScope):
-        return replace(body, body=_normalize_body(body.body))
-    if isinstance(body, WccNamedParallel):
-        return replace(body, branches=tuple(replace(branch, body=_normalize_body(branch.body),
-            workspace=None if branch.workspace is None else _normalize_body(branch.workspace))
-            for branch in body.branches), join_body=_normalize_body(body.join_body))
+    if isinstance(body, WccGroup):
+        return map_group_bodies(body, _normalize_body)
     if isinstance(body, WccParallelMap):
         prefix, source = _normalize_value(body.source)
         return _wrap_pending_lets(prefix, replace(body, source=source,

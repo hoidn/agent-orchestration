@@ -383,10 +383,7 @@ def _normalize_operand(
         return _normalize_with_phase(expr, path=path, closed_program=closed_program)
     if isinstance(expr, LetProcExpr):
         return _normalize_let_proc(expr, path=path, closed_program=closed_program)
-    if isinstance(expr, _LIVE_SCOPE_EXPRS):
-        name = _condition_binding_name(expr, role="value", path=path)
-        return ((name, expr),), _name_expr(name, expr)
-    if isinstance(expr, _EFFECT_EXPRS):
+    if isinstance(expr, _EFFECT_EXPRS + _LIVE_SCOPE_EXPRS):
         return _normalize_effect_operand(expr, path=path, closed_program=closed_program)
     if isinstance(expr, _COMPOSITE_VALUE_EXPRS):
         return _normalize_composite(expr, path=path, closed_program=closed_program)
@@ -686,8 +683,6 @@ def _normalize_loop_body(
             path=path,
             closed_program=True,
         )
-    if isinstance(expr, _LIVE_SCOPE_EXPRS):
-        return _normalize_operand(expr, path=path, closed_program=closed_program)
 
     if isinstance(expr, PureOpExpr) and expr.operator in {"and", "or"}:
         return _normalize_short_circuit(expr, path=path, closed_program=closed_program)
@@ -695,7 +690,7 @@ def _normalize_loop_body(
         return _normalize_not(expr, path=path, closed_program=closed_program)
     if isinstance(expr, PureOpExpr):
         return _normalize_pure_op(expr, path=path, closed_program=closed_program)
-    if isinstance(expr, _EFFECT_EXPRS):
+    if isinstance(expr, _EFFECT_EXPRS + _LIVE_SCOPE_EXPRS):
         return _normalize_effect_operand(expr, path=path, closed_program=closed_program)
     if isinstance(expr, _LEAF_EXPRS):
         return (), expr
@@ -995,6 +990,9 @@ def _normalize_effect_operand(
     path: tuple[int, ...],
     closed_program: bool = False,
 ) -> tuple[tuple[tuple[str, ExprNode], ...], ExprNode]:
+    if isinstance(expr, _LIVE_SCOPE_EXPRS):
+        name = _condition_binding_name(expr, role="value", path=path)
+        return ((name, expr),), _name_expr(name, expr)
     binding_name = _condition_binding_name(expr, role="effect", path=path)
     # Normalize ordinary expression children (arguments/inputs) before binding
     # the parent; body-scoped children (live-provider settlement bodies) keep

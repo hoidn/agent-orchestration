@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -25,6 +25,7 @@ from ..type_env import TypeRef
 if TYPE_CHECKING:
     from orchestrator.workflow.run_ref.config import RunRefProgram
     from ..expressions import RunRefConfinedPolicy
+    from ..typecheck_proofs import BindingIdentity
     from orchestrator.workflow.run_ref.source import SourceRequest
 
 
@@ -878,7 +879,7 @@ class WccNamedBranch:
     workspace: "WccBody | None"
     body: "WccBody"
     type_ref: TypeRef
-    binding_identity: object
+    binding_identity: BindingIdentity
 
 
 @dataclass(frozen=True)
@@ -926,6 +927,37 @@ class WccLet:
 WccBody = (WccLet | WccCase | WccIf | WccJoin | WccJump | WccLoopContinue | WccLoopDone | WccRecJoin
     | WccLeadScope | WccNamedParallel | WccParallelGroup | WccParallelMap | WccHalt)
 WccProgram = WccBody
+WccGroup = WccParallelGroup | WccLeadScope | WccNamedParallel
+
+
+def group_children(node: WccGroup) -> Iterator[tuple[str, WccBody | WccValue]]:
+    """Emit executable edges in source order, including the enclosing-scope operands."""
+    if isinstance(node, WccLeadScope):
+        yield "agent", node.agent
+        yield "body", node.body
+        return
+    if isinstance(node, WccParallelGroup):
+        yield "source_body", node.source_body
+        yield "watch_body", node.watch_body
+    else:
+        for branch in node.branches:
+            if branch.workspace is not None:
+                yield "workspace_body", branch.workspace
+            yield "body", branch.body
+    yield "join_body", node.join_body
+
+
+def map_group_bodies(node: WccGroup, transform: Callable[[WccBody], WccBody], *, include_pure: bool = True) -> WccGroup:
+    """Rebuild in place of the owner, keeping the named group's pure inputs optional."""
+    if isinstance(node, WccLeadScope):
+        return replace(node, body=transform(node.body))
+    if isinstance(node, WccParallelGroup):
+        return replace(node, source_body=transform(node.source_body),
+            watch_body=transform(node.watch_body), join_body=transform(node.join_body))
+    branches = tuple(replace(branch, body=transform(branch.body),
+        workspace=transform(branch.workspace) if include_pure and branch.workspace is not None else branch.workspace)
+        for branch in node.branches)
+    return replace(node, branches=branches, join_body=transform(node.join_body) if include_pure else node.join_body)
 
 
 def map_perform_payload_values(perform_kind, payload, transform, *, include_transport=True):

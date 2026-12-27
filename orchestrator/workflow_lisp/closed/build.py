@@ -52,9 +52,8 @@ from orchestrator.workflow_lisp.wcc.model import (
     WccPureOp,
     WccRecJoin,
     WccParallelMap,
-    WccParallelGroup,
-    WccLeadScope,
-    WccNamedParallel,
+    WccGroup,
+    group_children,
     WccRecordAtom,
     WccSelect,
     WccProviderSupervision,
@@ -2031,10 +2030,7 @@ class Builder:
                 "loop": d.loops[-1][1],
                 "args": [self.value(arg, d, env) for arg in node.state_args],
             }
-        elif isinstance(node, WccParallelGroup):
-            from ..observer import build_group
-            result = build_group(self, node, d, env)
-        elif isinstance(node, (WccLeadScope, WccNamedParallel)):
+        elif isinstance(node, WccGroup):
             from ..live import build_live_body
             result = build_live_body(self, node, d, env)
         elif isinstance(node, WccParallelMap):
@@ -4381,19 +4377,8 @@ class Builder:
             elif isinstance(node, WccJoin):
                 visit(node.body)
                 visit(node.continuation)
-            elif isinstance(node, WccParallelGroup):
-                visit(node.source_body)
-                visit(node.watch_body)
-                visit(node.join_body)
-            elif isinstance(node, WccLeadScope):
-                visit_value(node.agent)
-                visit(node.body)
-            elif isinstance(node, WccNamedParallel):
-                for branch in node.branches:
-                    if branch.workspace is not None:
-                        visit(branch.workspace)
-                    visit(branch.body)
-                visit(node.join_body)
+            elif isinstance(node, WccGroup):
+                _visit_group(node, visit_value, visit)
             elif isinstance(node, WccParallelMap):
                 self._note_parallel_map_body(node)
                 visit_value(node.source)
@@ -4477,6 +4462,11 @@ def _prepend_lets(body: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
         row["body"] = body
         body = row
     return body
+
+
+def _visit_group(node, visit_value, visit_body):
+    for edge, child in group_children(node):
+        (visit_value if edge == "agent" else visit_body)(child)
 
 
 def _caller_run_context(

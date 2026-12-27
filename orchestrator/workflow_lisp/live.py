@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .effects import LiveParallelEffect, UsesProviderEffect, effect_summary_from_direct, merge_effect_summaries
 from .expressions import (
-    ExposeExpr, LeadScopeExpr, NameExpr, NamedBranch, NamedParallelExpr, ProcedureCallExpr,
+    ExposeExpr, LeadScopeExpr, NameExpr, NamedBranch, NamedParallelExpr, ObserverExpr, ProcedureCallExpr,
     ProviderResultExpr, ProviderSlashCommand, _elaborate,
 )
 from .syntax import SyntaxIdentifier, SyntaxKeyword, SyntaxList, syntax_head
@@ -74,6 +74,9 @@ def _parse_branch(row, parse, form_path):
 
 
 def typecheck_live(expr, *, context, recurse, typed_factory, expected_type):
+    if isinstance(expr, ObserverExpr):
+        from .observer import typecheck_observer
+        return typecheck_observer(expr, context=context, recurse=recurse, typed_factory=typed_factory)
     if isinstance(expr, ExposeExpr):
         if not isinstance(expr.call, (ProviderResultExpr, ProcedureCallExpr)):
             _refuse(expr, "expose requires one direct provider or agent call", "live_exposure")
@@ -150,6 +153,11 @@ def _typecheck_workspace(workspace, recurse):
 
 
 def elaborate_live_body(expr, *, scope, value_env, compile_time_bindings, **inputs):
+    if isinstance(expr, ObserverExpr):
+        from .observer import elaborate_group_body
+        return elaborate_group_body(expr, scope=scope, value_env=value_env,
+            compile_time_bindings=compile_time_bindings, **inputs)
+
     from .effects import EMPTY_EFFECT_SUMMARY
     from .wcc.elaborate import _elaborate_atomic_value, _elaborate_expr_to_body
     from .wcc.model import WccLeadScope, WccNamedBranch, WccNamedParallel
@@ -186,7 +194,11 @@ def elaborate_live_body(expr, *, scope, value_env, compile_time_bindings, **inpu
 def build_live_body(builder, node, d, env):
     from .closed.agent_effects import _provider_id
     from .closed.build import _prepend_lets
-    from .wcc.model import WccLeadScope
+    from .wcc.model import WccLeadScope, WccParallelGroup
+
+    if isinstance(node, WccParallelGroup):
+        from .observer import build_group
+        return build_group(builder, node, d, env)
 
     result = builder.desc(node.metadata.type_ref, d)
     if isinstance(node, WccLeadScope):

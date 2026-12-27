@@ -155,9 +155,8 @@ from .model import (
     WccPureOp,
     WccRecJoin,
     WccParallelMap,
-    WccParallelGroup,
-    WccLeadScope,
-    WccNamedParallel,
+    WccGroup,
+    map_group_bodies,
     WccRecordAtom,
     WccSelect,
     WccSelectArm,
@@ -674,15 +673,9 @@ def _close_provider_groups_in_body(
                 context=context,
             ),
         )
-    if isinstance(body, WccParallelGroup):
-        return replace(body, source_body=_close_provider_groups_in_body(body.source_body, context=context),
-            watch_body=_close_provider_groups_in_body(body.watch_body, context=context),
-            join_body=_close_provider_groups_in_body(body.join_body, context=context))
-    if isinstance(body, WccLeadScope):
-        return replace(body, body=_close_provider_groups_in_body(body.body, context=context))
-    if isinstance(body, WccNamedParallel):
-        return replace(body, branches=tuple(replace(branch,
-            body=_close_provider_groups_in_body(branch.body, context=context)) for branch in body.branches))
+    if isinstance(body, WccGroup):
+        return map_group_bodies(body, lambda child: _close_provider_groups_in_body(child, context=context),
+            include_pure=False)
     if isinstance(body, WccParallelMap):
         return replace(body,
             workspace_body=_close_provider_groups_in_body(body.workspace_body, context=context),
@@ -1950,13 +1943,7 @@ def _elaborate_expr_to_body(
             compile_time_bindings=compile_time_bindings,
             active_phase_scope=active_phase_scope,
         )
-    if isinstance(expr, ObserverExpr):
-        from ..observer import elaborate_group_body
-        return elaborate_group_body(expr, scope=scope, type_env=type_env, value_env=value_env,
-            workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
-            effect_summary=effect_summary, procedure_edges_by_site=procedure_edges_by_site,
-            compile_time_bindings=compile_time_bindings, active_phase_scope=active_phase_scope)
-    if isinstance(expr, (LeadScopeExpr, NamedParallelExpr)):
+    if isinstance(expr, (ObserverExpr, LeadScopeExpr, NamedParallelExpr)):
         from ..live import elaborate_live_body
         return elaborate_live_body(expr, scope=scope, type_env=type_env, value_env=value_env,
             workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
@@ -5476,7 +5463,7 @@ def _replace_halts_with_jump(
                 scope=scope.child_scope("join-cont", authored_binding_name=body.join_name),
             ),
         )
-    if isinstance(body, (WccRecJoin, WccParallelMap, WccParallelGroup, WccLeadScope, WccNamedParallel)):
+    if isinstance(body, (WccRecJoin, WccParallelMap, WccGroup)):
         return body
     if isinstance(body, WccHalt):
         return WccJump(
@@ -6356,6 +6343,15 @@ def _elaborate_command_perform(
     return command_context.plan_command(expr, perform) if command_context is not None else perform
 
 
+def _provider_result_payload(expr: ProviderResultExpr) -> dict:
+    payload = {"return_spec": expr.return_spec}
+    if expr.observation_source is not None:
+        payload["observation_source"] = expr.observation_source
+    if expr.expose:
+        payload["expose"] = True
+    return payload
+
+
 def _elaborate_effect_expr_to_binding_value(
     expr,
     *,
@@ -6532,11 +6528,7 @@ def _elaborate_effect_expr_to_binding_value(
             active_phase_scope=active_phase_scope,
         )
     if isinstance(expr, ProviderResultExpr):
-        operation_payload = {"return_spec": expr.return_spec}
-        if expr.observation_source is not None:
-            operation_payload["observation_source"] = expr.observation_source
-        if expr.expose:
-            operation_payload["expose"] = True
+        operation_payload = _provider_result_payload(expr)
         if isinstance(expr.prompt, ProviderSlashCommand):
             operation_payload["slash_command"] = expr.prompt.command
         elif isinstance(expr.prompt, PromptApplicationExpr):

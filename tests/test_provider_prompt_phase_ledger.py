@@ -2647,7 +2647,8 @@ def test_validator_returns_closed_physical_failure_results() -> None:
 def test_validator_closes_deep_json_decode_recursion_after_valid_header(
     shape: str,
 ) -> None:
-    depth = 10_000
+    # CPython 3.15 can decode 10,000 levels before canonicalization fails.
+    depth = 200_000
     nested = (
         b"[" * depth + b"0" + b"]" * depth
         if shape == "array"
