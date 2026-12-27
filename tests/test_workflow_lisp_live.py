@@ -114,6 +114,28 @@ def test_refuses_unsupported_live_forms(tmp_path, body):
     assert all(diagnostic.code != "compiler_defect" for diagnostic in failure.value.diagnostics)
 
 
+@pytest.mark.parametrize("call", [
+    "(author /review)",
+    "(provider-result author :prompt (scope-change) :delivery :two-turn)",
+    "(provider-result author :prompt (scope-change) :delivery :phased :timeout-sec 60)",
+])
+def test_checked_lead_refuses_unsupported_provider_transport(tmp_path, call):
+    body = f"(let* ((lead (agent provider))) (with-lead lead {call}))"
+    with pytest.raises(LispFrontendCompileError) as failure:
+        compile_live(tmp_path, body)
+    assert all(diagnostic.code != "compiler_defect" for diagnostic in failure.value.diagnostics)
+
+
+def test_checked_lead_cannot_be_reloaded_with_split_delivery(tmp_path):
+    call = "(provider-result author :prompt (scope-change) :delivery :composed)"
+    body = f"(let* ((lead (agent provider))) (with-lead lead {call}))"
+    tree = deepcopy(compile_live(tmp_path, body).tree)
+    provider, = [node for node in _ast_nodes(tree["body"]) if node.get("class") == "provider"]
+    provider["policy"]["delivery"]["v"] = "two-turn"
+    with pytest.raises(ClosedProgramInvalid):
+        ClosedProgram.from_artifact(json.dumps(tree))
+
+
 def test_live_callable_precedence(tmp_path):
     declarations = """(defproc parallel ((x String)) -> String x)
         (defproc with-lead ((x String)) -> String (parallel x))"""

@@ -192,6 +192,7 @@ def test_first_slice(tmp_path, monkeypatch, human_first):
         wait((root / "outer-ready").is_file)
         passed = poll(root, run, lambda live: live["requests"][1]["generation"] == 1)["requests"][1]
         assert passed["key"] != checks["key"] and passed["responder"] == checks["route"][1]
+        assert send(root, run, "answer", checks["key"], answer("review", "no"))["disposition"] == "stale"
         if not human_first:
             (root / "release-outer").touch()
             poll(root, run, lambda live: live["requests"][1]["delivery"] == "acknowledged")
@@ -295,6 +296,7 @@ def test_closed_policy_and_restricted_child(tmp_path, monkeypatch):
         command = pending(tmp_path, run)
         assert not report(tmp_path, run)["live"]["requests"][0]["actions"]
         assert raw_submit(run, raw_packet(run, command))["disposition"] == "denied"
+        assert send(tmp_path, run, "answer", command.request, answer())["disposition"] == "denied"
         assert submit(run, replace(command, action="steer", payload="text", request=None)).disposition == "denied"
         child_controls_accepted = any(row["accepted"] for row in requests(tmp_path) if row["method"] == "probe")
         assert not child_controls_accepted and any(row["method"] == "probe" for row in requests(tmp_path))
@@ -360,14 +362,95 @@ def test_idle_lead_conversation(tmp_path, monkeypatch):
         wait((tmp_path / "ready").is_file)
         live = poll(tmp_path, run, lambda data: data["scopes"] and data["scopes"][0]["actions"])
         scope, = live["scopes"]
-        assert send(tmp_path, run, "converse", scope["key"], "Follow up")["disposition"] == "queued"
+        initial = send(tmp_path, run, "converse", scope["key"], "Follow up", "first")
+        assert initial["disposition"] == "queued"
         next_view = poll(tmp_path, run, lambda data: data["scopes"][0]["predecessor"] != scope["predecessor"])
         assert next_view["scopes"][0]["key"] != scope["key"]
+        before = captures(tmp_path)
+        assert send(tmp_path, run, "converse", scope["key"], "Follow up", "first") == initial
+        assert send(tmp_path, run, "converse", scope["key"], "Changed", "first")["disposition"] == "rejected"
+        assert send(tmp_path, run, "converse", next_view["scopes"][0]["key"], "Follow up",
+                    "first")["disposition"] == "rejected"
         assert send(tmp_path, run, "converse", scope["key"], "Stale")["disposition"] == "stale"
+        assert captures(tmp_path) == before
         (tmp_path / "release").touch()
         finished(proc)
     assert report(tmp_path, run)["workflow_outputs"] == "lead result"
     replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("action", ["answer", "steer"])
+def test_public_retry_after_turn_closes(tmp_path, monkeypatch, action):
+    setup(tmp_path, monkeypatch, f'(let* ((first {DIRECT}) (second {DIRECT})) first)')
+    worker(tmp_path, requests=["ask"], steers=int(action == "steer"))
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        live = poll(tmp_path, run, lambda d: d["requests"] and d["requests"][0]["actions"])
+        first, = live["requests"]
+        key = first["key"] if action == "answer" else first["target"]
+        payload = answer() if action == "answer" else "first"
+        initial = send(tmp_path, run, action, key, payload, "first")
+        assert initial["disposition"] == ("won" if action == "answer" else "proposed")
+        if action == "steer":
+            assert send(tmp_path, run, "answer", first["key"], answer())["disposition"] == "won"
+        live = poll(tmp_path, run, lambda d: len(d["requests"]) == 2 and d["requests"][1]["actions"])
+        second = live["requests"][1]
+        assert send(tmp_path, run, action, key, payload, "first") == initial
+        other = second["key"] if action == "answer" else second["target"]
+        assert send(tmp_path, run, action, other, payload, "first")["disposition"] == "rejected"
+        assert send(tmp_path, run, action, key, payload, "new")["disposition"] == "stale"
+        if action == "steer":
+            assert send(tmp_path, run, "steer", other, "second")["disposition"] == "proposed"
+        assert send(tmp_path, run, "answer", second["key"], answer())["disposition"] == "won"
+        finished(proc)
+    assert sum(row.get("nonce") == "first" and row["record"] == "live_proposed" for row in rows(run)) == 1
+    replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_converse_during_sequential_command(tmp_path, monkeypatch, interrupt):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief)))
+          (result (command-result gate :argv ("python" "wait.py") :returns String))) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    (tmp_path / "commands.json").write_text(json.dumps(
+        {"gate": {"stable_command": ["python", "wait.py"], "closure": []}}))
+    (tmp_path / "wait.py").write_text("""import os, json, time
+from pathlib import Path
+Path("ready").write_text(str(os.getpid()))
+deadline = time.monotonic() + 18
+while not Path("release").exists():
+    assert time.monotonic() < deadline
+    time.sleep(.02)
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps("ok"))
+""")
+    with launch(tmp_path) as proc:
+        try:
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            live = report(tmp_path, run)["live"]
+            scope, = live["scopes"]
+            assert live["generation"] and scope["actions"] == ["converse"]
+            assert send(tmp_path, run, "converse", scope["key"], "Follow up")["disposition"] == "queued"
+            poll(tmp_path, run, lambda d: d["scopes"][0]["predecessor"] != scope["predecessor"])
+            assert len(captures(tmp_path)) == 2
+            assert not any(row.get("effect_class") == "command" for row in rows(run))
+            if interrupt:
+                pid = int((tmp_path / "ready").read_text())
+                proc.terminate()
+                assert proc.wait(timeout=6) == 143
+                with pytest.raises(ProcessLookupError):
+                    os.kill(pid, 0)
+                assert not any(row.get("effect_class") == "command" for row in rows(run))
+                return
+        finally:
+            (tmp_path / "release").touch()
+        finished(proc)
+    assert report(tmp_path, run)["workflow_outputs"] == "lead result"
+    assert sum(row.get("effect_class") == "command" for row in rows(run)) == 1
+    before = (run / "memo.jsonl").read_bytes(), captures(tmp_path)
+    assert cli(tmp_path, "resume", run.name).returncode == 0
+    assert before == ((run / "memo.jsonl").read_bytes(), captures(tmp_path))
 
 
 @pytest.mark.parametrize("flag", ["--dry-run", "--chat"])
@@ -405,6 +488,7 @@ def test_writer_replacement(tmp_path, monkeypatch):
         after = poll(tmp_path, run, lambda state: state["generation"])
         assert after["generation"] != old.generation
         assert submit(run, old).disposition == "stale"
+        assert send(tmp_path, run, "answer", old.request, old.payload)["disposition"] == "stale"
         assert submit(run, replace(old, generation=after["generation"], nonce=uuid4().hex)).disposition == "stale"
         assert after["turns"][0]["selection"] == before["live"]["turns"][0]["selection"]
         (tmp_path / "release").touch()
@@ -469,6 +553,59 @@ def test_nested_helper_without_operator(tmp_path, monkeypatch):
     assert live["requests"][0]["delivery"] == "acknowledged"
     assert [row["disposition"] for row in live["deliveries"]] == ["acknowledged", "acknowledged"]
     replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("variant", ["inline", "helper", "computed", "mixed"])
+def test_checked_lead_candidates(tmp_path, monkeypatch, variant):
+    body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"
+    if variant == "helper":
+        body = f"(let* ((lead {LEAD})) (helper lead brief))"
+    if variant in {"computed", "mixed"}:
+        other = LEAD if variant == "computed" else LEAD.replace("responder", "worker")
+        body = f"(let* ((a {LEAD}) (b {other}) (lead (if pick a b))) (with-lead lead {DIRECT}))"
+    setup(tmp_path, monkeypatch, body)
+    path = tmp_path / "live.orc"
+    args = ARGS
+    if variant == "helper":
+        path.write_text(path.read_text().replace("(defworkflow run", f"""
+          (defproc helper ((lead Agent) (brief String)) -> String (with-lead lead {DIRECT}))
+          (defworkflow run"""))
+    if variant in {"computed", "mixed"}:
+        path.write_text(path.read_text().replace("((brief String))", "((brief String) (pick Bool))"))
+        args += ("--input", "pick=true")
+    worker(tmp_path, requests=["ask"], steers=1)
+    result = cli(tmp_path, *args, "--no-chat")
+    if variant == "mixed":
+        assert result.returncode == 2 and "[live_profile_unsupported]" in result.stderr
+        assert not (tmp_path / "requests.jsonl").exists() and not (tmp_path / "pi-launches.jsonl").exists()
+        return
+    assert result.returncode == 0, result.stderr
+    run = run_dir(tmp_path)
+    live = report(tmp_path, run)["live"]
+    assert live["requests"][0]["delivery"] == "acknowledged"
+    assert [row["disposition"] for row in live["deliveries"]] == ["acknowledged", "acknowledged"]
+    replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("delivery", ["composed", "two-turn"])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_sequential_managed_delivery(tmp_path, monkeypatch, delivery, hidden):
+    call = WORK[:-1] + f" :delivery :{delivery})"
+    body = f"(let* ((lead {LEAD})) (with-lead lead {'(helper brief)' if hidden else call}))"
+    setup(tmp_path, monkeypatch, body)
+    path = tmp_path / "live.orc"
+    if hidden:
+        path.write_text(path.read_text().replace("(defworkflow run", f"""
+          (defproc helper ((brief String)) -> String {call})
+          (defworkflow run"""))
+    worker(tmp_path)
+    for flags in [("--dry-run",), ("--no-chat",)]:
+        result = cli(tmp_path, *ARGS, *flags)
+        assert result.returncode == (0 if delivery == "composed" else 2), result.stderr
+    assert (tmp_path / "requests.jsonl").exists() == (delivery == "composed")
+    assert not (tmp_path / "pi-launches.jsonl").exists()
+    if delivery == "composed":
+        replay(tmp_path, run_dir(tmp_path), tmp_path)
 
 
 @pytest.mark.parametrize("provider", ["worker", "responder"])

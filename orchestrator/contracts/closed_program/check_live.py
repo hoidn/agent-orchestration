@@ -177,7 +177,9 @@ def _requires_scheduling_or_effects(node):
 def _legacy_transport(node):
     if node.get("k") == "par-group":
         return node["version"] == 1
-    if node.get("class") != "provider":
+    if node.get("class") == "provider_phased":
+        return True
+    if node.get("class") not in {"provider", "agent_turn"}:
         return False
     policy = node["policy"]
     delivery = policy.get("delivery")
@@ -352,3 +354,5 @@ def _check_lead_observer_boundary(reach, scope, fail):
     for child in reach.nodes(scope["body"]):
         if child["k"] == "par-group" and child["version"] == 1:
             fail("lead_observer_boundary", "version 1 observation requires its own scope outside a managed lead", scope)
+        if _legacy_transport(child):
+            fail("live_lead_delivery", "managed provider calls require composed delivery", child)

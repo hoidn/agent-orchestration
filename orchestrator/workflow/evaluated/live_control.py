@@ -114,12 +114,14 @@ def _exchange(files, **message):
         return result
 
 
-def _valid(command):
+def _valid(command, *, selection=False):
     if not (text(command.generation, 64) and text(command.target, 128)
             and text(command.nonce, 128) and re.fullmatch(r"[a-zA-Z0-9._-]+", command.nonce)):
         return False
+    if selection and (command.request is not None or command.predecessor is not None):
+        return False
     if command.action == "answer":
-        if not text(command.request, 128) or command.predecessor is not None:
+        if (not selection and not text(command.request, 128)) or command.predecessor is not None:
             return False
         reply = read_reply(command.payload)
         return reply_payload(reply) == command.payload and command.payload.get("variant") == "Answer"
@@ -127,17 +129,17 @@ def _valid(command):
         return False
     if command.action == "steer":
         return command.predecessor is None
-    return command.action == "converse" and text(command.predecessor, 128)
+    return command.action == "converse" and (selection or text(command.predecessor, 128))
 
 
-def submit(run_root: Path, command: Control) -> Decision:
+def submit(run_root: Path, command: Control, *, selection=False) -> Decision:
     """One owner submission. An indeterminate connection outcome never triggers a retry."""
-    if type(command) is not Control or not _valid(command):
+    if type(command) is not Control or not _valid(command, selection=selection):
         raise ValueError("invalid live control")
     with _inspection(run_root, None) as (files, projection):
         if projection.status not in {"running", "settling"}:
             return Decision(command.nonce, "stale")
-        response = _exchange(files, command=asdict(command))
+        response = _exchange(files, **{"selection" if selection else "command": asdict(command)})
     if set(response) != {"nonce", "disposition"} or response["nonce"] != command.nonce:
         raise ValueError("invalid live control response")
     return Decision(**response)
@@ -189,9 +191,12 @@ class Listener:
             raise ValueError("invalid live control envelope")
         if set(packet) == {"run", "challenge", "frontier"} and type(packet["frontier"]) is int:
             value = packet["frontier"]
-        elif set(packet) == {"run", "challenge", "command"} and type(packet["command"]) is dict:
-            value = Control(**packet["command"])
-            if not _valid(value):
+        elif set(packet) in ({"run", "challenge", "command"}, {"run", "challenge", "selection"}):
+            field = "selection" if "selection" in packet else "command"
+            if type(packet[field]) is not dict:
+                raise ValueError("invalid live control")
+            value = Control(**packet[field])
+            if not _valid(value, selection=field == "selection"):
                 raise ValueError("invalid live control")
         else:
             raise ValueError("invalid live control envelope")
@@ -225,14 +230,15 @@ class Listener:
             return Decision(nonce, "stale")
         if not self.coordinator.context["chat"]:
             return Decision(nonce, "denied")
+        fingerprint = _digest(asdict(command))
         if nonce in self.decisions:
             saved, initial = self.decisions[nonce]
-            return initial if saved == command else Decision(nonce, "rejected")
+            return initial if saved == fingerprint else Decision(nonce, "rejected")
         if nonce in snapshot.live.actions or nonce in writer.routes.operator_nonces:
             return Decision(nonce, "rejected")
         projection = _history(self.coordinator.authority, snapshot, self.generation)
         decision = projection.submit(writer, command)
-        self.decisions[nonce] = command, decision
+        self.decisions[nonce] = fingerprint, decision
         return decision
 
 
@@ -332,18 +338,19 @@ class _Targets:
     def submit(self, writer, command):
         nonce, target = command.nonce, command.target
         if command.action == "answer":
-            row = self.requests.get(command.request)
-            if row is not None and row["target"] == target:
-                turn, request_id = self._resolve_request(command.request)
+            key = command.request or target
+            row = self.requests.get(key)
+            if row is not None and (command.request is None or row["target"] == target):
+                turn, request_id = self._resolve_request(key)
                 return writer.respond(turn, request_id, row["generation"], nonce, read_reply(command.payload))
         elif command.action == "steer" and target in self.turns:
             return writer.offer_steer(self._resolve_turn(target), Steer(nonce, command.payload))
         elif command.action == "converse":
             scope = self.scopes.get(target)
-            if scope is not None and scope["predecessor"] == command.predecessor:
+            if scope is not None and (command.predecessor is None or scope["predecessor"] == command.predecessor):
                 if not self._can_converse(writer, scope):
                     return Decision(nonce, "busy")
-                node = _select(self.history, command.predecessor, "inspect")
+                node = _select(self.history, scope["predecessor"], "inspect")
                 return writer.converse(scope["scope"], node.identity, nonce, command.payload)
         return Decision(nonce, "stale")
 

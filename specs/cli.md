@@ -2304,13 +2304,16 @@ printf '%s' 'Explain the trade-off.' | orchestrator live converse RUN SCOPE --st
 `answer` takes one strict UTF-8 JSON object with one answer per question ID.
 Each value must be an allowed option or permitted free text. `steer` and
 `converse` take plain UTF-8 text. A conversation needs a preceding committed
-program turn and an idle lead. The selected scope key binds the expected
-predecessor. Each command accepts `--nonce ID` with 1 to 128 ASCII letters,
+program turn and an idle lead. A running sequential command inside that scope
+leaves the lead available for conversation. The selected scope key binds the
+expected predecessor. Each command accepts `--nonce ID` with 1 to 128 ASCII letters,
 digits, dots, underscores or hyphens. The default generates a fresh ID.
 A repeated identical command within a writer generation gets its initial
-decision. Conflicting reuse is rejected. A handoff, closing turn, advanced
-predecessor or replacement writer can make a key stale. Refresh the report
-before selecting again.
+decision, even after the selected key leaves the report. The writer compares
+the original key, action and payload before resolving a fresh selection.
+Conflicting reuse is rejected. A handoff, closing turn, advanced predecessor
+or replacement writer can make a key stale for a new submission. Refresh the
+report before selecting again.
 
 The command prints JSON with `nonce` and `disposition`. Exit 0 means `won`
 for an answer, `proposed` for a steer or `queued` for a conversation. Check

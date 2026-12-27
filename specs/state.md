@@ -2411,11 +2411,13 @@ references and recomputes the reserved input. The checked writer validates
 ordinary appends against outstanding live obligations before sync.
 
 A complete reservation, native binding or offer may be the last record of
-an interrupted prefix. Recovery reconstructs each checked service at its
-original activation and attempt, including its launch workspace, predecessor
-and frozen input. It preserves settled service history even after a requester
-chooses another responder. A native continuation that produces an invalid
-result after a committed turn blocks the affected join.
+an interrupted prefix. An ordinary reservation without a start can resume
+only the same checked activation, attempt, allocation and predecessor. It
+still excludes other turns on that allocation. Recovery reconstructs each
+checked service at its original activation and attempt, including its launch
+workspace, predecessor and frozen input. It preserves settled service history
+even after a requester chooses another responder. A native continuation that
+produces an invalid result after a committed turn blocks the affected join.
 
 Recovery expires actions that were never offered. For an offered action, a
 new acknowledgement or rejection requires an independent exact native proof

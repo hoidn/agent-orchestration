@@ -1317,7 +1317,10 @@ turns.
 
 Version 1 observation requires its own scope outside `with-lead`, including
 when reached through a helper. A workflow may use observation and scoped leads
-in separate sequential expressions.
+in separate sequential expressions. Managed provider calls under a lead,
+including sequential calls reached through helpers, accept omitted or explicit
+`:delivery :composed`. The checker refuses `:two-turn`, `:phased` and native
+slash commands in that extent.
 
 `(parallel ((NAME [:workspace PATH] BODY) ...) JOIN)` evaluates ordered named
 branches. A branch body can include sequential work, helper invocations and
