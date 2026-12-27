@@ -1278,9 +1278,9 @@ class ParallelCoordinator:
 
     def _prepare(self, token, node, operands, identity, owner, reader, kwargs):
         from . import runtime
-        self._require_replayed_admission(identity)
         if node.get("class") == "provider_phased":
             raise MemoError('parallel_provider_boundary', 'phased provider cannot execute inside a parallel item')
+        self._require_replayed_admission(identity)
         item = self._owned_identity(token, node, identity)
         if token in self.timers and self.timers[token].closing:
             raise periodic.SourceClosed()
