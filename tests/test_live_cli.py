@@ -341,6 +341,113 @@ def test_expired_queued_control_has_no_effect(tmp_path):
             listener.close()
 
 
+def test_lock_ownership_uses_exact_fdinfo_for_writer_and_client(tmp_path, monkeypatch):
+    from io import StringIO
+    from queue import Queue
+    from types import SimpleNamespace
+
+    from orchestrator.run_lock import run_writer_lock
+
+    real_open = open
+
+    def without_global_lock_rows(path, *args, **kwargs):
+        if os.fspath(path) == "/proc/locks":
+            return StringIO("")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(live_control, "open", without_global_lock_rows, raising=False)
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
+        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files),
+                                      context={"workspace": tmp_path}, queue=Queue())
+        listener = live_control.Listener(coordinator)
+        listener.close()
+        assert live_control._owns_lock(files, os.getpid())
+
+        monkeypatch.setattr(live_control, "_FRAME_TIMEOUT", .05)
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(live_control._address(files))
+            server.listen()
+            with pytest.raises(TimeoutError):
+                live_control._exchange(files, frontier=0)
+            server.settimeout(1)
+            with server.accept()[0] as client:
+                assert live_control._receive(client)["frontier"] == 0
+
+
+def test_lock_ownership_rejects_another_pid_and_an_unlocked_file(tmp_path, monkeypatch):
+    from io import StringIO
+
+    from orchestrator.run_lock import run_writer_lock
+
+    real_open = open
+    monkeypatch.setattr(live_control, "open",
+                        lambda path, *args, **kwargs: StringIO("") if os.fspath(path) == "/proc/locks"
+                        else real_open(path, *args, **kwargs), raising=False)
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
+        assert not live_control._owns_lock(files, 2_147_483_647)
+
+    unlocked = tmp_path / "unlocked"
+    unlocked.mkdir()
+    (unlocked / "run.lock").touch()
+    with closing(WorkspaceFiles(unlocked)) as files:
+        assert not live_control._owns_lock(files, os.getpid())
+
+
+def test_lock_ownership_rechecks_lock_file_after_fdinfo_scan(tmp_path, monkeypatch):
+    from io import StringIO
+
+    from orchestrator.run_lock import run_writer_lock
+
+    pid = os.getpid()
+    real_open = open
+    replaced = False
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
+        def replace_lock_during_scan(path, *args, **kwargs):
+            nonlocal replaced
+            path = os.fspath(path)
+            if path == "/proc/locks":
+                return StringIO("")
+            if path.startswith(f"/proc/{pid}/fdinfo/") and not replaced:
+                (tmp_path / "run.lock").unlink()
+                (tmp_path / "run.lock").touch()
+                replaced = True
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(live_control, "open", replace_lock_during_scan, raising=False)
+        assert not live_control._owns_lock(files, pid)
+        assert replaced
+
+
+@pytest.mark.parametrize("lock_line", [
+    "lock: 1: FLOCK ADVISORY READ {pid} {identity} 0 EOF\n",
+    "lock: 1: FLOCK ADVISORY WRITE {other_pid} {identity} 0 EOF\n",
+    "lock: 1: FLOCK ADVISORY WRITE {pid} 00:00:1 0 EOF\n",
+    "lock: 1: FLOCK ADVISORY WRITE\n",
+])
+def test_lock_ownership_ignores_invalid_fdinfo_records(tmp_path, monkeypatch, lock_line):
+    from io import StringIO
+
+    from orchestrator.run_lock import run_writer_lock
+
+    pid = os.getpid()
+    real_open = open
+    with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
+        info = os.stat("run.lock", dir_fd=files.root_fd, follow_symlinks=False)
+        identity = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+        invalid = lock_line.format(pid=pid, other_pid=pid + 1, identity=identity)
+
+        def invalid_records(path, *args, **kwargs):
+            path = os.fspath(path)
+            if path == "/proc/locks":
+                return StringIO("")
+            if path.startswith(f"/proc/{pid}/fdinfo/"):
+                return StringIO(invalid)
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(live_control, "open", invalid_records, raising=False)
+        assert not live_control._owns_lock(files, pid)
+
+
 def test_silent_control_endpoint_is_not_retried(tmp_path, monkeypatch):
     from orchestrator.run_lock import run_writer_lock
 
