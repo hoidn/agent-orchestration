@@ -371,7 +371,7 @@ changed pages and 1,675 links into those pages passed.
 
 **Task 6b, publication and recovery**
 
-- [ ] In `test_apply_once` adapt `tests/stand_in_kit.py` for two Claude items and a serial call with an inline literal in an imported helper. Run `--editable`, join during `converse_block`, edit while a sibling finishes, request the hold, release, explicitly apply, disconnect before acknowledgement and reopen without the editor. Compare `kit.sent_as_digested("serial")` by digest with the checked candidate.
+- [x] In `test_apply_once` adapt `tests/stand_in_kit.py` for two Claude items and a serial call with an inline literal in an imported helper. Run `--editable`, join during `converse_block`, edit while a sibling finishes, request the hold, release, explicitly apply, disconnect before acknowledgement and reopen without the editor. Compare `kit.sent_as_digested("serial")` by digest with the checked candidate.
 
 ```python
 assert kit.launches("item0") == kit.launches("item1") == kit.launches("serial") == 1
@@ -379,13 +379,71 @@ assert len(records(run, "rebased")) == 1
 assert serial_digest == expected_digest and checkout == original
 ```
 
-- [ ] Run `pytest -q tests/test_live_edit.py -k apply_once`. Expect missing publication.
-- [ ] Recheck Task 5 against the recomputed plan inside `accept_plan`. Publish verified immutable bundle and program before one synchronized `rebased` row with `parent_source_revision` and `source_revision`. Check uninterrupted ancestry from header through every switch, preserving legacy shapes. Reload authority and view, discard frames and resume through checked root replay. Stop dispatch on uncertain sync or view failure and report `change_in_force`.
-- [ ] Apply two successive edits with the same idle lead. Rebuild historical turns via `program_at` and rotate live selections. Check `assert old_turns_readable and not stale_input_accepted and lead_predecessor == before_switch`.
-- [ ] Switch twice in one open lead scope, including a return to an earlier semantic digest. Require a single entry and close, one history of service ordinals, preserved turn identities at their original reservations and fresh human authority at each switch. A stale command with the correct predecessor must still fail.
-- [ ] Extend kill gates through source publication and W1–W5. Require the previous program and source revision before a complete record, referenced artifacts afterwards, ignored orphan artifacts and index companions, refused broken ancestry and unchanged launch counts after recovery. Rebuild a deleted index companion from the recovered pair. Document opt-in, limits and demonstrated scope.
-- [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_{edit_resume_kills,lineage_readers}.py` to pass.
-- [ ] Commit `feat: publish editable revisions through checked rebase recovery`.
+- [x] Run `pytest -q tests/test_live_edit.py -k apply_once`. Expect missing publication.
+- [x] Recheck Task 5 against the recomputed plan inside `accept_plan`. Publish verified immutable bundle and program before one synchronized `rebased` row with `parent_source_revision` and `source_revision`. Check uninterrupted ancestry from header through every switch, preserving legacy shapes. Reload authority and view, discard frames and resume through checked root replay. Stop dispatch on uncertain sync or view failure and report `change_in_force`.
+- [x] Apply two successive edits with the same idle lead. Rebuild historical turns via `program_at` and rotate live selections. Check `assert old_turns_readable and not stale_input_accepted and lead_predecessor == before_switch`.
+- [x] Switch twice in one open lead scope, including a return to an earlier semantic digest. Require a single entry and close, one history of service ordinals, preserved turn identities at their original reservations and fresh human authority at each switch. A stale command with the correct predecessor must still fail.
+- [x] Extend kill gates through source publication and W1–W5. Require the previous program and source revision before a complete record, referenced artifacts afterwards, ignored orphan artifacts and index companions, refused broken ancestry and unchanged launch counts after recovery. Rebuild a deleted index companion from the recovered pair. Document opt-in, limits and demonstrated scope.
+- [x] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_{edit_resume_kills,lineage_readers}.py` to pass.
+- [x] Commit `feat: publish editable revisions through checked rebase recovery`.
+
+**Evidence for 6b** — At `4d371d094` the initial apply, two-switch and
+crash-window checks passed. Independent review found a mismatched
+intermediate source and program could pass inspection, a long final
+proof could disconnect the operator, and an orphan artifact could be
+reused without a directory sync. All three reproduced. The coordinator
+also reproduced a lost source identifier on return to an earlier
+unbound header, four compiler-isolation regressions and a cold history
+read that required the compiler. At `9b65bcd3e`, 657 checks passed with
+eight workers, including the eight compiler isolation cases, source
+selection, LSP and the existing offline acceptance suite. The original
+offline run-reference check lost its plan once during concurrent edits.
+It passed in isolation and again on a stationary tree.
+
+R2 at `750782460` corrected an additional review finding. Both
+`project` and `resolve` now return recorded attempts without the
+frontend. With the checkout removed and the compiler blocked, all
+three attempts were available after two switches. A real authored
+selection from the same run failed closed. Review accepted both fixes.
+The focused run passed 285 checks. It also reproduced the unanswered
+question failure from 6a on the separate branch before `2f3bcfc26`.
+After integration, 36 public runs and their resumes each retained one
+unsettled attempt and one launch. In ten, the native turn closed before
+question registration.
+
+The integrated `a5b59cf15` passed 763 tests with
+`pytest -q -n 8 --dist=worksteal tests/test_live*.py tests/test_workflow_closed_program_isolation.py tests/test_workflow_lisp_source_sites{,_probe}.py tests/test_workflow_evaluated_{edit_resume_kills,lineage_readers,invalidate_smoke}.py`.
+
+The differential at `9b65bcd3e` kept the outcomes for 220 earlier
+programs, 36 additional accepted cases and 80 scoped cases. Timing
+checks kept all 204 outcomes with 108 guards and 12 timers admitted.
+The 58 exports had no unexplained differences. All 2,245 protected
+files matched, including 98 frozen recovery files.
+All links on 43 changed pages and 1,676 incoming links passed.
+
+A real Neovim terminal applying the guide's edit showed the expected
+source and program digests and retained one lead and one author call.
+For two identical multibyte literals in a mixed-line-ending import,
+only the selected bytes changed after moving the checkout entry and
+replacing the checkout import. Two reopens made no calls. A→B→A
+preserved three launches on replay, even after deleting the navigation
+companion. The same round trip from an original header created using
+`19a2a32a8` restored that exact earlier revision. Inspection and resume
+both refused the unrelated source C substituted for B. The writer
+serviced polling and cancellation during both stages of final checking.
+A directory sync preceded the journal append even when all names
+already existed.
+
+The W0–W6 cases verified the selected revision, launch counts and
+recovery after process death. Injected journal sync and view failures
+stopped dispatch. In the open-lead variant a kill at W3 or W5 restored
+the old or new program respectively. Four lead turns in one scope and
+two workers survived with their original predecessors and ordinals.
+An old control failed and replay remained byte-identical. A readiness
+check and acknowledged periodic visit survived a confirmed change
+inside and outside the lead scope, retaining six commits. The providers
+were stand-ins on a closed PATH. These checks cover process failure
+and operation ordering. Physical power loss was not simulated.
 
 **Task 6c, public acceptance**
 
