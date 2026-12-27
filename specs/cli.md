@@ -704,10 +704,14 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   resolved again, and the `[effect_rerun]` line; no terminal row is written
   between the attempts, and one attempt stays one dispatch. The wait before
   retry `k` is `min(MS × 2^(k−1), max(MS, 600000))` milliseconds, with no
-  randomness. Each attempt gets the call's whole `:timeout-sec`, so the
-  timeout bounds an attempt, not the step. During a wait the invocation
-  holds the run's writer lock and the workspace lock and runs no call. The
-  budget counts the retries this invocation started for an effect: a
+  randomness. Each attempt gets the call's whole `:timeout-sec`.
+  During a wait the invocation retains
+  the writer and workspace locks. The waiting branch makes no call.
+  Other branches and an already dispatched review may continue. A retry
+  has a new destination. A review of the previous attempt cannot send
+  input to its replacement. See [managed turns](providers.md#managed-restricted-turns-target-240)
+  for the proof required to classify a failed worker.
+  The budget counts the retries this invocation started for an effect. A
   `resume` begins with the whole budget whatever the journal holds, and a run
   stopped under one value can be resumed under another. When the budget is
   used up, or the failure is not one that is retried, the run stops as it

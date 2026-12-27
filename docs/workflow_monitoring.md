@@ -443,6 +443,14 @@ when the adapter confirms delivery. The lead can win while you type.
 On a handoff, a retry or a writer restart, refresh the report and check
 the destination again. Never repeat a command when delivery is unknown.
 
+Automatic retries are off by default. Even with `--max-retries`, ORC
+will not automatically repeat a managed attempt after an acknowledged
+human answer or steer. A reply from an enclosing lead does not by itself
+block retry. If the worker fails, check its status and the
+[retry rules](../specs/providers.md#retry-inside-a-run). A retry starts
+a fresh turn. Prior answers and late reviews stay with the original
+attempt.
+
 For a suggestion to the current call, copy the key from an eligible
 `run.live.turns` entry. For a separate conversation after the lead's
 first ordinary turn, use the key of an idle lead in `run.live.scopes`.
