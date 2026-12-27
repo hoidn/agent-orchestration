@@ -1961,7 +1961,11 @@ an attempt's files.
 | Transient | `provider_exit_nonzero` (any exit status, a stream that ends in an error marker, a transport failure) or `provider_timeout`, on an effect of class `provider` | Retried |
 | Contract | `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection`, `provider_slash_result_invalid` | Never. A two-turn call corrects a wrong answer once inside its attempt. A phased call can correct up to `:materialization-attempts` times. |
 | Permanent | `provider_slash_unsupported` (also after launch), every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
-| Usage limit | Not told apart: it arrives as `provider_exit_nonzero`, or as `provider_result_missing` when the CLI exits 0 | The transient policy, with no longer wait; then the run stops as without retry |
+| Usage limit | An ordinary CLI can report `provider_exit_nonzero` or exit successfully without a required result. A managed Codex usage-limit event leaves the turn pending. | Apply the policy for the observed outcome. No automatic retry of a pending turn. |
+
+A [managed direct Codex failure](#managed-restricted-turns-target-240) reaches
+this table only after confirmation. Transport loss, timeout or an ambiguous
+interaction leaves the native turn unresolved and cannot schedule a new one.
 
 A code the table does not name is never retried. A transient failure is still not retried when:
 
@@ -1970,7 +1974,9 @@ A code the table does not name is never retried. A transient failure is still no
 - its `exit_info.error.type` is `provider_process_cleanup_failed`: the runtime could not show that
   the call's processes ended;
 - a person took part in the attempt: its directory holds `interactive.json` (the task turn ran in
-  the CLI's terminal) or its `messages/` holds a message, or cannot be opened or listed. Other calls
+  the CLI's terminal), its `messages/` holds a message or cannot be opened or listed, or a managed
+  turn acknowledged a human answer or steer. A lead's answer or a monitor delivery alone does
+  not count as human participation. Other calls
   of the same run are retried as usual. A known limit: under `--chat` a call whose client did not
   take the task and that then failed headless keeps its `interactive.json`, so it is not retried;
 - a process of the attempt may be alive: before the `failed` row is written, a live same-user
