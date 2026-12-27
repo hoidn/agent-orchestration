@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .memo_reducer import JournalEntry
-    from .timing import DeadlineSite
+    from .timing import DeadlineSite, TimerSite
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,8 +104,10 @@ class SiteAuthority:
     scope_allocations: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     timing_sites: Mapping[str, DeadlineSite] = field(default_factory=dict)
+    timers: Mapping[str, TimerSite] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "timers", MappingProxyType(dict(self.timers)))
         object.__setattr__(self, "timing_sites", MappingProxyType(dict(self.timing_sites)))
         object.__setattr__(self, "scope_origins", MappingProxyType(dict(self.scope_origins)))
         object.__setattr__(self, "scope_allocations", MappingProxyType(dict(self.scope_allocations)))
@@ -331,9 +333,9 @@ class LiveWriter:
         self._require_owner()
         return reconcile_delivery(self, target, nonce)
 
-    def offer_steer(self, target: TurnKey, payload: Steer) -> Decision:
+    def offer_steer(self, target: TurnKey, payload: Steer, *, timer=None) -> Decision:
         self._require_owner()
-        return self.routes.offer_steer(target, payload)
+        return self.routes.offer_steer(target, payload, timer=timer)
 
     def converse(self, scope, expected_predecessor, nonce, prompt):
         self._require_owner()
@@ -449,6 +451,8 @@ def preflight_managed(program, *, checked_classes, adapter, interactive):
     if interactive:
         raise _PreflightRefusal('live_transport_unsupported', 'managed calls require a qualified headless transport')
     check = getattr(adapter, 'preflight_program', None)
+    if checked_classes.authority.timers and (check is None or not hasattr(adapter, 'checked_profile')):
+        raise _PreflightRefusal('live_profile_unsupported', 'timers require checked monitor and steering profiles')
     if check is not None:
         check(program, checked_classes)
     return True

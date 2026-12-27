@@ -14,7 +14,7 @@ from orchestrator.contracts.closed_program.check_live import LiveReach, is_live_
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
 
-from . import effect_execution, effect_inputs, retry, run_ref, timing
+from . import effect_execution, effect_inputs, periodic, retry, run_ref, timing
 from .attempts import attempt_paths
 from .live_interaction import checked_site
 from .machine import site_nodes
@@ -169,6 +169,9 @@ class _WorkspaceProbe:
         if node['version'] == 1:
             raise _WorkspaceFrontier
         items = named_items(machine, node, environment, owner, activation, loops, self.root)
+        if any("timer" in item.node for item in items):
+            self.scan([item for item in items if "timer" not in item.node])
+            raise _WorkspaceFrontier
         return machine._named_join(node, environment, owner, activation, loops, self.scan(items))
 
     def scan(self, items):
@@ -280,6 +283,10 @@ class _Worker:
 
 def _evaluate_item(coordinator, token, item):
     machine = replace(item.machine, effect_handler=_Worker(coordinator, token), launch_workspace=item.workspace)
+    if token in coordinator.timers:
+        return coordinator.timers[token].evaluate(machine)
+    if token in coordinator.sources:
+        coordinator.request('source_entry', token)
     result = machine._body(item.node['body'], item.environment, item.owner, item.activation, item.loops)
     descriptor = item.node['result'] if item.named else item.node['result']['item']
     return _item_result(machine, item, result, descriptor)
@@ -313,6 +320,8 @@ class ParallelCoordinator:
         self.queue = Queue()
         self.items = {}
         self.observers = {}
+        self.sources = {}
+        self.timers = {}
         self.active = {}
         self.frontiers = set(frontiers)
         self.e1_owner = None
@@ -331,7 +340,8 @@ class ParallelCoordinator:
         if type(limit) is not int or not 1 <= limit <= 4:
             raise ValueError('provider capacity must be an integer from 1 to 4')
         self.capacity = min(limit, getattr(adapter, 'capacity', limit))
-        self.timed = bool(getattr(getattr(context.get('site_classes'), 'authority', None), 'timing_sites', None))
+        checked = getattr(context.get('site_classes'), 'authority', None)
+        self.timed = bool(checked and (checked.timing_sites or checked.timers))
         self.steps = {}
         self.groups = {}
         self.elapsed = {}
@@ -417,9 +427,25 @@ class ParallelCoordinator:
         futures = self.groups[key] = tuple(self.steps[token].result for token in tokens)
         for future in futures:
             future.add_done_callback(lambda _: self._group_done(tokens, futures))
+        self._register_timers(tokens)
         for token in tokens:
-            self._submit_step(token)
+            if token not in self.timers:
+                self._submit_step(token)
         return futures
+
+    def _register_timers(self, tokens):
+        sources = {item.node['name']: token for token in tokens
+                   if (item := self.items[token]).named and 'timer' not in item.node}
+        for token in tokens:
+            timer = self.items[token].node.get('timer')
+            if timer:
+                source = sources[timer['source']]
+                visit = self.timers[token] = periodic.Periodic(self, token, source)
+                self.sources.setdefault(source, []).append(visit)
+
+    def _source_entry(self, token):
+        for timer in self.sources[token]:
+            timer.enter()
 
     def _group_done(self, tokens, futures):
         if all(future.done() for future in futures):
@@ -465,6 +491,12 @@ class ParallelCoordinator:
         if self.fatal is not None:
             step.result.set_exception(self.fatal)
             return
+        if token in self.timers:
+            self.timers[token].finish(future)
+            return
+        if token in self.sources and not isinstance(future.exception(), _Parked):
+            for timer in self.sources[token]:
+                timer.close(future.exception() is not None)
         try:
             step.result.set_result(future.result())
         except _Parked as parked:
@@ -486,6 +518,8 @@ class ParallelCoordinator:
         self._unregister(self.steps)
         self.steps.clear()
         self.groups.clear()
+        self.sources.clear()
+        self.timers.clear()
 
     def deadline(self, activation):
         pending = self._deadline(self.root_token, activation)
@@ -706,6 +740,9 @@ class ParallelCoordinator:
         if channel in self.live.controls:
             raise MemoError('memo_inconsistent', 'managed turn already has an execution control')
         self.live.controls[channel] = control
+        timer = self.timers.get(self.active.get(channel._attempt.identity))
+        if timer and timer.closing:
+            control.request_cancel(reason='periodic_source_closed')
 
     def _require_live_channel(self, channel):
         if channel not in self.live.channels.values():
@@ -869,7 +906,14 @@ class ParallelCoordinator:
             except Empty:
                 pass
 
+    def _observing(self, identity):
+        for token, timers in self.sources.items():
+            if any(pattern.fullmatch(identity) for pattern, _ in self.items[token].sites):
+                yield from timers
+
     def _progress(self, token, identity, attempt, kind, text):
+        for timer in self._observing(identity):
+            timer.state.progress(identity, attempt, kind, text)
         state = self.observers.get(token)
         if state is not None and token is state.source_token:
             if identity not in state.source_sites:
@@ -960,7 +1004,9 @@ class ParallelCoordinator:
         if self._child_slot_taken(kind, args):
             return True
         if kind == 'prepare':
-            _, node, operands, identity, *_ = args
+            token, node, operands, identity, *_ = args
+            if token in self.timers:
+                return False
             if self.managed and self._uses_slot(node['class']):
                 return self._provider_should_wait(node, identity, operands)
         if kind == 'finish' and args[1].managed is not None:
@@ -974,10 +1020,13 @@ class ParallelCoordinator:
         snapshot = self._snapshot()
         if identity in snapshot.active_commits:
             return False
+        return self._capacity_full() or (
+            node['class'] == 'agent_turn' and self._agent_busy(snapshot, operands[0].json_value(), recovering=identity))
+
+    def _capacity_full(self):
         limit = self.capacity - int(self.capacity > 1 and bool(self.live.scopes))
         workers = sum(self.active.get(slot) not in self.services for slot in self.provider_slots)
-        return len(self.provider_slots) >= self.capacity or workers >= limit or (
-            node['class'] == 'agent_turn' and self._agent_busy(snapshot, operands[0].json_value(), recovering=identity))
+        return len(self.provider_slots) >= self.capacity or workers >= limit
 
     @staticmethod
     def _uses_slot(effect):
@@ -1069,7 +1118,7 @@ class ParallelCoordinator:
 
         ancestors = self._ancestors(items[0].parent)
         try:
-            _WorkspaceProbe(root, directories, ancestors, verify).scan(items)
+            _WorkspaceProbe(root, directories, ancestors, verify).scan([item for item in items if 'timer' not in item.node])
         except _WorkspaceFrontier:
             pass
 
@@ -1083,6 +1132,8 @@ class ParallelCoordinator:
     def _unregister(self, tokens):
         for token in tokens:
             self.items.pop(token, None)
+            self.timers.pop(token, None)
+            self.sources.pop(token, None)
 
     def _owned_identity(self, token, node, identity):
         item = self.items.get(token)
@@ -1126,6 +1177,8 @@ class ParallelCoordinator:
         if node.get("class") == "provider_phased":
             raise MemoError('parallel_provider_boundary', 'phased provider cannot execute inside a parallel item')
         item = self._owned_identity(token, node, identity)
+        if token in self.timers and self.timers[token].closing:
+            raise _Parked()
         if identity in self.active:
             raise MemoError('memo_inconsistent', 'parallel identity is already active')
         context = self._effect_context(node, identity, owner, reader, item, kwargs,
@@ -1165,8 +1218,12 @@ class ParallelCoordinator:
                     ('progress', (token, identity, attempt.ordinal, kind, text), None)))
         self.active[identity] = token
         self.observer_started(token, attempt)
+        for timer in self._observing(identity):
+            timer.state.started(identity, attempt.ordinal)
+            attempt = replace(attempt, on_progress=lambda kind, text: self.queue.put(
+                ('progress', (token, identity, attempt.ordinal, kind, text), None)))
         attempt, lifecycle = self._dispatch_context(token, attempt, context)
-        if self.managed and self._uses_slot(node['class']):
+        if self.managed and self._uses_slot(node['class']) and token not in self.timers:
             self.provider_slots.add(identity)
         return attempt, lifecycle
 
@@ -1254,6 +1311,8 @@ class ParallelCoordinator:
             self.provider_slots.discard(attempt.identity)
             snapshot = self._snapshot()
             self.observer_outcome(token, attempt, snapshot, successful, error)
+            for timer in self._observing(attempt.identity):
+                timer.state.ingest(attempt.identity, attempt.ordinal, 'completed' if successful else 'failed', '')
             if (successful or _durably_failed(snapshot, attempt)) and attempt.identity not in snapshot.pending_starts and (attempt.identity, attempt.ordinal) not in snapshot.unsettled_coordinators:
                 self.active.pop(attempt.identity, None)
                 self.frontiers.discard(attempt.identity)

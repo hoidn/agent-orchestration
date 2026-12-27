@@ -64,7 +64,7 @@ def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
         _check_checkpoint(reducer, proof, reservation)
     if "request_key" in proof:
         _check_text_proof(reducer, row, proof)
-    if identity in reducer.deadlines.reserved and expected is not None:
+    if expected is not None and (identity in reducer.deadlines.reserved or ' / visit[' in identity):
         check_predicate_predecessor(proof, reducer.active[expected].data["proof"])
 
 

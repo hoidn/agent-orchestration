@@ -87,11 +87,11 @@ def install(root, monkeypatch, decisions):
     return boundaries
 
 
-def call(root, authority, inputs, resume=False, **options):
+def call(root, authority, inputs, resume=False, provider_slots=1, **options):
     errors = []
     execute = runtime.execute_pure_resume if resume else runtime.execute_pure_run
     result = execute(authority, inputs, run_id="run-1", workspace=root, on_error=errors.append,
-                     provider_slots=1, public_live=True, **options)
+                     provider_slots=provider_slots, public_live=True, **options)
     return result, errors
 
 

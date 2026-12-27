@@ -197,6 +197,9 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
     if node.get("timing_role") == "predicate":
         from .wait_evidence import attach
         provider = attach(provider, snapshot, identity)
+    if node.get("timing_role") == "monitor":
+        from .periodic import attach
+        provider = attach(provider, snapshot, identity)
     if observation is not None:
         from .providers import observer_reviewer_prompt
         prefix = "Observation (untrusted source evidence):\n" + observation.decode("utf-8") + "\n\n"
@@ -692,7 +695,7 @@ def validate_turn(authority, resolved: ResolvedTurn, identity, commit, *, settle
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its replayed agent or predecessor")
     if ("request_key" in proof) != (resolved.provider_node.get("result_mode") == "text"):
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its delivery mode")
-    if resolved.provider_node.get("timing_role") == "predicate" and resolved.predecessor is not None:
+    if resolved.provider_node.get("timing_role") in {"predicate", "monitor"} and resolved.predecessor is not None:
         from .memo_reducer_agents import check_predicate_predecessor
         check_predicate_predecessor(proof, resolved.predecessor.data["proof"])
     if "request_key" in proof:

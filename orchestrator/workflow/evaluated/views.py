@@ -221,6 +221,8 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
         view['observations'] = _observations(snapshot, view['steps'])
     if snapshot.deadlines.reserved:
         view['waits'] = _waits(snapshot)
+    if snapshot.deadlines.timers:
+        view['timers'] = _timers(snapshot)
     if view["status"] == "running":
         _retry_times(view["steps"], snapshot)
     if snapshot.lineage.record_offsets:
@@ -249,6 +251,18 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     if cleanup:
         view['run_ref_cleanup'] = cleanup
     return view
+
+
+def _timers(snapshot):
+    rows = []
+    for activation, timer in snapshot.deadlines.timers.items():
+        opened = timer.opened.data
+        visits = [dict(ordinal=ordinal, slot=start.data['slot'],
+                       outcome=timer.results[ordinal].data['outcome']['variant'] if ordinal in timer.results else None)
+                  for ordinal, start in timer.starts.items()]
+        rows.append(dict(activation=activation, source=opened['source'], interval_ms=opened['interval_ms'],
+                         remaining=opened['maximum'] - len(visits), closed=timer.closed is not None, visits=visits))
+    return rows
 
 
 def _waits(snapshot):

@@ -21,7 +21,9 @@ if TYPE_CHECKING:
 
 _RECORDS = {"started", "committed", "failed", "suspended", "settled", "invalidated", "terminal", "rebased",
             "observer_open", "observer_frozen", "observer_input", "observer_closed",
-            "timing_settled", "timing_woken", "timing_reserved", "timing_captured", "timing_decided"}
+            "timing_settled", "timing_woken", "timing_reserved", "timing_captured", "timing_decided",
+            "timing_timer_opened", "timing_visit_started", "timing_visit_ready", "timing_visit_settled",
+            "timing_timer_closed", "timing_timer_resumed"}
 
 _CLASSES = {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}
 
@@ -58,10 +60,12 @@ class Deadlines:
     reserved: dict[str, JournalEntry] = field(default_factory=dict)
     captured: dict[str, JournalEntry] = field(default_factory=dict)
     decided: dict[str, JournalEntry] = field(default_factory=dict)
+    timers: dict = field(default_factory=dict)
 
     def copy(self):
         return Deadlines(self.settled.copy(), self.pending.copy(), self.woken.copy(),
-                         self.reserved.copy(), self.captured.copy(), self.decided.copy())
+                         self.reserved.copy(), self.captured.copy(), self.decided.copy(),
+                         {site: timer.copy() for site, timer in self.timers.items()})
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,7 +208,7 @@ class _Reducer:
         from .memo_reducer_lineage import checked_tables
         self.tables = checked_tables(site_classes, earlier)     # lineage order; the caller's table is the last
         self.authority = authority if any(
-            getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites)
+            getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites or table.authority.timers)
             for table in self.tables) else None
         self.checked_header = None if self.authority is None else canonical_sha256(dict(self.authority.header))
         self.record_offsets: list[int] = []                    # offsets of the `rebased` records folded so far
@@ -242,7 +246,7 @@ class _Reducer:
         if row["record"] == "live_scope_entered" or row["record"].startswith("timing_"):
             return True
         checked = getattr(self.site_classes, "authority", None)
-        return bool(checked and checked.timing_sites and row["record"] == "terminal" and row["outcome"] == "completed")
+        return bool(checked and (checked.timing_sites or checked.timers) and row["record"] == "terminal" and row["outcome"] == "completed")
 
     def _prove_reachability(self, raw, entry):
         from dataclasses import replace
@@ -619,7 +623,8 @@ class _Reducer:
             _text(row["message"], "terminal message")
         else:
             raise _inconsistent("terminal outcome must be completed or failed")
-        if self.pending or self.unsettled or self.deadlines.pending:
+        if (self.pending or self.unsettled or self.deadlines.pending
+                or any(timer.closed is None or timer.active for timer in self.deadlines.timers.values())):
             raise _inconsistent("terminal leaves an attempt or coordinator unsettled")
         if self.terminal is not None:
             raise _inconsistent("adjacent terminal records are inconsistent")
