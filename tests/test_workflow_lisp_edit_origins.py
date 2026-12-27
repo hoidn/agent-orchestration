@@ -202,6 +202,53 @@ def test_inline_template_is_a_distinct_authored_token(tmp_path):
     assert [(u.owner, u.site) for u in index.uses(row)] == list(built.program.sites)
 
 
+def test_macro_around_helper_anchors_only_the_replacement(tmp_path):
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        (defmodule app) (export run) (defmacro same (n) n)
+        (defun bump ((n Int)) -> Int (+ n 1))
+        (defworkflow run () -> Int (same (bump 2))))""")
+    for token in (b"(same (bump 2))", b"(bump 2)", b"1", b"2"):
+        assert len(index.uses(_one(index, token))) == 1
+
+
+def test_timing_alias_is_not_an_authored_reference(tmp_path):
+    from tests.test_workflow_lisp_live import PROVIDERS
+    from tests.test_workflow_lisp_timing import DECLARATIONS, GUARD
+
+    path = tmp_path / "app.orc"
+    path.write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule app) (import std/timing :only (when-ready VisitOutcome)) (export run)
+      {DECLARATIONS}
+      (defworkflow run ((guide Guide)) -> Bool (let* ((reviewer (agent provider))) {GUARD})))""")
+    (tmp_path / "providers.json").write_text(json.dumps(PROVIDERS))
+    built = compile_source(path, "app::run", root=tmp_path, externs=tmp_path)
+    index = _index(built, tmp_path, path.name)
+    (use,) = index.uses(_one(index, b"guide"))
+    assert json.loads(use.binding)["kind"] == "root"
+
+
+def test_enum_member_is_one_pure_expression(tmp_path):
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        (defmodule app) (export run) (defenum Choice yes no)
+        (defworkflow run () -> Choice (let* ((value Choice.yes)) value)))""")
+    (use,) = index.uses(_one(index, b"Choice.yes"))
+    assert use.site is None and not _rows(index, b"yes")
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("x", ["root"]),
+    ("(+ x (let* ((x 2)) (+ x x)))", ["root", "let", "let"]),
+])
+def test_name_uses_retain_the_checked_lexical_binding(tmp_path, body, expected):
+    built, index = _compile(tmp_path, f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        (defmodule app) (export run) (defworkflow run ((x Int)) -> Int {body}))""".encode())
+    bindings = [json.loads(index.uses(row)[0].binding) for row in _rows(index, b"x")]
+    assert [binding["kind"] for binding in bindings] == expected
+    assert bindings[0] == source_sites._identity(built.typed_program.entry.typed_body.binding_environment["x"])
+    if len(bindings) > 1:
+        assert bindings[0] != bindings[1] == bindings[2]
+
+
 def test_decimal_exponents_are_authored_float_tokens(tmp_path):
     _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
         (defmodule app) (export run) (defworkflow run () -> Float 1e2))""")

@@ -121,6 +121,10 @@ class NameExpr:
     # Where the name was written, kept when an inlined procedure's body takes its call site's span.
     authored_span: SourceSpan | None = field(default=None, compare=False, hash=False, repr=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
+    authored_reference: bool = field(
+        default=False, repr=False, compare=False, hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
     # Set by typecheck when the name denotes a provider extern or a `Provider` parameter (`prompt_values`).
     denotes_provider: bool = field(default=False, compare=False, hash=False, repr=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
@@ -1497,6 +1501,7 @@ def _elaborate_symbol(
     if datum.resolved_name in bound_names:
         return NameExpr(
             name=datum.resolved_name,
+            authored_reference=True,
             span=datum.span,
             form_path=form_path,
             expansion_stack=datum.expansion_stack,
@@ -1525,6 +1530,7 @@ def _elaborate_symbol(
         )
     return NameExpr(
         name=datum.resolved_name,
+        authored_reference=True,
         span=datum.span,
         form_path=form_path,
         expansion_stack=datum.expansion_stack,

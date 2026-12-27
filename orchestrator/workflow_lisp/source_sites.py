@@ -29,6 +29,7 @@ from .closed.names import canonical_type_identity
 from .expression_traversal import walk_expr
 from .expressions import (
     CommandResultExpr,
+    EnumMemberExpr,
     FieldAccessExpr,
     LiteralExpr,
     RequestInputExpr,
@@ -351,10 +352,12 @@ def _authored_kind(expr, datum):
     if isinstance(expr, LiteralExpr):
         numeric = isinstance(datum, SymbolAtom) and expr.literal_kind == "float" and exponent_float_literal(datum.value) is not None
         return "literal" if expr.authored_literal and (isinstance(datum, _LITERAL_ATOMS) or numeric) else None
+    if isinstance(expr, EnumMemberExpr) and isinstance(datum, SymbolAtom):
+        return "enum-member"
     if isinstance(expr, (NameExpr, FieldAccessExpr)):
         if not isinstance(datum, SymbolAtom) or getattr(expr, "denotes_provider", False):
             return None
-        if isinstance(expr, NameExpr) and datum.value != expr.name:
+        if isinstance(expr, NameExpr) and not expr.authored_reference:
             return None
         return _EDIT_KINDS[type(expr)]
     if isinstance(datum, ListExpr):
@@ -474,11 +477,10 @@ class _EditCatalog:
             if not declaration.expansion_stack and declaration.span in self.items:
                 self.add(declaration.template.span, "prompt:" + prompt.qualified_name, "prompt-template")
 
-    def record(self, owner, ordinal, node, site):
+    def record(self, owner, ordinal, node, site, chain, parameters):
         metadata = node.metadata
-        use = EditUse(owner, (ordinal,), metadata.node_id, site,
-                      json.dumps(_identity(metadata.binding_identity), sort_keys=True)
-                      if metadata.binding_identity is not None else None)
+        binding = _checked_binding(node, chain, parameters)
+        use = EditUse(owner, (ordinal,), metadata.node_id, site, binding)
         span = _value_origin(node, self.origins, self.typed_origins)
         if span is not None:
             self.uses[span].append(use)
@@ -493,17 +495,32 @@ class _EditCatalog:
                 self.uses[root].append(use)
 
 
+def _checked_binding(node, chain, parameters):
+    identity = node.metadata.binding_identity
+    if identity is None and isinstance(node, WccNameAtom):
+        identity = next((identity for name, identity, _ in reversed(chain) if name == node.name),
+                        parameters.get(node.name))
+    if identity is None or identity is _UNRESOLVED:
+        return None
+    return json.dumps(_identity(identity), sort_keys=True)
+
+
 def _value_roots(node):
     if isinstance(node, WccLet):
         return node.metadata.edit_roots
     if isinstance(node, (WccHalt, WccBlock)):
         return ()
-    return tuple(call for frame in node.metadata.expansion_stack for call in getattr(frame, "edit_calls", ()))
+    # An inline wrapper consumes the caller's macro root. Its descendants carry only their own roots.
+    stack = node.metadata.expansion_stack
+    return getattr(stack[-1], "edit_calls", ()) if stack else ()
 
 
 def _value_origin(node, origins, typed_origins):
     """Require a matching value carrier, never a generated let, halt or ANF reference."""
     metadata = node.metadata
+    if isinstance(node, WccNameAtom):
+        span = metadata.authored_reference
+        return span if span in origins and origins[span].kind == "name" else None
     span = metadata.source_span
     frames = [frame for frame in metadata.expansion_stack if isinstance(frame, _INLINE_FRAMES)]
     if frames and frames[-1].edit_origin is not None:
@@ -516,9 +533,9 @@ def _value_origin(node, origins, typed_origins):
     if row is None:
         return None
     if isinstance(node, WccLiteralAtom):
+        if row.kind == "enum-member" and node.literal_kind == "enum":
+            return span
         return span if metadata.authored_literal and row.kind == "literal" else None
-    if isinstance(node, WccNameAtom):
-        return span if row.kind == "name" else None
     if isinstance(node, WccFieldAccessAtom):
         return span if row.kind == "field" else None
     if isinstance(node, WccBlock):
@@ -549,10 +566,11 @@ def build_edit_origin_index(result: ClosedProgramBuildResult, *, root: Path, fil
     checked = set(result.program.sites)
     sites = {(owner, id(metadata)): emitted["site"] for owner, metadata, emitted in result.builder.edit_performs
              if (owner, emitted.get("site")) in checked}
-    for owner, _, body in _prepared_owners(result, entry_body=result.builder.edit_entry_body):
-        for ordinal, (node, _) in enumerate(_scoped_nodes(body)):
+    for owner, definition, body in _prepared_owners(result, entry_body=result.builder.edit_entry_body):
+        parameters = definition.typed_body.binding_environment
+        for ordinal, (node, chain) in enumerate(_scoped_nodes(body)):
             site = sites.get((owner, id(node.metadata))) if isinstance(node, WccPerform) else None
-            catalog.record(owner, ordinal, node, site)
+            catalog.record(owner, ordinal, node, site, chain, parameters)
     rows = {row: tuple(catalog.uses[span]) for span, row in sorted(
         catalog.origins.items(), key=lambda entry: (entry[1].file, entry[1].start))}
     return EditOriginIndex(result.program.digest, MappingProxyType(rows), MappingProxyType(sources))

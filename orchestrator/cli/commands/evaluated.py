@@ -388,6 +388,18 @@ def _preflight_managed_launch(program, interactive):
                           adapter=IntegratedManagedAdapter(), interactive=interactive)
 
 
+def _build_for_launch(request, source_read_trace, *, reserved, editable):
+    builder = prepare_closed_program_bundle if reserved else build_closed_program_bundle
+    with source_read_trace.scoped() if editable else nullcontext():
+        built = builder(request, source_read_trace=source_read_trace)
+    source_bundle = None
+    if editable:
+        from orchestrator.workflow.evaluated.live_source import capture
+
+        source_bundle = capture(request, built, source_read_trace)
+    return built, source_bundle
+
+
 def run_evaluated_workflow(
     args: Any,
     *,
@@ -404,16 +416,9 @@ def run_evaluated_workflow(
     reserved = expected_run_identity is not None or reserved_run_fd is not None
     request, logical, resume_request = _capture_run_request(args, workflow_path, workspace, reserved)
     try:
-        builder = prepare_closed_program_bundle if reserved else build_closed_program_bundle
         editable = getattr(args, "editable", False)
         source_read_trace = source_read_trace or SourceReadTrace()
-        with source_read_trace.scoped() if editable else nullcontext():
-            built = builder(request, source_read_trace=source_read_trace)
-        source_bundle = None
-        if editable:
-            from orchestrator.workflow.evaluated.live_source import capture
-
-            source_bundle = capture(request, built, source_read_trace)
+        built, source_bundle = _build_for_launch(request, source_read_trace, reserved=reserved, editable=editable)
         refuse_confined_run_ref_sites(built.program)
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:

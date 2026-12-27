@@ -3812,7 +3812,7 @@ def _elaborate_expr_to_value(
         return (
             (),
             WccNameAtom(
-                metadata=scope.atom_metadata(
+                metadata=replace(scope.atom_metadata(
                     role=f"name:{expr.name}",
                     type_ref=_infer_expr_type(
                         expr,
@@ -3824,7 +3824,7 @@ def _elaborate_expr_to_value(
                     source_span=expr.span,
                     form_path=expr.form_path,
                     expansion_stack=expr.expansion_stack,
-                ),
+                ), authored_reference=(expr.authored_span or expr.span) if expr.authored_reference else None),
                 name=expr.name,
             ),
         )
