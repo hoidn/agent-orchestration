@@ -45,6 +45,10 @@ class _Context:
     snapshot: Any = None
     plan: Any = None        # rebase.Plan, or the error that says why no plan can be accepted
 
+    @property
+    def source_pinned(self) -> bool:
+        return self.header is not None and "source_revision" in self.header
+
     def command(self, *words: str) -> str:
         return COMMAND_INDENT + in_workspace(self.workspace) + self.launcher + " " + " ".join(shlex.quote(word) for word in words) + state_dir_flag(self.state_dir)
 
@@ -124,6 +128,9 @@ def _program_changed(exc, context: _Context) -> list[str]:
         changed = _changed_sites(context.stored_program, fresh)
         lines = (["effect sites that differ from the recorded program:", *changed] if changed
                  else ["no effect site changed: only code between effects differs"])
+    if context.source_pinned:
+        return [*lines, "this run rebuilds from pinned source; restore changed external configuration and resume:",
+                context.resume(), *context.fresh_run("or start a new run from the checkout:")]
     return [*lines, *_plan(context), *_restore(context),
             *context.fresh_run("or start a new run, in which every step runs again:")]
 
@@ -182,13 +189,38 @@ def _effect_diverged(exc, context: _Context) -> list[str]:
                 "restore what changed and resume:", context.resume(),
                 *context.fresh_run("otherwise start a new run:")]
     if identity not in snapshot.active_commits:
+        if context.source_pinned:
+            return [f"step {identity} did not finish, and its files changed since: {files}",
+                    "restore the files as they were and resume:", context.resume(),
+                    *context.fresh_run("or start a new run from the checkout:")]
         return _unfinished_step(identity, changed, files, context)
     unfinished = _unfinished_users(snapshot, identity, changed)
     unproven = [other for other in unfinished if not proven_unchanged(snapshot, snapshot.latest_starts[other])]
     parts = ", ".join(getattr(exc, "changed_parts", ())) or "unknown"
     shared = ([f"the change also affects {', '.join(unfinished)}, whose last attempt did not finish"
-               + ("; resuming accepts its changed files" if unproven else "")] if unfinished else [])
+               + ("; restore those files before resuming" if unproven and context.source_pinned else
+                  "; resuming accepts its changed files" if unproven else "")] if unfinished else [])
     plan = context.plan     # a committed never-repeat step later on refuses this invalidate (design D8)
+    plan_code = getattr(plan, "code", None)
+    if context.source_pinned:
+        if unproven:
+            return [f"step {identity} was committed with other inputs; changed: {parts}; files: {files}", *shared,
+                    "restore the changed files before resuming; the unfinished attempts share those files:",
+                    context.resume(), *context.fresh_run("or start a new run from the checkout:")]
+        if isinstance(plan, Exception):
+            if plan_code in {"invalidate_coordinator_committed", "lexical_restore_pending_effect_unsafe"}:
+                return [f"step {identity} was committed with other inputs; changed: {parts}; files: {files}", *shared,
+                        f"invalidation is blocked: [{plan_code}] {plan}",
+                        "restore the changed files and resume:", context.resume(),
+                        *context.fresh_run("or start a new run from the checkout:")]
+            no_plan = (_no_plan(plan, context) if plan_code not in {
+                "invalidate_coordinator_committed", "lexical_restore_pending_effect_unsafe"} else [])
+            return [f"step {identity} was committed with other inputs; changed: {parts}; files: {files}", *shared,
+                    *no_plan, *context.fresh_run("or start a new run from the checkout:")]
+        return [f"step {identity} was committed with other inputs; changed: {parts}; files: {files}", *shared,
+                f"to run this step and every later one again ({_REPEAT_WARNING}):",
+                context.command("invalidate", context.run_id, identity), context.resume(),
+                *context.fresh_run("or start a new run from the checkout:")]
     blocked = isinstance(plan, Exception) and getattr(plan, "committed", False)
     return [f"step {identity} was committed with other inputs; changed: {parts}; files: {files}", *shared,
             *(_flag_accepts(context, unproven) if unproven else []), *_plan(context),
@@ -355,11 +387,14 @@ def _timeout_nonpositive(exc, context: _Context) -> list[str]:
                   f"invalidate it and resume ({_REPEAT_WARNING}):",
                   *(context.command("invalidate", context.run_id, name) for name in named), context.resume(),
                   "otherwise:"]
+    source_fix = ("this run uses pinned source, so a checkout edit will not change the timeout; "
+                  "start a new run with the corrected source value" if context.source_pinned else
+                  "when it is written at or before the step in the source and is not an input's :default, edit it: "
+                  "resume then prints the plan and its --accept-changes command")
     return [*lines,
             *context.fresh_run("when the timeout comes from an input, its :default included, start a new run "
                                "with it corrected:"),
-            "when it is written at or before the step in the source and is not an input's :default, edit it: "
-            "resume then prints the plan and its --accept-changes command"]
+            source_fix]
 
 
 def _attempt_process_alive(exc, context: _Context) -> list[str]:

@@ -156,6 +156,39 @@ def test_every_refusal_code_has_recovery_lines(code: str) -> None:
     assert lines and all(line.strip() for line in lines)
 
 
+def test_editable_program_change_does_not_offer_offline_acceptance() -> None:
+    from types import SimpleNamespace
+
+    plan = SimpleNamespace(record="rebased", token="plan-token", costs=(), kept=(), cancelled=(), retired=(),
+                           cut=None, cut_reason="", asked_again=(), waiting=(), unproven=(),
+                           unproven_reasons=(), runs_first=())
+    lines = recovery_lines(_Refusal("resume_program_changed"), run_id="r1", launcher="orchestrator",
+                           workspace="/ws", state_dir=None, header={**HEADER, "source_revision": "sha256:pin"},
+                           plan=plan)
+
+    assert not any("--accept-changes" in line for line in lines)
+    assert any("resume r1" in line for line in lines)
+
+
+@pytest.mark.parametrize(("code", "committed"), [
+    ("invalidate_coordinator_committed", False),
+    ("lexical_restore_pending_effect_unsafe", True),
+])
+def test_editable_divergence_does_not_offer_invalidation_blocked_by_the_plan(code: str, committed: bool) -> None:
+    from types import SimpleNamespace
+
+    blocked = ValueError("blocked by the remaining committed work")
+    blocked.code = code
+    blocked.committed = committed
+    effect = SimpleNamespace(code="effect_input_diverged", identity="step", changed_files=(), changed_parts=())
+    lines = recovery_lines(effect, run_id="r1", launcher="orchestrator", workspace="/ws", state_dir=None,
+                           header={**HEADER, "source_revision": "sha256:pin"},
+                           snapshot=SimpleNamespace(active_commits={"step": object()}, latest_starts={}), plan=blocked)
+
+    assert not any(line.startswith(COMMAND_INDENT) and " invalidate " in line for line in lines)
+    assert not any("--accept-changes" in line for line in lines)
+
+
 def test_a_shared_script_edit_after_invalidating_later_steps_offers_invalidate_that_recovers(tmp_path: Path) -> None:
     write_pipeline(tmp_path)
     run_id = run_id_of(run_pipeline(tmp_path).stderr)

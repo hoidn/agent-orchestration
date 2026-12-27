@@ -164,10 +164,13 @@ def test_pinned_import(tmp_path, monkeypatch):
         resumed = _cli(tmp_path, "resume", run.name)
         assert resumed.returncode == 0, resumed.stderr
         assert _cli(tmp_path, "resume", ordinary.name).returncode == 2
-    bare_accept = _cli(tmp_path, "resume", run.name, "--accept-changes")
-    token_accept = _cli(tmp_path, "resume", run.name, "--accept-changes=plan-00000000-00000000-00000000-00000000")
-    assert bare_accept.returncode == token_accept.returncode == 2
-    assert all("[resume_editable_acceptance]" in result.stderr for result in (bare_accept, token_accept))
+    memo = run / "memo.jsonl"
+    for flag in ("--accept-changes", "--accept-changes=plan-00000000-00000000-00000000-00000000"):
+        before = memo.read_bytes()
+        refused = _cli(tmp_path, "resume", run.name, flag)
+        assert refused.returncode == 2
+        assert "[resume_editable_acceptance]" in refused.stderr
+        assert memo.read_bytes() == before
 
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt"])

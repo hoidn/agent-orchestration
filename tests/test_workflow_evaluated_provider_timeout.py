@@ -201,6 +201,22 @@ def test_nonpositive_map_item_written_in_the_source_continues_by_the_edit(tmp_pa
         == ([], True, 0), lines
 
 
+def test_editable_dynamic_source_timeout_requires_a_fresh_run(tmp_path):
+    root = _workspace(tmp_path, "x")
+    (root / "main.orc").write_text(MAP_OVER.replace("ITEM", "0"), encoding="utf-8")
+    refused = _orchestrator(root, "run", "main.orc", "--provider-externs-file", "providers.json",
+                            "--input", "message=hi", "--input", "limit=5", "--editable")
+    assert refused.returncode == 1 and "[provider_timeout_nonpositive]" in refused.stderr, refused.stderr
+    lines = refused.stderr.splitlines()
+    assert not any("--accept-changes" in line for line in lines)
+    fresh = next(line for line in _printed(lines, "run"))
+
+    (root / "main.orc").write_text(MAP_OVER.replace("ITEM", "6"), encoding="utf-8")
+    rerun = _shell(root, fresh)
+
+    assert rerun.returncode == 0 and _launches(root) > 0, rerun.stderr
+
+
 def test_nonpositive_map_item_from_an_input_continues_by_the_printed_run(tmp_path):
     root = _workspace(tmp_path, "x")
     (root / "main.orc").write_text(MAP_OVER.replace("ITEM", "limit"), encoding="utf-8")
