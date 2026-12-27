@@ -27,6 +27,53 @@
 
 ---
 
+## Integration order for the target change
+
+An ordinary 2.40 call has no `result_mode`. Changing its shape or the
+meaning of an omitted arrow would invalidate the 2.40 recovery evidence.
+Use Task 3 to exercise the writer with private node copies at dispatch.
+Keep the compiler, reader, actual stored programs and checked replays
+unchanged. Replace the private injection with real source cases at the
+cut. The mode-only edit preview also needs the new source semantics.
+
+Review Tasks 4 and 5 in the following parts on the private results branch.
+The first part changes the sole admitted target. Release these parts as
+one change only after all checks pass. No second dialect, permissive
+optional mode on historical nodes or alternate source flag.
+
+1. Integrate declaration origin and strict node checks with the target
+   change, package version, standard library, maintained emitters and
+   direct and imported fixtures. Exercise both program generations
+   through independent decoding. Check dry-run delivery and adapter
+   refusals. Complete the Task 4 tests together with the wrapper,
+   command, agent and replay checks from Tasks 3 and 5.
+2. Exercise the read-only boundary. Use the recorded target for run
+   diagnostics. Test the lock boundary, the browser and terminal
+   controls, host input, REPL, monitor and report. Check both installed
+   versions against the same histories. Run the earlier continuation
+   checks from their own revision.
+3. Preserve independent checks on historical compiler output. Keep the
+   old source hashes, refusals and result pins. First verify real current
+   builds and digests. Only for a historical comparison, project the
+   checked copy back to the former label and checked shape and verify
+   it against the retained expectation. Keep execution, the CI export
+   comparison and new evidence on real programs. Account separately for
+   newly implicit calls and deliberately migrated prompts.
+4. Recheck examples, guidance and machine-readable routes. Repeat the
+   live scenario using the untyped final publisher outside the lead and
+   keep the workers, reviewers and other service turns checked. Verify
+   the generated comparisons, smoke, sample, whole suite, fresh
+   installations and rollback before integrating. Record limitations and
+   explain every intended delta.
+
+An annotated local `archive/` tag pins the reviewed final 2.40 candidate
+(package 0.4.1) during development. Use its actual name for local
+recovery. Retain `v0.2.1` for 2.35–2.39. The next package minor is 0.5.0
+with target 2.41. Local verification confers no publication authority.
+Follow the [release runbook](../release_runbook.md#verify-one-release-candidate)
+before publishing recovery and successor releases. For a public 2.41
+release, align the 2.40 diagnostic with its published recovery tag.
+
 ## File map
 
 Use these shell variables for the paths and scoped commits below. Stage only the listed changes, including new tests. Test snippets show assertions after fixture setup.
