@@ -669,3 +669,19 @@ limits and stop rules above. The original was copied for diagnosis.
 A copy cannot stand in for its original inode. Use a new temporary
 workspace. Count both exercises together, up to three dispatches.
 There are no retries within this check.
+
+The controlled program turn at `822507dbc` used 565 input and 8
+output tokens, no cache, USD 0.00006050. Declining made no call.
+On confirmation the private clone passed inspection, the terminal
+accepted input, then the adapter refused the completion. Count the
+fork submission as one dispatch with unknown usage. The cumulative
+compatibility total is 32 dispatches, 30 metered for USD 0.01143775
+plus two unknowns. No workflow authority was granted to the clone.
+
+The Pi 1.10.0 SDK reproduced the event mismatch offline in a clean
+home with a local synthetic response stream, no login and no calls.
+After cloning the saved synthetic session it emitted one system entry
+before the new user and assistant messages. Its empty content and sole
+`cwd` section described the private working directory. The open-input
+validator rejected that extra entry. Preserve the original prefix and
+accept only that precise, checked working-directory change.
