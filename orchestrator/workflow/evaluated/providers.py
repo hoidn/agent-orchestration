@@ -752,7 +752,7 @@ def _provider_execution_failure(execution):
 
 def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None,
                                  on_progress=None, reviewer=False, restricted_profile=None):
-    slash = node["prompt"].get("slash_command")
+    slash = None if node.get("timing_role") == "monitor" else node["prompt"].get("slash_command")
     input_file = (
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None

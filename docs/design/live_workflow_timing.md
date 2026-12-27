@@ -12,7 +12,8 @@ branch for the second. Both share a durable deadline service under the
 See the [guarded workflow example](../lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work)
 and [admission rules](../../specs/dsl.md#checked-timing-forms-target-240).
 The [periodic review example](../lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals) uses plain text.
-The skill variant below requires separate provider support. Codex 0.180.0
+For a skill result use a [dedicated Codex checker](../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument).
+A skill steer requires separate provider support. Codex 0.180.0
 acknowledged a steer without loading the skill body, so native skill
 steering stays disabled. The [version 1 observation
 group](../../specs/dsl.md#one-call-observation-target-240) remains separate.

@@ -2371,7 +2371,7 @@ include surrounding whitespace or Unicode escapes. The result digest
 covers those exact bytes.
 
 For [every](dsl.md#checked-timing-forms-target-240), the same tool-free
-Pi profile carries the checked String monitor and checker turns. Each visit
+Pi profile carries the checked String prompts of monitor and checker turns. Each visit
 uses the saved observation as untrusted JSON data. The writer enforces the
 Agent's exclusive session, advancing native predecessor, metering, spend
 cap and a timeout of at most 600 seconds per turn. A monitor failure can
@@ -2381,6 +2381,23 @@ the managed Codex profile with exact-turn delivery. The writer offers
 bounded text through the checked delivery channel and waits for evidence
 of acceptance. A headless command or a tool-enabled reviewer requires
 separate admission.
+
+A final checker call may use a bare `/skill:name` and an optional String
+argument. The built-in Codex checker profile `codex-checker-skill.v1`
+requires a dedicated Agent, model and effort. Before any launch the writer
+checks the local skill and any literal argument. At dispatch the adapter
+rechecks the exact bytes, registers the selected skill root and requires
+one enabled catalog entry with the same name and path, no plugins and no
+tool dependencies. Only the native Codex input uses the `$name` mention.
+The writer requires the keyed user item, the separate model-input message
+with the complete skill body, and matching native and live terminal text.
+Each turn gets a fresh UUID. The result is the exact String reply. A native
+mention by itself cannot prove delivery.
+
+Steering with a command requires its own qualified native transport at
+preflight and delivery. Codex 0.180.0 acknowledged both tested forms
+without supplying the skill body to the model. Its skill steering stays
+disabled. No command can use the plain steering channel or simulated keys.
 
 #### Exploratory Pi forks
 

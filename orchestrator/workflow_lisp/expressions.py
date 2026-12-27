@@ -963,6 +963,8 @@ class TimerSpec:
     interval_ms: int
     max_visits: int
     action: str
+    command: str | None = field(
+        default=None, metadata={"json_omit_if_none": True, "semantic_identity_omit_if_none": True})
 
 
 @dataclass(frozen=True)

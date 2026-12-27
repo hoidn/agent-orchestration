@@ -7,7 +7,7 @@ from orchestrator.providers.types import RestrictedProfile, WAIT_PROFILE
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 from .live_interaction import checked_site
-from .live_protocol import text
+from .live_protocol import steer_argument
 from .memo_reducer import _DYNAMIC_INDEX, _inconsistent, _shape, _text
 from .observer import EVIDENCE_LIMIT
 from .timing import LAST_MS, Period, monitor
@@ -59,12 +59,12 @@ def _open(reducer, entry, descriptor):
     prefix = row['source'] + ' / '
     if any(site.startswith(prefix) for site in reducer.latest):
         raise _inconsistent('source started before its timer opened')
-    agents = {agent for _, agent in descriptor.monitor_turns(identity, 1)}
-    for agent in agents:
+    for turn, agent in descriptor.monitor_turns(identity, 1):
+        providers = ('codex', 'codex_metered') if checked_site(turn) == descriptor.checker else ('pi', 'pi_metered')
         allocation = reducer.active.get(agent)
         if (not allocation or allocation.data['effect_class'] != 'agent'
                 or not isinstance(allocation.data['value'], dict)
-                or allocation.data['value'].get('provider') not in ('pi', 'pi_metered')
+                or allocation.data['value'].get('provider') not in providers
                 or agent in reducer.live.profiles or any(turn.data['agent'] == agent for turn in reducer.live.turns.values())):
             raise _inconsistent('timer requires an exclusive fresh tool-free allocation')
     reducer.deadlines.timers[identity] = Period(entry)
@@ -178,7 +178,7 @@ def _settle(reducer, entry, period, descriptor):
     elif ready and not descriptor.target:
         expected = dict(variant='COMPLETED', text=ready.data['text'])
     elif descriptor.target and ready:
-        expected = (dict(variant='EXPIRED') if text(ready.data['text'])
+        expected = (dict(variant='EXPIRED') if steer_argument(descriptor.command, ready.data['text'])
                     else dict(variant='FAILED', code='invalid_steer'))
     else:
         expected = _failure(reducer, period, descriptor)
@@ -202,6 +202,8 @@ def check_turn(reducer, row):
     checked = reducer.site_classes.authority
     match = monitor(checked, row['activation'])
     if not match:
+        if row.get("profile") == RestrictedProfile.CODEX_SKILL_V1:
+            raise _inconsistent("checker profile requires the final checked skill turn")
         for identity, period in reducer.deadlines.timers.items():
             timer = checked.timers[period.opened.data['site']]
             if any(agent == row['agent'] for _, agent in timer.monitor_turns(identity, 1)):
@@ -209,8 +211,10 @@ def check_turn(reducer, row):
         return
     identity, ordinal, agent = match
     period = reducer.deadlines.timers.get(identity)
+    descriptor = checked.timers[checked_site(identity)]
+    profile = RestrictedProfile.CODEX_SKILL_V1 if checked_site(row['activation']) == descriptor.checker else WAIT_PROFILE
     if (not period or not period.active or period.closed or ordinal != len(period.starts)
-            or ordinal in period.ready or row['agent'] != agent or row.get('profile') != WAIT_PROFILE
+            or ordinal in period.ready or row['agent'] != agent or row.get('profile') != profile
             or row['anchor'] is not None or 'service_input' in row):
         raise _inconsistent('monitor lacks the active visit and its dedicated tool-free allocation')
 
@@ -231,16 +235,33 @@ def check_start(reducer, identity, row):
     timer, ordinal, agent = match
     period = reducer.deadlines.timers.get(timer)
     reservation = reducer.live.turns.get((identity, row['attempt']))
+    descriptor = checked.timers[checked_site(timer)]
+    if (checked_site(identity) == descriptor.checker) != ('live_skill' in row['input_parts']):
+        raise _inconsistent('monitor start lacks its checked skill binding')
+    if descriptor.checker == checked_site(identity):
+        _check_skill_start(reducer, row, reservation)
     if (not period or not period.active or period.closed or ordinal != len(period.starts)
             or not reservation or reservation.data['agent'] != agent
             or row['input_parts'].get('visit_snapshot') != period.nonce):
         raise _inconsistent('monitor start requires its exact frozen visit')
 
 
+def _check_skill_start(reducer, row, reservation):
+    parts = row["input_parts"]
+    if canonical_sha256(parts) != row["input_digest"]:
+        raise _inconsistent("checker input does not bind the skill digest")
+    predecessor = reservation.data["predecessor"] if reservation else None
+    if predecessor is not None and reducer.active[predecessor].data["input_parts"].get("live_skill") != parts["live_skill"]:
+        raise _inconsistent("checker skill changed within its native session")
+
+
 def check_proposal(reducer, turn, row):
     identity = _text(row['timer'], 'timer activation')
     period = reducer.deadlines.timers.get(identity)
+    descriptor = reducer.site_classes.authority.timers.get(checked_site(identity))
     if (not period or not period.active or period.closed or row['scope'] is not None
+            or descriptor is None or row.get('command') != descriptor.command
+            or ('command' in row) != (descriptor.command is not None)
             or row.get('version') != 1 or row['nonce'] != period.nonce or period.active.data['target'] != asdict(turn)
             or len(period.starts) not in period.ready or row['payload'] != period.ready[len(period.starts)].data['text']):
         raise _inconsistent('timer steer differs from the ready visit and pinned native target')

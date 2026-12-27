@@ -27,6 +27,7 @@ class Delivery:
     encoded_payload: str
     request_id: str | None
     generation: int | None
+    command: str | None = None
 
     @property
     def payload(self):
@@ -69,6 +70,15 @@ def text(value, limit=MAX_TEXT):
         return len(value.encode("utf-8")) <= limit
     except UnicodeEncodeError:
         return False
+
+
+def steer_argument(command, value):
+    if command is None:
+        return text(value)
+    from orchestrator.contracts.provider_slash import is_provider_slash_command
+    from orchestrator.providers.bundled.live_codex import safe_skill_argument
+
+    return is_provider_slash_command(command) and safe_skill_argument(value)
 
 
 def bounded_json(value):

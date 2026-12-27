@@ -35,7 +35,7 @@ def reconcile_delivery(writer, target, nonce):
         return Decision(nonce, "expired")
     row = state.proposed.data
     delivery = Delivery(target, nonce, row["action"], json.dumps(row["payload"], ensure_ascii=False),
-                        row["request_id"], row["generation"])
+                        row["request_id"], row["generation"], row.get("command"))
     return _reconcile_offer(writer, delivery, state, writer.recovery_attempts[recovery_key])
 
 

@@ -334,6 +334,10 @@ workspace. For [periodic work](lisp_workflow_drafting_guide.md#178-review-a-name
 A closed timer with remaining budget often means the source finished
 before another review could start.
 
+A [separate skill checker](lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
+returns its text with `COMPLETED`. That reply stays with the visit. To
+check a delivery to the worker, look for a steering outcome instead.
+
 Each visit records its scheduled slot and its ordinal among starts.
 Gaps between slots are expected when the reviewer is busy or unavailable.
 An outcome of `null` means settlement is pending. `COMPLETED` records

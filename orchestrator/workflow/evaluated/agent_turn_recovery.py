@@ -107,18 +107,21 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
     pending = snapshot.pending_starts[identity]
     try:
         files = authority.run_files.subroot(Path(pending.data["result_path"]).parent)
-    except FileNotFoundError:       # killed between the `started` append and `mkdir_exclusive`: no receipt, no launch
+    except FileNotFoundError:       # killed between the `started` append and `mkdir_exclusive`
+        if (identity, pending.data["attempt"]) in snapshot.live.bindings:
+            return PendingTurn("unresolved", None, None, "bound turn lacks its attempt directory")
         return PendingTurn("not_dispatched", None, None, "attempt directory never created", quiescent=True)
     try:
         receipt = read_receipt(files)
-        result_present = receipt is not None and receipt.schema not in KEYED_RECEIPT_SCHEMAS and files.exists("result.json")
+        if receipt is None:
+            return PendingTurn("unresolved", None, None, "attempt directory exists without a receipt")
+        result_present = receipt.schema not in KEYED_RECEIPT_SCHEMAS and files.exists("result.json")
     finally:
         files.close()
-    if receipt is not None and (receipt.turn, receipt.attempt, receipt.input_digest) != (
+    if (receipt.turn, receipt.attempt, receipt.input_digest) != (
             identity, pending.data["attempt"], pending.data["input_digest"]):
         raise MemoError("memo_inconsistent", f"receipt of {identity} disagrees with its started reservation")
-    if receipt is not None:
-        _verify_pending_binding(authority, resolved, receipt)
+    _verify_pending_binding(authority, resolved, receipt)
     undispatched = _undispatched(receipt)
     if undispatched is not None:
         return PendingTurn("not_dispatched", receipt, None, undispatched, quiescent=True)
@@ -140,13 +143,13 @@ def _classify_quiescent(authority, pending, workspace, resolved, receipt, result
     if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
         from .live_codex import classify_pending
         return classify_pending(authority, pending, snapshot, resolved, receipt)
-    if resolved.restricted_profile is not None:
+    if resolved.restricted_profile in {RestrictedProfile.PI_JSON_V1, RestrictedProfile.PI_SCOPED_LEAD_V1}:
         return _classify_restricted(authority.run_files, pending, receipt, resolved, marker)
     try:
         live = _captured_live_reply(authority.run_files, pending, receipt)
     except ValueError as exc:
         return PendingTurn("unresolved", receipt, None, f"captured live evidence is contradictory or malformed: {exc}")
-    return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present, live)
+    return _classify_native(first_turn, receipt, resolved, marker, result_present, live)
 
 
 def _classify_restricted(run_files, pending, receipt, resolved, marker):
@@ -220,18 +223,18 @@ def _verify_pending_binding(authority, resolved, receipt: Receipt) -> None:
         raise MemoError("memo_inconsistent", "agent receipt differs from the committed native predecessor")
 
 
-def _undispatched(receipt: Receipt | None) -> str | None:
+def _undispatched(receipt: Receipt) -> str | None:
     """Non-dispatch the receipt alone proves: no child was ever bound, or an earlier resume already proved it."""
-    if receipt is None or receipt.completion == "intent":
+    if receipt.completion == "intent":
         return "no child bound (no `launching` receipt)"
     return "receipt records proven non-dispatch" if receipt.completion == "not_dispatched" else None
 
 
-def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_present, live) -> PendingTurn:
+def _classify_native(first_turn, receipt: Receipt, resolved, marker, result_present, live) -> PendingTurn:
     """After quiescence, project a later exact native completion without its typed result; first turns bootstrap as before."""
     before = None if receipt.position_before is None else NativePosition.from_record(receipt.position_before)
     try:
-        facts = _native_facts(receipt, adapter, marker, before)
+        facts = _native_facts(receipt, resolved, marker, before)
     except NativeStoreError as exc:
         return _uncertain(first_turn, receipt, None, f"native store is unreadable ({type(exc).__name__})")
     if facts is None:
@@ -252,8 +255,9 @@ def _classify_completed(first_turn, receipt, turn, text, result_present, live):
     return _uncertain(first_turn, receipt, turn, "native state advanced, open or uncertain without an intact result")
 
 
-def _native_facts(receipt: Receipt, adapter, marker, before):
+def _native_facts(receipt: Receipt, resolved, marker, before):
     """Read the head, paired completion and optional inline text from the uniquely located native store."""
+    adapter = resolved.adapter
     located = None if receipt.locator is None else adapter.locate(receipt.locator)
     if located is None or located.path is None:
         return None
@@ -261,7 +265,7 @@ def _native_facts(receipt: Receipt, adapter, marker, before):
     if head.locator != receipt.locator:
         return None
     if receipt.schema == TEXT_RECEIPT_SCHEMA:
-        found = agent_turns.correlated_receipt_turn(receipt, adapter, located.path, before)
+        found = agent_turns.correlated_receipt_turn(receipt, resolved, located.path, before)
         return (head, None, None) if found is None else (head, *found)
     return head, adapter.completed_turn(located.path, after=before, prompt_marker=marker), None
 

@@ -350,8 +350,10 @@ uses user-level skills and templates.
   for skills that must run only once. A retry can repeat work left by a
   timed-out command. Check the workspace before resuming a failed call.
 - Native commands keep input closed even with `--chat`. For a typed record,
-  output file or persistent Agent turn, use a
-  [structured provider call](#8-structured-provider-results).
+  output file or ordinary persistent Agent turn, use a
+  [structured provider call](#8-structured-provider-results). A
+  [periodic skill checker](#179-let-a-reviewer-choose-a-skill-argument)
+  has separate admission and a dedicated session.
 
 ## Runtime-Native Authoring Direction
 
@@ -4025,6 +4027,64 @@ missed slots from unfinished work. This review-only action also works for a
 compound source. A steer needs a direct call. See the
 [timing contract](../specs/dsl.md#checked-timing-forms-target-240)
 for the exact restrictions.
+
+### 17.9 Let a reviewer choose a skill argument
+
+Use a separate checker when you want a review back. Keep the skill name
+in the program. Let a reviewer who sees the draft choose the focus. The
+checker receives the argument and its own session history. It cannot
+inspect the writer's workspace or run tools.
+
+Start from [the periodic example](#178-review-a-named-branch-at-intervals)
+in a fresh, trusted workspace with the same `providers.json`. Add this
+small local skill. Keep existing skills in your own workspace intact.
+
+```bash
+mkdir -p .agents/skills/guide-review
+cat > .agents/skills/guide-review/SKILL.md <<'SKILL'
+---
+name: guide-review
+description: Turn a reviewer's focus into one question for the guide's author.
+---
+Return one question that would help the author address the supplied focus.
+SKILL
+```
+
+Keep the declarations above `defworkflow` in `periodic.orc`. Replace the
+entire `defworkflow` through the closing parenthesis of `workflow-lisp`
+with the following.
+
+```lisp
+  (defworkflow run () -> Draft
+    (let* ((reviewer (agent monitor :model "gpt-6-luna" :effort "low"))
+           (checker (agent worker :model "gpt-6-luna" :effort "low")))
+      (parallel
+        ((draft (provider-result worker :prompt (write-guide)
+                                 :model "gpt-6-luna" :effort "low" :timeout-sec 120))
+         (checks (every (ctx draft) :interval "10s" :max 2
+                   (let* ((focus (reviewer (advise) :context ctx)))
+                     (checker /skill:guide-review focus)))))
+        (record Draft :text draft :visits checks)))))
+```
+
+Check the edited file with the same dry run. The reviewer and checker
+use the second slot in sequence. A completed visit returns the checker's
+text in `visits`. The writer receives no instruction. To use a fixed
+argument instead, replace the inner `let*` with
+`(checker /skill:guide-review "Check the rollback step")`. You can also
+omit the argument. To steer an open Codex turn use the
+[plain text action](#178-review-a-named-branch-at-intervals). Codex skill
+steering is unavailable.
+
+Use a dedicated Codex Agent and a unique local name. The skill file
+must be UTF-8, at most 64 KiB, with only the name and description
+metadata shown above. It must have no tool dependencies. Keep the
+argument to one trimmed printable line of at most 8,192 UTF-8 bytes,
+without `/` or `$`. A dry run can reject a bad literal. The adapter
+also checks computed text at dispatch. A changed resource or an
+unverifiable receipt can stop the run. See the
+[managed checker contract](../specs/providers.md#managed-restricted-turns-target-240)
+and the [installed check](plans/2026-12-26-live-provider-compatibility.md#periodic-checker-through-the-public-cli).
 
 ## 18. Effects
 

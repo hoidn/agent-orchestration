@@ -165,14 +165,17 @@ def _timers(timing, allocations):
         timer = branch["timer"]
         prefix = " / ".join(activation) + " / "
         monitors = []
+        checker = None
         for node in _ast_nodes(branch["body"]):
             if node.get("timing_role") == "monitor":
                 turn = prefix + node["site"]
                 (agent,) = allocations.turns[turn]
                 monitors.append((turn, agent))
+                if "slash_command" in node["prompt"]:
+                    checker = turn
         target = prefix + timer["source_turn"] if "source_turn" in timer else None
         result[site] = TimerSite(prefix + timer["source_site"], target, tuple(monitors),
-                                 timer["interval_ms"], timer["max_visits"])
+                                 timer["interval_ms"], timer["max_visits"], timer.get("command"), checker)
     return result
 
 

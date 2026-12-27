@@ -727,7 +727,7 @@ def typecheck_provider_result_expr(
         )
     from .typecheck_agents import typecheck_agent_turn
     slash = isinstance(expr.prompt, ProviderSlashCommand)
-    if slash:
+    if slash and expr.timing_role != "monitor":
         _check_slash_operator(expr, context)
     expr, provisional = bind_compile_time_operands(expr, context=context, recurse=recurse, typed_factory=typed_factory)
     if provisional is not None:

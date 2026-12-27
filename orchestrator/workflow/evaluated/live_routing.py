@@ -12,7 +12,7 @@ from orchestrator.providers.types import Question, RestrictedProfile
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import (REPLY_CONTRACT, REPLY_RESULT, STRING, Delivery, bounded_json,
                             checked_reply, finite_time, question_rows, read_reply, reply_payload, responder_prompt,
-                            scope_selection_key, text)
+                            scope_selection_key, steer_argument, text)
 
 _INTERACTION_LIMIT = 300
 
@@ -308,13 +308,17 @@ class Routes:
         return allow_own_answer and (winner["scope"], winner["generation"]) == (scope, generation)
 
     def offer_steer(self, target, payload, *, scope=None, grant=None, timer=None):
-        if type(payload) is not Steer or not text(payload.nonce, 128) or not text(payload.text):
+        if type(payload) is not Steer or not text(payload.nonce, 128) or not steer_argument(payload.command, payload.text):
             return Decision("", "invalid")
         if timer is None and scope is None and not self.writer.coordinator.context["chat"]:
             return Decision(payload.nonce, "denied")
         if not _valid_target(target):
             return Decision(payload.nonce, "invalid")
         row = self._proposal(target, payload.nonce, "steer", payload.text, None, None, scope)
+        if payload.command is not None:
+            if timer is None:
+                return Decision(payload.nonce, "denied")
+            row["command"] = payload.command
         if timer is not None:
             row["timer"] = timer
         duplicate = self._duplicate(self.writer.snapshot().live, row)
@@ -323,7 +327,8 @@ class Routes:
         channel = self._active(target)
         if channel is None:
             return Decision(payload.nonce, "stale")
-        if "steer" not in channel.capabilities:
+        capability = "skill_steer" if payload.command else "steer"
+        if capability not in channel.capabilities:
             return Decision(payload.nonce, "unavailable")
         return self._enqueue(channel, row, min(channel.deadline, self._now() + _INTERACTION_LIMIT), grant=grant)
 
@@ -349,7 +354,7 @@ class Routes:
             disposition = "won"
             self._record(target, nonce, disposition)
         delivery = Delivery(target, nonce, row["action"], json.dumps(row["payload"], ensure_ascii=False),
-                            row["request_id"], row["generation"])
+                            row["request_id"], row["generation"], row.get("command"))
         self.deliveries[nonce] = (delivery, deadline, grant)
         channel.deliveries.put_nowait(delivery)
         self.writer.call_at(deadline, lambda writer: self._expire_delivery(nonce))
@@ -362,6 +367,11 @@ class Routes:
         if live.actions[delivery.nonce].disposition not in {"won", "proposed"}:
             return False
         _, deadline, grant = self.deliveries[delivery.nonce]
+        if delivery.command and ("skill_steer" not in channel.capabilities
+                or not getattr(self.writer.coordinator.adapter, "supports_skill_steer", lambda *_: False)(
+                    channel._attempt.node, delivery.command)):
+            self._end_delivery(delivery, "expired")
+            return False
         if (self._now() >= deadline or self._active(delivery.target) is not channel
                 or (grant is not None and not self._responder_grant(live, grant, delivery.target, allow_own_answer=True))):
             self._end_delivery(delivery, "expired")

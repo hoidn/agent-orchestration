@@ -30,6 +30,7 @@ class TurnKey:
 class Steer:
     nonce: str
     text: str
+    command: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,7 +440,7 @@ def service_effect(sites, identity, reference, prompt, result, contract, timeout
     return node, operands
 
 
-def preflight_managed(program, *, checked_classes, adapter, interactive):
+def preflight_managed(program, *, checked_classes, adapter, interactive, workspace=None):
     """Refuse unavailable managed modes before any effect can launch."""
     from .effect_inputs import _PreflightRefusal
     managed = checked_classes.authority.managed
@@ -454,5 +455,10 @@ def preflight_managed(program, *, checked_classes, adapter, interactive):
     if checked_classes.authority.timers and (check is None or not hasattr(adapter, 'checked_profile')):
         raise _PreflightRefusal('live_profile_unsupported', 'timers require checked monitor and steering profiles')
     if check is not None:
-        check(program, checked_classes)
+        if any(timer.checker or timer.command for timer in checked_classes.authority.timers.values()):
+            if not hasattr(adapter, "supports_skill_start") or not hasattr(adapter, "supports_skill_steer"):
+                raise _PreflightRefusal("live_profile_unsupported", "skill actions require distinct native capabilities")
+            check(program, checked_classes, workspace=workspace)
+        else:
+            check(program, checked_classes)
     return True

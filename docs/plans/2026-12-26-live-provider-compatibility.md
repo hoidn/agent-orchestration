@@ -749,3 +749,48 @@ tokens. At frozen prices they total USD 0.00013770. Cumulative
 compatibility traffic is 36 dispatches, 34 metered for USD 0.01170095
 plus two unknowns. This checks the mechanism and grants no general
 claim about predicate judgment.
+
+### Periodic checker through the public CLI
+
+The coordinator authorizes one synthetic CLI run of at most two
+Codex 0.180.0 turns with ChatGPT subscription login. Use only
+`gpt-6-luna` at low effort with the restricted skill profile on the
+host. The bound is USD 0.01 in priced tokens, two provider slots,
+no chat, no retries and 250 seconds for visits. One branch waits on
+a local marker. The other uses `every` with a 300 ms interval, a
+separate checker, one fixed skill and one short argument. Give the
+model no tools, repository content or task data. Only the synthetic
+skill body contains the expected reply. Check the new request key
+and predecessor on the second turn. Remove the skill before replay.
+
+A failed or incomplete attempt counts. Stop on mismatch or usage
+limit. Keep raw records private. No active-turn skill steer, second
+provider or quality comparison is authorized by this check. The
+installed catalog check and readback of the two saved skill turns
+required zero model calls. The readback used the original byte prefix
+verified by its saved hash for the earlier turn. Both passed and
+rejected a different path, argument or digest. The stand-in harness
+initially waited for the wrong journal event. After correcting that
+name it verified two visits and replay without the local skill or
+native store.
+
+At `2a03e37dc` both visits completed on the installed Codex 0.180.0
+checker. Each returned the marker supplied only in the skill body.
+Two distinct request keys, the exact predecessor and one native
+thread with two closed turns agreed. The report and journal agreed
+on both completed visits. After removal of the skill, replay retained
+the journal, native bytes and output without a dispatch. The preceding
+dry run made no calls. The separate stand-in replay also removed the
+native history. The source was a local command. This demonstrates a
+separate checker on the selected profile. No active-turn skill steer
+or unrestricted command is qualified.
+
+| Checker call | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh | 2,035 | 14 | 7,296 | 0 | 0.00028346 |
+| Same checker, new request | 142 | 14 | 9,328 | 0 | 0.00011448 |
+| Both | 2,177 | 28 | 16,624 | 0 | 0.00039794 |
+
+This allowance is closed. Cumulative compatibility traffic is 38
+dispatches, 36 metered for USD 0.01209889 plus two interruptions
+of unknown cost.

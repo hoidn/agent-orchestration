@@ -1320,7 +1320,8 @@ when reached through a helper. A workflow may use observation and scoped leads
 in separate sequential expressions. Managed provider calls under a lead,
 including sequential calls reached through helpers, accept omitted or explicit
 `:delivery :composed`. The checker refuses `:two-turn`, `:phased` and native
-slash commands in that extent.
+slash commands on those managed provider calls. See the separate
+[periodic checker position](#checked-timing-forms-target-240).
 
 `(parallel ((NAME [:workspace PATH] BODY) ...) JOIN)` evaluates ordered named
 branches. A branch body can include sequential work, helper invocations and
@@ -1381,7 +1382,17 @@ sources permit observation. The visit returns String locally. The pure join
 sees `List[std/timing/VisitOutcome]`, carrying ordinal, slot and the checked
 outcome union. The reader verifies sibling identity, monitor ownership and
 the visit and action sites. The context is confined to the visit's monitor
-arguments. Slash commands require separate admission.
+arguments.
+
+Only the final action of a visit can request a native command.
+`(CHECKER /skill:name [ARG])` starts a separate read-only Agent turn and
+returns its exact String reply. The checker has its own allocation.
+`(steer SOURCE /skill:name [ARG])` requires independent native steering
+support for the exact attempt. The brackets indicate an optional pure
+String expression. In each form an authored bare token selects the
+command. Neither generated text nor a quoted string can select it.
+Reject unsupported modes before dispatch. See the
+[profile and delivery rules](providers.md#managed-restricted-turns-target-240).
 
 The first slot falls one interval after the source branch enters. Slots
 remain fixed across source retries. Skip missed slots, overlapping visits,

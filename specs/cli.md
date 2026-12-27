@@ -1292,11 +1292,14 @@ authority, memo, attempts or views, in this order:
     conclusively missing/invalid result closes
     `failed agent_turn_result_invalid` during continuation (exit `1`); a
     subsequent resume refuses that failure at preflight (exit `2`);
-    `not_dispatched` (no `launching` receipt, or a stopped group and an
-    adapter-proven unchanged predecessor head) closes the attempt `failed`
-    and allocates the next one; `unresolved` refuses `agent_turn_unresolved`
-    after the agent's first committed turn and takes the bootstrap path
-    before it. Bootstrap is admitted at preflight without writing and executed
+    `not_dispatched` closes the attempt `failed` and allocates the next one.
+    It requires an absent attempt directory and no live binding, an intact
+    receipt recording `intent` or `not_dispatched`, or a stopped group and
+    adapter-proven unchanged predecessor head. An existing pending attempt
+    directory without its receipt refuses `agent_turn_unresolved`. A live
+    binding without its attempt directory also refuses. The usual first-turn
+    bootstrap can handle native uncertainty when an intact receipt binds the
+    pending attempt. Bootstrap is admitted at preflight without writing and executed
     under the writer lock before the next `started`: the old candidate's
     receipt becomes `abandoned` and `abandoned.json` is written, the attempt is
     closed `failed agent_bootstrap_restarted` if still pending (never twice

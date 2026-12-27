@@ -240,8 +240,10 @@ def test_operator_service_requires_committed_program_turn_scope_and_predecessor(
     operator = {**TURN, "site": f"{SCOPE} / operator[*]", "activation": CHAT}
     with pytest.raises(MemoError, match="predecessor"):
         reduce_memo(_raw([*rows, _reservation(operator, anchor={"scope": LEAD}, agent=ALLOC)]), sites)
-    assert reduce_memo(_raw([*rows, _reservation(operator, anchor={"scope": LEAD}, agent=ALLOC,
-                                               predecessor=ordinary)]), sites).live.turns
+    reservation = _reservation(operator, anchor={"scope": LEAD}, agent=ALLOC, predecessor=ordinary)
+    assert reduce_memo(_raw([*rows, reservation]), sites).live.turns
+    with pytest.raises(MemoError):
+        reduce_memo(_raw([*rows, {**reservation, "profile": "codex-checker-skill.v1"}]), sites)
 
 
 def test_invalidation_preflight_leaves_journal_unchanged(tmp_path):
@@ -396,9 +398,29 @@ def test_scope_binds_exact_checked_operand(tmp_path, via_helper):
     for identity in (a, b):
         descriptor = {**_alloc_commit()["value"], "identity": identity, "provider": "probe-provider"}
         rows += [_started(identity), _committed(identity, value=descriptor, effect_class="agent")]
-    reduce_memo(_raw([*rows, _row("live_scope_entered", scope=scope, agent=a)]), sites)
+    entered = _row("live_scope_entered", scope=scope, agent=a)
+    reduce_memo(_raw([*rows, entered]), sites)
+    with pytest.raises(MemoError):
+        reduce_memo(_raw([*rows, {**entered, "profile": "codex-checker-skill.v1"}]), sites)
     with pytest.raises(MemoError, match="checked lexical allocation"):
         reduce_memo(_raw([*rows, _row("live_scope_entered", scope=scope, agent=b)]), sites)
+
+
+@pytest.mark.parametrize("kind", ["ordinary", "responder"])
+def test_checker_profile_only_on_checked_skill_turn(kind):
+    rows = _prefix()
+    sites = SITES
+    if kind == "ordinary":
+        site = f"{ROOT} / ordinary"
+        sites = {**SITES, site: "agent_turn"}
+        turn = {**TURN, "site": site, "activation": site}
+        rows = rows[:4]
+        reservation = _reservation(turn, agent=ALLOC)
+    else:
+        reservation = _service(rows)[len(rows)]
+    reduce_memo(_raw([*rows, reservation]), sites)
+    with pytest.raises(MemoError):
+        reduce_memo(_raw([*rows, {**reservation, "profile": "codex-checker-skill.v1"}]), sites)
 
 
 @pytest.mark.parametrize("operator", [False, True])
