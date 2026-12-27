@@ -75,6 +75,11 @@ def bounded_count(limit: int):
     return count
 
 
+def _add_provider_slots(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument('--provider-slots', type=int, choices=range(1, 5), default=3,
+                        help='Maximum concurrent managed provider calls for this invocation (default 3)')
+
+
 def _add_retry(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--max-retries',
@@ -382,6 +387,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Path to a Workflow Lisp .orc source file'
     )
     _add_run_options(run_parser)
+    _add_provider_slots(run_parser)
     _add_snapshots(run_parser)
     _add_frontend_flags(run_parser)
     _hide_flags(run_parser, HIDDEN_RUN_FLAGS)
@@ -609,6 +615,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Canonical absolute runtime root matching the persisted run binding'
     )
     _add_retry(resume_parser)
+    _add_provider_slots(resume_parser)
     resume_parser.add_argument(
         '--summary-mode',
         choices=['async', 'sync'],

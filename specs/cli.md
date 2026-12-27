@@ -2291,6 +2291,15 @@ managed transport headless and enables owner commands. `--no-chat` closes
 owner input for the current invocation, including direct socket submissions.
 Checked responder turns still run.
 
+`run` and `resume` accept `--provider-slots N` for managed provider calls.
+Choose an integer from 1 through 4. The default is 3. Each invocation
+shares its limit across nested work and services, subject to any lower
+adapter ceiling. With an active lead and at least two slots, one slot
+is reserved for services. A running responder counts toward the total
+and already occupies the reservation. Map worker limits apply separately.
+The flag belongs to the invocation and leaves program and effect identities
+unchanged.
+
 Read `orchestrator report --run-id RUN --format json` in the run's workspace.
 Use the exact `key` from [run.live](observability.md#managed-live-controls-target-240).
 When using a custom state directory, pass `--runs-root DIR` to `report`

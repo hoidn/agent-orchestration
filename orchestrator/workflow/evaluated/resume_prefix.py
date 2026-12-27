@@ -56,6 +56,8 @@ def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
     refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
     snapshot, prefix = checked_resume_prefix(authority, inputs, run_id=run_id, workspace=workspace,
         provider_io=provider_io, site_classes=site_classes, confined=confined, snapshot=snapshot)
+    from .timing import check_pending
+    check_pending(snapshot)
     if authority.accept_changes and not authority.plan_accepted:
         _require_changes_to_accept(snapshot, prefix, workspace)
     commits = sorted(snapshot.active_commits.values(), key=lambda entry: entry.offset)
@@ -136,6 +138,8 @@ def _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io
         return Prefix()
     prefix = discover_prefix(authority, snapshot, inputs=inputs, run_id=run_id, provider_io=provider_io)
     _validate_discovered_prefix(authority, prefix, snapshot, workspace, defer_parallel_fault=True, confined=confined)
+    from .timing import check_pending
+    check_pending(snapshot)
     run_ref_obligations = []
     for reached in prefix.commits:
         if reached.node['class'] == 'run_ref' and (reached.identity, reached.commit.data['attempt']) not in snapshot.settlements:

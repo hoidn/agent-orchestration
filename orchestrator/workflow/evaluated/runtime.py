@@ -127,6 +127,7 @@ def execute_pure_run(
     chat: bool = False,
     interactive: bool = False,
     public_live: bool = False,
+    provider_slots: int = 3,
 ) -> tuple[int, Any]:
     """Evaluate the checked table and persist its terminal outcome under its writer lock.
 
@@ -158,12 +159,12 @@ def execute_pure_run(
         before = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files, authority=authority)
         if before.terminal is not None and before.terminal.data["outcome"] == "completed":
             return _checked_completed_run(authority, before)
-        if not expire_host_input and (before.live.turns or before.live.scopes):
-            raise effect_inputs._PreflightRefusal('live_resume_required', 'saved managed interaction requires resume')
+        if not expire_host_input:
+            _require_fresh_invocation(before)
 
         handler = _execution_handler(serial, authority, inputs, run_id, workspace, provider_io,
             checked_site_classes, run_files, workspace_files, stream_output, serial.warnings,
-            confined, chat, interactive, public_live)
+            confined, chat, interactive, public_live, provider_slots)
         try:
             value = evaluate_closed_program(
                 authority.program,
@@ -199,9 +200,16 @@ def execute_pure_run(
             run_files.close()
 
 
+def _require_fresh_invocation(snapshot):
+    if snapshot.deadlines.settled:
+        raise effect_inputs._PreflightRefusal('timing_resume_required', 'saved elapsed deadlines require resume')
+    if snapshot.live.turns or snapshot.live.scopes:
+        raise effect_inputs._PreflightRefusal('live_resume_required', 'saved managed interaction requires resume')
+
+
 def _checked_completed_run(authority, snapshot):
     value = snapshot.terminal.data["value"]
-    if snapshot.live.turns or snapshot.live.scopes:
+    if snapshot.live.turns or snapshot.live.scopes or snapshot.deadlines.settled:
         from .replay import discover_prefix
         prefix = discover_prefix(authority, snapshot)
         if not prefix.halted or canonical_sha256(prefix.value) != canonical_sha256(value):
@@ -231,11 +239,11 @@ def _execution_failed(authority, checked_sites, exc, on_error, confined):
 
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
-                       confined=None, chat=False, interactive=False, public_live=False):
+                       confined=None, chat=False, interactive=False, public_live=False, provider_slots=3):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
-    if not has_parallel(authority.program):
+    if not has_parallel(authority.program) and not site_classes.authority.timing_sites:
         return handle
     prefix = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     managed = has_managed(authority.program)
@@ -249,7 +257,7 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
                                           adapter=adapter, interactive=interactive)
     coordinator = ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
-        confined=confined, chat=chat, interactive=interactive),
+        confined=confined, chat=chat, interactive=interactive, provider_capacity=provider_slots),
         frontiers=(reached.identity for reached in prefix.frontiers), host_provider_warnings=host_provider_warnings,
         managed=managed, adapter=adapter)
     if managed:
@@ -278,6 +286,7 @@ def execute_pure_resume(
     chat: bool = False,
     interactive: bool = False,
     public_live: bool = False,
+    provider_slots: int = 3,
 ) -> tuple[int, Any]:
     """Replay committed effects before allowing resume to repair or continue.
 
@@ -328,7 +337,7 @@ def execute_pure_resume(
     result = execute_pure_run(
         authority, inputs, run_id=run_id, workspace=workspace, provider_io=provider_io,
         stream_output=stream_output, confined=confined, expire_host_input=True, on_error=on_error, chat=chat,
-        interactive=interactive, public_live=public_live,
+        interactive=interactive, public_live=public_live, provider_slots=provider_slots,
     )
     if result[0] == 0:
         from .run_ref import retry_evaluated_cleanup
@@ -350,7 +359,7 @@ def _persist_completed_terminal(
     value: Any,
 ) -> tuple[int, Any]:
     after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
-    if after.pending_starts or after.unsettled_coordinators:
+    if after.pending_starts or after.unsettled_coordinators or after.deadlines.pending:
         message = "evaluation returned with an unsettled effect"
         logger.error("[memo_inconsistent] %s", message)
         return 1, None
@@ -379,7 +388,7 @@ def _append_failed_terminal_if_clear(
         snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     except (MemoError, OSError, ValueError):
         return
-    if snapshot.pending_starts or snapshot.unsettled_coordinators or snapshot.terminal is not None:
+    if snapshot.pending_starts or snapshot.unsettled_coordinators or snapshot.deadlines.pending or snapshot.terminal is not None:
         return
     append_record(
         authority.memo_path,

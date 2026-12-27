@@ -63,7 +63,8 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
     records = rebased_records(raw, _unscanned(raw))
     earlier = _lineage_tables(path.parent, records, site_classes, run_files) if records else ()
     if authority is None and any(
-            getattr(getattr(table, "authority", None), "scope_origins", None) for table in (site_classes, *earlier)):
+            getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites)
+            for table in (site_classes, *earlier)):
         authority = _load_live_authority(path.parent, raw, site_classes, run_files)
     return reduce_memo(raw, site_classes, earlier, run=path.parent.name, authority=authority)
 
@@ -187,7 +188,8 @@ def _checked_writer_context(path, run_files, authority):
 def _preflight_live_append(authority, kind: str, encoded: bytes) -> None:
     sites = _site_table(authority.run_root, authority.program.digest, lambda: authority.program)
     earlier = earlier_tables(authority)
-    if not kind.startswith("live_") and not any(table.authority.managed or table.authority.scope_origins
+    if not kind.startswith(("live_", "timing_")) and not any(
+            table.authority.managed or table.authority.scope_origins or table.authority.timing_sites
             for table in (sites, *earlier)):
         return
     raw = _read_bytes(authority.memo_path, authority.run_files)
@@ -312,6 +314,8 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
         guard_confined_invalidation(checked_authority, snapshot, chosen.offset)
     from .memo_reducer_live import check_cut
     check_cut(snapshot.live, snapshot.active_commits, chosen.offset, snapshot.unsettled_coordinators)
+    from .memo_reducer_timing import check_cut as check_deadline_cut
+    check_deadline_cut(snapshot.deadlines, chosen.offset)
     from .memo_reducer_observer import check_snapshot_cut
     check_snapshot_cut(snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix

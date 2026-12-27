@@ -14,7 +14,7 @@ from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import _ast_nodes, _effect_value_children
 
 from .calls import call_environment, call_result
-from .live_interaction import LiveSiteClasses, SiteAuthority
+from .live_interaction import LiveSiteClasses, SiteAuthority, checked_site
 from .values import (
     BindingEvaluator,
     EvaluatedValue,
@@ -398,6 +398,14 @@ class _Machine:
         local = environment.extend(node["param"], state)
         result = self._body(exhausted, local, owner, activation, loops)
         return self._coerce_result(result, node["result"], exhausted)
+
+    def _deadline(self, site, activation, loops):
+        """Instantiate the checked negative edge under the current call and loop frames."""
+        prefix = self._identity(activation) + " / "
+        frame = checked_site(prefix)
+        if not site.startswith(frame):
+            raise ValueError("deadline belongs to another call frame")
+        self.effect_handler.deadline(prefix + self._instantiate(site[len(frame):], loops))
 
     def _continue(self, node, environment, owner, activation, loops):
         state = self._value(node["args"][0], environment, owner, activation, loops)

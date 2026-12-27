@@ -202,15 +202,18 @@ class _Lenient:
     def __init__(self, discovery: _Discovery) -> None:
         self.discovery, self.parallel_map, self.why = discovery, discovery.parallel_map, {}
         self.parallel_group = discovery.parallel_group
+        self.deadline = discovery.deadline
+        self.lead_scope = discovery.lead_scope
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=()):
         snapshot = self.discovery.snapshot
         row = snapshot.active_commits.get(identity) or snapshot.pending_starts.get(identity)
         if row is not None and snapshot.lineage.class_at(row.offset, identity) != node["class"]:
             self.why[identity] = f"it is a {node['class']} step in the edited program"
             raise MissingCommit(identity)                           # condition 1: a site of the same class
         try:
-            return self.discovery(node, operands, identity, owner, reader, launch_workspace=launch_workspace)
+            return self.discovery(node, operands, identity, owner, reader, launch_workspace=launch_workspace,
+                                  lead_route=lead_route)
         except ValueError as exc:         # MemoError, and HostInputError for the host payload check
             detail = _not_reusable(exc)
             if detail is None:
@@ -247,6 +250,8 @@ def _cut(planning, snapshot, inputs, workspace, provider_io, known=None):
     except (MissingCommit, PureExprEvaluationError):
         pass        # evaluation stops at the first effect it cannot reuse; a pure fault is the strict pass's to report
     discovery = lenient.discovery
+    if snapshot.deadlines.settled.keys() - discovery.prefix.deadlines:
+        raise PlanRefusal("memo_inconsistent", "the edited program no longer reaches a recorded deadline")
     new = [item.identity for item in discovery.prefix.frontiers if item.identity not in snapshot.latest_starts]
     unreached = ("the edited program runs " + ", ".join(new) + " before it") if new else \
         "the edited program does not reach it next"
@@ -406,6 +411,8 @@ def _refuse(authority, snapshot, candidate, cut, cancelled, retired, written) ->
                           f"turn or phased provider: {', '.join(coordinators)}", coordinators[0], coordinators=coordinators)
     from .memo_reducer_observer import check_snapshot_cut
     check_snapshot_cut(snapshot, cut)
+    from .memo_reducer_timing import check_cut
+    check_cut(snapshot.deadlines, cut)
     from .agent_guards import check_invalidation_suffix
     from .run_ref import guard_confined_invalidation
     check_invalidation_suffix(snapshot, next(entry for entry in snapshot.entries if entry.offset == cut),

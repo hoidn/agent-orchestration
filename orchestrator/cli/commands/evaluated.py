@@ -293,7 +293,7 @@ def chat_flags(flag) -> tuple[bool, bool]:
     return flag is not False, flag is True
 
 
-def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = DEFAULT_DELAY_MS, snapshots: Path | None = None) -> int:
+def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = DEFAULT_DELAY_MS, snapshots: Path | None = None, provider_slots: int = 3) -> int:
     """Rebuild and compare before loading the stored program, pins or memo.
 
     `terminal_lines` (the command line sets it) prints progress, recovery lines and the result;
@@ -320,7 +320,7 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
             plan_for=lambda exc: _divergence_plan(exc, planned, inputs, workspace, provider_io),
             spend_cap_usd=max_cost_usd, retry_policy=(max_retries, retry_delay_ms), snapshot_root=snapshots,
             run_id=run_root.name, workspace=workspace, provider_io=provider_io, stream_output=stream_output,
-            chat=chat, interactive=interactive)
+            chat=chat, interactive=interactive, provider_slots=provider_slots)
         return exit_code
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
@@ -455,6 +455,7 @@ def run_evaluated_workflow(
                     spend_cap_usd=getattr(args, "max_cost_usd", None),
                     retry_policy=retry_policy(getattr(args, "max_retries", None), getattr(args, "retry_delay", None)),
                     snapshot_root=getattr(args, "snapshots", None),
+                    provider_slots=getattr(args, "provider_slots", 3),
                     run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
