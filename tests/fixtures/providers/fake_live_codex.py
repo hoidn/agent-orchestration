@@ -142,10 +142,7 @@ class AppServer:
             assert name == "$" + self.skill.parent.name
             log["skill"] = ["/skill:" + name[1:], argument]
         request_log(log)
-        self.event("task_started")
-        reply(req, {"turn": {"id": self.turn, "status": "inProgress"}})
-        self.notice("turn/started", turn={"id": self.turn, "status": "inProgress"})
-        self.user(start["clientUserMessageId"], prompt)
+        self.open_turn(req, start["clientUserMessageId"], prompt)
         if self.checker and self.plan.get("skill_fault") != "missing":
             body = self.skill.read_text()
             if self.plan.get("skill_fault") == "changed":
@@ -156,6 +153,21 @@ class AppServer:
                         internal_chat_message_metadata_passthrough={"turn_id": self.turn})
         for index, method in enumerate(self.plan.get("requests", []), start=1):
             self.ask(index, method)
+
+    def open_turn(self, req, key, prompt):
+        self.event("task_started")
+        scenario = self.plan.get("failure")
+        turn = {"id": self.turn, "status": "inProgress", "items": []}
+        conflicting = {"items": [self.final_item("contradictory embedded reply")]}
+        started = {**turn, **(conflicting if scenario == "start-response-items" else {})}
+        if scenario == "start-response-missing-items":
+            del started["items"]
+        reply(req, {"turn": started})
+        emit({"method": "turn/started", "params": {"threadId": self.thread,
+              "turn": {**turn, **(conflicting if scenario == "started-items" else {})}}})
+        self.user(str(uuid4()) if scenario == "wrong-key" else key, prompt)
+        if scenario == "duplicate-user":
+            self.user(key, prompt)
 
     def progress(self):
         self.notice("item/completed", item={"type": "reasoning", "id": str(uuid4()),
@@ -240,11 +252,14 @@ class AppServer:
         self.notice("thread/tokenUsage/updated", tokenUsage={"total": {
             "inputTokens": 12 * factor, "cachedInputTokens": 2 * factor, "outputTokens": 3 * factor}})
 
+    def final_item(self, text):
+        return {"type": "agentMessage", "id": str(uuid4()), "text": text, "phase": "final_answer"}
+
     def complete(self):
         text = "checked" if self.checker else json.dumps(self.plan.get("result", "done"))
-        final_id = str(uuid4())
-        self.item({"type": "agentMessage", "id": final_id, "text": text, "phase": "final_answer"},
-                  {"type": "AgentMessage", "id": final_id, "content": [{"type": "Text", "text": text}],
+        final = self.final_item(text)
+        self.item(final,
+                  {"type": "AgentMessage", "id": final["id"], "content": [{"type": "Text", "text": text}],
                    "phase": "final_answer"})
         pause({"pause": self.plan.get("pause_terminal")})
         self.usage()
@@ -253,6 +268,55 @@ class AppServer:
             emit(self.steer_reply)
         terminal = str(uuid4()) if self.plan.get("crossed_terminal") else self.turn
         self.notice("turn/completed", turn={"id": terminal, "status": "completed", "error": None})
+
+    def fail(self, scenario):
+        pause({"pause": self.plan.get("pause_terminal")})
+        self.usage()
+        if scenario == "mixed-final":
+            self.notice("item/completed", item=self.final_item("contradictory final reply"))
+        if scenario == "crossed-progress":
+            self.notice("turn/diff/updated", turnId=str(uuid4()), diff="")
+        error = {"message": "private overload detail", "codexErrorInfo":
+                 "rateLimitExceeded" if scenario == "limit" else "serverOverloaded"}
+        notice = {"threadId": self.thread, "turnId": self.turn, "error": error, "willRetry": False}
+        if scenario == "crossed-error":
+            notice["turnId"] = str(uuid4())
+        if scenario in {"retrying", "null-retry"}:
+            notice["willRetry"] = True if scenario == "retrying" else None
+        if scenario != "missing":
+            emit({"method": "error", "params": notice})
+        if scenario == "duplicate-error":
+            emit({"method": "error", "params": notice})
+        self.fail_terminal(scenario, error)
+        if scenario == "late":
+            self.usage()
+        if scenario == "torn":
+            print('{"method":', end="", flush=True)
+        if scenario == "hang":
+            wait_for(Path("release-exit"))
+        if scenario == "live-descendant":
+            subprocess.Popen([sys.executable, "-c", "from time import sleep; sleep(4)"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return int(scenario == "nonzero-exit")
+
+    def fail_terminal(self, scenario, error):
+        terminal = {"threadId": self.thread, "turn": {"id": self.turn, "status": "failed",
+                    "items": [], "itemsView": "notLoaded", "error": error}}
+        if scenario == "crossed-terminal":
+            terminal["turn"]["id"] = str(uuid4())
+        if scenario == "crossed-outer":
+            terminal["turnId"] = str(uuid4())
+        if scenario == "mismatched-error":
+            terminal["turn"]["error"] = {**error, "message": "other overload detail"}
+        if scenario in {"interrupted", "completed"}:
+            terminal["turn"]["status"] = scenario
+        if scenario == "embedded-item":
+            terminal["turn"]["items"] = [self.final_item("contradictory final reply")]
+        if scenario == "missing-items-view":
+            del terminal["turn"]["itemsView"]
+        if scenario in {"full", "summary", "null-view"}:
+            terminal["turn"]["itemsView"] = None if scenario == "null-view" else scenario
+        emit({"method": "turn/completed", "params": terminal})
 
 
 def pause(plan):
@@ -308,9 +372,12 @@ def main():
             if plan.get("progress"):
                 server.progress()
             pause(plan)
-        while server.pending or server.steers < plan.get("steers", 0):
+        failure = plan.get("failure")
+        while failure != "unanswered" and (server.pending or server.steers < plan.get("steers", 0)):
             message = read()
             (server.on_steer if "method" in message else server.on_reply)(message)
+        if failure:
+            return server.fail(failure)
         server.complete()
         while sys.stdin.readline():
             raise AssertionError("unexpected input after completion")

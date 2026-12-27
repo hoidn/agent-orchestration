@@ -2520,3 +2520,21 @@ cleanup notice or successful turn alone gives no delivery proof. Recovery
 of a managed Agent checks retained native evidence against the original
 action and its reservation. An unproved action leaves the attempt
 pending. The profile does not grant a lead scope or owner control.
+
+A fresh managed direct Codex worker can settle with `provider_exit_nonzero`
+after a confirmed server overload. The bridge binds the turn-start response
+to the launched thread. The start notification, keyed user item, single
+`error` with `willRetry: false` and `codexErrorInfo: "serverOverloaded"`, and
+matching failed completion identify that same turn. The failed completion
+carries no loaded items (`items: []`, `itemsView: "notLoaded"`). The server
+must close stdout without further events and exit successfully. The writer
+verifies the private receipt and distinct bridge exit, joined I/O and process
+cleanup, and acknowledged question replies. The receipt retains only binding
+identifiers and the allowlisted code. Observed usage remains partial.
+
+Ordinary [retry rules](#retry-inside-a-run) still govern a settled failure, including the
+retry budget, spend cap, process visibility and acknowledged operator input.
+An ambiguous transport, unanswered question or uncertain delivery remains
+pending. Agent, checker and responder turns do not use this overload path.
+Recovery cannot settle a direct failure from captured output. Closed stand-ins
+have exercised this path. Installed Codex overload behavior is unverified.

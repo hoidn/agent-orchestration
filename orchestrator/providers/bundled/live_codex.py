@@ -72,6 +72,8 @@ _USAGE_FIELDS = {
     "cacheWriteInputTokens": "cache_write_input_tokens",
 }
 _SANDBOX_TYPES = {"danger-full-access": "dangerFullAccess", "read-only": "readOnly"}
+OVERLOAD_EXIT = 65
+OVERLOAD_CODE = "serverOverloaded"
 _TOOL_TYPES = {
     "commandExecution": "command_execution", "mcpToolCall": "mcp_tool_call",
     "collabAgentToolCall": "collab_tool_call", "webSearch": "web_search",
@@ -598,15 +600,20 @@ class _SteerCall:
 
 
 class _ManagedTurn(_Turn):
-    def __init__(self, rpc, args, thread_id, turn_id, opening):
+    def __init__(self, rpc, args, thread_id, turn_id, opening, *, confirm_overload=False):
         super().__init__(thread_id, turn_id, args.key, resumed=args.thread is not None)
         self.rpc, self.opening = rpc, opening
         self.questions, self.server_calls = {}, {}
         self.steers, self.steer_responses = {}, {}
         self.client_request_id = 3
+        self.confirm_overload = confirm_overload
+        self.overload = None
+        self.server_eof = False
 
     def server(self, frame):
         try:
+            if self.overload is not None and (self.complete or "id" in frame or frame.get("method") != "turn/completed"):
+                raise AppServerConflict("unexpected managed Codex frame after an overload")
             if "method" not in frame:
                 return self.steer_response(frame)
             method = _identity(frame["method"])
@@ -624,6 +631,12 @@ class _ManagedTurn(_Turn):
         return self.question(method, rpc_id, params)
 
     def notice(self, method, row):
+        if self.overload is not None:
+            return self._failed_completion(row)
+        if self.confirm_overload:
+            self._check_overload_context(method, row)
+            if self.confirm_overload and method == "error":
+                return self._overload_notice(row)
         if method == "serverRequest/resolved":
             self._require_context(row, turn=False)
             call_id = self.server_calls.get(_rpc_id(row.get("requestId")))
@@ -638,6 +651,47 @@ class _ManagedTurn(_Turn):
             _emit("orc.turn", native_turn=self.turn_id)
         elif method == "turn/completed":
             _emit("orc.closed")
+
+    def _check_overload_context(self, method, row):
+        if row.get("threadId", self.thread_id) != self.thread_id or row.get("turnId", self.turn_id) != self.turn_id:
+            self.confirm_overload = False
+            return
+        if method == "turn/started":
+            self.confirm_overload = _in_progress(_object(row.get("turn")))
+        elif method.startswith("turn/"):
+            self.confirm_overload = (method in {"turn/diff/updated", "turn/plan/updated"}
+                                     and row.get("threadId") == self.thread_id and row.get("turnId") == self.turn_id)
+
+    def _overload_notice(self, row):
+        self._require_context(row)
+        error = _object(row.get("error"))
+        message = error.get("message")
+        if (not self.started or not self.user_seen or self.final is not None or self.complete
+                or row.get("willRetry") is not False or error.get("codexErrorInfo") != OVERLOAD_CODE
+                or not _wire_text(message, _MAX_FRAME) or not message.strip()
+                or error.get("misalignment") is not None
+                or error.keys() - {"message", "codexErrorInfo", "additionalDetails", "misalignment"}
+                or not isinstance(error.get("additionalDetails"), (str, type(None)))):
+            raise AppServerConflict("managed Codex overload is not a settled turn error")
+        self.overload = error
+
+    def _failed_completion(self, row):
+        self._require_context(row, turn="turnId" in row)
+        turn = _object(row.get("turn"))
+        if (turn.get("id") != self.turn_id or turn.get("status") != "failed"
+                or turn.get("error") != self.overload or turn.get("items") != []
+                or turn.get("itemsView") != "notLoaded"):
+            raise AppServerConflict("managed Codex failed completion differs from the overload")
+        self.complete = True
+
+    def finish(self):
+        if self.overload is None:
+            return super().finish()
+        if not self.complete or not self.server_eof:
+            raise AppServerError("managed Codex overload lacks a drained failed completion")
+        _emit("orc.failed", request_key=self.request_key, thread=self.thread_id,
+              native_turn=self.turn_id, code=OVERLOAD_CODE)
+        return OVERLOAD_EXIT
 
     def question(self, method, rpc_id, row):
         if rpc_id in self.server_calls or len(self.server_calls) >= 128:
@@ -665,7 +719,7 @@ class _ManagedTurn(_Turn):
                 or frame["native_turn"] != self.turn_id or not self.started):
             raise AppServerConflict("managed input targets another native turn")
         _require_uuid(frame["key"])
-        if self.final is not None or self.complete:
+        if self.final is not None or self.complete or self.overload is not None:
             self.proof(frame, "rejected")
         elif frame["action"] == "reply":
             self.reply(frame)
@@ -758,6 +812,10 @@ class _ManagedTurn(_Turn):
                                     for key, name in _USAGE_FIELDS.items()})
 
 
+def _in_progress(turn):
+    return turn.get("status") == "inProgress" and turn.get("error") is None and turn.get("items") == []
+
+
 def _managed_start(rpc, args, thread_id, opening):
     rpc.send("turn/start", {"threadId": thread_id, "clientUserMessageId": args.key, "model": args.model,
                             "effort": args.effort, "environments": [],
@@ -767,8 +825,12 @@ def _managed_start(rpc, args, thread_id, opening):
         if type(event.get("id")) is int and event["id"] == 3 and "method" not in event:
             if "error" in event:
                 raise AppServerError("managed Codex turn start was refused")
-            turn_id = _identity(_object(_object(event["result"])["turn"]).get("id"))
-            return _ManagedTurn(rpc, args, thread_id, turn_id, opening), notices
+            result = _object(event["result"])
+            started = _object(result["turn"])
+            turn_id = _identity(started.get("id"))
+            confirm = (opening["direct"] and args.thread is None and _in_progress(started)
+                       and result.get("threadId", thread_id) == thread_id and result.get("turnId", turn_id) == turn_id)
+            return _ManagedTurn(rpc, args, thread_id, turn_id, opening, confirm_overload=confirm), notices
         if len(notices) >= 64:
             raise AppServerError("excess managed Codex setup notices")
         notices.append(event)
@@ -779,7 +841,8 @@ def _managed_turn(rpc, args, thread_id):
     _emit("thread.started", thread_id=thread_id)
     parent_input = sys.stdin.buffer.raw
     opening = read_frame(parent_input)
-    if opening is None or set(opening) != {"prompt", "questions"} or type(opening["questions"]) is not bool:
+    if (opening is None or set(opening) != {"prompt", "questions", "direct"}
+            or type(opening["questions"]) is not bool or type(opening["direct"]) is not bool):
         raise AppServerError("managed Codex launch lacks its checked prompt")
     _string(opening["prompt"])
     turn, notices = _managed_start(rpc, args, thread_id, opening)
@@ -804,6 +867,7 @@ def _managed_dispatch(turn, events):
             raise AppServerError("truncated managed Codex transport frame")
         if source == "server":
             if event is None:
+                turn.server_eof = True
                 return
             turn.server(event)
             if turn.complete and not turn.rpc.process.stdin.closed:
@@ -834,7 +898,7 @@ def _run(args):
             turn = (_managed_turn if args.managed and not args.checker else _turn)(rpc, args, thread_id)
             if process.wait() != 0:
                 raise AppServerError("Codex app-server exited unsuccessfully")
-            turn.finish()
+            return turn.finish() or 0
         except AppServerConflict as exc:
             # Setup never releases prompt input. Later conflicts can accompany a native append.
             _emit("turn.failed", error={"message": str(exc)}, contradiction=thread_id is not None)
@@ -860,7 +924,7 @@ def main():
         args = parser.parse_args()
         if bool(args.checker) != bool(args.skill_digest) or (args.checker and not args.managed):
             raise AppServerError("checker requires a managed profile and pinned resource")
-        _run(args)
+        return _run(args)
     except AppServerConflict:
         return 1
     except (KeyError, OSError, TypeError, ValueError, RecursionError) as exc:
@@ -868,7 +932,6 @@ def main():
         message = str(exc) if isinstance(exc, AppServerError) else "Codex app-server protocol or I/O failed"
         _emit("turn.failed", error={"message": message})
         return 1
-    return 0
 
 
 if __name__ == "__main__":
