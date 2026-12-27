@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import ModuleType
@@ -15,12 +16,14 @@ import orchestrator.providers as provider_api
 from orchestrator.providers import (
     InputMode,
     ProviderExecutor,
+    ProviderParams,
     ProviderRegistry,
     ProviderSessionMetadataMode,
     ProviderSessionMode,
     ProviderSessionRequest,
 )
-from orchestrator.providers.types import ProviderInvocation
+from orchestrator.providers.executor import ProviderExecutionResult
+from orchestrator.providers.types import OpenInput, ProviderInvocation, ProviderTemplate
 
 
 def _session_transport_module() -> ModuleType:
@@ -41,6 +44,207 @@ def _jsonl_event(**event: Any) -> bytes:
     return json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode(
         "utf-8"
     )
+
+
+def _verified_final_text(execution: ProviderExecutionResult) -> str:
+    from orchestrator.providers.executor import verified_final_text
+
+    return verified_final_text(execution)
+
+
+@pytest.mark.parametrize("terminal", ("", ' "yes"\r\n', "雪", "true"))
+def test_final_text_preserves_terminal_payload(terminal: str) -> None:
+    execution = ProviderExecutionResult(exit_code=0, stdout=b"activity", stderr=b"", duration_ms=1,
+                                        final_text=terminal)
+
+    assert _verified_final_text(execution) == terminal
+
+
+@pytest.mark.parametrize(
+    "failure",
+    (
+        "missing", "failed-process", "transport-error", "failed-classification",
+    ),
+)
+def test_final_text_requires_unique_success(failure: str) -> None:
+    if failure == "missing":
+        execution = ProviderExecutionResult(exit_code=0, stdout=b"", stderr=b"", duration_ms=1)
+    elif failure == "failed-process":
+        execution = ProviderExecutionResult(exit_code=1, stdout=b"", stderr=b"failed", duration_ms=1,
+                                            final_text="stale")
+    elif failure == "transport-error":
+        execution = ProviderExecutionResult(exit_code=0, stdout=b"", stderr=b"", duration_ms=1,
+                                            error={"type": "provider_session_transport_error", "message": "invalid"},
+                                            final_text="stale")
+    else:
+        execution = ProviderExecutionResult(exit_code=0, stdout=b"", stderr=b"", duration_ms=1,
+                                            classification="failed", final_text="stale")
+
+    with pytest.raises(ValueError):
+        _verified_final_text(execution)
+
+
+def _execute_codex_transport(tmp_path: Path, raw: bytes, *, expected_session_id: str | None = None):
+    invocation = ProviderInvocation(
+        command=[sys.executable, "-c", f"import sys; sys.stdout.buffer.write(bytes.fromhex({raw.hex()!r}))"],
+        input_mode=InputMode.STDIN,
+        metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
+        session_request=(ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id=expected_session_id)
+                         if expected_session_id is not None
+                         else ProviderSessionRequest(mode=ProviderSessionMode.FRESH)),
+        require_final_text=True,
+    )
+    return ProviderExecutor(tmp_path, ProviderRegistry()).execute(invocation)
+
+
+@pytest.mark.parametrize("terminal", ("", ' "yes"\r\n', "雪", "true"))
+def test_codex_final_text_comes_from_successful_terminal_after_activity(tmp_path: Path, terminal: str) -> None:
+    rows = (
+        _jsonl_event(type="thread.started", thread_id="thread-final"),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "progress",
+                                                    "phase": "commentary", "text": "not final"}),
+        _jsonl_event(type="item.started", item={"type": "reasoning", "id": "reason"}),
+        _jsonl_event(type="item.completed", item={"type": "reasoning", "id": "reason", "text": "hidden"}),
+        _jsonl_event(type="item.started", item={"type": "command_execution", "id": "tool", "command": "inspect"}),
+        _jsonl_event(type="item.completed", item={"type": "command_execution", "id": "tool", "exit_code": 0,
+                                                   "aggregated_output": "tool result"}),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "final",
+                                                    "phase": "final_answer", "text": terminal}),
+        _jsonl_event(type="turn.completed"),
+    )
+    raw = b"\n".join(rows) + b"\n"
+
+    execution = _execute_codex_transport(tmp_path, raw)
+
+    assert execution.is_promotable
+    assert execution.stdout == "not final".encode() + terminal.encode()
+    assert _verified_final_text(execution) == terminal
+
+
+def test_codex_final_text_survives_split_unicode_chunks() -> None:
+    accumulator = _new_accumulator()
+    raw = b"\n".join((
+        _jsonl_event(type="thread.started", thread_id="thread-snow"),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "final",
+                                                   "phase": "final_answer", "text": "雪"}),
+        _jsonl_event(type="turn.completed"),
+    )) + b"\n"
+    snow = raw.index("雪".encode())
+    for chunk in (raw[:snow + 1], raw[snow + 1:snow + 2], raw[snow + 2:]):
+        accumulator.feed(chunk)
+
+    metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
+
+    assert error is None
+    assert _session_transport_module().terminal_assistant_text(accumulator, metadata) == "雪"
+
+
+@pytest.mark.parametrize(
+    "rows, expected_session_id",
+    (
+        (({"type": "thread.started", "thread_id": "thread-final"},
+          {"type": "turn.started"}, {"type": "turn.completed"}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"},
+          {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final", "text": "one"}},
+          {"type": "turn.completed"}, {"type": "turn.started"}, {"type": "turn.completed"}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"},
+          {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final", "text": "partial"}}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"},
+          {"type": "turn.started"}, {"type": "turn.failed", "error": {"message": "failed"}}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"},
+          {"type": "turn.started"}, {"type": "item.completed", "item": {"type": "agent_message", "id": "bad",
+                                                                                   "text": []}},
+          {"type": "turn.completed"}), None),
+        (({"type": "thread.started", "thread_id": "foreign"},
+          {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final", "text": "wrong"}},
+          {"type": "turn.completed"}), "expected"),
+    ),
+    ids=("missing", "conflicting", "truncated", "failed", "malformed", "foreign"),
+)
+def test_codex_final_text_requires_one_successful_completion(
+    tmp_path: Path, rows: tuple[dict[str, Any], ...], expected_session_id: str | None,
+) -> None:
+    raw = b"\n".join(_jsonl_event(**row) for row in rows) + b"\n"
+    execution = _execute_codex_transport(tmp_path, raw, expected_session_id=expected_session_id)
+
+    assert not execution.is_promotable
+    with pytest.raises(ValueError):
+        _verified_final_text(execution)
+
+
+def test_final_text_capability_allows_codex_plain_fresh_and_continuation(tmp_path: Path) -> None:
+    executor = ProviderExecutor(tmp_path, ProviderRegistry())
+    prompt = 'Keep this quoted slash line as data:\n"/review"\n'
+
+    plain, plain_error = executor.prepare_invocation(
+        "codex", ProviderParams(), {}, prompt_content=prompt,
+        on_progress=lambda _kind, _text: None, require_final_text=True,
+    )
+    fresh, fresh_error = executor.prepare_invocation(
+        "codex", ProviderParams(), {}, prompt_content=prompt,
+        session_request=ProviderSessionRequest(mode=ProviderSessionMode.FRESH), require_final_text=True,
+    )
+    continued, continuation_error = executor.prepare_invocation(
+        "codex", ProviderParams(), {}, prompt_content=prompt,
+        session_request=ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id="thread-1"),
+        require_final_text=True,
+    )
+
+    assert (plain_error, fresh_error, continuation_error) == (None, None, None)
+    assert plain is not None and fresh is not None and continued is not None
+    assert plain.prompt == fresh.prompt == continued.prompt == prompt
+    assert plain.command[:3] == ["codex", "exec", "--json"]
+    assert fresh.command[:3] == ["codex", "exec", "--json"]
+    assert continued.command[:4] == ["codex", "exec", "resume", "thread-1"]
+    assert plain.require_final_text and fresh.require_final_text and continued.require_final_text
+
+
+@pytest.mark.parametrize(
+    "provider, kwargs, expected_adapter, expected_mode, missing_fragment",
+    (
+        ("codex", {"fork_session": "session-1"}, "codex", "fork", "fork"),
+        ("codex", {"open_input": OpenInput(frame=lambda text, _id: text.encode())},
+         "codex", "open_input", "open_input"),
+        ("claude", {}, "claude", "plain", "Codex exec JSONL"),
+        ("codex", {"slash_command": "/review"}, "codex", "plain", "explicit provider slash dispatch"),
+    ),
+    ids=("fork-withheld", "open-input-withheld", "unproven-adapter", "command-dispatch-withheld"),
+)
+def test_final_text_capability_refuses_unproven_modes_before_launch(
+    tmp_path: Path, provider: str, kwargs: dict[str, Any], expected_adapter: str,
+    expected_mode: str, missing_fragment: str,
+) -> None:
+    executor = ProviderExecutor(tmp_path, ProviderRegistry())
+    prompt = "/review" if "slash_command" in kwargs else "ordinary prompt"
+
+    invocation, error = executor.prepare_invocation(
+        provider, ProviderParams(), {}, prompt_content=prompt, require_final_text=True, **kwargs,
+    )
+
+    assert invocation is None
+    assert error is not None and error["type"] == "provider_final_text_unsupported"
+    assert error["context"]["adapter"] == expected_adapter
+    assert error["context"]["mode"] == expected_mode
+    assert missing_fragment in error["context"]["missing_capability"]
+
+
+def test_registered_provider_cannot_spoof_builtin_terminal_capability() -> None:
+    registry = ProviderRegistry()
+    registry.register(ProviderTemplate(
+        name="fake-codex", command=["codex", "exec"], input_mode=InputMode.STDIN,
+        command_metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
+    ))
+
+    error = registry.final_text_capability_error("fake-codex", "plain")
+
+    assert error is not None
+    assert error["context"]["adapter"] == "workflow provider"
+    assert error["context"]["missing_capability"] == "verified built-in adapter identity"
 
 
 def test_codex_portable_context_decoder_retains_completed_commands_only() -> None:

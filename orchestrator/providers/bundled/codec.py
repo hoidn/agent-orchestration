@@ -449,6 +449,14 @@ class CodexExecJsonlAccumulator:
         with self._lock:
             return None if self._work_after_completion else self._last_assistant_text
 
+    @property
+    def final_text(self) -> str | None:
+        """Return only assistant text bound to a completed Codex turn."""
+        with self._lock:
+            if not self._terminal_seen or self._turns_completed == 0 or self._work_after_completion:
+                return None
+            return self._last_assistant_text
+
     def _consume_line(self, raw_line: bytes) -> tuple[str | None, str | None]:
         if not raw_line.strip():
             return None, None
