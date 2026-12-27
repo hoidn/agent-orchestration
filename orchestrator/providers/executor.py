@@ -18,7 +18,7 @@ from types import ModuleType
 from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
 from dataclasses import dataclass, replace
 
-from .adapters import PI, BUILTIN_OWNERS, owner_for_mode
+from .adapters import PI, BUILTIN_OWNERS, ProviderAdapterError, owner_for_mode
 from .types import (
     CALL_POLICY_OPTION_ORDER,
     InputMode,
@@ -1277,14 +1277,17 @@ class ProviderExecutor:
     @staticmethod
     def restricted_preflight(registry, name, profile):
         from .live_confinement import socket_scope_available
-        from .pi.adapter import make_templates
         from .types import RestrictedProfile
 
-        if (profile != RestrictedProfile.PI_JSON_V1 or name not in {"pi", "pi_metered"}
-                or not registry.is_builtin(name) or registry.get(name) != make_templates()[name]
-                or not socket_scope_available()):
-            raise ProviderSessionRefusal("live_profile_unsupported",
-                "restricted Pi JSON requires the built-in session template and Linux Landlock ABI 6")
+        if profile == RestrictedProfile.PI_JSON_V1 and name in {"pi", "pi_metered"}:
+            try:
+                expected = PI.require().make_templates()[name]
+                if registry.is_builtin(name) and registry.get(name) == expected and socket_scope_available():
+                    return
+            except ProviderAdapterError as exc:
+                raise ProviderSessionRefusal(exc.code, str(exc)) from exc
+        raise ProviderSessionRefusal("live_profile_unsupported",
+            "restricted Pi JSON requires the built-in session template and Linux Landlock ABI 6")
 
     def reviewer_preflight(self, provider_name: str) -> None:
         """Reject unsupported reviewers before the coordinator starts its source branch."""

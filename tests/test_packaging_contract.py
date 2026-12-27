@@ -639,3 +639,25 @@ compiler.resolve_module_graph = _observe_resolve_module_graph
         process.close()
     assert_selected_source(lsp_provenance)
     assert _workspace_snapshot(workspace) == before_lsp
+
+
+def test_core_restricted_preflight_reports_missing_adapter(installed_core: Path, tmp_path: Path) -> None:
+    before = _workspace_snapshot(tmp_path)
+    statuses = _probe(installed_core, tmp_path, """
+from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal
+from orchestrator.providers.types import RestrictedProfile
+
+for provider in ("pi", "codex"):
+    try:
+        ProviderExecutor.restricted_preflight(ProviderRegistry(), provider, RestrictedProfile.PI_JSON_V1)
+    except ProviderSessionRefusal as exc:
+        print(exc.code, str(exc))
+    else:
+        raise AssertionError(f"{provider} unexpectedly received a restricted profile")
+""").splitlines()
+    assert len(statuses) == 2
+    assert statuses[0].startswith("provider_adapter_missing ")
+    assert "install orchestrator-pi==" in statuses[0]
+    assert statuses[1].startswith("live_profile_unsupported ")
+    assert _workspace_snapshot(tmp_path) == before
