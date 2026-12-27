@@ -264,6 +264,10 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `partial` is true when the figures are a lower bound: some attempt is
       unknown, unpriced, priced from `reported_cost_usd` alone, or its usage
       is `complete: false` for a reason other than an upper bound.
+      For a [Codex `/review`](providers.md#native-provider-commands) with
+      reported counts, the attempt's `usage.json` carries
+      `reason: "codex_review"`. Even zero outer-turn counters make the
+      report partial because nested usage is unavailable.
     - `upper_bound` is true when some attempt's figures overstate its own
       usage: `reason: "includes_session_history"`, a session total that
       includes a forked or resumed session's earlier history

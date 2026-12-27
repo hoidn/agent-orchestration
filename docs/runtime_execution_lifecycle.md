@@ -118,7 +118,8 @@ and [CLI](../specs/cli.md#evaluated-execution-target-235).
 - `memo.jsonl`: append-only journal of `started`, `committed`, `failed`, `settled`,
   `invalidated`, `suspended` and `terminal` rows (authority)
 - `effects/<sha256(identity)>/attempt-N/`: `result.json`, `stdout.txt`, `stderr.txt`,
-  `prompt.txt` (provider), `activity.txt` (the readable stream of a call whose stdout
+  `prompt.txt` (rendered prompt or [native command before CLI translation](../specs/providers.md#native-provider-commands)),
+  `activity.txt` (the readable stream of a call whose stdout
   is a Claude, Codex or `agy` transport), `inputs.json` (typed external document); a
   run-reference attempt holds only `result.json`. `stdout.txt`, `stderr.txt` and
   `activity.txt` exist from launch and grow while the call runs
@@ -169,8 +170,9 @@ a run with the release tagged `v0.2.1`, or start a new run from
    binding publish nothing
 4) Load the stored artifact and pins (`interpreter_changed` is a warning; a missing pin
    refuses); read the complete memo prefix, ignoring a torn tail
-5) Refuse `resume_attempt_process_alive` while a live process carries the result locator
-   of a pending attempt ([Interrupt a run](#interrupt-a-run)). Then replay the committed
+5) Refuse `resume_attempt_process_alive` when the [process scan](../specs/cli.md#resume-preflight-precedence)
+   detects a pending attempt by its locator. Native provider commands use the prompt
+   path for this check ([Interrupt a run](#interrupt-a-run)). Then replay the committed
    prefix in journal order, checking each resolved input
    (`effect_input_diverged` at the first divergence; for a committed step it prints the plan,
    as in 3) before any launch, reconciliation or tail repair; a completed terminal that

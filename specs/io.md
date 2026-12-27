@@ -562,15 +562,18 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     into another.
 - Provider request and attempt files
   - For a [native provider command](providers.md#native-provider-commands),
-    `prompt.txt` holds the bare command plus one space and the argument when
-    nonempty, before the adapter translates it. No contract is appended.
-    The child receives `ORCHESTRATOR_ATTEMPT_PROMPT_PATH` pointing to that
-    attempt's `prompt.txt` so [recovery](cli.md#resume-preflight-precedence)
-    can detect a surviving process. It receives no
-    `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`. The coordinator
-    exclusively creates `result.json` from the verified terminal String,
-    using the same bytes for validation and the result digest. A preexisting
-    result fails with `provider_slash_result_invalid`.
+    `prompt.txt` holds the UTF-8 command token plus one space and the
+    argument when nonempty, before adapter translation. It preserves the
+    argument's whitespace and line breaks. Omission or an empty argument
+    leaves just the token. The request contains no composed prompt or
+    output contract. The child receives `ORCHESTRATOR_ATTEMPT_PROMPT_PATH`
+    pointing to the attempt's `prompt.txt` for
+    [recovery](cli.md#resume-preflight-precedence). The launcher removes
+    `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` from the child's environment.
+    The coordinator exclusively creates `result.json` as a JSON string
+    from the verified terminal reply, using the same bytes for validation
+    and the result digest. A preexisting result file or another publication
+    failure raises `provider_slash_result_invalid`.
   - For ordinary provider delivery the prompt is assembled through the composition pipeline
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block
@@ -591,13 +594,15 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
   - The attempt's `result.json` holds the checked result. An ordinary
     provider reports `provider_result_missing` when its bundle is absent,
     `provider_result_invalid` with `violations` when it fails
-    the declared contract (the file is kept as evidence),
+    the declared contract (the file is kept as evidence), and
+    `provider_result_contract` or `provider_result_projection` as the provider
+    spellings of the command result codes. Both routes can report
     `provider_exit_nonzero` or `provider_timeout` with
     `exit_info {exit_code, error}` on a failed process,
-    `provider_preparation_failed` with `exit_info {error}` when the
-    invocation cannot be prepared, and `provider_result_contract` or
-    `provider_result_projection` as the provider spellings of the command
-    result codes. Both routes keep `stdout.txt` and `stderr.txt` as evidence. They are
+    including `provider_exit_nonzero` when a native command lacks successful
+    terminal transport evidence. Both report `provider_preparation_failed`
+    with `exit_info {error}` when the invocation cannot be prepared.
+    `stdout.txt` and `stderr.txt` are kept as evidence. They are
     created before the call is prepared and grow while it runs; a call whose
     stdout is a Claude, Codex or `agy` transport also writes its readable
     stream to `activity.txt` as it arrives

@@ -20,7 +20,7 @@ An author reads the [tutorial](../tutorial_first_pipeline.md), the
 
 | Document | What it owns | Status |
 | --- | --- | --- |
-| [workflow_lisp_frontend_specification.md](workflow_lisp_frontend_specification.md) | The Workflow Lisp language reference | Current contract |
+| [workflow_lisp_frontend_specification.md](workflow_lisp_frontend_specification.md) | The Workflow Lisp language reference, including [native provider commands](workflow_lisp_frontend_specification.md#native-provider-commands) | Current contract |
 | [workflow_lisp_evaluated_execution.md](workflow_lisp_evaluated_execution.md) | The sole workflow runtime: evaluation, effect identity, the memo, resume, command closures, coordinators, parallel map | Current contract |
 | [workflow_language_design_principles.md](workflow_language_design_principles.md) | Cross-frontend semantic authority principles | Design guidance |
 | [workflow_command_adapter_contract.md](workflow_command_adapter_contract.md) | Command boundaries, static argv, closures, adapters | Current contract |

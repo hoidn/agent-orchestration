@@ -49,10 +49,9 @@ edit lands with the code.
 
 ## The Decision In Short
 
-1. **The prerequisite is an open input, not a terminal.** A plain provider call is launched with
-   its CLI's streaming input format and its standard input kept open. The runtime writes the
-   prompt as the first message and may write more. The readable stream, usage, the process rules
-   and the typed result stay as they are.
+1. **Sending messages requires open input.** An eligible call launches with its CLI's
+   streaming input format and keeps its standard input open. The runtime writes the
+   prompt as the first message and can send later operator messages through the same pipe.
 2. **A message is a file in the attempt, delivered by the run.** `orchestrator message` or the
    dashboard's form creates one file in the live attempt's directory. The run's own process,
    which holds the call's input, writes it to the call and records what it did.
@@ -67,14 +66,18 @@ edit lands with the code.
 
 - **No live call has a TUI but an interactive task turn.** The calls today's workflows make are
   headless on every provider, and this design keeps them so; only the task turn of a two-turn
-  Claude, Codex or `agy` call in a run started with `--chat` runs in the CLI's TUI
-  ([Interactive Provider Calls](provider_interactive_calls.md)). For a headless call, "chat" is the
-  readable stream and a message box. The terminal of level 3 opens an ended call's continued
-  conversation, and an interactive task turn's live pane, where what you type reaches the agent.
+  Claude, Codex, `agy` or Pi call in a run started with `--chat` runs in the CLI's TUI
+  ([Interactive Provider Calls](provider_interactive_calls.md)). A headless call shows its
+  readable stream. An eligible open-input call also shows a message box. The terminal of
+  level 3 opens a continuation of an ended call or the live pane of an interactive task turn.
 - **The terminal's password can be read by the machine's other accounts**, in the process list
   (X3). `--terminal` is for a machine only its owner uses.
-- **Messages reach two built-ins:** a plain or two-turn call of `claude_unrestricted_workspace`
-  or of `agy`, unless its run was started or resumed with `--no-chat` (a two-turn call in its task turn only).
+- **Messages reach eligible calls of three built-ins.** An ordinary call of
+  `claude_unrestricted_workspace`, `agy` or `pi` with open input can receive
+  messages. In a two-turn call only the headless task can accept messages.
+  `--no-chat` closes input. Type directly into an interactive task.
+  [Native provider commands](../../specs/providers.md#native-provider-commands)
+  are one-shot calls with closed input under every chat setting.
 - **Agent turns cannot be messaged.** Their completion proof counts turns; lifting that is a
   change to Agent Sessions with its own design.
 - **Codex plain calls cannot be messaged.** `codex exec` reads its prompt once. The one candidate
@@ -94,15 +97,13 @@ edit lands with the code.
   on standard input, and `agy ... -p ${PROMPT}` with it in argv (`claude_unrestricted_workspace`,
   `codex_unrestricted_workspace`, `agy`; `ProviderRegistry._load_builtin_providers`,
   `orchestrator/providers/registry.py`).
-- Under `run`, `py run` and `resume` without `--no-chat`, a plain call of
-  `claude_unrestricted_workspace` or `agy`, and the task launch of a two-turn call bound to either
-  that does not run in its CLI's terminal, launches with its CLI's input flags, writes the prompt
-  as the first input line and keeps the input open for operator messages (I1 to I6;
-  `ProviderRegistry.opens_input`, `open_input_argv`; the contract is
-  [Open-input calls](../../specs/providers.md#open-input-calls-run---chat)). Every other call is
-  one-shot.
-- For a one-shot call a writer thread writes the prompt and closes the pipe, and an unexpected broken pipe cancels
-  the call (`_write_controlled_stdin`, `orchestrator/providers/executor.py`). A composed call's
+- Under `run`, `py run` and `resume` without `--no-chat`, eligible ordinary
+  calls of `claude_unrestricted_workspace`, `agy` and `pi` keep input open for
+  operator messages. This includes an eligible headless two-turn task launch.
+  [Open-input calls](../../specs/providers.md#open-input-calls-run---chat) owns
+  eligibility. I1 to I6 below describe Claude and `agy` stream input.
+- For one-shot calls with a prompt on stdin, a writer thread writes it and closes
+  the pipe. An unexpected broken pipe cancels the call (`_write_controlled_stdin`, `orchestrator/providers/executor.py`). A composed call's
   `:timeout-sec` is optional
   ([Providers](../../specs/providers.md#evaluated-phased-provider-delivery-target-239)).
 - A call whose stdout is a Claude, Codex or `agy` transport writes its readable stream to
@@ -305,8 +306,8 @@ The reduced captures are `tests/fixtures/providers/agy_stream_input/`.
 ## The Prerequisite: A Call Whose Input Stays Open
 
 **I1. `run` and `resume` open input by default; `--no-chat` turns it off.** In an invocation
-without `--no-chat`, a plain provider call (effect
-class `provider`) is launched as an *open-input call* when its template is a built-in whose
+without `--no-chat`, a plain prompt-driven call (effect class `provider`)
+is launched as an *open-input call* when its template is a built-in whose
 prompt already travels on standard input, or as the trailing `-p ${PROMPT}` of `agy`, and whose
 CLI has a streaming input format. Today that is `claude_unrestricted_workspace`, by its metered
 command plus `--input-format stream-json --replay-user-messages`, and `agy`, by its metered command
@@ -319,6 +320,8 @@ invocation with `--no-chat`, launches with its input closed. A run with neither 
 call headless; `--chat` given explicitly keeps open input and also runs the task turn of a
 two-turn Claude, Codex or `agy` call in its CLI's TUI when it can
 ([Interactive Provider Calls](provider_interactive_calls.md) N1).
+The [open-input contract](../../specs/providers.md#open-input-calls-run---chat)
+also defines Pi RPC and the closed-input scope, including native commands.
 
 - **M1 is a prerequisite.** Open input is one argument of M1's `ProviderRegistry.plain_call`,
   which already resolves a plain call to its metered command at the three places that read it.
@@ -492,7 +495,8 @@ named live check passes.
 | Plain call, `agy_metered` or `agy_plain` | follow command; reason `prompt_in_argv` | no | `agy --conversation`, which appends |
 | Two-turn call of `claude_unrestricted_workspace` or `agy`, launched with open input (the default) | in its task turn as a plain call; reason `input_closed` from its contract turn on | in its task turn | as the plain call |
 | Two-turn call of `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or `agy` in a run started with `--chat`, its task turn in the TUI ([N10](provider_interactive_calls.md#n10-what-the-operator-gets-while-it-runs)) | follow command, then the watch and type lines; reason `interactive`, without the lines from its contract turn on | no; reason `interactive` (`orchestrator message` refuses `no_open_input`) | as the plain call |
-| Plain call, Codex templates | follow command; reason `cli_reads_prompt_once` | no (*gate G3*, expected to fail) | fork command |
+| Ordinary prompt-driven call, Codex templates | follow command; reason `cli_reads_prompt_once` | no (*gate G3*, expected to fail) | fork command |
+| [Native provider command](../../specs/providers.md#native-provider-commands) | follow command when the stream exists; reason `no_open_input` | no | ordinary A4 session checks |
 | Agent turn (Claude or Codex adapter) | follow command; reason `agent_turn` | no | fork command, after the fork probes (A4) |
 | Phased call (`:delivery :phased`) | `tmux ... attach -r` | no; reason `phased` | none; reason `no_session_id` |
 | OMP call | follow command where it has a stream; reason `no_open_input` | no | none: `prompt resume` needs a link the evaluated runtime does not write |

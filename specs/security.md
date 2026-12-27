@@ -22,6 +22,12 @@ including run evidence. Some templates bypass their CLI's permission checks.
 The standalone isolation backend and result broker do not protect these runs.
 See the [proposed change of default](cli.md#provider-access-migration).
 
+[Native provider commands](providers.md#native-provider-commands) run with
+the selected template's permissions. The CLI can load installed skills and
+commands according to its settings. Review them before running in a trusted
+workspace. The literal argument is stored in the attempt's `prompt.txt` and
+can be visible in the child process's argv on providers that use it.
+
 **Designed boundary for an isolated call.** Trust the operator, controller,
 host kernel, verified Bubblewrap launch chain and sealed bootstrap, including
 its interpreter and startup files. The operator must prevent other host

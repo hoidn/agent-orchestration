@@ -3567,6 +3567,14 @@ It is a macro over context construction and scoped naming, not a runtime gate.
 
 ## 22. Provider Result
 
+Prompt-driven calls use `(PROVIDER PROMPT)` or `(AGENT PROMPT)`. A literal
+string returns `String` and an applied `Prompt[R]` returns `R`. These calls
+lower to `provider-result` with the same identity and validation. Providers
+start fresh calls and agents continue their run-local conversation. Existing
+lexical procedure names retain precedence. Use the long form for call-local
+options on prompt-driven calls. A Provider can also use the
+[native command form](#native-provider-commands).
+
 ```lisp
 (provider-result providers.execute
   :ctx ctx
@@ -3637,18 +3645,24 @@ sequenceDiagram
 ```
 
 A provider extern or a `Provider` parameter in operator position accepts
-a bare command and zero or one pure String operand. A command starts with
-`/` and has one or more segments separated by `:` or `.`. Each segment
-matches `[A-Za-z0-9_][A-Za-z0-9_-]*`. A bound prompt operand retains
-its lexical meaning. A quoted string remains an ordinary prompt.
-Only `:model`, `:effort` and `:timeout-sec` may follow the argument.
+a bare command followed by zero or one effect-free expression of type `String`.
+Bind an effect's result first to use it as the argument. A command starts
+with `/` and has one or more segments separated by `:` or `.`. Each segment
+matches `[A-Za-z0-9_][A-Za-z0-9_-]*`. A bound prompt operand
+retains its lexical meaning. Quoted text uses ordinary prompt delivery.
+The command and optional argument come before any `:model`, `:effort` or
+`:timeout-sec` options, which follow the
+[ordinary policy rules](workflow_lisp_provider_call_policy.md#policy-is-data-on-an-explicit-provider-call).
+An authored call can pass through a macro argument. Introducing the effect
+inside a macro triggers `macro_hidden_effect`.
 
 The checker emits one provider site with `prompt = {"slash_command": "/review"}`
-for the first example, the optional String as its sole input and a root
-String contract. The coordinator materializes the
-[native reply](../../specs/providers.md#native-provider-commands).
-An Agent turn, observer reviewer, or planned provider step requires a
-different delivery contract and cannot use this form.
+for the first example, the optional String as its sole input, and a root
+String contract. The
+[provider contract](../../specs/providers.md#native-provider-commands) owns
+binding and launch admission. Native commands can appear in eligible
+[observation sources](workflow_lisp_structured_concurrency.md#observe-one-expression).
+Agent turns, observer reviewer turns and planned provider steps exclude this form.
 
 ### 22.1 Provider Output Authority
 

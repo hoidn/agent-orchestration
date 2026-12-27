@@ -285,13 +285,18 @@ Use the other forms when one of these holds:
 | The prompt is long enough that one line of source hides it, or several workflows share it | A [prompt extern](#prompt-externs) with an `asset_file` |
 | The prompt text is produced in the workspace or at run time | A prompt extern with an `input_file` |
 | The call needs its own `:inputs`, `:prompt-dependencies` or `:returns` | An extern-backed `provider-result` call |
+| The provider already has a skill or built-in that returns text | A [native command](#native-provider-commands) such as `(providers.codex /review focus)` |
 | The data is large, or changes between runs | A workflow input, given with `--input` or `--input-file` |
 
 ## Native provider commands
 
-Put a bare slash command after the provider. The call returns a `String`
-that you can bind, pass to a later step or return from the workflow.
-Here is a complete `review.orc` for a trusted Git repository.
+Put a bare slash command after the provider. `(providers.codex /review focus)`
+starts a native review and returns a `String` you can pass to the next step.
+`(providers.codex "/review")` sends an ordinary prompt through the usual
+result contract.
+
+[Install the orchestrator](../README.md#try-it). In a trusted Git repository,
+save this as `review.orc` and run the commands below from the same directory.
 
 ```lisp
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -301,12 +306,19 @@ Here is a complete `review.orc` for a trusted Git repository.
 ```
 
 Place `{"providers.codex":"codex"}` in `providers.json` beside it.
-Check the bindings first. The second command starts the native review.
+The dry run checks the binding for every compiled call, even in branches
+that won’t run. The second command needs an authenticated `codex` on `PATH`
+and can spend a model turn.
 
 ```bash
 python -m orchestrator run review.orc --input 'focus=Check the pending changes for regressions' --dry-run
 python -m orchestrator run review.orc --input 'focus=Check the pending changes for regressions'
 ```
+
+This workflow requires `focus`. Use `--input 'focus='` for the uncommitted
+diff, or write `(providers.codex /review)` in a workflow that needs no input.
+Any nonempty argument becomes custom review instructions on stdin. Codex omits
+the nested review’s usage, so `--max-cost-usd` refuses `/review` before launch.
 
 | Task | Expression |
 | --- | --- |
@@ -315,19 +327,31 @@ python -m orchestrator run review.orc --input 'focus=Check the pending changes f
 | Invoke a Claude Code skill with a time limit | `(providers.claude /triage focus :timeout-sec 120)` |
 | Read Claude Code's context report | `(providers.claude /context)` |
 | Invoke an Antigravity skill | `(providers.agy /triage focus :model "gemini-4-hydrogen" :effort "low")` |
+| Invoke a Pi skill | `(providers.pi /skill:triage focus :model "gpt-6-luna")` |
 | Apply a Pi prompt template | `(providers.pi /triage focus :model "gpt-6-luna")` |
 
-Bind each provider name you use. A `Provider` parameter works too.
-The command is fixed in the source. Supply up to one pure String expression
-for its argument, such as `(string/concat "Check " file)`. Optional
-`:model`, `:effort` and `:timeout-sec` follow the argument.
-Use `(providers.codex "/review")` for an ordinary prompt containing that text.
+To try another row, map its provider name to the corresponding built-in in
+`providers.json`, for example `{"providers.agy":"agy"}`. Replace `triage`
+with an installed resource. Choose a model and effort available to your
+account (`agy models` for Antigravity). Pi requires an explicit model and
+uses user-level skills and templates.
 
-The CLI decides which commands and skills are installed. A typo can spend
-a model turn. A dry run checks the transport only. Inspect the
-[dispatch table, permissions and metering limits](../specs/providers.md#native-provider-commands)
-before running in a new workspace. For a record, file output, or a persistent
-Agent turn, use a [structured provider call](#8-structured-provider-results).
+- Use a provider binding or a `Provider` parameter. Keep the command fixed
+  in source. Pass at most one pure `String` expression, such as
+  `(string/concat "Check " file)`. Bind the result of an earlier effect with
+  `let*` first. The only call options are `:model`, `:effort` and `:timeout-sec`,
+  after the argument.
+- Check the [dispatch table](../specs/providers.md#native-provider-commands)
+  before running. An unsupported route fails with `provider_slash_unsupported`.
+  Only the CLI can resolve installed names. A typo can cost a turn, and
+  changing an installed skill can change a new attempt without changing
+  the workflow digest.
+- Leave [automatic retries](../specs/providers.md#retry-inside-a-run) off
+  for skills that must run only once. A retry can repeat work left by a
+  timed-out command. Check the workspace before resuming a failed call.
+- Native commands keep input closed even with `--chat`. For a typed record,
+  output file or persistent Agent turn, use a
+  [structured provider call](#8-structured-provider-results).
 
 ## Runtime-Native Authoring Direction
 
@@ -1792,7 +1816,9 @@ Rules:
 
 ## 8. Structured Provider Results
 
-Use `provider-result` when a provider produces structured state.
+Use `provider-result` when a provider produces structured state. A
+[native command](#native-provider-commands) always returns `String`,
+even if the reply looks like JSON.
 
 The examples in this section call a prompt extern with call-site `:inputs`
 and `:returns`, to show those keywords; that is the extern-backed form the
@@ -3312,8 +3338,9 @@ See the [rejections and remaining composition limits](lisp_library_reference.md#
 
 Give each provider a specific task, the inputs it needs and the criteria
 for success. Name any human-facing file it must write. Leave routing,
-state paths and session IDs out of the prompt. The runtime supplies the
-result schema and delivery instructions (§10.1).
+state paths and session IDs out of the prompt. For [structured calls](#8-structured-provider-results)
+the runtime supplies the result schema and delivery instructions. A
+[native command](#native-provider-commands) receives only its command and argument.
 
 ### Choosing Whether to Keep a Revision
 
@@ -4164,12 +4191,13 @@ Use [`live.orc`](../experiments/consistency_decisions/observer/live.orc) for one
 Codex writer with a continuing Codex consistency reviewer. Allocate the monitor
 before the group, then write `(with-observer (monitor :every "5m" :max 4)
 "Run $consistency-quality-pass if warranted. Defer work in progress." SOURCE)`.
-`SOURCE` is a composed provider call or a direct `let*` sequence of provider calls
-and commands ending in `String`; the result has
+`SOURCE` can be a composed provider call, a [native provider command](#native-provider-commands)
+or a direct `let*` sequence of provider calls and commands ending in `String`.
+The reviewer takes a prompt. The result has
 `value` and ordered `reviews` fields. A string instruction yields string reviews;
-a typed prompt retains its review type. Provider/agent shorthand accepts one
-prompt and uses the existing provider launch defaults; use `provider-result` to
-pin per-call model, effort or timeout.
+a typed prompt retains its review type. The one-prompt shorthand uses the
+provider launch defaults. Use `provider-result` to pin model, effort or
+timeout for a prompt call. Native source commands take those options directly.
 
 Keep the one-call example for a single writer. To follow successive authors,
 use [`live-sequence.orc`](../experiments/consistency_decisions/observer/live-sequence.orc):
@@ -4198,7 +4226,7 @@ return, store or pass elsewhere. Existing procedures named `parallel`, `watch` o
 Every provider source and the reviewer require unmodified built-in metered Codex or Pi profiles;
 either can review either provider. Pi requires an explicit `:model` on its call or agent allocation.
 The example's `$consistency-quality-pass` instruction relies on Codex skill discovery.
-Pi disables ambient skills (`--no-skills`): supply review criteria in the prompt
+The Pi reviewer disables ambient skills (`--no-skills`). Supply review criteria in the prompt
 or give the reviewer a readable file path containing them.
 Before launching,
 `run` and `run --dry-run` disclose the source, recipient, shared data, file access
@@ -4225,7 +4253,8 @@ See the [launch command](../experiments/consistency_decisions/README.md#observe-
 [DSL contract](../specs/dsl.md#one-call-observation-target-240) and
 [current design and proposed extensions](design/workflow_lisp_structured_concurrency.md).
 Effects hidden in helper procedures, effectful branches or loops, agent sources,
-nested groups, host input, child runs and general fan-out are not admitted. Interactive `--chat` task
-turns refuse; use headless calls (the example uses `--no-chat`). Qualification uses stand-ins;
-the sequential [replay](../experiments/consistency_decisions/observer/observer.orc)
+nested groups, host input, child runs and general fan-out are not admitted.
+Omit `--chat` or pass `--no-chat` for observation. Explicit `--chat` refuses
+even a dry run with a headless source. Qualification uses stand-ins.
+The sequential [replay](../experiments/consistency_decisions/observer/observer.orc)
 remains available.

@@ -262,7 +262,7 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     rejects JSON with more than 1,000 nested arrays and objects, including
     inside unknown events. The Python decoder can reject shallower input
     when it reaches its own recursion limit.
-  - On the target-2.35 evaluated route (rule R2 of the
+  - For evaluated provider calls that use file delivery (rule R2 of the
     [evaluated-execution design](../docs/design/workflow_lisp_evaluated_execution.md#94-the-request-contract))
     a provider receives `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the absolute,
     lexically normalized path of its attempt's `result.json`
@@ -279,7 +279,7 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     ([State](state.md#memo-records)); commands, and every target through
     2.34, keep the workspace-relative spelling above. See
     [Step IO](io.md#evaluated-command-and-provider-io-target-235).
-  - <a id="result-repair"></a>On every evaluated route, before a provider's result file is validated, each `\uXXXX` escape of an
+  - <a id="result-repair"></a>When evaluated provider validation reads a result file, each `\uXXXX` escape of an
     unpaired UTF-16 surrogate in it is replaced by the escape of U+FFFD, and the attempt's
     `result-repair.json` counts the replacements (`lone_surrogates_replaced`); `result.json` keeps what
     the provider wrote, and the memo's `result_digest` is that of the repaired bytes
@@ -1265,7 +1265,7 @@ steps:
 | codex | `codex exec --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort}` (prompt via stdin) | stdin | Reads prompt from stdin; `${PROMPT}` must not appear in template. Built-in defaults are `model: gpt-5.5`, `reasoning_effort: high` (can be overridden in workflow/defaults/provider_params). Use only for trusted workflow workspaces because it disables Codex's own approval and sandbox layer. |
 | claude_unrestricted_workspace | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt via stdin) | stdin | Session-capable (`claude_stream_json_stdout`); used by agent sessions at 2.38. |
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
-| pi | `pi --mode rpc --provider openai-codex --model ${model} --no-session` plus the context opt-outs below; under `--no-chat`, `pi -p --mode json ...` | stdin | Ephemeral, metered by default; open RPC input accepts operator follow-ups. Native sessions support agent turns, two-turn delivery, fork and continuation. See [Pi transport and sessions](#pi-transport-and-sessions). |
+| pi | `pi --mode rpc --provider openai-codex --model ${model} --no-session` plus the context opt-outs below for ordinary calls with chat. Closed calls use `pi -p --mode json ...`. | stdin | Ephemeral, metered by default. Open RPC input accepts operator follow-ups. Native sessions support agent turns, two-turn delivery, fork and continuation. See [Pi transport and sessions](#pi-transport-and-sessions). |
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy`/`pi` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) or `--mode json` (Pi) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy`/`pi` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
 | `<name>_plain` | the original text command (Pi: `pi -p` with the same flags and `--no-session`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy`/`pi` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
@@ -1384,9 +1384,11 @@ per run ([observability](observability.md#report-usage)).
   the transport lines; a `<name>_plain` template shows only the CLI's final message. The same text and lines
   are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
   whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.
-- Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to
-  decode, a failed turn marker) never fails a metered call that exited 0 and wrote its result; its
-  usage is `malformed`. The exit code and the result file decide.
+- For an ordinary Claude, Codex or agy file-delivery call without a session
+  request, the exit code and result file decide. Unreadable transport marks
+  its usage `malformed`. Pi requires valid identity and `agent_settled`
+  transport evidence even for file delivery. Every [native command](#native-provider-commands)
+  requires successful transport completion with final text.
 - Sources (`source`):
   - `result.modelUsage`, `complete: true`: Claude's terminal `result` line, one row per model, and its
     `total_cost_usd` as `reported_cost_usd`. An empty `modelUsage` with a cost keeps the cost with no rows.
@@ -1486,33 +1488,37 @@ per run ([observability](observability.md#report-usage)).
 ## Native provider commands
 
 [Workflow Lisp](../docs/lisp_workflow_drafting_guide.md#native-provider-commands)
-selects this route with a bare command in a Provider call, such as
-`(providers.codex /review focus)`. `compile` checks the expression and
-contract. `run` and `run --dry-run` additionally check the bound transport
-at every site, including untaken branches. A fresh attempt checks the
-actual registry again before `started`. Unavailable routes report
-`provider_slash_unsupported`. A quoted prompt uses ordinary provider delivery.
+selects this route through a [bare command in a Provider call](dsl.md#native-provider-command-syntax).
+`compile` checks the expression and result contract. `run` and
+`run --dry-run` also check the bound transport at every compiled site,
+including untaken branches. Each new attempt checks the actual registry
+before `started`, including after `resume`. An available provider template
+without a route for the command reports `provider_slash_unsupported`.
 
-Only the following unmodified built-ins and their metered variants have
-native routes. The CLI receives a single closed print or exec request,
-even under `--chat`. It inherits the template's model, effort, permissions,
-working directory and timeout rules. The argument is data, with no shell
-evaluation or extra CLI flags. Individual CLIs may trim or parse that data.
+The following unmodified built-ins and their metered variants supply the
+native routes. Each launch sends a single closed print or exec request,
+even under `--chat`, and accepts no operator messages. The command uses
+the template's permission settings, the selected launch directory and the
+usual model, effort and timeout rules. The adapter receives the
+[canonical request](io.md#evaluated-command-and-provider-io-target-235).
+It passes the argument as literal data without shell evaluation, placeholder
+substitution or conversion into CLI flags. The CLI can trim or parse that data.
 
 | Binding | Command | Native dispatch |
 | --- | --- | --- |
-| Claude Code (`claude*` except `_plain`) | `/name`, `/plugin:name` | Print-mode command line through the template's argv or stdin channel. The terminal `result` supplies the text. |
+| Claude Code (`claude*` except `_plain`) | Any valid command token, for example `/name` or `/plugin:name` | Print-mode request through the template's argv or stdin channel. The terminal `result` supplies the text. |
 | Codex (`codex*` except `_plain`) | `/review` | `codex exec review --uncommitted` for no argument or the empty string. Otherwise `codex exec review -` reads the argument as custom instructions on stdin. The call pins `review_model` to its selected model. |
 | Codex | `/skill:name` | The native `$name` skill mention and any argument on stdin. Names follow the [Codex mention scanner](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/skills/src/mentions.rs), excluding dotted names and reserved environment names such as `HOME`. |
-| Antigravity (`agy`) | `/name`, `/plugin:name` | One `-p` argument. A successful `result.response` supplies the complete text, which may include earlier response steps. Use `agy models` to select an available model and effort. |
+| Antigravity (`agy`) | Any valid command token, for example `/name` or `/plugin:name` | One `-p` argument. A successful `result.response` supplies the complete text, which may include earlier response steps. Use `agy models` to select an available model and effort. |
 | Pi (`pi`) | `/skill:name` or `/template` | Print JSON with an explicit model. A skill drops only `--no-skills`. A prompt template drops only `--no-prompt-templates`. Pi skill names have no further colon. `--no-approve` remains set, so use user-level resources. |
 
 The `_plain` variants, `gemini`, OMP and custom templates (including
 overrides of built-in names) have no native route. No terminal keystrokes
-are synthesized. A slash command cannot attach to an Agent or use
-two-turn delivery. Use a trusted workspace and inspect installed skills
-before running a call with host access. Command definitions, CLI versions
-and user settings are external to the program digest.
+are synthesized. A native command is a direct Provider call with the
+[limited call policies](dsl.md#native-provider-command-syntax).
+Installed command definitions, CLI versions and user settings are external
+to the program digest. See the
+[host access boundary](security.md#provider-access-threat-model).
 
 **Availability.** A dry run checks the dispatch route. Only the provider can
 resolve its installed commands and skills. A CLI can treat an unknown name
@@ -1525,14 +1531,15 @@ Codex mentions, [agy skills](https://antigravity.google/docs/skills/) or
 Success means the transport completed with a String. It cannot attest to
 the specific actions taken by a skill.
 
-**Results and cost.** Codex uses the final completed assistant message of
-the completed turn. Pi uses the settled assistant reply. Tool activity and
-partial streams cannot substitute for final text. The coordinator exclusively
-creates the [String result](io.md#evaluated-command-and-provider-io-target-235)
-from the verified reply, including when the reply itself looks like JSON.
-Usage is recorded as for other calls. The outer Codex review turn omits
-usage of its review task. A reported row carries `complete: false` and
-`reason: "codex_review"`. `--max-cost-usd` refuses that route before launch.
+**Results and cost.** Codex uses the last completed assistant reply of the
+completed turn. Later work can invalidate it, including a tool call or a new
+unfinished reply. Pi uses the settled assistant reply. The coordinator
+exclusively creates the [JSON String result](io.md#evaluated-command-and-provider-io-target-235)
+from the verified terminal reply, including when its text looks like JSON.
+Usage comes from the structured transport as for other metered calls.
+The outer Codex review turn omits usage of its review task, so reported usage
+carries `complete: false` and `reason: "codex_review"`. `--max-cost-usd`
+refuses that route before launch.
 
 ## Open-input calls (`run --chat`)
 
@@ -1938,8 +1945,8 @@ an attempt's files.
 | Class | What the runtime sees | Policy |
 | --- | --- | --- |
 | Transient | `provider_exit_nonzero` (any exit status, a stream that ends in an error marker, a transport failure) or `provider_timeout`, on an effect of class `provider` | Retried |
-| Contract | `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection` | Never: the call ran to its end. A two-turn call corrects a wrong answer once inside its attempt; a phased call up to `:materialization-attempts` times |
-| Permanent | Every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
+| Contract | `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection`, `provider_slash_result_invalid` | Never. A two-turn call corrects a wrong answer once inside its attempt. A phased call can correct up to `:materialization-attempts` times. |
+| Permanent | `provider_slash_unsupported` (also after launch), every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
 | Usage limit | Not told apart: it arrives as `provider_exit_nonzero`, or as `provider_result_missing` when the CLI exits 0 | The transient policy, with no longer wait; then the run stops as without retry |
 
 A code the table does not name is never retried. A transient failure is still not retried when:
@@ -1953,7 +1960,7 @@ A code the table does not name is never retried. A transient failure is still no
   of the same run are retried as usual. A known limit: under `--chat` a call whose client did not
   take the task and that then failed headless keeps its `interactive.json`, so it is not retried;
 - a process of the attempt may be alive: before the `failed` row is written, a live same-user
-  process carries a result locator under the attempt's directory (the scan `resume` applies to a
+  process carries an attempt locator under the attempt's directory (the scan `resume` applies to a
   pending attempt, read from `/proc`), or the platform cannot read process environments. The
   executor has already ended the call's process group; the scan finds a descendant that left it;
 - the run has a spend cap and the cap's check, made when the failure is recorded with the failed

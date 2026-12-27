@@ -9,9 +9,10 @@ rollout, argv comparisons and old representation contracts.
 
 ## Policy Is Data On An Explicit Provider Call
 
-The typed `provider-result` surface accepts optional `:model`, `:effort` and
-`:timeout-sec` policy. Model and effort are effect-free values of exactly
-`String`; no coercion or provider effect may produce them. The frontend's
+The typed `provider-result` surface and the
+[native command form](workflow_lisp_frontend_specification.md#native-provider-commands)
+accept optional `:model`, `:effort` and `:timeout-sec` policy. Model and
+effort are effect-free values of exactly `String`. The frontend's
 inline-lowerability rules remain applicable: accepted literal/name/reference/
 projection operands do not imply arbitrary computed expressions are admitted.
 Unsupported operands fail the frontend with
@@ -25,7 +26,8 @@ Absence of an option preserves provider defaults rather than synthesizing a new
 value. Source-level syntax admitted by an older header does not admit that
 header's retired executable target.
 
-Provider identity is the compiler-known extern named by the call. Canonical
+Provider identity is the compiler-known extern resolved from the call,
+including when a procedure takes a `Provider` parameter. Canonical
 policy does not choose a provider family, change its trust lane, expand a model's
 capabilities or override isolation. Unsupported canonical options fail before
 provider invocation. An unrestricted provider profile is still an explicit
@@ -70,11 +72,12 @@ and activation path; policy does not mint a new effect identity. These inputs
 are not reconstructed from an old flat step or checkpoint schema. Retry/recovery and input divergence use the evaluated owners, not a
 second policy-specific persistence path.
 
-The selected provider transport and [result-delivery contract](provider_result_delivery.md)
-remain independent of policy. Runtime composition supplies transport instructions
-and the output contract exactly once. Authored prompts do not carry delivery
-workarounds. Policy does not admit phased delivery, scaffold creation, native
-continuation or old target execution by implication.
+For ordinary prompts, runtime composition supplies the transport instructions
+and output contract once, as the
+[result-delivery design](provider_result_delivery.md) describes. A
+[native provider command](../../specs/providers.md#native-provider-commands)
+passes through the same policy preparation and applies its own route admission
+and result delivery.
 
 ## Compatibility Boundary And Limits
 

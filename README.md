@@ -404,7 +404,7 @@ Inspect a run:
 | Question | Where |
 | --- | --- |
 | What did each step produce, and what failed? | `.orchestrate/runs/<run_id>/state.json`, the effect memo `memo.jsonl` beside it, or `orchestrator repl --run-id <run_id>` |
-| What did the agent actually see, including the injected contract? | `.orchestrate/runs/<run_id>/effects/<effect>/attempt-<n>/prompt.txt` |
+| What request did the workflow record? | `.orchestrate/runs/<run_id>/effects/<effect>/attempt-<n>/prompt.txt` holds the rendered prompt or the [native command before dispatch](specs/providers.md#native-provider-commands). |
 | Readable report | `python -m orchestrator report --run-id <run_id> --format md` |
 | What is a running call doing now, and is it still writing? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; both `report` and the dashboard say how long ago the call last wrote output (`last output 12s ago`, or `no output yet`); see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
@@ -457,6 +457,7 @@ what each target admits.
 | Whether a surface is implemented, partial, designed, or legacy | [`docs/capability_status_matrix.md`](docs/capability_status_matrix.md) |
 | The execution model in prose | [`docs/orchestration_start_here.md`](docs/orchestration_start_here.md) |
 | Author a `.orc` workflow | [`docs/lisp_workflow_drafting_guide.md`](docs/lisp_workflow_drafting_guide.md) |
+| Call a provider skill or built-in from `.orc` | [Slash commands and a runnable Codex review](docs/lisp_workflow_drafting_guide.md#native-provider-commands) |
 | Author a workflow in typed Python (it generates `.orc`) | [`docs/python_workflow_drafting_guide.md`](docs/python_workflow_drafting_guide.md) |
 | Which example to copy | [`workflows/README.md`](workflows/README.md#which-example-should-i-copy) |
 | Normative contracts | [`specs/index.md`](specs/index.md) |

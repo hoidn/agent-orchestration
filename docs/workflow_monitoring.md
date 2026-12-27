@@ -99,11 +99,14 @@ the browser terminal.
   `claude_unrestricted_workspace`, `agy` or `pi` keeps its input open while it works
   (the default of `run` and `resume`; `--no-chat` launches it closed); so
   does a `:delivery :two-turn` call of any of these in its task turn, until its
-  contract turn starts. Under `--chat` given explicitly, a two-turn Claude,
-  Codex, `agy` or Pi call that can runs its task turn in its CLI's own terminal instead:
-  type into it there
-  ([Type into a live call](#type-into-a-live-call)). From
-  a second terminal, in the workspace:
+  contract turn starts. Under explicit `--chat`, type directly into the
+  [terminal](#type-into-a-live-call) of an interactive task turn.
+  [Native slash commands](lisp_workflow_drafting_guide.md#native-provider-commands)
+  always run with closed input. Restarting with `--chat` cannot open a command
+  for messages or terminal attachment. In `report --format json`, look for
+  `call.slash_command` on the step to distinguish a native command from a
+  quoted prompt that starts with `/`.
+  To message an open input from a second terminal in the workspace:
 
   ```sh
   orchestrator message RUN_ID "stop after the first file"
@@ -652,22 +655,28 @@ a run and does not continue it. Finish it with the release tagged `v0.2.1`
 
 ## Tokens And Cost Of A Run
 
-Every provider call bound to a built-in `claude*`, `codex*`, `agy` or `pi` template
-records its usage: the name launches the template's metered command. To stop a
-run before it overspends, give `run` or `resume` a cap:
+Built-in Claude, Codex, `agy` and `pi` calls use metered transports by default.
+A cap is checked before each call, so the last call can take the run over
+budget. Set it on `run` or `resume`:
 
 ```bash
 # providers.json, beside the source: {"providers.review": "claude"}
 orchestrator run review.orc --max-cost-usd 2
 ```
 
-`<name>_plain` (`claude_plain`, `codex_plain`, ...) launches the unmetered
+The [native Codex `/review` command](../specs/providers.md#native-provider-commands)
+omits the nested review’s usage. When the outer turn reports counters,
+`usage.json` marks them `complete: false` with reason `codex_review`. The
+report is a lower bound. A capped run refuses the command before launch,
+even with a priced model.
+
+For ordinary one-turn calls, `<name>_plain` (`claude_plain`, `codex_plain`, ...) launches the unmetered
 command instead: the console shows only the CLI's final message and the call
 records no usage. Under a cap, a provider step is refused before it starts
 (`spend_cap_unmetered`, with the cause and its fix) when its template is not
 a metered one, its `:model` is an alias or missing rather than a priced model
-id, or it is a phased step or a run reference. The cap is checked before each
-call, so one running call can pass it; it is not stored with the run. Rules:
+id, or it is a phased step or a run reference. Pass the cap again on resume.
+See the rules in the
 [CLI](../specs/cli.md) and
 [metered templates](../specs/providers.md#metered-templates-and-usage).
 

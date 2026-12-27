@@ -479,23 +479,24 @@ external-tool document; a provider has `declaration` (the digest of the
 checked node without source positions; a value written before that rule is
 accepted on replay or recovery only when it equals the earlier,
 position-bearing digest of the same node), `values`, `policy`,
-`params`, `prompt` (the SHA-256 of the prompt whose output contract's `- path:` line is the attempt's
+`params`, `prompt` (the SHA-256 of the canonical request. For ordinary file delivery, its output contract's `- path:` line is the attempt's
 `result.json` relative to the workspace, R3; for a call launched outside the workspace root, `:workspace`, the
 prompt sent, which `prompt.txt` holds, carries that file's absolute path on the line instead, and putting back
-the relative form gives the digested bytes; for every other call `prompt.txt` is the digested prompt), `dependency_rows`,
+the relative form gives the digested bytes. For other ordinary calls, the digest is of the prompt in
+`prompt.txt`. For a native command, it is of the canonical request in `prompt.txt` before adapter translation),
+`dependency_rows`,
 `delivery` (the canonical digest of
 the name of the delivery rendering the attempt used, `legacy`,
 `file/1`, `file/2`, `file/2-absolute` or `slash/1`. A
 [native provider command](providers.md#native-provider-commands) requires
-`slash/1` and hashes the canonical command line in `prompt.txt` before
-transport translation. New ordinary file-transport attempts select `file/2`, a new
+`slash/1` on new attempts and replay. New ordinary file-transport attempts select `file/2`, a new
 attempt of an agy `:fork-session` call selects `file/2-absolute` (the `file/2` text with the result
 file's absolute path on its `- path:` line, [providers](providers.md#agy-fork)),
-and OMP selects `legacy`; absent in rows written before the part existed, which replay reads
-as `legacy`; replay recomputes a committed provider effect's parts with the
-rendering its `delivery` names, and an unknown digest is
-`effect_input_diverged`), plus `source:<asset_file|input_file>:<path>`
-for an extern prompt source (absent for a template prompt) and one
+and OMP selects `legacy`. Replay reads older ordinary rows without `delivery`
+as `legacy`. It recomputes a committed provider effect's parts with the recorded
+rendering and refuses `effect_input_diverged` for an unknown or incompatible
+delivery digest), plus `source:<asset_file|input_file>:<path>`
+only for an extern prompt source and one
 `dependency:<path>` per prompt dependency; a run reference has `config` and
 `inputs`. `implementation_files` is `{}` for providers and run references;
 for a command it is the C2 evidence map whose keys are canonical JSON

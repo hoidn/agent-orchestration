@@ -93,7 +93,8 @@ dashboard read evaluated runs only and refuse historical ones. See
 - Module map (normative unless marked informative)
   - DSL and Control Flow: `dsl.md`
   - Variable Model: `variables.md`
-  - Providers and Prompt Delivery: `providers.md`
+  - Providers and Prompt Delivery: [provider contract](providers.md), including
+    [native slash commands and skills](providers.md#native-provider-commands)
   - Step IO and Capture Limits: `io.md`
   - Dependencies and Injection: `dependencies.md`
   - Run Identity and State: `state.md`

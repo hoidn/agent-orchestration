@@ -30,6 +30,9 @@ no `--entry-workflow` ([CLI](../specs/cli.md), frontend flags and entry
 selection); most catalogued examples keep their manifests under
 `workflows/examples/inputs/`, so they need the flags.
 
+For a self-contained example that invokes a built-in provider command, see
+[Codex `/review` and reusable skills](../docs/lisp_workflow_drafting_guide.md#native-provider-commands).
+
 The [executor retirement](../docs/design/workflow_lisp_executor_retirement.md)
 ends executable entries through 2.34. The Design Delta drain and generic run
 watchdog are retired launch surfaces; their sources/reports remain historical.
