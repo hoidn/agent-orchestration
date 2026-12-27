@@ -310,10 +310,10 @@ while the writer is active. On an ordinary run,
 
 For an `--editable` run, external prompt files, scripts and manifests
 still matter. Restore a missing or changed manifest before resuming.
-For an invalid manifest, the error location helps identify what to
-restore. If ORC cannot prove a command left its declared files
-unchanged, check for effects from the attempt before choosing a
-recovery command.
+If ORC cannot open it, check the file type and read permissions first.
+For invalid JSON the diagnostic gives the location of the error.
+If ORC cannot prove a command left its declared files unchanged,
+check for effects from the attempt before choosing a recovery command.
 
 - If ORC offers `resume` after restoration, restore all the listed
   files first. A committed step can share them with unfinished work.
