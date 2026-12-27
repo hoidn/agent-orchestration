@@ -95,7 +95,9 @@ def apply_rebased(reducer, entry) -> None:
     reducer.site_classes = reducer.tables[index]
     for identity, kept in (*reducer.active.items(), *reducer.pending.items()):
         if class_in(reducer.site_classes, identity) != reducer.class_at(kept.offset, identity):
-            raise _inconsistent(f"kept effect is not a site of the new program with the same class: {identity}")
+            error = _inconsistent(f"kept effect is not a site of the new program with the same class: {identity}")
+            error.identity = identity
+            raise error
     reducer.terminal = None
 
 

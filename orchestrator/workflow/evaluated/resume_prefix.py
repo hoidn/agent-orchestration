@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, site_classes, confined=None,
-                          snapshot=None, commits_proven=False):
+                          snapshot=None, commits_proven=False, trace=None):
     """The complete read-only reached-prefix preflight for resume and host settlement.
 
     `snapshot`: an in-memory reduction to check instead of the journal on disk (the plan's journal as it will be,
@@ -39,9 +39,9 @@ def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
     fresh input (condition 5), so it is not compared again."""
     if snapshot is None:
         snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
-    prefix = discover_prefix(authority, snapshot, inputs=inputs, run_id=run_id, provider_io=provider_io)
-    _validate_discovered_prefix(authority, prefix, snapshot, workspace, defer_parallel_fault=True, confined=confined,
-                                commits_proven=commits_proven)
+    prefix = discover_prefix(authority, snapshot, inputs=inputs, run_id=run_id, provider_io=provider_io, trace=trace)
+    _validate_discovered_prefix(authority, prefix, snapshot, workspace, defer_parallel_fault=trace is None, confined=confined,
+                                commits_proven=commits_proven, trace=trace)
     from .parallel import has_parallel
     if has_parallel(authority.program):
         from .run_ref import inventory_parallel_run_ref_recovery
@@ -153,11 +153,12 @@ def _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io
 
 
 def _validate_discovered_prefix(authority, prefix, snapshot, workspace, *, defer_parallel_fault=False, confined=None,
-                                proof_only=False, commits_proven=False):
+                                proof_only=False, commits_proven=False, trace=None):
     for reached in () if commits_proven else sorted(prefix.commits, key=lambda reached: reached.commit.offset):
         effect_inputs._replay_committed_effect(authority, reached.node, reached.operands,
             reached.identity, reached.reader, reached.commit, workspace, snapshot, reached.owner,
-            launch_workspace=reached.launch_workspace, confined=confined, releases=reached.releases)
+            launch_workspace=reached.launch_workspace, confined=confined, releases=reached.releases,
+            profile_check=trace.check_profile if trace is not None else None)
     agent_guards.validate_prefix_receipts(authority, snapshot)
     if proof_only:
         return

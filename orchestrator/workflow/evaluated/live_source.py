@@ -337,6 +337,8 @@ class Preview:
     index: EditOriginIndex
     row: EditOrigin
     source_only: bool
+    provider_io: object
+    inputs: Mapping
 
 
 def _effect_policy(node):
@@ -419,7 +421,7 @@ def _check_preview(capture, workspace, request, base, candidate):
     program = candidate.program
     _check_candidate(authority, program)
     refuse_confined_run_ref_sites(program)
-    _checked_inputs(program, authority.header, workspace, capture.files)
+    inputs = _checked_inputs(program, authority.header, workspace, capture.files)
     require_extern_targets(candidate, request)
     if any(check_command_interpreter(pin) for pin in authority.header["interpreters"].values()):
         raise RunAuthorityError("command interpreter changed")
@@ -430,6 +432,7 @@ def _check_preview(capture, workspace, request, base, candidate):
             or candidate.provider_io.calls != base.provider_io.calls
             or _execution_policy(program) != _execution_policy(base.program)):
         raise RunAuthorityError("candidate changes execution policy or IO authority")
+    return inputs
 
 
 def preview(capture, workspace: Path, node: Node, replacement: bytes) -> Preview:
@@ -450,7 +453,7 @@ def preview(capture, workspace: Path, node: Node, replacement: bytes) -> Preview
                 or _index_artifact(original) != capture.files.read(name)):
             raise RunAuthorityError("selection differs from the checked pinned build")
         candidate = rebuild(request, changed)
-        _check_preview(capture, workspace, request, base, candidate)
+        inputs = _check_preview(capture, workspace, request, base, candidate)
         index = build_edit_index(changed, candidate)
     except (LispFrontendCompileError, SafeTreeError, SourceChangedDuringReadError) as exc:
         raise RunAuthorityError(str(exc)) from exc
@@ -458,4 +461,5 @@ def preview(capture, workspace: Path, node: Node, replacement: bytes) -> Preview
     rows = [row for row in index.rows if (row.file, row.form_path) == (selected.file, selected.form_path)]
     if len(rows) != 1:
         raise RunAuthorityError("candidate has no unambiguous authored selection")
-    return Preview(changed, candidate.program, index, rows[0], candidate.program.digest == authority.program.digest)
+    return Preview(changed, candidate.program, index, rows[0], candidate.program.digest == authority.program.digest,
+                   candidate.provider_io.bind(candidate.program), inputs)

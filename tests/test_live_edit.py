@@ -1,0 +1,397 @@
+"""Full-prefix live edit planning against pinned runs, without publication or dispatch."""
+
+from dataclasses import replace
+import json
+import sys
+
+import pytest
+
+from orchestrator.workflow.evaluated import live_edit
+from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter, PiRestricted
+from orchestrator.workflow.evaluated.live_sessions import _inspection
+from orchestrator.workflow.evaluated.rebase import PlanRefusal, compute_plan
+from orchestrator.workflow.evaluated.replay import discover_prefix
+from tests.test_live_cli import ARGS, LEAD, WORK, finished, launch, poll, run_dir, send, setup, wait, worker
+from tests.test_workflow_evaluated_invalidate import _tree_bytes
+from tests.test_workflow_evaluated_prompt_edit_continue import SHIM, _fixture, _orchestrator
+
+
+def _run(root, source, *args, cli=_orchestrator):
+    (root / "main.orc").write_text(source.replace("(defmodule live)", "(defmodule main)").replace("(defmodule periodic)", "(defmodule main)"))
+    result = cli(root, "run", "main.orc", "--source-root", ".", "--editable",
+                           "--provider-externs-file", "providers.json", "--no-chat", *args)
+    assert result.returncode == 0, result.stderr
+    run, = (root / ".orchestrate/runs").iterdir()
+    return run
+
+
+def _truncate(run, boundary):
+    path = run / "memo.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    rows = list(map(json.loads, lines))
+    index = next(i for i, row in enumerate(rows) if boundary(row))
+    path.write_bytes(b"".join(lines[:index]))
+    return rows[index:]
+
+
+def _select(view, token):
+    row, = [n for n in view.nodes if n.edit_origin and n.selected_bytes == token]
+    return row
+
+
+def _plan(capture, workspace, source):
+    from orchestrator.cli.commands.evaluated import _resume_build_request
+    from orchestrator.workflow_lisp.closed.artifact import prepare_closed_program_bundle
+
+    authority = replace(capture.authority, run_files=capture.files)
+    request = _resume_build_request(authority.header, workspace, capture.files)
+    request.source_path.write_text(source.replace("(defmodule live)", "(defmodule main)"))
+    built = prepare_closed_program_bundle(request)
+    return compute_plan(authority, built.program, authority.header["bound_inputs"], workspace=workspace,
+                        provider_io=built.provider_io.bind(built.program), full_reuse=True,
+                        adapter=IntegratedManagedAdapter())
+
+
+def test_shared_helper(tmp_path):
+    _fixture(tmp_path)
+    shim = tmp_path / "bin/codex"
+    shim.write_text(shim.read_text().replace('{"ok": true}', '"ok"'))
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule main) (export run)
+      (defprompt message (:fills) -> String "shared")
+      (defproc first () -> String (providers.review (message)))
+      (defproc second () -> String (providers.review (message)))
+      (defworkflow run () -> String
+        (let* ((results (list/map-effect ((i (list 1 2 3 4))) :max 4 (first)))
+               (also (second)))
+          (providers.review "future"))))"""
+    run = _run(tmp_path, source)
+    starts = [row for row in map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
+              if row["record"] == "started"]
+    _truncate(run, lambda row: row == starts[-1])
+    (tmp_path / "main.orc").unlink()
+    before = _tree_bytes(run)
+    calls = (tmp_path / "calls.log").read_bytes()
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        shared = _select(view, b'"shared"')
+        assert len(shared.uses) == 5
+        assert len({use.owner for use in shared.checked_uses}) == 2
+        fourth = next(n for n in view.nodes if n.key == shared.uses[3])
+        assert "[4]" in fourth.identity
+        first = next(e for e in capture.snapshot.entries if e.data["record"] == "committed")
+        with pytest.raises(PlanRefusal) as conflict:
+            live_edit.preview_plan(capture, tmp_path, shared, b'"changed"')
+        assert conflict.value.identity == first.data["identity"]
+        assert conflict.value.changed_parts
+        assert conflict.value.uses == shared.uses
+        future = _select(view, b'"future"')
+        preview, plan = live_edit.preview_plan(capture, tmp_path, future, b'"new"')
+        assert live_edit.require_reuse(plan) is None
+        assert plan.program.digest == preview.program.digest
+        assert len(plan.kept) == 5 and plan.kept[0] == first
+        assert plan.runs_first == (plan.reuse.frontiers[0].identity,)
+        assert plan.reuse.costs and len(plan.reuse.costs) == 5
+        assert plan.reuse.frontiers[0].reader is not None
+        assert (plan.runs_first[0], "provider") in plan.reuse.future_sites
+        assert plan.reuse.journal_bytes == capture.snapshot.complete_bytes
+        for change in (dict(cut=0), dict(record="invalidated"), dict(cancelled=plan.kept),
+                       dict(retired=plan.kept), dict(unproven=(("x", 1, None),)), dict(reuse=None)):
+            with pytest.raises(PlanRefusal):
+                live_edit.require_reuse(replace(plan, **change))
+    assert _tree_bytes(run) == before
+    assert (tmp_path / "calls.log").read_bytes() == calls
+
+
+def test_idle_scope(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, f"""
+        (let* ((lead {LEAD}))
+          (with-lead lead
+            (let* ((first (lead (draft-work :brief brief))))
+              (lead (draft-work :brief "future")))))""")
+    worker(tmp_path)
+    run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide")
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved" and row["predecessor"])
+    before = _tree_bytes(run)
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        lead, = capture.snapshot.live.scopes
+        turns, = capture.snapshot.live.turns
+        preview, plan = live_edit.preview_plan(
+            capture, tmp_path, _select(view, b'"future"'), b'"new"', adapter=IntegratedManagedAdapter())
+        assert plan.reuse.open_scopes == (lead,)
+        assert plan.reuse.bindings[lead].predecessor == turns[0]
+        assert plan.reuse.frontiers[0].lead_route == (lead,)
+        node = _select(view, b'"future"')
+        with pytest.raises(PlanRefusal):
+            live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=PiRestricted())
+        with pytest.raises(ValueError):
+            compute_plan(capture.authority, preview.program, capture.authority.header["bound_inputs"],
+                         workspace=tmp_path, provider_io=preview.provider_io)
+        journal = run / "memo.jsonl"
+        raw = journal.read_bytes()
+        journal.write_bytes(raw[:capture.snapshot.live.scopes[lead].end])
+        with pytest.raises(PlanRefusal) as stale:
+            live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=IntegratedManagedAdapter())
+        assert stale.value.code == "live_edit_stale"
+        journal.write_bytes(raw)
+    assert _tree_bytes(run) == before
+
+
+def _lead_run(root, monkeypatch, body):
+    setup(root, monkeypatch, body)
+    worker(root)
+    source = (root / "live.orc").read_text()
+    run = _run(root, source, "--input", "brief=guide")
+    starts = [row for row in map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
+              if row["record"] == "started"]
+    _truncate(run, lambda row: row == starts[-1] or row.get("activation") == starts[-1]["identity"])
+    return run, source
+
+
+@pytest.mark.parametrize("change", ["move", "alias", "nest", "closed_body", "closed_result"])
+def test_scope_positions_and_bindings(tmp_path, monkeypatch, change):
+    job = f"(parallel ((step {WORK})) step)"
+    body = f"""(let* ((lead {LEAD}) (alias lead)
+                     (pure (with-lead lead (with-lead alias "done")))
+                     (worker {job}))
+               (lead (draft-work :brief "future")))"""
+    run, source = _lead_run(tmp_path, monkeypatch, body)
+    old = '(with-lead lead (with-lead alias "done"))'
+    if change == "move":
+        candidate = source.replace(f"(pure {old})\n                     (worker {job})",
+                                   f"(worker {job}) (pure {old})")
+    else:
+        value = {
+            "alias": '(with-lead lead (with-lead lead "done"))',
+            "nest": '(with-lead alias (with-lead lead "done"))',
+            "closed_body": f'(with-lead lead (with-lead alias {WORK}))',
+            "closed_result": '(with-lead lead (with-lead alias "different"))',
+        }[change]
+        candidate = source.replace(old, value)
+    before = _tree_bytes(run)
+    with _inspection(run, tmp_path, edits=True) as (capture, _):
+        assert len(capture.snapshot.live.scope_closes) == 2
+        with pytest.raises(PlanRefusal) as conflict:
+            _plan(capture, tmp_path, candidate)
+        assert conflict.value.identity in capture.snapshot.live.scopes
+    assert _tree_bytes(run) == before
+
+
+def test_drained_group_cannot_reopen(tmp_path, monkeypatch):
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        worker(tmp_path / name)
+    body = f"""(let* ((lead {LEAD}))
+              (with-lead lead (let* ((group (parallel ((done :workspace "first" {WORK}) (unused :workspace "second" "empty")) done)))
+                (lead (draft-work :brief "future")))))"""
+    run, source = _lead_run(tmp_path, monkeypatch, body)
+    with _inspection(run, tmp_path, edits=True) as (capture, _):
+        with pytest.raises(PlanRefusal):
+            _plan(capture, tmp_path, source.replace('(unused :workspace "second" "empty")', f'(unused :workspace "second" {WORK})'))
+
+
+def test_service_head_and_frozen_inputs(tmp_path, monkeypatch):
+    body = f"""(let* ((lead {LEAD}))
+      (with-lead lead
+        (let* ((first (lead (draft-work :brief brief))) (worker {WORK}))
+          (lead (draft-work :brief "future")))))"""
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, requests=["ask"])
+    run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide")
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved" and row["anchor"] is None
+              and row["predecessor"] is not None)
+    before = _tree_bytes(run)
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        service, = capture.snapshot.live.services.values()
+        scope, = capture.snapshot.live.scopes
+        node = _select(view, b'"future"')
+        adapter = IntegratedManagedAdapter()
+        preview, plan = live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=adapter)
+        assert plan.reuse.bindings[scope].predecessor == service[0]
+        assert service[0] in {entry.data["identity"] for entry in plan.kept}
+        assert plan.reuse.frontiers[0].lead_route == (scope,)
+        history = capture.snapshot.live.copy()
+        reservation = history.turns[service]
+        history.turns[service] = replace(reservation, data={
+            key: value for key, value in reservation.data.items() if key != "service_input"
+        })
+        legacy = replace(capture.snapshot, live=history)
+        discover_prefix(capture.authority, legacy)
+        with pytest.raises(PlanRefusal) as missing:
+            discover_prefix(capture.authority, legacy, trace=live_edit.Trace(capture.authority, legacy))
+        assert missing.value.identity == service[0]
+        with pytest.raises(PlanRefusal):
+            live_edit.preview_plan(capture, tmp_path, node, b'"new"')
+        with pytest.raises(PlanRefusal):
+            compute_plan(capture.authority, preview.program, preview.inputs, workspace=tmp_path,
+                         provider_io=preview.provider_io, full_reuse=True, diverged=ValueError())
+    assert _tree_bytes(run) == before
+
+
+def test_pending_and_terminal_refuse(tmp_path, monkeypatch):
+    body = f'(let* ((lead {LEAD})) (with-lead lead (lead (draft-work :brief "future"))))'
+    setup(tmp_path, monkeypatch, body)
+    run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide")
+    path = run / "memo.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    rows = list(map(json.loads, lines))
+    for record in ("terminal", "live_turn_reserved", "started", "committed"):
+        count = len(rows) if record == "terminal" else max(i for i, row in enumerate(rows)
+                                                            if row["record"] == record) + 1
+        path.write_bytes(b"".join(lines[:count]))
+        with _inspection(run, tmp_path, edits=True) as (capture, view):
+            node = _select(view, b'"future"')
+            with pytest.raises(PlanRefusal):
+                live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=IntegratedManagedAdapter())
+        assert path.read_bytes() == b"".join(lines[:count])
+
+
+def test_guard_release_and_c8(tmp_path, monkeypatch):
+    from tests.workflow_evaluated_timing_helpers import CHECK, install, source
+
+    commands = install(tmp_path, monkeypatch, [True])
+    (tmp_path / "providers.json").write_text('{"pi":"pi", "providers.review":"codex"}')
+    shim = tmp_path / "bin/codex"
+    shim.write_text(f"#!{sys.executable}\n" + SHIM.replace('{"ok": true}', '"ok"'))
+    shim.chmod(0o700)
+    (tmp_path / "commands.json").write_text(json.dumps({
+        name: {"stable_command": binding.stable_command, "closure": binding.closure, "must_not_repeat": True}
+        for name, binding in commands.items()
+    }))
+    text = source(f'(when-ready {CHECK} (let* ((first (h))) (providers.review "future")))')
+    text = text.replace("(defworkflow run ((guide Guide)) -> Bool", "(defworkflow run ((guide Guide)) -> String")
+    run = _run(tmp_path, text, "--input", "guide=out/public/guide", "--command-boundaries-file", "commands.json")
+    starts = [row for row in map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
+              if row["record"] == "started"]
+    _truncate(run, lambda row: row == starts[-1])
+    (tmp_path / "out/public/guide").write_text("changed")
+    before = _tree_bytes(run)
+    calls = (tmp_path / "calls").read_bytes()
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        candidate = text.replace('"future"', '"new"')
+        _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"',
+                                         adapter=IntegratedManagedAdapter())
+        guard, = capture.snapshot.deadlines.decided
+        assert plan.reuse.frontiers[0].releases == {guard}
+        assert guard in plan.kept[-1].data["depends_on"]
+        assert plan.kept[-1].data["input_parts"]["wait_releases"]
+        with pytest.raises(PlanRefusal):
+            _plan(capture, tmp_path, candidate.replace(CHECK, CHECK.replace('"5ms"', '"9ms"')))
+        (tmp_path / "h.py").write_text("pass")
+        with pytest.raises(PlanRefusal) as conflict:
+            _plan(capture, tmp_path, candidate)
+        assert conflict.value.identity == plan.kept[-1].data["identity"]
+        assert conflict.value.changed_files
+    assert _tree_bytes(run) == before
+    assert (tmp_path / "calls").read_bytes() == calls
+
+
+def test_open_scope_return_differs_from_idle_frontier(tmp_path, monkeypatch):
+    body = f"""(let* ((lead {LEAD}) (value (with-lead lead "done")))
+          (lead (draft-work :brief "future")))"""
+    # No turn is needed to prove the recorded scope. The following managed call is beyond the boundary.
+    body = body.replace('(lead (draft-work :brief "future"))',
+                        '(with-lead lead (lead (draft-work :brief "future")))')
+    run, source = _lead_run(tmp_path, monkeypatch, body)
+    _truncate(run, lambda row: row["record"] == "live_scope_closed")
+    with _inspection(run, tmp_path, edits=True) as (capture, _):
+        scope, = capture.snapshot.live.scopes
+        trace = live_edit.Trace(capture.authority, capture.snapshot)
+        prefix = discover_prefix(capture.authority, capture.snapshot, trace=trace)
+        assert trace.boundary == scope and not prefix.frontiers
+        assert trace.open_scopes == (scope,)
+        future = source.replace('"done"', '(lead (draft-work :brief brief))')
+        with pytest.raises(PlanRefusal) as conflict:
+            _plan(capture, tmp_path, future)
+        assert conflict.value.identity == scope
+
+
+def test_operator_head_is_the_last_service_turn(tmp_path, monkeypatch):
+    body = f"""(let* ((lead {LEAD}))
+      (with-lead lead
+        (let* ((first (lead (draft-work :brief brief))) (worker {WORK}))
+          (lead (draft-work :brief "future")))))"""
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    with launch(tmp_path, *ARGS, "--editable") as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "ready").is_file)
+        live = poll(tmp_path, run, lambda state: state["scopes"] and state["scopes"][0]["actions"])
+        scope, = live["scopes"]
+        assert send(tmp_path, run, "converse", scope["key"], "Follow up")["disposition"] == "queued"
+        poll(tmp_path, run, lambda state: state["scopes"][0]["predecessor"] != scope["predecessor"])
+        (tmp_path / "release").touch()
+        finished(proc)
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved" and row["anchor"] is None
+              and row["predecessor"] is not None)
+    before = _tree_bytes(run)
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        scope, = capture.snapshot.live.scopes
+        turn, = [key for key, row in capture.snapshot.live.turns.items() if row.data["anchor"]]
+        assert capture.snapshot.live.turns[turn].data["anchor"] == {"scope": scope}
+        _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"',
+                                         adapter=IntegratedManagedAdapter())
+        assert plan.reuse.bindings[scope].predecessor == turn[0]
+        assert plan.reuse.frontiers[0].lead_route == (scope,)
+        assert capture.snapshot.live.ordinals[scope, "operator"] == 1
+    assert _tree_bytes(run) == before
+
+
+def test_preview_keeps_worker_retry_review(tmp_path, monkeypatch):
+    from threading import Event
+
+    from orchestrator.cli.commands import evaluated
+    from orchestrator.workflow.evaluated import retry, timing
+    from orchestrator.workflow.evaluated.providers import ProviderPerformerError
+    from tests.test_live_every import install, script
+    from tests.workflow_inprocess_cli_helpers import cli_inprocess
+
+    install(tmp_path, monkeypatch, pause=True)
+    (tmp_path / "providers.json").write_text('{"author":"codex", "pi":"pi"}')
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+    reviewing, retried = Event(), Event()
+    perform = IntegratedManagedAdapter.perform
+
+    def stagger(adapter, attempt, channel):
+        if "branch:work" in attempt.identity and attempt.ordinal == 1:
+            channel.register(1, "first")
+            assert reviewing.wait(5)
+            raise ProviderPerformerError("provider_exit_nonzero", "first process ended")
+        if attempt.node.get("timing_role") == "monitor":
+            reviewing.set()
+            assert retried.wait(5)
+        return perform(adapter, attempt, channel)
+
+    def advance(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            if row["turn"]["attempt"] == 1:
+                now += 100
+            else:
+                retried.set()
+        if row["record"] == "timing_visit_settled":
+            (tmp_path / "release").touch()
+
+    execute = evaluated.execute_pure_run
+    monkeypatch.setattr(evaluated, "execute_pure_run",
+                        lambda authority, *args, **kw: execute(replace(authority, observer=advance), *args, **kw))
+    monkeypatch.setattr(retry, "_process_may_live", lambda *_: False)
+    monkeypatch.setattr(IntegratedManagedAdapter, "perform", stagger)
+    action = '(let* ((text (reviewer (focus) :context ctx))) (steer work text))'
+    later = '(provider-result author :prompt (later) :model "gpt-6-luna" :effort "low")'
+    text = script(action=action).replace("(defworkflow run", '(defprompt later (:fills) -> String "future") (defworkflow run')
+    text = text.replace("(parallel ((passes", "(let* ((handled (parallel ((passes")
+    text = text.replace("passes))))", f"passes))) (let* ((last (parallel ((future {later})) future))) handled)))))")
+    run = _run(tmp_path, text, "--max-retries", "1", "--retry-delay", "0", cli=cli_inprocess)
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved" and "branch:future" in row["activation"])
+    before = _tree_bytes(run)
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        worker_turns = {key: outcome for key, outcome in capture.snapshot.live.outcomes.items() if "branch:work" in key[0]}
+        assert [(key[1], row.data["record"]) for key, row in worker_turns.items()] == [(1, "failed"), (2, "committed")]
+        period, = capture.snapshot.deadlines.timers.values()
+        assert period.starts[1].data["target"]["attempt"] == 1 and period.closed and period.results
+        _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"changed"',
+                                         adapter=IntegratedManagedAdapter())
+        assert {entry.data["attempt"] for entry in plan.kept if "branch:work" in entry.data["identity"]} == {2}
+        assert len(plan.reuse.costs) == 2
+    assert _tree_bytes(run) == before
