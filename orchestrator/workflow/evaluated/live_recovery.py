@@ -114,7 +114,7 @@ def _prepared_context(writer, reached, row):
     context = writer.coordinator.context
     launch_cwd = effect_inputs.resolve_launch_cwd(context["workspace"], reached.launch_workspace,
         identity=reached.identity, previous=row)
-    return dict(context, reader=reached.reader, launch_cwd=launch_cwd)
+    return dict(context, reader=reached.reader, launch_cwd=launch_cwd, releases=reached.releases)
 
 
 def _settle_saved_commit(writer, snapshot, reached):
@@ -129,9 +129,10 @@ def _settle_saved_commit(writer, snapshot, reached):
     context = _prepared_context(writer, reached, row)
     resolved, parts, _files = effect_inputs._resolve_effect_input(
         authority, reached.node, reached.operands, reached.identity, context["workspace"], reached.reader,
-        row, None, None, row.data["result_path"], owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot)
+        row, None, None, row.data["result_path"], owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot,
+        releases=reached.releases)
     _reuse_reached_commit(authority, reached.node, reached.identity, parts, canonical_sha256(parts),
-        effect_inputs.effect_dependencies(reached.operands, reached.launch_workspace), resolved,
+        effect_inputs.effect_dependencies(reached.operands, reached.launch_workspace, reached.releases), resolved,
         context["workspace"], row, snapshot, context["site_classes"])
 
 
@@ -142,7 +143,8 @@ def _retire_unstarted_service(writer, reached, reservation, snapshot):
     result_path = attempt_result_path(identity, ordinal)
     resolved, parts, files = effect_inputs._resolve_effect_input(
         authority, reached.node, reached.operands, identity, context["workspace"], reached.reader,
-        None, None, None, result_path, owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot)
+        None, None, None, result_path, owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot,
+        releases=reached.releases)
     _, parts = agent_turns.live_turn_input(authority, context["workspace"], result_path, resolved, parts,
         profile=reservation.get("profile"), service_input=reservation["service_input"])
     writer.append(dict(record="started", identity=identity, attempt=ordinal, input_parts=parts,
@@ -164,7 +166,7 @@ def _recover_agent(writer, reached, reservation, snapshot, pending):
     if not classified.quiescent or classified.receipt is None:
         _reconcile_actions(writer, key, target, None)
         raise AgentTurnError("agent_turn_unresolved", f"{identity}: {classified.detail}", keep_pending=True)
-    dependencies = effect_inputs.effect_dependencies(operands, reached.launch_workspace)
+    dependencies = effect_inputs.effect_dependencies(operands, reached.launch_workspace, reached.releases)
     attempt = agent_turn_recovery.recovered_attempt(authority, node, identity, pending, resolved, classified,
                                                     dependencies, context)
     try:
@@ -283,10 +285,11 @@ def _reconcile_provider_actions(writer, reached, pending, snapshot, target):
     row = pending.data
     resolved, parts, _files = effect_inputs._resolve_effect_input(
         authority, reached.node, reached.operands, reached.identity, context["workspace"], reached.reader,
-        pending, None, None, row["result_path"], owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot)
+        pending, None, None, row["result_path"], owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot,
+        releases=reached.releases)
     if parts != row["input_parts"] or canonical_sha256(parts) != row["input_digest"]:
         raise effect_inputs._EffectInputDiverged(reached.identity, "the pending managed provider's input changed before recovery")
-    dependencies = tuple(effect_inputs.effect_dependencies(reached.operands, reached.launch_workspace))
+    dependencies = tuple(effect_inputs.effect_dependencies(reached.operands, reached.launch_workspace, reached.releases))
     with closing(authority.run_files.subroot(Path(row["result_path"]).parent)) as files:
         attempt = PreparedAttempt(authority, reached.node, reached.identity, row["attempt"], row["result_path"],
             row["input_digest"], parts, row["implementation_files"], dependencies, resolved,

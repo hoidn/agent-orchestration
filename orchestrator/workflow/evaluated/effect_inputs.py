@@ -60,14 +60,14 @@ class _EffectInputDiverged(_PreflightRefusal):
 
 
 def _replay_committed_effect(authority, node, operands, identity, reader, commit, workspace, snapshot, owner, *,
-                             launch_workspace=None, confined=None):
+                             launch_workspace=None, confined=None, releases=frozenset()):
     resolved, parts, _implementation_files = _resolve_effect_input(
         authority, node, operands, identity, workspace, reader,
         commit, None, None, commit.data["result_path"],
         check_command_destinations=False, owner=owner, launch_cwd=resolve_launch_cwd(workspace, launch_workspace, identity=identity, previous=commit, recorded=confined is not None),
-        confined=confined, snapshot=snapshot,
+        confined=confined, snapshot=snapshot, releases=releases,
     )
-    dependencies = effect_dependencies(operands, launch_workspace)
+    dependencies = effect_dependencies(operands, launch_workspace, releases)
     if node["class"] == "agent_turn":
         dependencies = list(turn_dependencies(resolved, dependencies))
     result = _reuse_effect_commit(
@@ -204,7 +204,7 @@ def check_phased_retry(authority, node, operands, identity, reader, workspace, o
         raise _PreflightRefusal("provider_phased_cleanup_failed", f"{identity}: exact old attempt unresolved: {exc}") from exc
 
 def _check_resume_boundary(authority, snapshot, node, operands, identity, reader, workspace, owner,
-                           *, reached_frontiers=frozenset(), launch_workspace=None, confined=None) -> None:
+                           *, reached_frontiers=frozenset(), launch_workspace=None, confined=None, releases=frozenset()) -> None:
     _ensure_effect_can_start(snapshot, identity, allow_unsettled=True, reached_frontiers=reached_frontiers)
     if node["class"] == "run_ref":
         require_run_ref_root(authority)
@@ -214,7 +214,8 @@ def _check_resume_boundary(authority, snapshot, node, operands, identity, reader
         started = snapshot.pending_starts[identity]
         request = validate_checked_request(authority, node, started)
         resolved = resolve_request_input(node, operands, workspace=workspace)
-        if canonical_sha256(resolved.input_parts) != started.data['input_digest'] or effect_dependencies(operands) != request['depends_on']:
+        if (canonical_sha256(resolved.input_parts) != started.data['input_digest']
+                or effect_dependencies(operands, releases=releases) != request['depends_on']):
             raise _EffectInputDiverged(identity, 'pending host request semantic inputs changed')
     launch_cwd = resolve_launch_cwd(workspace, launch_workspace, identity=identity, previous=baseline)
     if launch_cwd is not None and baseline is not None:
@@ -224,7 +225,7 @@ def _check_resume_boundary(authority, snapshot, node, operands, identity, reader
         _resolve_effect_input(
             authority, node, operands, identity, workspace, reader,
             None, baseline, attempt_directory, result_path, owner=owner,
-            check_command_destinations=False, launch_cwd=launch_cwd, confined=confined, snapshot=snapshot,
+            check_command_destinations=False, launch_cwd=launch_cwd, confined=confined, snapshot=snapshot, releases=releases,
         )
     elif (node["class"] == "provider" and identity in snapshot.pending_starts
             or node["class"] == "provider_phased"):
@@ -232,7 +233,7 @@ def _check_resume_boundary(authority, snapshot, node, operands, identity, reader
         _resolve_effect_input(
             authority, node, operands, identity, workspace, reader,
             None, baseline, attempt_directory, result_path, owner=owner,
-            launch_cwd=launch_cwd,
+            launch_cwd=launch_cwd, snapshot=snapshot, releases=releases,
         )
     check_phased_retry(authority, node, operands, identity, reader, workspace, owner, baseline,
         launch_cwd=launch_cwd)
@@ -272,7 +273,7 @@ def _check_pending_turn(authority, snapshot, node, operands, identity, reader, w
 def _resolve_effect_input(
     authority, node, operands, identity, workspace, reader,
     commit, baseline, attempt_directory, result_path, *, owner, workspace_files=None, check_command_destinations=True, launch_cwd=None,
-    confined=None, snapshot=None, fresh_delivery=None, observation=None, observer_timeout=None,
+    confined=None, snapshot=None, fresh_delivery=None, observation=None, observer_timeout=None, releases=frozenset(),
 ):
     """Resolve the reached effect; `snapshot` is required for `agent_turn`. `fresh_delivery` is the rendering a
     fresh attempt of a provider call uses when not the current default (`runtime.prepare_effect` chooses it).
@@ -302,6 +303,8 @@ def _resolve_effect_input(
     if observer_timeout is not None and node['class'] in {'provider', 'agent_turn'}:
         from .observer import bounded_input
         resolved, parts = bounded_input(resolved, parts, observer_timeout)
+    if releases and node['class'] != 'request_input':
+        parts['wait_releases'] = release_digest(snapshot, releases)
     return resolved, parts, implementation_files
 
 
@@ -464,9 +467,19 @@ def _check_retry_cwd(identity, baseline, workspace, cwd):
         raise _EffectInputDiverged(identity, 'launch_cwd changed')
 
 
-def effect_dependencies(operands, launch_workspace=None):
+def release_digest(snapshot, releases):
+    proofs = []
+    for identity in sorted(releases):
+        entry = snapshot.deadlines.decided.get(identity)
+        if entry is None or entry.data['value'] is not True:
+            raise MemoError('memo_inconsistent', 'guard body requires a positive decision')
+        proofs.append((identity, entry.data['digest'], entry.data['receipt']))
+    return canonical_sha256(proofs)
+
+
+def effect_dependencies(operands, launch_workspace=None, releases=frozenset()):
     values = (*operands, launch_workspace) if launch_workspace is not None else operands
-    return sorted({dependency for value in values for dependency in value.dependencies})
+    return sorted(set(releases) | {dependency for value in values for dependency in value.dependencies})
 
 
 def _ensure_effect_can_start(snapshot: MemoSnapshot, identity: str, *, allow_unsettled=False,

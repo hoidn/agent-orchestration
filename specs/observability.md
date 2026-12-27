@@ -564,3 +564,16 @@ They omit legacy message counts and terminal attachments. A responder
 service step exposes its status and delivery evidence without the raw answer
 or an answer preview. Workflow results retain their checked values. The
 dashboard can show managed activity and history with read-only access.
+
+## Readiness checks (target 2.40)
+
+For each reached `when-ready` activation, the checked JSON report includes
+one `run.waits` entry and the live projection includes the same entry in
+`run.live.waits`. It gives the current predicate `activation`, frozen
+`condition`, one-based `ordinal`, `remaining` checks and `last_decision`
+as a Boolean, `missing` or null before the first decision. A positive
+decision sets `remaining` to zero. A pending deadline carries `boot` and
+`deadline_ms` in elapsed milliseconds. Both are null otherwise.
+The report and exchange display omit the private snapshot bytes. The
+[timing journal](state.md#elapsed-deadline-records) supplies these fields
+without reading current evidence files or consulting a clock.

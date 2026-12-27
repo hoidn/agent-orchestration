@@ -37,6 +37,10 @@ def has_timing(program):
         for body in LiveReach(program.tree).all_bodies() for node in _ast_nodes(body))
 
 
+def has_timers(program):
+    return any("timer" in node for node, _ in _checked_sites(program)[2].values())
+
+
 def site_nodes(program: ClosedProgram) -> dict[str, Mapping[str, Any]]:
     """Map checked effect nodes through their statically checked call frames."""
     return _checked_sites(program)[0]
@@ -132,19 +136,38 @@ class _ScopeAllocations(_AgentOwnership):
 
 def site_classes(program: ClosedProgram) -> dict[str, str]:
     """Project classes from the same checked effect and scope identity traversal."""
-    nodes, branches, _ = _checked_sites(program)
+    nodes, branches, timing = _checked_sites(program)
     scopes = {identity: tuple(node["origins"]) for identity, node in nodes.items() if node["k"] == "lead-scope"}
     managed = frozenset(identity for identity, node in nodes.items()
                         if node["class"] in {"provider", "agent_turn"}
-                        and any(identity.startswith(f"{branch} / ") for branch in branches))
+                        and (node.get("timing_role") == "predicate"
+                             or any(identity.startswith(f"{branch} / ") for branch in branches)))
+    allocations = _ScopeAllocations(program) if scopes or timing else None
     authority = SiteAuthority(
         program.digest,
         frozenset(identity for identity, node in nodes.items() if node.get("expose")),
         scopes,
         managed,
-        _ScopeAllocations(program).sites if scopes else {},
+        allocations.sites if scopes else {},
+        timing_sites=_deadlines(timing, allocations),
     )
     return LiveSiteClasses({identity: node["class"] for identity, node in nodes.items()}, authority)
+
+
+def _deadlines(timing, allocations):
+    from .timing import DeadlineSite
+
+    result = {}
+    for snapshot, (node, activation) in timing.items():
+        if "guard" not in node:
+            continue
+        guard = node["guard"]
+        turn = node["body"]["value"]
+        predicate = " / ".join((*activation, turn["site"]))
+        (agent,) = allocations.turns[predicate]
+        site = " / ".join((*activation, guard["deadline_site"]))
+        result[site] = DeadlineSite(predicate, guard["interval_ms"], node["budget"]["v"], snapshot, agent)
+    return result
 
 
 class _ControlTransfer(Exception):
@@ -183,10 +206,16 @@ class _Machine:
     print_sink: Any = None
     launch_workspace: EvaluatedValue | None = None
     lead_route: tuple[str, ...] = ()
+    releases: frozenset[str] = frozenset()
+    predicates: frozenset[str] = frozenset()
 
     def evaluate(self, inputs: Mapping[str, Any]) -> EvaluatedValue:
         if has_timing(self.program):
-            raise EvaluatedValueError("timing_runtime_unavailable", "timing requires a qualified writer")
+            if has_timers(self.program) or not hasattr(self.effect_handler, "decision"):
+                raise EvaluatedValueError("timing_runtime_unavailable", "timing requires a qualified writer")
+            predicates = frozenset(identity for identity, node in site_nodes(self.program).items()
+                                   if node.get("timing_role") == "predicate")
+            self = replace(self, predicates=predicates)
         entry = self.program.tree
         environment = self._input_environment(entry, inputs)
         result = self._body(
@@ -269,11 +298,14 @@ class _Machine:
         return self.launch_workspace if value is None else self._value(value, environment, owner, activation, loops)
 
     def _named_join(self, node, environment, owner, activation, loops, results):
-        dependencies = frozenset(d for value in results for d in value.dependencies)
+        dependencies = frozenset(d for value in results if not self._branch_guarded(value) for d in value.dependencies)
         for branch, value in zip(node["branches"], results, strict=True):
             environment = environment.extend(branch["name"], value)
         result = self._body(node["join"], environment, owner, activation, loops)
         return self._add_dependencies(result, dependencies)
+
+    def _branch_guarded(self, value):
+        return self.predicates and any(checked_site(d) in self.predicates for d in value.dependencies - self.releases)
 
     def _par_map(self, node, environment, owner, activation, loops):
         handler = getattr(self.effect_handler, "parallel_map", None)
@@ -391,7 +423,10 @@ class _Machine:
                 )
             active = (*loops, (node["name"], ordinal))
             try:
-                self._body(node["body"], local, owner, activation, active)
+                if "guard" in node:
+                    self._guard_iteration(node, local, owner, activation, active, ordinal < budget)
+                else:
+                    self._body(node["body"], local, owner, activation, active)
             except _ControlTransfer as transfer:
                 if transfer.target != node["name"]:
                     raise
@@ -417,6 +452,22 @@ class _Machine:
         local = environment.extend(node["param"], state)
         result = self._body(exhausted, local, owner, activation, loops)
         return self._coerce_result(result, node["result"], exhausted)
+
+    def _guard_iteration(self, node, environment, owner, activation, loops, remaining):
+        iteration = node["body"]
+        predicate = iteration["value"]
+        verdict = self._perform(predicate, environment, owner, activation, loops)
+        identity = self._identity((*activation, *self._segments(self._instantiate(predicate["site"], loops))))
+        self.effect_handler.decision(identity, verdict)
+        choice = iteration["body"]
+        if self._strict_bool(verdict, predicate):
+            local = replace(self, releases=self.releases | {identity})
+            return local._selected(frozenset({identity}),
+                                   lambda: local._body(choice["then"], environment, owner, activation, loops))
+        if remaining:
+            site = " / ".join((*map(checked_site, activation), node["guard"]["deadline_site"]))
+            self._deadline(site, activation, loops)
+        self._body(choice["else"], environment, owner, activation, loops)
 
     def _deadline(self, site, activation, loops):
         """Instantiate the checked negative edge under the current call and loop frames."""
@@ -513,6 +564,8 @@ class _Machine:
             context["launch_workspace"] = self.launch_workspace
         if self.lead_route:
             context["lead_route"] = self.lead_route
+        if self.releases:
+            context["releases"] = self.releases
         return self.effect_handler(node, operands, identity, owner, reader, **context)
 
     @staticmethod

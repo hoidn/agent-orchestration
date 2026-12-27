@@ -448,7 +448,7 @@ def _recovery(snapshot, active):
 def report_live(capture, files, *, workspace=None, history=None):
     """Read questions and action rights at the same checked journal frontier as the report."""
     snapshot = capture.snapshot
-    if not snapshot.live.turns and not snapshot.live.scopes:
+    if not snapshot.live.turns and not snapshot.live.scopes and not snapshot.deadlines.reserved:
         return None
     if history is None:
         history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
@@ -466,4 +466,8 @@ def report_live(capture, files, *, workspace=None, history=None):
                 raise ValueError("invalid live rights")
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             generation, allowed, chat, statuses = None, set(), False, {}
-    return _Targets(snapshot, history, generation).report(allowed, capture.active, chat, statuses)
+    report = _Targets(snapshot, history, generation).report(allowed, capture.active, chat, statuses)
+    if snapshot.deadlines.reserved:
+        from .views import _waits
+        report['waits'] = _waits(snapshot)
+    return report

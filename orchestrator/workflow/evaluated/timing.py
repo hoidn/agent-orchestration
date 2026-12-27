@@ -44,6 +44,8 @@ class DeadlineSite:
     predecessor: str
     interval_ms: int
     max_checks: int
+    snapshot: str | None = None
+    agent: str | None = None
 
     def bind(self, activation: str) -> tuple[str, int]:
         indices = _DYNAMIC_INDEX.findall(activation)
@@ -53,6 +55,24 @@ class DeadlineSite:
         for index in indices:
             concrete = concrete.replace('[*]', index, 1)
         return concrete, int(indices[-1][1:-1])
+
+
+def predicate(checked, identity):
+    pattern = _DYNAMIC_INDEX.sub('[*]', identity)
+    for site, descriptor in checked.timing_sites.items():
+        if descriptor.predecessor == pattern:
+            indices = _DYNAMIC_INDEX.findall(identity)
+            for index in indices:
+                site = site.replace('[*]', index, 1)
+            if not indices or '[*]' in identity or not 1 <= int(indices[-1][1:-1]) <= descriptor.max_checks:
+                raise MemoError('memo_inconsistent', 'predicate is outside its checked activation or budget')
+            return site, descriptor, int(indices[-1][1:-1])
+    return None
+
+
+def previous(identity, ordinal):
+    prefix, _, suffix = identity.rpartition(f'[{ordinal}]')
+    return f'{prefix}[{ordinal - 1}]{suffix}'
 
 
 @dataclass(slots=True)
@@ -102,3 +122,19 @@ def deadline(checked, activation):
 
 def due_ms(row):
     return row['anchor_ms'] + row['interval_ms']
+
+
+def decision_record(snapshot, identity, checked):
+    captured = snapshot.deadlines.captured[identity]
+    commit = snapshot.active_commits.get(identity)
+    value = None if commit is None else commit.data['value']
+    _, descriptor, ordinal = predicate(checked, identity)
+    deadline = None
+    if value is not True and ordinal < descriptor.max_checks:
+        boot, anchor = clock()
+        deadline = dict(boot=boot, anchor_ms=anchor, interval_ms=descriptor.interval_ms)
+    from orchestrator.workflow.run_ref.contracts import canonical_sha256
+    return dict(record='timing_decided', run=captured.data['run'], revision=checked.revision,
+                site=descriptor.snapshot, activation=identity, capture=captured.offset,
+                digest=captured.data['digest'], value=value, commit=None if commit is None else commit.offset,
+                receipt=None if commit is None else canonical_sha256(commit.data['proof']), deadline=deadline)

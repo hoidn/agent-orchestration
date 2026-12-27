@@ -189,7 +189,7 @@ def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = No
         prefix = capture.prefix
         _, next_effect, halted = _outcome(prefix)
         view = _view(capture.authority, capture.snapshot, capture.terminal, next_effect, halted, capture.active)
-        if capture.snapshot.live.turns or (live and capture.snapshot.live.scopes):
+        if capture.snapshot.live.turns or (live and (capture.snapshot.live.scopes or capture.snapshot.deadlines.reserved)):
             from .live_control import report_live
             from .live_sessions import _project_history
             history = _project_history(capture.authority, capture.snapshot, None,
@@ -219,6 +219,8 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
                 steps=_effect_rows(snapshot), next_effect=next_effect)
     if snapshot.observer_opens:
         view['observations'] = _observations(snapshot, view['steps'])
+    if snapshot.deadlines.reserved:
+        view['waits'] = _waits(snapshot)
     if view["status"] == "running":
         _retry_times(view["steps"], snapshot)
     if snapshot.lineage.record_offsets:
@@ -247,6 +249,28 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     if cleanup:
         view['run_ref_cleanup'] = cleanup
     return view
+
+
+def _waits(snapshot):
+    from .timing import due_ms, predicate
+
+    state = snapshot.deadlines
+    checked = snapshot.lineage.tables[-1].authority
+    waits = {}
+    for identity, entry in state.reserved.items():
+        site, descriptor, ordinal = predicate(checked, identity)
+        key = site.rsplit('[', 1)[0]
+        decision = state.decided.get(identity)
+        last = waits.get(key, {}).get('last_decision')
+        if decision is not None:
+            last = decision.data['value'] if decision.data['value'] is not None else 'missing'
+        pending = state.pending.get(site)
+        remaining = descriptor.max_checks - ordinal if last is not True else 0
+        waits[key] = dict(activation=identity, condition=entry.data['binding']['condition'], ordinal=ordinal,
+                          remaining=remaining, last_decision=last,
+                          deadline_ms=due_ms(pending.data) if pending else None,
+                          boot=pending.data['boot'] if pending else None)
+    return list(waits.values())
 
 
 def _observations(snapshot, steps):

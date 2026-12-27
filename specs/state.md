@@ -2435,15 +2435,31 @@ ignored by readers and repaired under the ordinary writer preflight rules.
 ## Elapsed deadline records
 
 The [timing design](../docs/design/live_workflow_timing.md) describes
-the proposed source forms. The writer accepts these records only for
-a deadline projected from checked control metadata. Both records carry
+the source forms. The writer accepts timing records only for control
+sites projected from the checked program. All records carry
 `run`, `revision`, static `site` and concrete `activation` including all
 call and loop indices. The last index identifies the one-based check.
 
 | Record | Additional fields | Rule |
 | --- | --- | --- |
+| `timing_reserved` | `binding`, `root` | Reserve a predicate ordinal before capture. Bind its Agent, profile, condition, input digest, ordered path contracts, workspace, releases, dependencies and read root device and inode. |
+| `timing_captured` | `reservation`, `contents`, `digest` | Reference the exact reservation offset. Record ordered base64 bytes with SHA-256 digests or null for missing files. Digest the reservation and contents together. |
+| `timing_decided` | `capture`, `digest`, `value`, `commit`, `receipt`, `deadline` | Reference the exact capture offset and digest. Missing evidence records null for value, commit and receipt. Otherwise bind the Bool, settled commit offset and digest of the validated inline turn proof. |
 | `timing_settled` | `boot`, `anchor_ms`, `interval_ms`, `predecessor` | One nonfinal check has settled. The predecessor names its exact committed byte offset. Coordinator commits require settlement first. |
 | `timing_woken` | `settlement`, `at_ms` | Consume that pending settlement by byte offset once, at or after its elapsed deadline. |
+
+For `when-ready`, the first three records use the checked snapshot site
+and concrete predicate identity. Only a nonfinal false or missing
+decision includes a deadline with `boot`, `anchor_ms` and `interval_ms`.
+Its offset is the settlement consumed by the wake at the checked deadline
+site. The separate `timing_settled` record is unavailable for guards.
+Recovery resumes a reserved ordinal, reuses an existing capture and
+reconciles a started turn before deciding. The actual turn input binds
+`wait_snapshot`. A body start binds `wait_releases` to its active positive
+identities, snapshot digests and receipt digests. Host requests use their
+checked dependency list. Body commits include these positive identities
+even for zero-argument calls. An unconsumed guarded result contributes
+no implicit dependency to an unrelated named join.
 
 The interval must equal the checked positive duration. The sum with the
 nonnegative anchor must fit a signed 64-bit millisecond count. A later
@@ -2453,7 +2469,8 @@ boot identity and a `CLOCK_BOOTTIME` reading at least as large as the
 anchor. An overdue wait wakes once. Completed deadlines replay from
 history without a clock check. Readers and reduction use saved evidence.
 
-A pending deadline blocks terminal publication and rebase. Invalidation
+A pending deadline blocks terminal publication and rebase. An undecided
+reservation blocks rebase. Invalidation
 and rebase may only cut after retained deadline evidence. Rebase must
 preserve each recorded deadline's checked descriptor. Checked replay
 must reach all retained records and reproduce the completed result.

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 _RECORDS = {"started", "committed", "failed", "suspended", "settled", "invalidated", "terminal", "rebased",
             "observer_open", "observer_frozen", "observer_input", "observer_closed",
-            "timing_settled", "timing_woken"}
+            "timing_settled", "timing_woken", "timing_reserved", "timing_captured", "timing_decided"}
 
 _CLASSES = {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}
 
@@ -55,9 +55,13 @@ class Deadlines:
     settled: dict[str, JournalEntry] = field(default_factory=dict)
     pending: dict[str, JournalEntry] = field(default_factory=dict)
     woken: dict[str, JournalEntry] = field(default_factory=dict)
+    reserved: dict[str, JournalEntry] = field(default_factory=dict)
+    captured: dict[str, JournalEntry] = field(default_factory=dict)
+    decided: dict[str, JournalEntry] = field(default_factory=dict)
 
     def copy(self):
-        return Deadlines(self.settled.copy(), self.pending.copy(), self.woken.copy())
+        return Deadlines(self.settled.copy(), self.pending.copy(), self.woken.copy(),
+                         self.reserved.copy(), self.captured.copy(), self.decided.copy())
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,7 +239,7 @@ class _Reducer:
         return self._snapshot(raw, complete_bytes, tail)
 
     def _requires_reachability(self, row):
-        if row["record"] in {"live_scope_entered", "timing_settled", "timing_woken"}:
+        if row["record"] == "live_scope_entered" or row["record"].startswith("timing_"):
             return True
         checked = getattr(self.site_classes, "authority", None)
         return bool(checked and checked.timing_sites and row["record"] == "terminal" and row["outcome"] == "completed")
@@ -309,7 +313,7 @@ class _Reducer:
         if self.terminal is None or kind in {"started", "invalidated", "rebased"}:
             return
         if self.terminal.data["outcome"] == "failed" and (
-            kind.startswith("observer_") or kind in {"live_scope_entered", "live_turn_reserved"}
+            kind.startswith(("observer_", "timing_")) or kind in {"live_scope_entered", "live_turn_reserved"}
         ):
             return
         raise _inconsistent("record follows a terminal without reopening it")
@@ -359,7 +363,7 @@ class _Reducer:
         from .memo_reducer_live import check_start as check_live_start
         from .memo_reducer_observer import check_start
         from .memo_reducer_timing import check_start as check_deadline_start
-        check_deadline_start(self, identity)
+        check_deadline_start(self, identity, row)
         check_live_start(self, row, kind)
         check_start(self, row)
         self.next_ordinal[identity] = attempt + 1

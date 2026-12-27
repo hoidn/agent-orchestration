@@ -151,7 +151,7 @@ class _WorkspaceProbe:
     def __init__(self, root, directories, ancestors, verify):
         self.root, self.directories, self.ancestors, self.verify = root, directories, ancestors, verify
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=()):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=(), releases=frozenset()):
         self.verify(node['class'], identity, operands, launch_workspace, lead_route)
         raise _WorkspaceFrontier
 
@@ -207,6 +207,10 @@ class _Worker:
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
         """The item's effect; after a failure the coordinator admitted for retry (`retry_at`), wait on this thread
         and ask for the next attempt (design run_retry RT10). The wait ends at once when the coordinator stops."""
+        if node.get('timing_role') == 'predicate':
+            missing = self.coordinator.request('wait_check', self.token, node, operands, identity, kwargs)
+            if missing:
+                return coerce_evaluated_value(False, node['result'])
         used = 0
         while True:
             prepared = self.coordinator.request('prepare', self.token, node, operands, identity, owner, reader, kwargs)
@@ -260,6 +264,9 @@ class _Worker:
         pending = self.coordinator.request('deadline', self.token, activation)
         if pending is not None:
             raise _Parked(deadline=pending)
+
+    def decision(self, identity, verdict):
+        self.coordinator.request('decision', self.token, identity, verdict)
 
     def parallel_map(self, *args):
         return self.coordinator.parallel_map(*args, parent=self.token)
@@ -328,6 +335,7 @@ class ParallelCoordinator:
         self.steps = {}
         self.groups = {}
         self.elapsed = {}
+        self.scope_releases = {}
         self.provider_slots = set()
         self.services = {}
         self.service_pool = None
@@ -488,6 +496,48 @@ class ParallelCoordinator:
             if self.fatal is not None:
                 raise self.fatal
 
+    def decision(self, identity, verdict):
+        self._decision(self.root_token, identity, verdict)
+
+    def _wait_check(self, token, node, operands, identity, kwargs):
+        from . import wait_evidence
+        from .live_profiles import IntegratedManagedAdapter
+        from orchestrator.workflow.run_ref.contracts import canonical_sha256
+
+        self._owned_identity(token, node, identity)
+        if type(self.adapter) is not IntegratedManagedAdapter or kwargs.get('lead_route'):
+            raise effect_inputs._PreflightRefusal('live_profile_unsupported', 'guard needs its exclusive Pi adapter')
+        snapshot = self._snapshot()
+        checked = self.context['site_classes'].authority
+        _, descriptor, _ = timing.predicate(checked, identity)
+        files = self.context['workspace_files']
+        binding = wait_evidence.binding(self.authority, snapshot, node, operands, kwargs.get('launch_workspace'),
+                                        kwargs.get('releases', frozenset()))
+        common = dict(run=self.authority.header['run_id'], revision=checked.revision,
+                      activation=identity, site=descriptor.snapshot)
+        reserved = snapshot.deadlines.reserved.get(identity)
+        if reserved is None:
+            reserved = self._append_timing(dict(record='timing_reserved', binding=binding,
+                                                root=wait_evidence.root(files), **common))
+        elif reserved.data['binding'] != binding or reserved.data['root'] != wait_evidence.root(files):
+            raise MemoError('memo_inconsistent', 'guard input or read root changed')
+        captured = snapshot.deadlines.captured.get(identity)
+        if captured is None:
+            contents = wait_evidence.frozen(reserved.data, files)
+            captured = self._append_timing(dict(record='timing_captured', reservation=reserved.offset,
+                contents=contents, digest=canonical_sha256([reserved.data, contents]), **common))
+        return None in captured.data['contents']
+
+    def _decision(self, token, identity, verdict):
+        self._owned_identity(token, self.checked_sites[checked_site(identity)], identity)
+        snapshot = self._snapshot()
+        decision = snapshot.deadlines.decided.get(identity)
+        if decision is None:
+            row = timing.decision_record(snapshot, identity, self.context['site_classes'].authority)
+            decision = self._append_timing(row)
+        if (decision.data['value'] is True) != verdict.value:
+            raise MemoError('memo_inconsistent', 'reached readiness verdict differs from its durable outcome')
+
     def _deadline(self, token, activation):
         checked = self.context['site_classes'].authority
         site, descriptor = timing.deadline(checked, activation)
@@ -500,6 +550,8 @@ class ParallelCoordinator:
             return None
         if activation in snapshot.deadlines.pending:
             return snapshot.deadlines.pending[activation]
+        if descriptor.snapshot is not None:
+            raise MemoError('memo_inconsistent', 'guard lacks its recorded negative decision')
         commit = snapshot.active_commits.get(predecessor)
         if commit is None:
             raise MemoError('memo_inconsistent', 'deadline lacks its committed predecessor')
@@ -563,7 +615,7 @@ class ParallelCoordinator:
 
     def lead_scope(self, machine, node, environment, owner, activation, loops):
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
-        self.request('enter_scope', scope, reference, machine.lead_route)
+        self.request('enter_scope', scope, reference, machine.lead_route, getattr(machine, 'releases', frozenset()))
         local = replace(machine, lead_route=(scope, *machine.lead_route))
         completed = parked = False
         try:
@@ -584,11 +636,13 @@ class ParallelCoordinator:
                 self._pump(lambda: scope not in self.services.values())
         self.request('leave_scope', scope, completed)
 
-    def _enter_scope(self, scope, reference, enclosing):
+    def _enter_scope(self, scope, reference, enclosing, releases=frozenset()):
         self.live.enter_scope(scope, reference, enclosing)
+        self.scope_releases[scope] = releases
 
     def _leave_scope(self, scope, completed):
         self.live.leave_scope(scope, completed)
+        self.scope_releases.pop(scope, None)
 
     def close(self):
         if self.listener is not None:
@@ -671,7 +725,7 @@ class ParallelCoordinator:
         try:
             attempt = self._prepare(token, node, operands, identity, '', None, dict(
                 launch_workspace=self.live.agent_workspaces[agent.json_value()['identity']], live_anchor=anchor,
-                live_service_input=service_input))
+                live_service_input=service_input, releases=self.scope_releases.get(scope, frozenset())))
         except BaseException:
             self.services.pop(token)
             raise

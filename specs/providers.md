@@ -2356,6 +2356,17 @@ result and publishes them to the private attempt directory. A restricted profile
 tool. Pi implements this checked result channel independently of question intake, reply delivery and steering.
 Public managed provider dispatch depends on a qualified runtime adapter.
 
+For [when-ready](dsl.md#checked-timing-forms-target-240) the writer
+requires this tool-free profile, an exclusive fresh Pi allocation and an
+explicit Bool contract. It sends the frozen condition and ordered evidence
+as JSON data, with binary contents in base64. The result channel accepts
+one checked Boolean from a verified native successor. A malformed result
+fails the check. Only the same activation's prior checks may contribute
+session history. No user input, lead tools, document reads or delegation
+are available to this reviewer. Missing evidence consumes a check without
+dispatch. The [journal](state.md#elapsed-deadline-records) binds the actual
+prompt and snapshot to the turn.
+
 The code-owned `pi-scoped-lead-json.v1` profile pins a Pi lead allocation
 for its entire session. It uses the same closed input and context
 exclusions, with `--tools orc_steer` and one packaged extension. The

@@ -90,7 +90,7 @@ class _SerialEffects:
         self.views = AgentViews(None)
         self.warnings = HostProviderWarnings()
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, releases=frozenset()):
         effect = node['class']
         if effect not in {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}:
             raise RuntimeError("unsupported evaluated effect class")
@@ -103,7 +103,7 @@ class _SerialEffects:
             self.views = AgentViews(manager)
         request = {"expire_host_input": self.expire_host_input} if effect == "request_input" else {}
         return _execute_effect(self.authority, node, operands, identity, owner=owner, reader=reader,
-            provider_executor=self.executor, launch_workspace=launch_workspace, views=self.views,
+            provider_executor=self.executor, launch_workspace=launch_workspace, views=self.views, releases=releases,
             **self.context, **request)
 
     def _needs_provider(self, effect, identity):
@@ -242,8 +242,8 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
                        confined=None, chat=False, interactive=False, public_live=False, provider_slots=3):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
-    from .machine import has_timing
-    if has_timing(authority.program):
+    from .machine import has_timers
+    if has_timers(authority.program):
         raise effect_inputs._PreflightRefusal("timing_runtime_unavailable", "timing requires a qualified writer")
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
@@ -449,6 +449,7 @@ def prepare_effect(
     close_live_reservation=None,
     profile_live=None,
     live_service_input=None,
+    releases=frozenset(),
 ) -> PreparedAttempt | EvaluatedValue:
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     commit = snapshot.active_commits.get(identity)
@@ -477,6 +478,7 @@ def prepare_effect(
         fresh_delivery=_fresh_delivery(provider_executor, node),
         observation=observation,
         observer_timeout=observer_timeout,
+        releases=releases,
     )
     resolved, parts = _managed_provider_input(
         authority, node, workspace, result_path, resolved, parts, commit, profile_live)
@@ -485,7 +487,7 @@ def prepare_effect(
     if observer_input is not None and (node["class"] != "agent_turn" or commit is not None):
         observer_input(identity, resolved, parts)
     input_digest = canonical_sha256(parts)
-    dependencies = effect_inputs.effect_dependencies(operands, launch_workspace)
+    dependencies = effect_inputs.effect_dependencies(operands, launch_workspace, releases)
     if commit is not None:
         return _reuse_reached_commit(authority, node, identity, parts, input_digest,
             dependencies, resolved, workspace, commit, snapshot, site_classes)

@@ -84,6 +84,7 @@ class ResolvedProviderInput:
     canonical_cut: CanonicalPromptCut | None = None     # `prompt` as task and contract slices (phased, two-turn)
     digested_prompt: str | None = None      # as digested in `input_parts["prompt"]`: the result path as given (R3)
     restricted_profile: str | None = None
+    wait_evidence: str | None = None
 
 
 @dataclass(frozen=True)
