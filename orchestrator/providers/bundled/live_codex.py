@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+from queue import Queue
 import subprocess
 import sys
+from threading import Thread
 from uuid import UUID
 
 
@@ -41,6 +44,12 @@ def keyed_command(command, policy, request):
     argv = [sys.executable, str(Path(__file__).resolve()), command[0], "--model", policy.model,
             "--effort", policy.effort, "--key", request.request_key, "--sandbox", "danger-full-access"]
     return [*argv, "--thread", request.session_id] if request.session_id is not None else argv
+
+
+def managed_command(command):
+    argv = list(command)
+    argv[argv.index("danger-full-access")] = "read-only"
+    return [argv[0], "-I", "-S", *argv[1:], "--disable-probe-features", "--managed"]
 
 
 def terminal_turn_id(stdout: bytes) -> str | None:
@@ -96,6 +105,13 @@ def _validated_captured_terminal(stdout, thread_id, final_id):
     if final_id is not None and final_id != completed_id:
         raise AppServerConflict("live Codex reply and completion identify different turns")
     return completed_id, text
+
+
+def captured_delivery_frames(stdout):
+    """Private bridge evidence for complete frames only; exclude the torn tail."""
+    complete = stdout[:stdout.rfind(b"\n") + 1]
+    return tuple(row for line in complete.splitlines()
+                 if (row := _object(json.loads(line, object_pairs_hook=_unique_object))).get("type") == "orc.delivery")
 
 
 def _is_final_frame(row):
@@ -277,11 +293,15 @@ def _open_thread(rpc, args):
     settings = {"model": args.model, "modelProvider": "openai", "cwd": os.getcwd(), "sandbox": args.sandbox,
                 "approvalPolicy": "never", "config": {"model_reasoning_effort": args.effort}}
     if args.thread is None:
-        rpc.send("thread/start", {**settings, "ephemeral": False, "allowProviderModelFallback": False}, request_id=2)
+        tools = {"dynamicTools": [QUESTION_TOOL]} if getattr(args, "managed", False) else {}
+        rpc.send("thread/start", {**settings, "ephemeral": False, "allowProviderModelFallback": False, **tools},
+                 request_id=2)
     else:
         rpc.send("thread/resume", {**settings, "threadId": args.thread, "excludeTurns": True}, request_id=2)
     result, _notices = rpc.response(2)
     _verify_thread_policy(result, settings)
+    if getattr(args, "managed", False) and result.get("reasoningEffort") not in (None, args.effort):
+        raise AppServerError("managed Codex effective reasoning effort differs")
     thread_id = _require_uuid(_object(result.get("thread")).get("id"))
     if args.thread is not None and thread_id != args.thread:
         raise AppServerError("Codex app-server resumed another thread")
@@ -318,18 +338,356 @@ def _turn(rpc, args, thread_id):
     return turn
 
 
+_MAX_FRAME = 2 * 1024 * 1024
+_MAX_MANAGED_BYTES = 65_536
+_QUESTION_FIELDS = {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "prompt": {"type": "string", "minLength": 1, "maxLength": 8192},
+    "options": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+    "free_text": {"type": "boolean"},
+}
+QUESTION_TOOL = {
+    "type": "function", "name": "orc_ask",
+    "description": "Ask ordinary task questions. Give each question an ID and prompt, and list option IDs in order. "
+                   "Set free_text to allow a custom answer. Never ask for approvals or credentials.",
+    "inputSchema": {"type": "object", "additionalProperties": False, "required": ["questions"], "properties": {
+        "questions": {"type": "array", "minItems": 1, "maxItems": 32, "items": {
+            "type": "object", "required": list(_QUESTION_FIELDS), "additionalProperties": False,
+            "properties": _QUESTION_FIELDS,
+        }},
+    }},
+}
+
+
+def _wire_text(value, limit):
+    return (isinstance(value, str) and 0 < len(value) <= limit and "\x00" not in value
+            and len(value.encode("utf-8")) <= limit)
+
+
+def _question_row(row):
+    return (isinstance(row, dict) and row.keys() == _QUESTION_FIELDS.keys()
+            and _wire_text(row["id"], 128) and _wire_text(row["prompt"], 8192)
+            and type(row["free_text"]) is bool and isinstance(row["options"], list) and len(row["options"]) <= 64
+            and all(_wire_text(option, 128) for option in row["options"])
+            and len(set(row["options"])) == len(row["options"]) and (row["free_text"] or bool(row["options"])))
+
+
+def question_arguments(args):
+    if not isinstance(args, dict) or args.keys() != {"questions"}:
+        return None
+    rows = args["questions"]
+    if (not isinstance(rows, list) or not 1 <= len(rows) <= 32 or not all(map(_question_row, rows))
+            or len({row["id"] for row in rows}) != len(rows)
+            or len(json.dumps(args, ensure_ascii=False).encode()) > _MAX_MANAGED_BYTES):
+        return None
+    return rows
+
+
+def reply_content(payload, key):
+    text = json.dumps({**payload, "orc_action": key}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return [{"type": "inputText", "text": text}]
+
+
+def write_frame(pipe, frame):
+    raw = json.dumps(frame, ensure_ascii=True, allow_nan=False).encode("ascii") + b"\n"
+    if len(raw) > _MAX_FRAME or pipe.write(raw) != len(raw):
+        raise AppServerError("managed Codex frame could not be written in full")
+    pipe.flush()
+
+
+def _invalid_constant(value):
+    raise AppServerError("non-JSON constant in managed Codex frame")
+
+
+def read_frame(pipe):
+    raw = pipe.readline(_MAX_FRAME + 1)
+    if not raw:
+        return None
+    if len(raw) > _MAX_FRAME or not raw.endswith(b"\n"):
+        raise AppServerError("truncated or oversized managed Codex frame")
+    return _object(json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_constant))
+
+
+def _read_to_queue(source, events, name):
+    try:
+        while (frame := read_frame(source)) is not None:
+            events.put((name, frame))
+    except (OSError, ValueError, RecursionError):
+        events.put((name, "invalid"))
+    finally:
+        events.put((name, None))
+
+
+class ManagedAppServer(CodexAppServer):
+    def send(self, method, params, *, request_id=None):
+        envelope = {"method": method, "params": params}
+        if request_id is not None:
+            envelope["id"] = request_id
+        write_frame(self.process.stdin, envelope)
+
+    def events(self):
+        for _ in range(65):
+            event = read_frame(self.process.stdout)
+            if event is None:
+                return
+            yield event
+        raise AppServerError("excess managed Codex setup notices")
+
+
+def _reply_error(rpc, request_id):
+    write_frame(rpc.process.stdin, {"id": request_id, "error": {
+        "code": -32601, "message": "Request unavailable in the managed ORC worker"}})
+
+
+def _rpc_id(value):
+    if type(value) not in {int, str}:
+        raise AppServerError("invalid managed Codex request identity")
+    return type(value), value
+
+
+def _text_input(content):
+    if (isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)
+            and content[0].get("type") == "text" and not content[0].get("text_elements")):
+        return _string(content[0].get("text"))
+    return None
+
+
+@dataclass
+class _QuestionCall:
+    rpc_id: int | str
+    args: dict
+    closed: bool = False
+    delivered: dict | None = None
+
+
+@dataclass
+class _SteerCall:
+    sent: dict
+    rpc_ok: bool = False
+    item_ok: bool = False
+    proved: bool = False
+
+
+class _ManagedTurn(_Turn):
+    def __init__(self, rpc, args, thread_id, turn_id, opening):
+        super().__init__(thread_id, turn_id, args.key, resumed=args.thread is not None)
+        self.rpc, self.opening = rpc, opening
+        self.questions, self.server_calls = {}, {}
+        self.steers, self.steer_responses = {}, {}
+        self.client_request_id = 3
+
+    def server(self, frame):
+        if "id" not in frame:
+            return self.notice(*_notification(frame))
+        if "method" in frame:
+            return self.question(frame)
+        return self.steer_response(frame)
+
+    def notice(self, method, row):
+        if method == "serverRequest/resolved":
+            self._require_context(row, turn=False)
+            call_id = self.server_calls.get(_rpc_id(row.get("requestId")))
+            if call_id is not None:
+                call = self.questions[call_id]
+                call.closed = True
+                if call.delivered is None:
+                    _emit("orc.question_closed", request_id=call_id, native_turn=self.turn_id)
+            return
+        self.observe(method, row)
+        if method == "turn/started":
+            _emit("orc.turn", native_turn=self.turn_id)
+        elif method == "turn/completed":
+            _emit("orc.closed")
+
+    def question(self, frame):
+        rpc_id = _rpc_id(frame["id"])
+        row = _object(frame.get("params"))
+        if rpc_id in self.server_calls or len(self.server_calls) >= 128:
+            raise AppServerConflict("ambiguous or excessive managed Codex callbacks")
+        self.server_calls[rpc_id] = None
+        if not self._ordinary_question(frame, row):
+            _reply_error(self.rpc, frame["id"])
+            return
+        call_id = row["callId"]
+        if call_id in self.questions or len(self.questions) >= 64:
+            raise AppServerConflict("repeated or excessive managed Codex question")
+        self.server_calls[rpc_id] = call_id
+        self.questions[call_id] = _QuestionCall(frame["id"], row["arguments"])
+        _emit("orc.question", native_turn=self.turn_id, request_id=call_id, arguments=row["arguments"])
+
+    def _ordinary_question(self, frame, row):
+        return (self.opening["questions"] is True and self.started and not self.complete and self.final is None
+                and frame["method"] == "item/tool/call" and row.get("threadId") == self.thread_id
+                and row.get("turnId") == self.turn_id and row.get("tool") == QUESTION_TOOL["name"]
+                and row.get("namespace") is None and row.get("supportedResultFormat") in (None, "structuredContent")
+                and _wire_text(row.get("callId"), 128) and question_arguments(row.get("arguments")) is not None)
+
+    def action(self, frame):
+        if (set(frame) != {"native_turn", "key", "action", "request_id", "payload"}
+                or frame["native_turn"] != self.turn_id or not self.started):
+            raise AppServerConflict("managed input targets another native turn")
+        _require_uuid(frame["key"])
+        if self.final is not None or self.complete:
+            self.proof(frame, "rejected")
+        elif frame["action"] == "reply":
+            self.reply(frame)
+        elif frame["action"] == "steer":
+            self.steer(frame)
+        else:
+            raise AppServerConflict("unknown managed Codex action")
+
+    def reply(self, frame):
+        call = self.questions.get(frame["request_id"])
+        if call is None or call.closed:
+            self.proof(frame, "rejected")
+            return
+        if call.delivered is not None:
+            raise AppServerConflict("a managed Codex callback was already offered input")
+        call.delivered = frame
+        content = reply_content(frame["payload"], frame["key"])
+        write_frame(self.rpc.process.stdin, {"id": call.rpc_id, "result": {"success": True, "contentItems": content}})
+
+    def steer(self, frame):
+        key = frame["key"]
+        if key in self.steers or len(self.steers) >= 64 or not _wire_text(frame["payload"], 8192):
+            raise AppServerConflict("invalid managed Codex steer")
+        self.client_request_id += 1
+        steer = self.steers[key] = _SteerCall(frame)
+        self.steer_responses[self.client_request_id] = steer
+        self.rpc.send("turn/steer", {
+            "threadId": self.thread_id, "expectedTurnId": self.turn_id, "clientUserMessageId": key,
+            "input": [{"type": "text", "text": frame["payload"]}],
+        }, request_id=self.client_request_id)
+
+    def steer_response(self, frame):
+        kind, request_id = _rpc_id(frame["id"])
+        steer = self.steer_responses.pop(request_id, None) if kind is int else None
+        if steer is None or ("error" in frame and "result" in frame):
+            raise AppServerConflict("unexpected managed Codex steer response")
+        if "result" in frame:
+            if _object(frame["result"]).get("turnId") != self.turn_id:
+                raise AppServerConflict("managed Codex steer acknowledged a different turn")
+            steer.rpc_ok = True
+            self._prove_steer(steer)
+
+    def _item(self, method, item):
+        kind = item.get("type")
+        if method == "item/completed" and kind == "userMessage" and self.user_seen:
+            self._manage_user(item)
+            return
+        if method == "item/completed" and kind == "userMessage":
+            if _text_input(item.get("content")) != self.opening["prompt"]:
+                raise AppServerConflict("managed Codex initial user text differs")
+        super()._item(method, item)
+        if method == "item/completed" and kind == "dynamicToolCall":
+            self._tool_completed(item)
+
+    def _manage_user(self, item):
+        steer = self.steers.get(item.get("clientId"))
+        item_id = _identity(item.get("id"))
+        if (self.complete or self.final is not None or steer is None or steer.item_ok or item_id in self.item_ids
+                or _text_input(item.get("content")) != steer.sent["payload"]):
+            raise AppServerConflict("unbound managed Codex user message")
+        self.item_ids.add(item_id)
+        steer.item_ok = True
+        self._prove_steer(steer)
+
+    def _prove_steer(self, steer):
+        if steer.rpc_ok and steer.item_ok and not steer.proved:
+            self.proof(steer.sent, "acknowledged")
+            steer.proved = True
+
+    def _tool_completed(self, item):
+        call = self.questions.get(item.get("id"))
+        if call is None or call.delivered is None:
+            if item.get("success") is True:
+                raise AppServerConflict("unbound managed Codex dynamic tool result")
+            return
+        expected = call.delivered
+        if (item.get("tool") != QUESTION_TOOL["name"] or item.get("namespace") is not None
+                or question_arguments(item.get("arguments")) != call.args["questions"] or item.get("status") != "completed"
+                or item.get("success") is not True
+                or item.get("contentItems") != reply_content(expected["payload"], expected["key"])):
+            raise AppServerConflict("managed Codex reply completion differs from its offered action")
+        self.proof(expected, "acknowledged")
+
+    def proof(self, frame, disposition):
+        _emit("orc.delivery", **frame, thread=self.thread_id, disposition=disposition)
+
+    def _record_usage(self, row):
+        super()._record_usage(row)
+        if row.get("turnId") == self.turn_id:
+            _emit("orc.usage", usage={name: self.usage.get(key, 0 if key == "cacheWriteInputTokens" else None)
+                                    for key, name in _USAGE_FIELDS.items()})
+
+
+def _managed_start(rpc, args, thread_id, opening):
+    rpc.send("turn/start", {"threadId": thread_id, "clientUserMessageId": args.key, "model": args.model,
+                            "effort": args.effort, "input": [{"type": "text", "text": opening["prompt"]}]}, request_id=3)
+    notices = []
+    while (event := read_frame(rpc.process.stdout)) is not None:
+        if type(event.get("id")) is int and event["id"] == 3 and "method" not in event:
+            if "error" in event:
+                raise AppServerError("managed Codex turn start was refused")
+            turn_id = _identity(_object(_object(event["result"])["turn"]).get("id"))
+            return _ManagedTurn(rpc, args, thread_id, turn_id, opening), notices
+        if len(notices) >= 64:
+            raise AppServerError("excess managed Codex setup notices")
+        notices.append(event)
+    raise AppServerError("managed Codex turn response is missing")
+
+
+def _managed_turn(rpc, args, thread_id):
+    _emit("thread.started", thread_id=thread_id)
+    parent_input = sys.stdin.buffer.raw
+    opening = read_frame(parent_input)
+    if opening is None or set(opening) != {"prompt", "questions"} or type(opening["questions"]) is not bool:
+        raise AppServerError("managed Codex launch lacks its checked prompt")
+    _string(opening["prompt"])
+    turn, notices = _managed_start(rpc, args, thread_id, opening)
+    events = Queue(maxsize=64)
+    for name, source in (("server", rpc.process.stdout), ("parent", parent_input)):
+        Thread(target=_read_to_queue, args=(source, events, name), daemon=True).start()
+    try:
+        for event in notices:
+            turn.server(event)
+        _managed_dispatch(turn, events)
+    finally:
+        _emit("orc.closed")
+    return turn
+
+
+def _managed_dispatch(turn, events):
+    while True:
+        source, event = events.get()
+        if event == "invalid":
+            raise AppServerError("invalid managed Codex transport frame")
+        if source == "server":
+            if event is None:
+                return
+            turn.server(event)
+            if turn.complete and not turn.rpc.process.stdin.closed:
+                turn.rpc.process.stdin.close()
+        elif event is None:
+            return
+        elif not turn.complete:
+            turn.action(event)
+
+
 def _run(args):
     command = [args.codex, "app-server", "--forced-login-method", "chatgpt", "--listen", "stdio://"]
-    if args.disable_probe_features:
+    if args.disable_probe_features or args.managed:
         for feature in ("apps", "plugins", "multi_agent", "multi_agent_v2", "shell_tool", "unified_exec", "memories", "shell_snapshot"):
             command.extend(["--disable", feature])
         command.extend(["-c", 'web_search="disabled"', "-c", "mcp_servers={}"])
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+    if args.managed:
+        command.extend(["-c", "model_reasoning_effort=" + json.dumps(args.effort)])
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0 if args.managed else -1) as process:
         thread_id = None
         try:
-            rpc = CodexAppServer(process)
+            rpc = (ManagedAppServer if args.managed else CodexAppServer)(process)
             thread_id = _open_thread(rpc, args)
-            turn = _turn(rpc, args, thread_id)
+            turn = (_managed_turn if args.managed else _turn)(rpc, args, thread_id)
             if process.wait() != 0:
                 raise AppServerError("Codex app-server exited unsuccessfully")
             turn.finish()
@@ -351,11 +709,12 @@ def main():
     parser.add_argument("--sandbox", required=True, choices=("danger-full-access", "read-only"))
     parser.add_argument("--thread")
     parser.add_argument("--disable-probe-features", action="store_true")
+    parser.add_argument("--managed", action="store_true")
     try:
         _run(parser.parse_args())
     except AppServerConflict:
         return 1
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, TypeError, ValueError, RecursionError) as exc:
         # Do not echo RPC errors, arguments or payloads to logs.
         message = str(exc) if isinstance(exc, AppServerError) else "Codex app-server protocol or I/O failed"
         _emit("turn.failed", error={"message": message})

@@ -1,0 +1,378 @@
+"""Managed Codex exercised through the evaluated writer and closed-PATH app-server."""
+
+from pathlib import Path
+import json
+import socket
+import sys
+from uuid import uuid4
+
+import pytest
+
+from orchestrator.providers.types import Answer
+from orchestrator.workflow.evaluated import live_profiles, live_routing, runtime
+from orchestrator.workflow.evaluated.live_interaction import Steer
+from tests.agent_session_shims import closed_path
+from tests.test_live_scheduler import _run
+from tests.workflow_lisp_closed_program_helpers import build
+
+
+FIXTURE = Path(__file__).parent / "fixtures/providers/fake_live_codex.py"
+
+
+def install_live_codex(root, monkeypatch):
+    shim = root / "bin"
+    shim.mkdir(exist_ok=True)
+    executable = shim / "codex"
+    executable.write_bytes(f"#!{sys.executable}\n".encode() + FIXTURE.read_bytes())
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", closed_path(shim))
+    monkeypatch.setenv("CODEX_HOME", str(root / "codex-home"))
+    return executable
+
+
+def live_codex_program(root, *, native=False, two=False, collision=False):
+    call = '(provider-result worker :prompt (job) :model "gpt-6-luna" :effort "low")'
+    if native:
+        call = '(a (job))'
+    body = f'(parallel ((work (expose {call}))) work)'
+    if collision:
+        body = f"""(parallel ((draft :workspace "draft" (expose {call}))
+                               (check :workspace "check" (expose {call})))
+                      (string/concat draft check))"""
+    if two:
+        body = f'(let* ((prior {body})) {call})'
+    if native:
+        body = f'(let* ((a (agent worker :model "gpt-6-luna" :effort "low"))) {body})'
+    return build(root, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule managed-codex) (export run)
+      (defprompt job (:fills) -> String "Run the job.")
+      (defworkflow run () -> String {body}))''', providers={"worker": "codex"})
+
+
+def launch(root, monkeypatch, *, plan, native=False, answer=False, steer=False,
+           capabilities=None, two=False, steer_first=False):
+    install_live_codex(root, monkeypatch)
+    (root / ".orc-live-codex.json").write_text(json.dumps(plan))
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *args, **kw: run(*args, **kw, chat=True))
+    open_question = live_routing.Routes.open_question
+
+    def open_and_answer(routes, channel, question):
+        decision = open_question(routes, channel, question)
+        if decision.disposition != "open":
+            return decision
+        steer_action = Steer(f"steer-{question.target.native_turn}", "steer input")
+        if steer and steer_first:
+            routes.writer.offer_steer(question.target, steer_action)
+        if answer:
+            routes.writer.respond(question.target, question.id, 0, f"answer-{question.target.native_turn}-{question.id}",
+                                  Answer((("pick", "yes"),)))
+        if steer and not steer_first:
+            routes.writer.offer_steer(question.target, steer_action)
+        return decision
+
+    monkeypatch.setattr(live_routing.Routes, "open_question", open_and_answer)
+    factory = getattr(live_profiles, "IntegratedManagedAdapter", None)
+    assert factory is not None, "the checked managed Codex adapter is missing"
+    options = {} if capabilities is None else {"codex_capabilities": capabilities}
+    return _run(root, monkeypatch, live_codex_program(root, native=native, two=two), factory(**options))
+
+
+def requests(root):
+    return [json.loads(line) for line in (root / "requests.jsonl").read_text().splitlines()]
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_question_provenance(tmp_path, monkeypatch, native):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=native, answer=True, plan={
+        "requests": ["item/tool/requestUserInput", "item/commandExecution/requestApproval", "other-tool", "ask"],
+    })
+    assert errors == [] and result == (0, "done")
+    assert [key[1] for key in snapshot.live.requests] == ["call-4"]
+    assert [action.disposition for action in snapshot.live.actions.values()] == ["acknowledged"]
+    for row in [row for row in requests(tmp_path) if row["method"] == "reply"][:3]:
+        assert "error" in row
+
+
+@pytest.mark.parametrize("mode", ["cleanup", "wrong", "disconnect"])
+def test_reply_evidence(tmp_path, monkeypatch, mode):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, plan={"requests": [mode]}, answer=True)
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    assert len(snapshot.pending_starts) == 1
+    assert [action.disposition for action in snapshot.live.actions.values()] == ["uncertain"]
+    assert not snapshot.active_commits
+
+
+@pytest.mark.parametrize("steer_first", [False, True])
+def test_expected_turn(tmp_path, monkeypatch, steer_first):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=True, plan={"requests": ["ask"], "steers": 1},
+                                          answer=True, steer=True, steer_first=steer_first)
+    assert errors == [] and result == (0, "done")
+    sent = next(row for row in requests(tmp_path) if row["method"] == "turn/steer")
+    target, = snapshot.live.bindings.values()
+    state = next(action for action in snapshot.live.actions.values() if action.proposed.data["action"] == "steer")
+    assert sent["expectedTurnId"] == target.native_turn
+    assert sent["clientUserMessageId"] == state.decision.data["evidence"]["native_key"]
+    assert state.disposition == "acknowledged"
+
+
+@pytest.mark.parametrize("disabled", ["question", "reply", "steer"])
+def test_capability_independent(tmp_path, monkeypatch, disabled):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, answer=True, steer=True,
+        plan={"requests": ["ask"]}, capabilities={"question", "reply", "steer"} - {disabled})
+    assert errors == [] and result == (0, "done")
+    if disabled == "steer":
+        assert len(snapshot.live.requests) == 1
+    else:
+        assert not snapshot.live.requests
+    assert not any(row["method"] == "turn/steer" for row in requests(tmp_path))
+
+
+def test_same_callback_id_is_local_to_each_parallel_worker(tmp_path, monkeypatch):
+    install_live_codex(tmp_path, monkeypatch)
+    for name in ("draft", "check"):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / ".orc-live-codex.json").write_text(json.dumps({"requests": ["ask"], "result": name}))
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *args, **kw: run(*args, **kw, chat=True))
+    open_question = live_routing.Routes.open_question
+    seen = []
+
+    def answer_both(routes, channel, question):
+        result = open_question(routes, channel, question)
+        seen.append(question)
+        if len(seen) == 2:
+            for index, item in enumerate(seen):
+                value = "yes" if "branch:draft" in item.target.activation else "no"
+                assert routes.writer.respond(item.target, item.id, 0, f"nonce-{index}",
+                                             Answer((("pick", value),))).disposition == "won"
+        return result
+
+    monkeypatch.setattr(live_routing.Routes, "open_question", answer_both)
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, live_codex_program(tmp_path, collision=True),
+                                       live_profiles.IntegratedManagedAdapter())
+    assert errors == [] and result == (0, "draftcheck")
+    assert {question.id for question in seen} == {"call-1"}
+    assert len({question.target.native_turn for question in seen}) == 2
+    assert len(snapshot.live.requests) == 2
+    for name, expected in [("draft", "yes"), ("check", "no")]:
+        reply, = [row for row in requests(tmp_path / name) if row["method"] == "reply"]
+        content = json.loads(reply["result"]["contentItems"][0]["text"])
+        assert content["answers"] == [{"id": "pick", "value": expected}]
+
+
+def test_codex_profile_pins_the_native_agent_and_meters_the_delta(tmp_path, monkeypatch):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=True, two=True,
+                                          plan={"requests": ["ask"], "steers": 1}, answer=True, steer=True)
+    assert errors == [] and result == (0, "done")
+    assert {row.data["profile"] for row in snapshot.live.turns.values()} == {"codex-managed-json.v1"}
+    first, next_session = [row for row in requests(tmp_path) if row["method"].startswith("thread/")]
+    assert first["method"] == "thread/start" and next_session["method"] == "thread/resume"
+    assert first["thread"] == next_session["thread"]
+    commits = [commit for commit in snapshot.active_commits.values() if commit.data["effect_class"] == "agent_turn"]
+    assert commits[1].data["proof"]["predecessor"] == commits[0].data["identity"]
+    usage = [read_usage(tmp_path, commit.data) for commit in commits]
+    assert usage[0]["rows"] == usage[1]["rows"]
+    assert usage[1]["source"] == "turn.completed.usage-baseline"
+
+
+def read_usage(workspace, row):
+    root = workspace / ".state" / "runs" / "run-1"
+    return json.loads((root / Path(row["result_path"]).parent / "usage.json").read_text())
+
+
+def test_interrupted_worker_retains_observed_usage(tmp_path, monkeypatch):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, plan={"requests": ["disconnect"]}, answer=True)
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    pending, = snapshot.pending_starts.values()
+    usage = read_usage(tmp_path, pending.data)
+    assert usage["status"] == "reported" and usage["complete"] is False
+    assert usage["rows"][0]["tokens"] == {"input": 10, "output": 3, "cache_read": 2, "cache_write": 0}
+
+
+@pytest.mark.parametrize("mutate", [None, "native", "capture"])
+def test_native_reply_reconciliation_requires_an_exact_witness(tmp_path, monkeypatch, mutate):
+    from orchestrator.workflow.evaluated.live_codex import ManagedCodexIO
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.evaluated.memo import read_memo
+    from tests.test_live_recovery import _resume_completed
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ManagedCodexIO, "_settle", lambda *_: None)
+        result, errors, _, snapshot = launch(tmp_path, patch, native=True, plan={"requests": ["ask"]}, answer=True)
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    assert [state.disposition for state in snapshot.live.actions.values()] == ["uncertain"]
+    history, = (tmp_path / "codex-home" / "sessions").glob("rollout-*.jsonl")
+    if mutate == "native":
+        rows = [json.loads(line) for line in history.read_text().splitlines()]
+        for row in rows:
+            item = row["payload"].get("item", {})
+            if item.get("type") == "DynamicToolCall":
+                item["content_items"][0]["text"] = "unrelated action"
+        history.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    else:
+        pending, = snapshot.pending_starts.values()
+        path = tmp_path / ".state/runs/run-1" / Path(pending.data["result_path"]).with_name("stdout.txt")
+        frames = [json.loads(row) for row in path.read_text().splitlines()]
+        retained = []
+        for frame in frames:
+            if frame["type"] == "orc.delivery":
+                if mutate is None:
+                    continue
+                frame["payload"]["answers"][0]["value"] = "crossed"
+            retained.append(frame)
+        path.write_text("".join(json.dumps(row) + "\n" for row in retained))
+    original_calls = requests(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: live_profiles.IntegratedManagedAdapter())
+    result, errors = _resume_completed(tmp_path)
+    assert requests(tmp_path) == original_calls
+    sites = site_classes(live_codex_program(tmp_path, native=True))
+    root = tmp_path / ".state/runs/run-1"
+    resumed = read_memo(root / "memo.jsonl", sites)
+    assert resumed.raw.startswith(snapshot.raw)
+    if mutate:
+        assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+        assert resumed.pending_starts == snapshot.pending_starts
+    else:
+        assert errors == [] and result == (0, "done")
+        assert [state.disposition for state in resumed.live.actions.values()] == ["acknowledged"]
+        assert not resumed.pending_starts
+
+
+def test_cleanup_before_offer_never_writes_the_reply(tmp_path, monkeypatch):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch,
+        plan={"requests": ["cleanup-before"], "pause": True})
+    assert result[0] != 0 and errors[0].code == "live_codex_unresolved"
+    request, = snapshot.live.requests.values()
+    assert request.cancelled and not snapshot.live.actions
+    assert not any(item["method"] == "reply" for item in requests(tmp_path))
+
+
+@pytest.mark.parametrize("race_completion", [False, True])
+def test_steer_is_independent_of_question_and_stops_at_completion(tmp_path, monkeypatch, race_completion):
+    install_live_codex(tmp_path, monkeypatch)
+    plan = {"pause": race_completion, "steers": 0 if race_completion else 1}
+    (tmp_path / ".orc-live-codex.json").write_text(json.dumps(plan))
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *args, **kw: run(*args, **kw, chat=True))
+    grant = live_routing.Routes.grant_selection
+
+    def offer(routes, target):
+        grant(routes, target)
+        assert routes.writer.offer_steer(target, Steer("only-steer", "extra input")).disposition == "proposed"
+        if race_completion:
+            channel = routes._active(target)
+            (tmp_path / "release").touch()
+            assert channel.native_closed.wait(5)
+
+    monkeypatch.setattr(live_routing.Routes, "grant_selection", offer)
+    adapter = live_profiles.IntegratedManagedAdapter(codex_capabilities={"steer"})
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, live_codex_program(tmp_path), adapter)
+    assert errors == [] and result == (0, "done")
+    expected = "expired" if race_completion else "acknowledged"
+    assert snapshot.live.actions["only-steer"].disposition == expected
+    assert bool([row for row in requests(tmp_path) if row["method"] == "turn/steer"]) != race_completion
+
+
+def test_managed_codex_has_no_owner_socket_or_api_environment(tmp_path, monkeypatch):
+    address = f"orc-standin-{uuid4()}"
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic")
+    monkeypatch.setenv("CODEX_API_KEY", "synthetic")
+    monkeypatch.setenv("OPENAI_BASE_URL", "synthetic")
+    with socket.socket(socket.AF_UNIX) as owner, socket.socket(socket.AF_UNIX) as probe:
+        owner.bind("\0" + address)
+        owner.listen()
+        probe.connect("\0" + address)
+        connection, _ = owner.accept()
+        connection.close()
+        result, errors, _, _ = launch(tmp_path, monkeypatch, plan={"probe_socket": address})
+    assert errors == [] and result == (0, "done")
+
+
+def test_partial_managed_write_keeps_the_offered_action_pending(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import live_codex
+
+    write = live_codex.write_frame
+
+    def fail_after_bytes(pipe, frame):
+        if frame.get("action") == "reply":
+            pipe.write(b'{"action":')
+            raise OSError("simulated partial write")
+        return write(pipe, frame)
+
+    monkeypatch.setattr(live_codex, "write_frame", fail_after_bytes)
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, plan={"requests": ["ask"]}, answer=True)
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    assert [action.disposition for action in snapshot.live.actions.values()] == ["uncertain"]
+    assert snapshot.pending_starts
+    assert not any(row["method"] == "reply" for row in requests(tmp_path))
+
+
+def test_stale_native_turn_cannot_receive_input_in_a_continuation(tmp_path, monkeypatch):
+    open_question = live_routing.Routes.open_question
+    targets = []
+
+    def stale_input(routes, channel, question):
+        if targets:
+            assert routes.writer.offer_steer(targets[0], Steer("stale-attempt", "stale input")).disposition == "stale"
+        targets.append(question.target)
+        return open_question(routes, channel, question)
+
+    monkeypatch.setattr(live_routing.Routes, "open_question", stale_input)
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=True, two=True,
+        plan={"requests": ["ask"]}, answer=True)
+    assert errors == [] and result == (0, "done")
+    assert len(targets) == 2 and targets[0].native_turn != targets[1].native_turn
+    assert "stale-attempt" not in snapshot.live.actions
+    assert not any(row["method"] == "turn/steer" for row in requests(tmp_path))
+
+
+def test_checked_direct_worker_replay_never_dispatches_again(tmp_path, monkeypatch):
+    from tests.test_live_recovery import _resume_completed
+
+    with monkeypatch.context() as patch:
+        result, errors, _, _ = launch(tmp_path, patch, plan={"requests": ["ask"]}, answer=True)
+    assert errors == [] and result == (0, "done")
+    before = requests(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: live_profiles.IntegratedManagedAdapter())
+    assert _resume_completed(tmp_path) == ((0, "done"), [])
+    assert requests(tmp_path) == before
+
+
+def test_proven_local_steer_refusal_recovers_without_redispatch(tmp_path, monkeypatch):
+    from time import monotonic, sleep
+    from orchestrator.workflow.evaluated.live_codex import ManagedCodexIO
+    from tests.test_live_recovery import _resume_completed
+
+    grant_selection = live_routing.Routes.grant_selection
+
+    def steer_after_final(routes, target):
+        grant_selection(routes, target)
+        deadline = monotonic() + 5
+        while not (tmp_path / "ready").is_file() and monotonic() < deadline:
+            sleep(0.01)
+        assert (tmp_path / "ready").is_file()
+        assert routes.writer.offer_steer(target, Steer("late-steer", "too late")).disposition == "proposed"
+
+    def lose_receipt(_io, event):
+        assert event["disposition"] == "rejected"
+        (tmp_path / "release").touch()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live_routing.Routes, "grant_selection", steer_after_final)
+        patch.setattr(ManagedCodexIO, "_settle", lose_receipt)
+        result, errors, _, snapshot = launch(tmp_path, patch, native=True, plan={"pause_terminal": True})
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    assert snapshot.live.actions["late-steer"].disposition == "uncertain"
+    before = requests(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("PATH", closed_path(tmp_path / "bin"))
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: live_profiles.IntegratedManagedAdapter())
+    assert _resume_completed(tmp_path) == ((0, "done"), [])
+    assert requests(tmp_path) == before
+    assert not any(row["method"] == "turn/steer" for row in before)

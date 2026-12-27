@@ -1,4 +1,4 @@
-"""Code-owned access and terminal JSON for a checked Pi session allocation."""
+"""Code-owned managed profiles and their checked terminal JSON input."""
 
 from dataclasses import replace
 from hashlib import sha256
@@ -80,13 +80,110 @@ class PiRestricted:
 
 def terminal_input(resolved, profile, marker):
     """Pin the actual restricted prompt and its result carriage at start."""
-    task = resolved.provider.canonical_cut.task_slice.decode("utf-8")
-    node = resolved.provider_node
+    provider = provider_terminal_input(resolved.provider, resolved.provider_node, profile, marker)
+    return replace(resolved, provider=provider, input_parts={**resolved.input_parts, **provider.input_parts},
+                   restricted_profile=profile)
+
+
+def provider_terminal_input(resolved, node, profile, marker):
+    if resolved.canonical_cut is None or resolved.expected_outputs:
+        raise _PreflightRefusal("live_result_channel_unavailable", "managed terminal requires closed typed output")
+    task = resolved.canonical_cut.task_slice.decode("utf-8")
     result_contract = render_terminal_contract_block(node["contract"], node["result"])
     prompt = (f"{task}\n\nReturn one JSON value as the final reply.\n"
               f"Attempt marker: {marker}\n\n{result_contract}")
     parts = {"prompt": "sha256:" + sha256(prompt.encode()).hexdigest(),
              "live_profile": "sha256:" + sha256(profile.encode()).hexdigest()}
-    provider = replace(resolved.provider, prompt=prompt, digested_prompt=prompt,
-                       input_parts={**resolved.provider.input_parts, **parts})
-    return replace(resolved, provider=provider, input_parts={**resolved.input_parts, **parts}, restricted_profile=profile)
+    return replace(resolved, prompt=prompt, digested_prompt=prompt,
+                   input_parts={**resolved.input_parts, **parts}, restricted_profile=profile)
+
+
+class IntegratedManagedAdapter:
+    """Private integrated transport selector. Public admission belongs to the owner CLI."""
+
+    def __init__(self, *, codex_capabilities=None):
+        from .live_codex import CAPABILITIES
+        self.pi = PiRestricted()
+        self.codex_capabilities = CAPABILITIES if codex_capabilities is None else CAPABILITIES & codex_capabilities
+
+    def preflight_program(self, program, classes):
+        from .machine import site_nodes
+
+        sites = site_nodes(program)
+        scopes = classes.authority.scope_origins
+        allocations = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
+        for origins in scopes.values():
+            for provider in origins:
+                self.pi._require_provider(provider)
+        for identity, node in sites.items():
+            managed = identity in classes.authority.managed or any(identity.startswith(f"{scope} / body / ") for scope in scopes)
+            self._preflight_site(identity, node, managed, allocations)
+
+    def _preflight_site(self, identity, node, managed, allocations):
+        if node["class"] == "provider" and managed:
+            self._require_codex(node["provider"])
+            self.pi._require_checked_result(node)
+            self._require_codex_policy(node["policy"])
+        elif node["class"] == "agent_turn" and not node.get("service"):
+            if managed:
+                self.pi._require_checked_result(node)
+                for name in node["origins"]:
+                    self._require_worker(name)
+            elif allocations and any(self._is_pi(name) for name in node["origins"]):
+                self.pi._require_checked_result(node)
+        elif identity in allocations and "model" not in node["policy"]:
+            raise _PreflightRefusal("live_profile_unsupported", "restricted Pi allocation requires a model")
+
+    def preflight(self, *, node, resolved):
+        if node["class"] == "lead_scope" or (node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider)):
+            self.pi.preflight(node=node, resolved=resolved)
+            return
+        self.pi._require_checked_result(node)
+        provider = resolved if node["class"] == "provider" else resolved.provider
+        self._require_codex(node["provider"] if node["class"] == "provider" else resolved.agent.provider)
+        self._require_codex_policy(provider.policy)
+
+    @staticmethod
+    def _is_pi(name):
+        return name in {"pi", "pi_metered"}
+
+    def _require_worker(self, name):
+        (self.pi._require_provider if self._is_pi(name) else self._require_codex)(name)
+
+    @staticmethod
+    def _require_codex(name):
+        try:
+            ProviderExecutor.restricted_preflight(ProviderRegistry(), name, RestrictedProfile.CODEX_MANAGED_V1)
+        except ProviderSessionRefusal as exc:
+            raise _PreflightRefusal(exc.code, str(exc)) from exc
+
+    @staticmethod
+    def _require_codex_policy(policy):
+        if not {"model", "effort"} <= set(policy) or {"fork_session", "continue_session"} & set(policy):
+            raise _PreflightRefusal("live_profile_unsupported", "managed Codex requires explicit model and effort on a checked call")
+
+    def checked_profile(self, node, resolved, *, restricted):
+        if node["class"] == "lead_scope" or (node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider)):
+            return self.pi.checked_profile(node, resolved, restricted=restricted)
+        return RestrictedProfile.CODEX_MANAGED_V1.value
+
+    def capabilities(self, attempt):
+        if attempt.resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
+            return self.codex_capabilities
+        return ()
+
+    def perform(self, attempt, channel):
+        from .effect_execution import perform_external
+        from .confined_dispatch import EFFECT_UNSUPPORTED, ConfinedDispatchRefusal
+
+        if channel.profile != RestrictedProfile.CODEX_MANAGED_V1:
+            return self.pi.perform(attempt, channel)
+        if attempt.confined is not None:
+            raise ConfinedDispatchRefusal(EFFECT_UNSUPPORTED)
+        return perform_external(attempt)
+
+    @staticmethod
+    def reconcile_delivery(delivery, *, attempt):
+        from .live_codex import reconcile_delivery
+
+        return reconcile_delivery(delivery, attempt)

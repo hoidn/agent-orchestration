@@ -456,6 +456,8 @@ def prepare_effect(
         observation=observation,
         observer_timeout=observer_timeout,
     )
+    resolved, parts = _managed_provider_input(
+        authority, node, workspace, result_path, resolved, parts, commit, profile_live)
     if confined is not None and commit is None:  # D5 attempt snapshot of named clone files (P1, Q3, Q5)
         parts = {**parts, **confined.clone_input_parts(node, launch_cwd, operands)}
     if observer_input is not None and (node["class"] != "agent_turn" or commit is not None):
@@ -504,6 +506,13 @@ def prepare_effect(
         parts, implementation_files, tuple(dependencies), resolved, workspace, workspace_files,
         site_classes, provider_executor, attempt_files, launch_cwd, stream_output, confined=leaf_context, views=views,
         phased_deadline=phased_deadline, chat=chat, interactive=interactive)
+
+
+def _managed_provider_input(authority, node, workspace, result_path, resolved, parts, commit, select):
+    if commit is not None or select is None or node["class"] != "provider":
+        return resolved, parts
+    return effect_inputs.managed_provider_input(
+        authority, node, workspace, result_path, resolved, parts, select(node, resolved))
 
 
 def _start_failure_handler(confined, authority, close_live_reservation, identity, ordinal):
@@ -714,10 +723,17 @@ def _validate_attempt_outcome(attempt, outcome):
         result, digest = command_result(attempt.node, attempt_files=attempt.attempt_files,
             workspace_files=attempt.workspace_files, result_path=outcome.result_path)
     else:
-        result, digest = provider_result(attempt.node, attempt.resolved, attempt.attempt_files,
-            attempt.workspace_files, outcome.result_path, slash_text=outcome.slash_text,
-            transport=provider_transport(attempt.provider_executor, attempt.node))
+        result, digest = _provider_outcome(attempt, outcome)
     return result, digest, None, None
+
+
+def _provider_outcome(attempt, outcome):
+    if attempt.resolved.restricted_profile is not None and outcome.terminal_json is None:
+        from .live_interaction import LiveRouteError
+        raise LiveRouteError("live_codex_unresolved", "managed worker lacks a checked terminal reply", keep_pending=True)
+    return provider_result(attempt.node, attempt.resolved, attempt.attempt_files,
+        attempt.workspace_files, outcome.result_path, slash_text=outcome.slash_text, terminal_json=outcome.terminal_json,
+        transport=provider_transport(attempt.provider_executor, attempt.node))
 
 
 def _check_phased_slots(authority, node, identity, snapshot, resolved, workspace, result_path, site_classes) -> None:

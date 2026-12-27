@@ -94,26 +94,30 @@ def _cost(result: dict) -> float | None:
 
 def _codex(events: list[dict], model: str | None, continued: bool = False, baseline: bytes | None = None) -> dict | None:
     usage = _codex_total(events)
+    complete = usage is not None
+    source = "turn.completed.usage" if complete else "orc.usage"
+    if not complete:
+        usage = _codex_total(events, event_type=source)
     if usage is None:
         return None
+    total = _reported(source, [_row(model, codex_charge_tokens(usage))], None, complete=complete)
     if not continued:
-        return _reported("turn.completed.usage", [_row(model, codex_charge_tokens(usage))], None)
+        return total
     try:
         before = None if baseline is None else _codex_total(_events(baseline))
     except _Malformed:
         before = None
-    total = _reported("turn.completed.usage", [_row(model, codex_charge_tokens(usage))], None)
     if before is None:
         return _upper_bound(total)
     own = {key: usage[key] - before[key] for key in CODEX_FIELDS}
     if any(value < 0 for value in own.values()):
         return {"status": "unknown", "reason": "baseline_above_total"}
-    return _reported("turn.completed.usage-baseline", [_row(model, codex_charge_tokens(own))], None)
+    return _reported(source + "-baseline", [_row(model, codex_charge_tokens(own))], None, complete=complete)
 
 
-def _codex_total(events: list[dict]) -> dict | None:
+def _codex_total(events: list[dict], *, event_type: str = "turn.completed") -> dict | None:
     """The last `turn.completed` usage, the thread's total since its start (probe T-X2), or None without one."""
-    completed = [event for event in events if event.get("type") == "turn.completed" and "usage" in event]
+    completed = [event for event in events if event.get("type") == event_type and "usage" in event]
     if not completed:
         return None
     usage = completed[-1]["usage"]

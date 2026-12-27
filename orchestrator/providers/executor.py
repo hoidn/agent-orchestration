@@ -1255,6 +1255,7 @@ class ProviderExecutor:
 
     def prepare_restricted_invocation(self, profile, *, provider_name, session_request, **options):
         from .live_confinement import socket_scoped_command
+        from .types import RestrictedProfile
 
         try:
             self.restricted_preflight(self.registry, provider_name, profile)
@@ -1264,14 +1265,25 @@ class ProviderExecutor:
                 raise ProviderSessionRefusal("live_profile_unsupported", "restricted turn requires closed session input")
         except ProviderSessionRefusal as exc:
             return None, {"type": exc.code, "message": str(exc)}
+        if profile == RestrictedProfile.CODEX_MANAGED_V1 and options.get("timeout_sec") is None:
+            options["timeout_sec"] = 300
         invocation, error = self.prepare_invocation(provider_name=provider_name, session_request=session_request, **options)
         if error is not None or invocation is None:
             return invocation, error
         try:
-            command = socket_scoped_command([*invocation.command, "--no-tools", "--no-mcp", "--no-themes", "--offline"])
+            if profile == RestrictedProfile.CODEX_MANAGED_V1:
+                from .bundled.live_codex import managed_command
+                if session_request.request_key is None:
+                    raise ValueError("managed Codex invocation requires a keyed request")
+                command = managed_command(invocation.command)
+            else:
+                command = [*invocation.command, "--no-tools", "--no-mcp", "--no-themes", "--offline"]
+            command = socket_scoped_command(command)
         except ValueError as exc:
             return None, {"type": "live_profile_unsupported", "message": str(exc)}
         drop = ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY")
+        if profile == RestrictedProfile.CODEX_MANAGED_V1:
+            drop += ("CHATGPT_BASE_URL", *[name for name in os.environ if name.startswith("OPENAI_")])
         return replace(invocation, command=command, env_unset=(*invocation.env_unset, *drop)), None
 
     @staticmethod
@@ -1279,6 +1291,8 @@ class ProviderExecutor:
         from .live_confinement import socket_scope_available
         from .types import RestrictedProfile
 
+        if profile == RestrictedProfile.CODEX_MANAGED_V1:
+            return ProviderExecutor._managed_codex_preflight(registry, name)
         if profile == RestrictedProfile.PI_JSON_V1 and name in {"pi", "pi_metered"}:
             try:
                 expected = PI.require().make_templates()[name]
@@ -1288,6 +1302,23 @@ class ProviderExecutor:
                 raise ProviderSessionRefusal(exc.code, str(exc)) from exc
         raise ProviderSessionRefusal("live_profile_unsupported",
             "restricted Pi JSON requires the built-in session template and Linux Landlock ABI 6")
+
+    @staticmethod
+    def _managed_codex_preflight(registry, name):
+        from .adapters import BUNDLED
+        from .live_confinement import socket_scope_available
+
+        try:
+            expected = BUNDLED.require().make_templates().get(name)
+            if (expected is not None and registry.is_builtin(name) and registry.get(name) == expected
+                    and expected.session_support is not None
+                    and expected.session_support.metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT
+                    and shutil.which(expected.command[0]) is not None and socket_scope_available()):
+                return
+        except ProviderAdapterError as exc:
+            raise ProviderSessionRefusal(exc.code, str(exc)) from exc
+        raise ProviderSessionRefusal("live_profile_unsupported",
+            "managed Codex JSON requires the installed Codex CLI, a built-in keyed session template and Linux Landlock ABI 6")
 
     def reviewer_preflight(self, provider_name: str) -> None:
         """Reject unsupported reviewers before the coordinator starts its source branch."""
@@ -2306,7 +2337,8 @@ class ProviderExecutor:
             stdout_callback = self._observation_display_callback(
                 observation_handle
             )
-        stdout_callback = self._live_output_first(invocation, "stdout", stdout_callback)
+        stdout_callback = self._provider_stdout_capture(invocation, stdout_callback, control)
+        managed_io = invocation.managed_io
 
         stdout_thread = threading.Thread(
             target=self._capture_controlled_pipe,
@@ -2324,6 +2356,7 @@ class ProviderExecutor:
                 ),
                 "chunk_callback": stdout_callback,
                 "read_mode": "lines" if session_enabled else "chunks",
+                "after_capture": getattr(managed_io, "end_capture", None),
             },
             daemon=True,
         )
@@ -2343,7 +2376,7 @@ class ProviderExecutor:
         capture_threads.extend((stdout_thread, stderr_thread))
         stdin_thread: threading.Thread | None = None
         if stdin_input is not None:
-            writer = (partial(self._write_keyed_stdin, process, expected_session_id) if keyed
+            writer = (partial(self._write_keyed_stdin, process, expected_session_id, managed_io=managed_io) if keyed
                       else self._stdin_writer(open_writer, process, accumulator))
             stdin_thread = threading.Thread(
                 target=writer,
@@ -2538,7 +2571,7 @@ class ProviderExecutor:
     def _keyed_codex(invocation: ProviderInvocation) -> bool:
         return invocation.session_request is not None and invocation.session_request.request_key is not None
 
-    def _write_keyed_stdin(self, process, expected_session_id, pipe, stdin_input, *, control, **options):
+    def _write_keyed_stdin(self, process, expected_session_id, pipe, stdin_input, *, control, managed_io=None, **options):
         refusal = None
         while process.poll() is None and not control.cancellation_requested:
             snapshot = control.session_snapshot
@@ -2550,7 +2583,10 @@ class ProviderExecutor:
             time.sleep(0.02)
         else:
             stdin_input = b""
-        self._write_controlled_stdin(pipe, stdin_input, control=control, **options)
+        if managed_io is None or not stdin_input:
+            self._write_controlled_stdin(pipe, stdin_input, control=control, **options)
+        else:
+            managed_io.write(pipe, stdin_input, control, **options)
         if refusal is not None:
             with options["stdin_outcome_lock"]:
                 options["stdin_outcomes"]["stdin"] = (False, refusal)
@@ -3053,6 +3089,7 @@ class ProviderExecutor:
         capture_outcome_lock: Any,
         control: ProviderExecutionControl,
         session_accumulator: SessionTransportAccumulator | None = None,
+        after_capture=None,
         **capture_kwargs: Any,
     ) -> None:
         """Capture one controlled pipe and retain core worker failures."""
@@ -3100,6 +3137,9 @@ class ProviderExecutor:
         else:
             with capture_outcome_lock:
                 capture_outcomes[stream_name] = (True, None)
+        finally:
+            if after_capture is not None:
+                after_capture()
 
     @staticmethod
     def _capture_outcome_errors(
@@ -3383,6 +3423,11 @@ class ProviderExecutor:
                 self._append_masked_transport(chunk, session_runtime)
 
         return _handle_chunk
+
+    def _provider_stdout_capture(self, invocation, callback, control):
+        capture = self._live_output_first(invocation, "stdout", callback)
+        managed_io = invocation.managed_io
+        return capture if managed_io is None else managed_io.capture_after(capture, control)
 
     @staticmethod
     def _live_output_first(

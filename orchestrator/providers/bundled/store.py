@@ -138,6 +138,54 @@ def _codex_keyed_text(events: Events, target: NativePosition) -> str | None:
     return text
 
 
+@dataclass(frozen=True)
+class ManagedCodexTurn:
+    turn: NativeTurn
+    text: str
+    steers: dict
+    tools: dict
+
+
+def managed_codex_turn(path: Path, *, after, session_id, request_key, prompt, steers):
+    """Read the exact successor with only this attempt's offered steer inputs."""
+    actual, events, positions, active = _codex_walk(path, require_complete=True)
+    target = _successor(positions, after) if actual == session_id and active is None else None
+    if target is None:
+        return None
+    rows = [(line, kind, row) for line, kind, row in events if row.get("turn_id") == target.turn_id]
+    users, tools, finals = _managed_items(rows)
+    if (not users or len(finals) != 1 or finals[0] <= users[-1][0]
+            or users[0][1:] != (request_key, prompt)
+            or sum(row.get("item", {}).get("client_id") == request_key
+                   for _, kind, row in events if kind == "item_completed") != 1):
+        return None
+    added = {key: text for _, key, text in users[1:]}
+    if len(added) != len(users) - 1 or not all(key in steers and steers[key] == text for key, text in added.items()):
+        return None
+    text = _codex_keyed_text(rows, target)
+    if text is None:
+        return None
+    return ManagedCodexTurn(NativeTurn(target, users[0][0], session_id), text, added, tools)
+
+
+def _managed_items(rows):
+    users, tools, finals = [], {}, []
+    for line, kind, row in rows:
+        if kind != "item_completed":
+            continue
+        item = row["item"]
+        if item.get("type") == "UserMessage":
+            client = item.get("client_id")
+            if not isinstance(client, str):
+                raise NativeStoreError("managed Codex native user item lacks a client identity")
+            users.append((line, client, _codex_user_text(row)))
+        elif item.get("type") == "DynamicToolCall":
+            tools[item["id"]] = item
+        elif _codex_turn_event_key(kind, row) == "final_answer":
+            finals.append(line)
+    return users, tools, finals
+
+
 class _Codex:
     metadata_mode = ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
 

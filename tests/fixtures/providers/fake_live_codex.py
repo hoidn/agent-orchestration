@@ -1,0 +1,223 @@
+"""Closed-PATH Codex app-server stand-in for managed transport tests."""
+
+import json
+import os
+import socket
+import subprocess
+from pathlib import Path
+import sys
+from time import monotonic, sleep
+from uuid import uuid4
+
+
+QUESTION = {"questions": [{"id": "pick", "prompt": "Choose.", "options": ["yes", "no"], "free_text": False}]}
+PLAN_FILE = ".orc-live-codex.json"
+
+
+def emit(row):
+    print(json.dumps(row), flush=True)
+
+
+def read():
+    line = sys.stdin.readline()
+    if not line:
+        raise EOFError
+    return json.loads(line)
+
+
+def reply(req, result):
+    emit({"id": req["id"], "result": result})
+
+
+def request_log(row):
+    with Path("requests.jsonl").open("a") as file:
+        file.write(json.dumps(row) + "\n")
+
+
+class AppServer:
+    def __init__(self, plan):
+        self.plan = plan
+        self.calls = {}
+        self.pending = set()
+        self.steers = 0
+
+    def open(self):
+        initialize = read()
+        assert initialize["method"] == "initialize"
+        reply(initialize, {})
+        assert read()["method"] == "initialized"
+        req = read()
+        settings = req["params"]
+        assert settings["sandbox"] == "read-only" and settings["approvalPolicy"] == "never"
+        assert settings["modelProvider"] == "openai" and settings["cwd"] == str(Path.cwd())
+        self.thread = settings.get("threadId") or str(uuid4())
+        self.history = Path(os.environ["CODEX_HOME"]) / "sessions" / f"rollout-{self.thread}.jsonl"
+        self.history.parent.mkdir(parents=True, exist_ok=True)
+        self.resumed = req["method"] == "thread/resume"
+        if req["method"] == "thread/start":
+            assert settings["ephemeral"] is False and settings["allowProviderModelFallback"] is False
+            assert [tool["name"] for tool in settings["dynamicTools"]] == ["orc_ask"]
+            self.native("session_meta", id=self.thread)
+        else:
+            assert req["method"] == "thread/resume" and self.history.is_file()
+        request_log({"method": req["method"], "thread": self.thread})
+        reply(req, {**settings, "thread": {"id": self.thread},
+                    "sandbox": {"type": "readOnly", "networkAccess": False}})
+
+    def native(self, kind, **payload):
+        with self.history.open("a") as file:
+            file.write(json.dumps({"type": kind, "payload": payload}) + "\n")
+
+    def event(self, kind, **payload):
+        self.native("event_msg", type=kind, thread_id=self.thread, turn_id=self.turn, **payload)
+
+    def notice(self, method, **params):
+        emit({"method": method, "params": {"threadId": self.thread, "turnId": self.turn, **params}})
+
+    def item(self, live, native):
+        self.event("item_completed", item=native)
+        self.notice("item/completed", item=live)
+
+    def user(self, message_key, prompt):
+        item_id = str(uuid4())
+        live = {"type": "userMessage", "id": item_id, "clientId": message_key,
+                "content": [{"type": "text", "text": prompt, "text_elements": []}]}
+        self.item(live, {"type": "UserMessage", "id": item_id, "client_id": message_key, "content": live["content"]})
+
+    def start(self):
+        req = read()
+        assert req["method"] == "turn/start"
+        start = req["params"]
+        self.turn = str(uuid4())
+        assert start["threadId"] == self.thread and start["clientUserMessageId"]
+        assert start["model"] == "gpt-6-luna" and start["effort"] == "low"
+        prompt = start["input"][0]["text"]
+        request_log({"method": req["method"], "turn": self.turn, "key": start["clientUserMessageId"]})
+        self.event("task_started")
+        reply(req, {"turn": {"id": self.turn, "status": "inProgress"}})
+        self.notice("turn/started", turn={"id": self.turn, "status": "inProgress"})
+        self.user(start["clientUserMessageId"], prompt)
+        for index, method in enumerate(self.plan.get("requests", []), start=1):
+            self.ask(index, method)
+
+    def ask(self, request_id, method):
+        call = f"call-{request_id}" if not self.resumed else f"{self.turn}:call-{request_id}"
+        args = self.plan.get("arguments", QUESTION)
+        tool = "orc_ask" if method != "other-tool" else "untrusted"
+        params = {"threadId": self.thread, "turnId": self.turn, "callId": call, "tool": tool,
+                  "arguments": args, "namespace": None}
+        if method in {"ask", "cleanup", "cleanup-before", "wrong", "disconnect"}:
+            self.calls[request_id] = (method, params)
+        self.pending.add(request_id)
+        emit({"id": request_id, "method": "item/tool/call" if method in {
+            "ask", "cleanup", "cleanup-before", "wrong", "disconnect", "other-tool"} else method, "params": params})
+        if method == "cleanup-before":
+            self.pending.remove(request_id)
+            self.notice("serverRequest/resolved", requestId=request_id)
+
+    def on_reply(self, msg):
+        request_log({"method": "reply", **msg})
+        self.pending.remove(msg["id"])
+        info = self.calls.pop(msg["id"], None)
+        if info is None:
+            assert "error" in msg
+            return
+        method, params = info
+        if "error" in msg:
+            return
+        if method == "cleanup-before":
+            raise AssertionError("sent input after cleanup")
+        if method == "disconnect":
+            self.usage()
+            raise EOFError
+        self.notice("serverRequest/resolved", requestId=msg["id"])
+        if method == "cleanup":
+            return
+        result = msg["result"]
+        if method == "wrong":
+            result["contentItems"] = [{"type": "inputText", "text": "crossed reply"}]
+        item = {"type": "dynamicToolCall", "id": params["callId"],
+                "tool": params["tool"], "namespace": None, "arguments": params["arguments"],
+                "contentItems": result["contentItems"], "success": True, "status": "completed"}
+        self.item(item, {"type": "DynamicToolCall", "id": params["callId"], "tool": params["tool"],
+                         "arguments": params["arguments"], "status": "completed", "success": True,
+                         "content_items": result["contentItems"]})
+
+    def on_steer(self, msg):
+        params = msg["params"]
+        request_log({"method": "turn/steer", **params})
+        assert msg["method"] == "turn/steer" and params["threadId"] == self.thread
+        assert params["expectedTurnId"] == self.turn
+        self.steers += 1
+        reply(msg, {"turnId": self.turn})
+        self.user(params["clientUserMessageId"], params["input"][0]["text"])
+
+    def usage(self):
+        factor = 2 if self.resumed else 1
+        self.notice("thread/tokenUsage/updated", tokenUsage={"total": {
+            "inputTokens": 12 * factor, "cachedInputTokens": 2 * factor, "outputTokens": 3 * factor}})
+
+    def complete(self):
+        text = json.dumps(self.plan.get("result", "done"))
+        final_id = str(uuid4())
+        self.item({"type": "agentMessage", "id": final_id, "text": text, "phase": "final_answer"},
+                  {"type": "AgentMessage", "id": final_id, "content": [{"type": "Text", "text": text}],
+                   "phase": "final_answer"})
+        pause({"pause": self.plan.get("pause_terminal")})
+        self.usage()
+        self.event("task_complete")
+        self.notice("turn/completed", turn={"id": self.turn, "status": "completed", "error": None})
+
+
+def pause(plan):
+    if not plan.get("pause"):
+        return
+    Path("ready").touch()
+    deadline = monotonic() + 8
+    while not Path("release").is_file():
+        if monotonic() >= deadline:
+            raise TimeoutError("stand-in release did not arrive")
+        sleep(0.01)
+
+
+def check_socket_scope(name):
+    address = "\0" + name
+    with socket.socket(socket.AF_UNIX) as sock:
+        try:
+            sock.connect(address)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("stand-in crossed the owner socket scope")
+    descendant = subprocess.run([sys.executable, "-c",
+        "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(chr(0)+sys.argv[1])", name],
+        check=False, capture_output=True, timeout=5)
+    assert descendant.returncode == 1 and b"PermissionError" in descendant.stderr
+
+
+def main():
+    assert "app-server" in sys.argv and "chatgpt" in sys.argv and "stdio://" in sys.argv
+    assert not any(name.startswith("OPENAI_") for name in os.environ)
+    assert "CODEX_API_KEY" not in os.environ
+    assert "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in os.environ
+    plan = json.loads(Path(PLAN_FILE).read_text()) if Path(PLAN_FILE).is_file() else {}
+    if plan.get("probe_socket"):
+        check_socket_scope(plan["probe_socket"])
+    server = AppServer(plan)
+    try:
+        server.open()
+        server.start()
+        pause(plan)
+        while server.pending or server.steers < plan.get("steers", 0):
+            message = read()
+            (server.on_steer if "method" in message else server.on_reply)(message)
+        server.complete()
+        while sys.stdin.readline():
+            raise AssertionError("unexpected input after completion")
+    except EOFError:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

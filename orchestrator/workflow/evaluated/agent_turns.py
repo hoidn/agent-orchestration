@@ -28,18 +28,19 @@ from orchestrator.providers.control import ProviderExecutionControl
 from orchestrator.providers.executor import verified_final_text
 from orchestrator.providers.native_store import NativePosition, NativeStoreError, native_store_adapter, supports_correlated_turn
 from orchestrator.providers.registry import ProviderRegistry
-from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest
+from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest, RestrictedProfile
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .agent_sessions import (
-    AgentBinding, Receipt, TEXT_RECEIPT_SCHEMA, effective_cwd, merged_receipt, pinned_config_digest, read_receipt, resolve_agent_reference,
-    write_receipt,
+    AgentBinding, KEYED_RECEIPT_SCHEMAS, MANAGED_RECEIPT_SCHEMA, Receipt, TEXT_RECEIPT_SCHEMA, effective_cwd,
+    merged_receipt, pinned_config_digest, read_receipt, resolve_agent_reference, write_receipt,
 )
 from .attempts import allocate_attempt
 from .authority import _require_retained_root
 from .commands import workspace_relative_path
 from .memo import MemoError, append_record, read_memo
+
 from .spend_cap import check_spend_cap
 from .providers import (ProviderPerformerError, check_output_slots, launch_provider, provider_delivery_name_for_template,
                         provider_result, resolve_provider_input)
@@ -301,14 +302,16 @@ def _check_output_slots(authority, resolved: ResolvedTurn, result_path, context)
 
 
 def _intent_receipt(attempt, resolved: ResolvedTurn, locator, before) -> Receipt:
-    request_key = str(uuid4()) if resolved.provider_node.get("result_mode") == "text" else None
+    managed = resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1
+    schema = MANAGED_RECEIPT_SCHEMA if managed else TEXT_RECEIPT_SCHEMA
+    request_key = str(uuid4()) if managed or resolved.provider_node.get("result_mode") == "text" else None
     return Receipt(run_id=attempt.authority.header["run_id"], agent=resolved.agent.identity, turn=attempt.identity,
                    attempt=attempt.ordinal, predecessor=None if resolved.predecessor is None else resolved.predecessor.data["identity"],
                    input_digest=attempt.input_digest, adapter=resolved.adapter.metadata_mode, config_digest=resolved.agent.config_digest,
                    mode="resume" if locator else "fresh", locator=locator, pgid=None, leader_start_time=None,
                    position_before=None if before is None else before.record(), position_after=None,
                    completion="intent", result_digest=None,
-                   **({"schema": TEXT_RECEIPT_SCHEMA, "request_key": request_key, "generation": locator or request_key}
+                   **({"schema": schema, "request_key": request_key, "generation": locator or request_key}
                       if request_key is not None else {}))
 
 
@@ -330,6 +333,7 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
             session_request=request, observation_handle=handle, control=control,
             usage_baseline=_predecessor_stdout(attempt, resolved),
             on_progress=attempt.on_progress, reviewer=attempt.observer_reviewer,
+            **({"managed": attempt.managed} if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1 else {}),
             **({"restricted_profile": resolved.restricted_profile} if resolved.restricted_profile is not None else {}))
         control.attach_execution_future(future)
         return future.result()
@@ -379,6 +383,9 @@ def perform_turn(attempt, *, views=None):
 
 
 def _native_outcome(attempt, resolved, intent, execution, session_id, before):
+    if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
+        from .live_codex import verify_completion
+        return verify_completion(attempt, resolved, execution, before)
     if resolved.restricted_profile is not None:
         return _verify_restricted_completion(attempt, resolved, session_id, before, execution.provider_session or {})
     if intent.request_key is not None:
@@ -515,7 +522,8 @@ def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderP
     from .agent_turn_recovery import quiesce
     if exc.code == "provider_preparation_failed" and receipt.completion == "intent":
         return True
-    return receipt.mode == "resume" and quiesce(receipt) == "quiescent" and _head_unchanged(resolved, receipt)
+    return (resolved.restricted_profile != RestrictedProfile.CODEX_MANAGED_V1 and receipt.mode == "resume"
+            and quiesce(receipt) == "quiescent" and _head_unchanged(resolved, receipt))
 
 
 def _live_failure_conflict(attempt, receipt):
@@ -539,7 +547,7 @@ def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
         receipt = read_receipt(attempt.attempt_files)
     except MemoError as err:        # receipt evidence is broken: never permission to retry, so keep `started` pending
         return AgentTurnError(err.code, f"{attempt.identity}: {err}", keep_pending=True)
-    if receipt is not None and receipt.schema == TEXT_RECEIPT_SCHEMA and receipt.completion != "intent":
+    if receipt is not None and receipt.schema in KEYED_RECEIPT_SCHEMAS and receipt.completion != "intent":
         conflict = _live_failure_conflict(attempt, receipt)
         if conflict is not None:
             return conflict
@@ -587,7 +595,7 @@ def project_turn(attempt, outcome):
         result, digest = provider_result(resolved.provider_node, resolved.provider, attempt.attempt_files,
                                          attempt.workspace_files, outcome.result_path,
                                          transport=resolved.adapter.metadata_mode,
-                                         terminal_json=outcome.terminal_json if terminal else None)
+                                         terminal_json=outcome.terminal_json if terminal else None, recover_terminal=attempt.recovered)
         receipt = update_receipt(attempt.attempt_files, result_digest=digest)   # the prepared proof is durable here
     except ProviderPerformerError:
         raise _result_invalid(resolved) from None

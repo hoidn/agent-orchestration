@@ -83,6 +83,7 @@ class ResolvedProviderInput:
     expected_outputs: list[dict[str, Any]]
     canonical_cut: CanonicalPromptCut | None = None     # `prompt` as task and contract slices (phased, two-turn)
     digested_prompt: str | None = None      # as digested in `input_parts["prompt"]`: the result path as given (R3)
+    restricted_profile: str | None = None
 
 
 @dataclass(frozen=True)
@@ -327,7 +328,7 @@ def launch_provider(
     attempt_files: WorkspaceFiles, workspace_files: WorkspaceFiles,
     result_path: str, stream_output: bool = False, launch_cwd=None, logical_workspace_root=None,
     session_request=None, observation_handle=None, control=None, usage_baseline=None, chat=False,
-    on_progress=None, reviewer=False, restricted_profile=None,
+    on_progress=None, reviewer=False, restricted_profile=None, managed=None,
 ):
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
@@ -362,7 +363,8 @@ def launch_provider(
                                                              control),
                                      open_input=_open_input(executor, node, messages,
                                                             partial(_show_operator, output, stream_output)),
-                                     on_progress=on_progress, reviewer=reviewer, restricted_profile=restricted_profile)
+                                     on_progress=on_progress, reviewer=reviewer, restricted_profile=restricted_profile,
+                                     managed=managed)
         finally:
             output.close()
     except BaseException:
@@ -545,7 +547,7 @@ def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False)
 
 
 def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options,
-                 open_input=None, on_progress=None, reviewer=False, restricted_profile=None):
+                 open_input=None, on_progress=None, reviewer=False, restricted_profile=None, managed=None):
     """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
     to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
     invocation, error = _prepare_provider_invocation(
@@ -555,6 +557,9 @@ def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, exe
         raise ProviderPerformerError(
             "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
     invocation.live_output = output.live_output(invocation)
+    if managed is not None:
+        from .live_codex import ManagedCodexIO
+        invocation.managed_io = ManagedCodexIO(managed)
     execution = executor.execute(invocation, cwd=cwd, stream_output=stream_output, **options)
     output.ended(execution)
     if execution.exit_code != 0 or execution.error is not None:
@@ -908,13 +913,21 @@ def _read_provider_result(attempt_files, result_path, transport):
     return result_bytes
 
 
+def _publish_terminal_result(attempt_files, result_bytes, *, recover):
+    try:
+        attempt_files.create("result.json", result_bytes, exclusive=True)
+    except FileExistsError:
+        if not recover or attempt_files.read("result.json") != result_bytes:
+            raise
+
+
 def provider_result(node, resolved, attempt_files, workspace_files, result_path, *, transport=None, slash_text=None,
-                    terminal_json=None):
+                    terminal_json=None, recover_terminal=False):
     """Validate native text from the worker or read the provider's structured result."""
     if terminal_json is not None:
         from .live_protocol import checked_terminal_json
         result_bytes = checked_terminal_json(terminal_json, node["result"])
-        attempt_files.create("result.json", result_bytes, exclusive=True)
+        _publish_terminal_result(attempt_files, result_bytes, recover=recover_terminal)
     elif "slash_command" in node["prompt"]:
         if not isinstance(slash_text, str):
             raise ProviderPerformerError("provider_slash_result_invalid", "missing native command reply")

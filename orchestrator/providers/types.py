@@ -160,6 +160,7 @@ class ProviderSessionMetadataMode(str, Enum):
 
 class RestrictedProfile(str, Enum):
     PI_JSON_V1 = "pi-restricted-json.v1"
+    CODEX_MANAGED_V1 = "codex-managed-json.v1"
 
 
 @dataclass(frozen=True)
@@ -946,6 +947,7 @@ class ProviderInvocation:
     on_progress: Optional[Callable[[str, str], None]] = None
     slash_command: Optional[str] = None
     require_final_text: bool = False
+    managed_io: Any = None  # trusted closed-input app-server control, never template data
 
 
 @dataclass(frozen=True, slots=True)
