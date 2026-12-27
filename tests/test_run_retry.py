@@ -202,7 +202,7 @@ def _attempt(tmp_path: Path, node: dict | None = None):
     run_root = tmp_path / f"20261209T000000Z-{uuid.uuid4().hex[:8]}"
     (run_root / ATTEMPT).mkdir(parents=True)
     authority = SimpleNamespace(run_root=run_root, max_retries=2, retry_delay_ms=0, spend_cap_usd=None)
-    return SimpleNamespace(authority=authority, node=node or {"class": "provider", "policy": {}},
+    return SimpleNamespace(authority=authority, node=node or {"class": "provider", "policy": {}}, managed=None,
                            attempt_files=WorkspaceFiles(run_root / ATTEMPT), result_path=str(ATTEMPT / "result.json"))
 
 
