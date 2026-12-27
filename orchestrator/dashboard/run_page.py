@@ -31,6 +31,7 @@ from orchestrator.dashboard.preview import PreviewRenderer
 from orchestrator.dashboard.source_view import source_view
 from orchestrator.dashboard.terminal import USER, launch_directory, session_name, type_line
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
+from orchestrator.providers.observation import terminal_safe_text
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.operator_messages import row_messages
 from orchestrator.workflow.evaluated.spend_cap import CAPPED_CLASSES as PROVIDER_CLASSES
@@ -326,6 +327,9 @@ def _chat(detail, step, terminal=None, write=None, refused: Optional[str] = None
     row = detail.row
     payload = detail.state["steps"][step.ref]
     reason, commands = chat_state(row.workspace_root, row.run_root, payload, live=step.status in IN_FLIGHT)
+    if reason == "managed":
+        return [*_refused(refused), f'<p class="state" data-reason="managed">{e(CHAT_REASONS[reason])}</p>',
+                *_activity(detail, step), *_command_lines(commands)], False
     linked, sentence = _terminal_lines(row, step, reason, commands, terminal)
     held, interactive = _interactive_state(row, payload) if reason == "interactive" else ("", None)
     sentence = sentence or interactive
@@ -341,7 +345,8 @@ def _chat(detail, step, terminal=None, write=None, refused: Optional[str] = None
 def _command_lines(commands) -> list[str]:
     """Each command as selectable text, then its notes."""
     return [line for command in commands for line in
-            (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
+            (f"<pre>{e(terminal_safe_text(command.shell_text))}</pre>",
+             *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
 
 
 def _refused(code: Optional[str]) -> list[str]:

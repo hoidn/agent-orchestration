@@ -298,7 +298,10 @@ def _resolve(argv: Sequence[str]) -> tuple[DashboardIndexRow, str, str, Optional
     if step is None:
         raise Refused("unknown_step")
     row = detail.row
-    reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
+    payload = detail.state["steps"][step.ref]
+    if payload.get("managed"):
+        raise Refused("managed")
+    reason, commands = chat_state(row.workspace_root, row.run_root, payload,
                                   live=step.status in IN_FLIGHT)
     return row, run_dir, step.ref, reason, commands
 

@@ -1,0 +1,321 @@
+"""Terminal inspection and exact, writer-mediated actions on a checked run."""
+
+from argparse import Namespace
+from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
+import errno
+import html
+import json
+import os
+from pathlib import Path
+import select
+import shlex
+import signal
+import sys
+import termios
+from uuid import uuid4
+
+from orchestrator.providers.observation import terminal_safe_text
+from orchestrator.workflow.evaluated.live_control import Control, submit
+from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
+from orchestrator.workflow.evaluated.live_sessions import (
+    SelectionError, _exchange_for, _inspection, _select, recent_activity,
+)
+from .human_input import _run_root
+
+
+HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
+steer TEXT | answer N CHOICE... | converse TEXT
+Choose one numbered option per question, or =text for free text. Quote spaces.
+Ctrl-C or Ctrl-D detaches. Native view, input and forks are unavailable."""
+_INTERVAL = .4
+
+
+def _display(value):
+    return json.dumps(value, ensure_ascii=False) if value is not None else "[omitted]"
+
+
+def _answer(questions, choices):
+    if len(questions) != len(choices):
+        raise ValueError("supply one choice per question")
+    answers = []
+    for question, choice in zip(questions, choices, strict=True):
+        if choice.startswith("=") and question["free_text"]:
+            value = choice[1:]
+        elif choice.isascii() and choice.isdecimal() and 1 <= int(choice) <= len(question["options"]):
+            value = question["options"][int(choice) - 1]
+        else:
+            raise ValueError("invalid choice")
+        if value is None or question["id"] is None:
+            raise ValueError("omitted question or choice")
+        answers.append(dict(id=question["id"], value=value))
+    payload = dict(variant="Answer", answers=answers)
+    if not checked_reply(questions, payload):
+        raise ValueError("invalid answer")
+    return payload
+
+
+def _question_lines(row, number):
+    try:
+        deadline = datetime.fromtimestamp(row["deadline"], timezone.utc).isoformat()
+    except (OverflowError, OSError, ValueError):
+        deadline = str(row["deadline"])
+    lines = [f"Request {number} · {row['delivery']} · deadline {deadline} · generation {row['generation']}",
+             f"Responder {row['responder'] or 'operator'}"]
+    for question in row["questions"]:
+        lines.append(f"{_display(question['id'])} {question['prompt']}")
+        lines.extend(f"  {n} {_display(option)}" for n, option in enumerate(question["options"], 1))
+        if question["free_text"]:
+            lines.append("  =text")
+    lines.append(f"answer {number} CHOICE..." if "answer" in row["actions"] else row["write_exclusion"])
+    return lines
+
+
+def _summary(node):
+    label = node.identity or node.label
+    attempt = f" · attempt {node.attempt}" if node.attempt is not None else ""
+    return f"{node.kind} {label}{attempt} · {node.status} · {node.key}"
+
+
+def _details(node):
+    lines = [_summary(node)]
+    if node.origin:
+        lines.append(f"Source {node.origin.file}:{node.origin.line}:{node.origin.column}")
+    if node.agent:
+        lines.append(f"Agent {node.agent}")
+    if node.predecessor_known:
+        lines.append(f"Predecessor {node.predecessor or 'none'}")
+    if node.request_deadline and node.effect_class == "request_input":
+        lines.append(f"Host input {node.request_id} · deadline {node.request_deadline} · use orchestrator input")
+    if node.failure_code:
+        lines.append(f"Failure {node.failure_code}")
+    if node.exchange_digest:
+        lines.append("exchange · recorded attempt")
+    if node.result_digest:
+        lines.append(f"Result {node.result_digest}")
+    if node.uses:
+        lines.extend(f"Use {key}" for key in node.uses)
+    return lines
+
+
+class Navigator:
+    """A local number names one stable key for the entire attachment."""
+
+    def __init__(self, run, workspace, selection):
+        self.run, self.workspace, self.focus = run, workspace, selection
+        self.numbers = {}
+        self.requests = {}
+        self.view = None
+        self.last = None
+
+    def refresh(self, *, force=False, exchange=False):
+        prior = self.view.frontier if self.view is not None else None
+        with _inspection(self.run, self.workspace, controls=True) as (files, view):
+            self.view = view
+            if self.focus is None:
+                lines = self._index()
+            else:
+                node = _select(view, self.focus, "inspect")
+                lines = self._focused(files, node, exchange)
+            rendered = "\n".join(lines)
+        if force or rendered != self.last:
+            self.last = rendered
+            _print(f"{self.run.name} · {view.status} · frontier {view.frontier}\n{rendered}")
+        elif prior != view.frontier:
+            _print(f"{view.status} · frontier {view.frontier}")
+        else:
+            return False
+        return True
+
+    def _index(self):
+        lines = []
+        for node in self.view.nodes:
+            if node.kind == "source" and not node.sites:
+                continue
+            number = self.numbers.setdefault(node.key, len(self.numbers) + 1)
+            lines.append(f"{number} {_summary(node)}")
+        return lines or ["Waiting for the first occurrence."]
+
+    def _focused(self, files, node, exchange):
+        lines = _details(node)
+        if exchange:
+            evidence = _exchange_for(files, node)
+            lines.extend([f"Exchange {evidence.status} · omissions {', '.join(evidence.omissions) or 'none'}",
+                          "Sensitive provider output", html.unescape(evidence.text or "")])
+        elif activity := recent_activity(files, node):
+            lines.extend(["Sensitive provider output · last 8192 bytes", activity])
+        elif node.status in {"running", "settling"} and node.kind == "attempt":
+            lines.append("Activity unavailable")
+        live = self.view.controls
+        if not live:
+            return [*lines, node.write_exclusion]
+        if node.kind == "lead":
+            lines.append("converse TEXT" if "converse" in node.actions else node.write_exclusion)
+        else:
+            lines.extend(self._turn_lines(node, live))
+        if live["generation"] is None:
+            lines.append(live["recovery"])
+        return lines
+
+    def _turn_lines(self, node, live):
+        turn = next((t for t in live["turns"] if t["selection"] == node.key), None)
+        if turn is None:
+            return [node.write_exclusion]
+        lines = [f"Route {' → '.join(turn['route']) or 'operator'}",
+                 "steer TEXT" if "steer" in node.actions else node.write_exclusion]
+        for row in live["requests"]:
+            if row["target"] == turn["key"]:
+                number = self.requests.setdefault(row["key"], len(self.requests) + 1)
+                lines.extend(_question_lines(row, number))
+        for row in live["deliveries"]:
+            if row["target"] == turn["key"]:
+                lines.append(f"{row['action']} · {row['disposition']}")
+        return lines
+
+    def _select(self, token):
+        key = next((k for k, n in self.numbers.items() if str(n) == token), token)
+        self.focus = _select(self.view, key, "inspect").key
+
+    def _command(self, action, payload):
+        if self.focus is None:
+            raise ValueError("select an occurrence first")
+        node = _select(self.view, self.focus, action)
+        live = self.view.controls
+        nonce = uuid4().hex
+        if action == "converse":
+            scope = next(s for s in live["scopes"] if s["selection"] == node.key)
+            return Control(live["generation"], nonce, action, scope["key"], payload, predecessor=scope["predecessor"])
+        turn = next(t for t in live["turns"] if t["selection"] == node.key)
+        if action == "answer":
+            number, *choices = shlex.split(payload)
+            row = next((q for q in live["requests"] if q["target"] == turn["key"]
+                        and str(self.requests.get(q["key"])) == number and action in q["actions"]), None)
+            if row is None:
+                raise ValueError("unknown or closed request")
+            return Control(live["generation"], nonce, action, turn["key"],
+                           _answer(row["questions"], choices), request=row["key"])
+        return Control(live["generation"], nonce, action, turn["key"], payload)
+
+    def _submit(self, action, payload):
+        if not text(payload, MAX_BYTES if action == "answer" else 8192) or terminal_safe_text(payload) != payload:
+            raise ValueError("invalid payload")
+        control = self._command(action, payload)
+        try:
+            decision = submit(self.run, control)
+        except (OSError, ValueError, TypeError, RecursionError):
+            _print("Delivery unknown. Inspect the report before any further action.")
+            return
+        _print(f"{decision.disposition} · {decision.nonce} · refresh")
+
+    def dispatch(self, line):
+        action, _, payload = line.partition(" ")
+        if action == "quit" and not payload:
+            return False
+        if action == "list":
+            self.focus = None
+        elif action == "select":
+            self._select(payload.strip())
+        elif action in {"steer", "answer", "converse"}:
+            try:
+                self._submit(action, payload)
+            except ValueError as exc:
+                _print(f"invalid · {exc} · refresh")
+        elif action == "help":
+            _print(HELP)
+        elif action not in {"refresh", "activity", "exchange", ""}:
+            _print("invalid · unknown action · help")
+            return True
+        self.refresh(force=True, exchange=action == "exchange")
+        return True
+
+
+def _print(message):
+    print(terminal_safe_text(message), flush=True)
+
+
+def _detach(*_):
+    raise KeyboardInterrupt
+
+
+@contextmanager
+def _terminal(fd):
+    previous = termios.tcgetattr(fd)
+    settings = termios.tcgetattr(fd)
+    settings[3] &= ~termios.ICANON
+    settings[3] |= termios.ISIG | termios.ECHO | termios.ECHOCTL
+    settings[6][termios.VMIN] = 1
+    settings[6][termios.VTIME] = 0
+    handler = signal.signal(signal.SIGHUP, _detach)
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
+        yield
+    finally:
+        with suppress(OSError, termios.error):
+            termios.tcsetattr(fd, termios.TCSANOW, previous)
+        signal.signal(signal.SIGHUP, handler)
+
+
+def _line(fd, navigator, finished):
+    """Freeze the displayed binding from the first typed byte until submission."""
+    draft = bytearray()
+    while True:
+        if finished is not None and (status := finished()) is not None:
+            return status
+        if not select.select([fd], [], [], _INTERVAL)[0]:
+            if not draft and navigator.refresh():
+                print("> ", end="", flush=True)
+            continue
+        char = os.read(fd, 1)
+        if char in {b"", b"\x04", b"\x03"}:
+            return 0
+        if char in {b"\r", b"\n"}:
+            print()
+            return draft.decode("utf-8")
+        if char in {b"\x08", b"\x7f"}:
+            if draft:
+                while draft and draft[-1] & 0xC0 == 0x80:
+                    draft.pop()
+                if draft:
+                    draft.pop()
+        elif len(draft) < MAX_BYTES + 1:
+            draft.extend(char)
+
+
+def navigate(run, workspace, selection=None, *, finished=None):
+    """Attach to an existing run. An optional executor status belongs to run --join."""
+    navigator = Navigator(run, workspace, selection)
+    fd = sys.stdin.fileno()
+    with _terminal(fd):
+        _print(HELP)
+        navigator.refresh(force=True)
+        while True:
+            print("> ", end="", flush=True)
+            try:
+                line = _line(fd, navigator, finished)
+                if isinstance(line, int):
+                    return line
+                if not navigator.dispatch(line):
+                    return 0
+            except (SelectionError, UnicodeError) as exc:
+                _print(f"invalid · {exc} · refresh")
+
+
+def join_command(args: Namespace) -> int:
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print("join requires a terminal", file=sys.stderr)
+        return 2
+    try:
+        if args.run_id in {"", ".", ".."} or Path(args.run_id).name != args.run_id:
+            raise ValueError("invalid run ID")
+        run = _run_root(args.run_id, args.state_dir)
+        return navigate(run, Path.cwd(), args.select)
+    except (KeyboardInterrupt, BrokenPipeError):
+        return 0
+    except OSError as exc:
+        if exc.errno == errno.EIO:
+            return 0
+        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
+        return 2
+    except (ValueError, RecursionError, termios.error) as exc:
+        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
+        return 2

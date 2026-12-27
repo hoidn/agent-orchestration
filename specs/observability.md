@@ -452,8 +452,9 @@ ambiguous. With a recorded external result locator, every reader uses the
 same scoped run location and checked header. A supplied workspace is checked
 against that locator separately. For older runs without a locator or an
 inferable workspace, a supplied directory serves as client context for the key.
-Unreadable evaluated authority refuses inspection. Projection grants inspection
-only and never dispatches, resumes or repairs a run.
+Unreadable evaluated authority refuses inspection. A projection can show
+offered controls but grants no authority. Reading it never dispatches,
+resumes or repairs a run.
 
 For a provider or agent attempt, `live_sessions.exchange(run, selection)`
 checks the [recorded exchange](state.md#recorded-exchanges) through the
@@ -542,8 +543,11 @@ request ID, raw question evidence or delivery proof.
   The JSON report preserves literal safe IDs and options, including `&`
   and angle brackets. It uses `null` for an omitted ID or option, preserving
   its position. A display omission cannot serve as an answer.
-- `scopes` lists `key`, the logical `scope` and `agent`, and the expected
-  `predecessor` occurrence selection for a lead conversation.
+- `scopes` lists `key`, the stable lead `selection`, the logical `scope` and
+  `agent`, and the expected `predecessor` occurrence selection for a lead
+  conversation. Its `status` is `unopened` until a program turn commits,
+  `busy` during active or queued work, `idle` when available, or `closed`.
+  An unconfirmed open scope without writer contact has status `unknown`.
 - `deliveries` lists `target`, `action` and latest checked `disposition`,
   with `nonce` for owner submissions. Only `acknowledged` establishes
   delivery. An `offered` action can remain uncertain after writer loss.
@@ -552,7 +556,10 @@ request ID, raw question evidence or delivery proof.
   whether to inspect, resume, refresh or consider a fresh run.
 
 The [CLI](cli.md#managed-live-controls-target-240) rechecks authority when
-the writer dequeues each command. Managed step rows carry `managed: true`.
+the writer dequeues each command. Managed step rows carry `managed: true`
+and the current attempt's `selection`. A projection includes the same
+checked controls and annotates each managed occurrence with available
+actions. The writer checks the complete action key on submission.
 They omit legacy message counts and terminal attachments. A responder
 service step exposes its status and delivery evidence without the raw answer
 or an answer preview. Workflow results retain their checked values. The

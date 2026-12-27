@@ -275,11 +275,16 @@ def counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     return {name: sum(row["state"] == name for row in rows) for name in ("offered", "offer_failed", "recorded")}
 
 
+def open_for_delivery(run_root: Path, row: Mapping[str, Any]) -> WorkspaceFiles | None:
+    """Open only the latest ordinary attempt from a checked view, even if a managed call planted a mailbox."""
+    if row.get("managed"):
+        return None
+    return open_messages(run_root, attempt_directory(row["result_path"]))
+
+
 def _accepts(run_root: Path, row: Mapping[str, Any], *, closed_too: bool = False) -> bool:
     """Whether the row's latest attempt has `messages/` and, unless `closed_too`, no `closed`."""
-    if row.get("managed"):
-        return False
-    messages = open_messages(run_root, attempt_directory(row["result_path"]))
+    messages = open_for_delivery(run_root, row)
     if messages is None:
         return False
     try:
@@ -321,9 +326,7 @@ def send_and_wait(run_root: Path, row: Mapping[str, Any], text: str, *, by: str,
     """Send `text` to the latest attempt of `row` and wait up to `wait` seconds for its outcome: `(number, state,
     reason)`. Without an outcome by then, or once the run's writer is gone, the reader's state, `ended()` saying
     whether the attempt has ended. Takes no lock."""
-    if row.get("managed"):
-        raise MessageRefused("no_open_input", "managed calls require live controls")
-    messages = open_messages(run_root, attempt_directory(row["result_path"]))
+    messages = open_for_delivery(run_root, row)
     if messages is None:
         raise MessageRefused("no_open_input", f"step {row['identity']} was not launched with its input open")
     try:

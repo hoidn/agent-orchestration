@@ -82,7 +82,7 @@ class RunProjector:
             outcome=payload.get("host_settlement"),
             file_refs=attempt_file_refs(payload, resolver, warnings) if attempt_files else {},
             output_preview=json.dumps(payload["value"], ensure_ascii=False)[:200] if "value" in payload else "",
-            attempt=payload.get("attempt"), started_at=payload.get("started_at"),
+            attempt=payload.get("attempt"), selection=payload.get("selection"), started_at=payload.get("started_at"),
             completed_at=payload.get("completed_at"), program=payload.get("program"), retry_at=payload.get("retry_at"))
 
     def _row(self, run: RunRecord, status: str, failure: str, warnings: list[str]) -> DashboardIndexRow:

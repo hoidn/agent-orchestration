@@ -112,7 +112,7 @@ CHAT_REASONS = {
                    "command below, or type into it with the `tmux ... attach` command without `-r`; while you are "
                    "attached to type, the call waits for you.",
     "no_open_input": "This call cannot be messaged because its input does not stay open.",
-    "managed": "Use the live controls for this managed call.",
+    "managed": "Inspect this managed attempt or use the interaction writer in a local terminal.",
     "not_a_provider_call": "This step is not a provider call; there is nothing to message.",
     "input_closed": "This call's input has closed; it accepts no more messages.",
     "call_ended": "This call has ended; continue its conversation in your own terminal with the command below.",
@@ -130,18 +130,19 @@ _CHAT_CLASSES = ("provider", "provider_phased", "agent_turn")
 
 def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: bool,
                ) -> tuple[Optional[str], list[CommandModel]]:
-    """The Chat tab's reason code and commands for one view row (`effect_class`, `result_path`, `call`, `status`).
+    """The Chat tab's reason code and commands for one checked view row.
 
-    One reason, the first that applies: `not_a_provider_call`; `agent_turn`; for an ended row `call_ended` with its
+    One reason, the first that applies: `managed` with the exact join command; `not_a_provider_call`; `agent_turn`;
+    for an ended row `call_ended` with its
     continue command, else `no_session_id`; for a live row `phased`, then `interactive` (its watch and type lines
     while its terminal runs), then the reason of its template; None for a live call that accepts messages, which has
     the `orchestrator message` line last. A live row whose readable stream
     exists has the follow command first (A3).
     """
+    if payload.get("managed"):
+        return "managed", _join(workspace_root, run_root, payload.get("selection"))
     commands = _follow(run_root, payload) if live else []
     kind = payload["effect_class"]
-    if payload.get("managed"):
-        return "managed", commands
     if kind not in _CHAT_CLASSES:
         return "not_a_provider_call", commands
     if kind == "agent_turn":
@@ -158,6 +159,18 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
         return "interactive", commands + ([_tmux_command(terminal.watch), _tmux_command(terminal.type)] if live else [])
     reason = _live_reason(payload.get("call", {}), Path(run_root) / attempt)
     return reason, commands + ([_message(workspace_root, run_root, payload)] if reason is None else [])
+
+
+def _join(workspace_root: Path, run_root: Path, selection: str | None) -> list[CommandModel]:
+    if not selection or not re.fullmatch(r"sel-[0-9a-f]{64}", selection):
+        return []
+    builder = CommandBuilder()
+    runs = builder._runs_root_arg(run_root.parent, workspace_root / ".orchestrate/runs", workspace_root)
+    argv = ["orchestrator", "join", run_root.name]
+    if runs is not None:
+        argv.extend(["--state-dir", runs])
+    argv.extend(["--select", selection])
+    return [builder._command(workspace_root, argv, warnings=[])]
 
 
 def _interactive_attempt(run_root: Path, attempt: Path) -> bool:

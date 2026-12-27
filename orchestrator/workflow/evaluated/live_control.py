@@ -217,12 +217,13 @@ class Listener:
         return asdict(self._decide(writer, snapshot, value))
 
     def _rights(self, writer, snapshot):
+        projection = _history(writer.coordinator.authority, snapshot, self.generation)
+        statuses = {key: projection.lead_status(writer, row) for key, row in projection.scopes.items()}
         allowed = []
         if writer.coordinator.context["chat"]:
-            projection = _history(writer.coordinator.authority, snapshot, self.generation)
             allowed = [row["key"] for row in projection.rows() if projection.available(writer, row)]
         return dict(generation=self.generation, allowed=allowed, chat=writer.coordinator.context["chat"],
-                    workspace=self.workspace)
+                    workspace=self.workspace, statuses=statuses)
 
     def _decide(self, writer, snapshot, command):
         nonce = command.nonce
@@ -256,6 +257,7 @@ class _Targets:
         self.history = history
         self.generation = generation
         self.attempts = {(node.identity, node.attempt): node for node in history.nodes if node.kind == "attempt"}
+        self.leads = {node.identity: node for node in history.nodes if node.kind == "lead"}
         self.turns = {}
         self.requests = {}
         self.request_ids = {}
@@ -280,7 +282,11 @@ class _Targets:
         key = _digest(self.generation, "answer", target, request_id, state.generation)
         opened = state.opened.data
         private = (turn.native_turn, request_id)
-        questions = [_question(item, private) for item in opened["questions"]]
+        if "version" in opened:
+            questions = [_question(item, private) for item in opened["questions"]]
+        else:
+            # Historical requests carry no checked question schema.
+            questions = [dict(id=None, prompt="[historical question unavailable]", options=[], free_text=False)]
         self.request_ids[key] = request_id
         delivery = "cancelled" if state.cancelled else "open"
         if state.winner is not None:
@@ -297,7 +303,8 @@ class _Targets:
         predecessor = None if previous is None else self.attempts[
             previous.data["identity"], previous.data["attempt"]].key
         key = _digest(self.generation, "converse", scope, agent, entry.offset, predecessor)
-        self.scopes[key] = dict(key=key, scope=scope, agent=agent, predecessor=predecessor, actions=[])
+        self.scopes[key] = dict(key=key, selection=self.leads[scope].key, scope=scope, agent=agent,
+                                predecessor=predecessor, status=self.leads[scope].status, actions=[])
 
     def rows(self):
         for group in (self.turns, self.requests, self.scopes):
@@ -322,18 +329,24 @@ class _Targets:
             return channel is not None and "steer" in channel.capabilities
         request = self._resolve_request(key)
         routes = writer.routes
-        return (row["delivery"] == "open" and request in routes.requests
-                and monotonic() < routes.requests[request] and routes._active(request[0]) is not None)
+        channel = routes._active(request[0])
+        return (row["delivery"] == "open" and request in routes.requests and channel is not None
+                and {"question", "reply"} <= channel.capabilities and monotonic() < routes.requests[request])
+
+    def lead_status(self, writer, row):
+        scope, agent = row["scope"], row["agent"]
+        if scope not in writer.scopes or scope in writer.closing:
+            return "closed"
+        if agent in writer.routes.operators or writer.coordinator._agent_busy(
+                self.snapshot, writer.scopes[scope].json_value()):
+            return "busy"
+        if row["predecessor"] is None:
+            return "unopened"
+        expected = _select(self.history, row["predecessor"], "inspect").identity
+        return "idle" if writer.routes._conversation_ready(self.snapshot, agent, expected) else "unopened"
 
     def _can_converse(self, writer, row):
-        scope, agent = row["scope"], row["agent"]
-        if scope not in writer.scopes or scope in writer.closing or agent in writer.routes.operators:
-            return False
-        if row["predecessor"] is None:
-            return False
-        expected = _select(self.history, row["predecessor"], "inspect").identity
-        return (writer.routes._conversation_ready(self.snapshot, agent, expected)
-                and not writer.coordinator._agent_busy(self.snapshot, writer.scopes[scope].json_value()))
+        return self.lead_status(writer, row) == "idle"
 
     def submit(self, writer, command):
         nonce, target = command.nonce, command.target
@@ -348,8 +361,9 @@ class _Targets:
         elif command.action == "converse":
             scope = self.scopes.get(target)
             if scope is not None and (command.predecessor is None or scope["predecessor"] == command.predecessor):
-                if not self._can_converse(writer, scope):
-                    return Decision(nonce, "busy")
+                status = self.lead_status(writer, scope)
+                if status != "idle":
+                    return Decision(nonce, "busy" if status == "busy" else "stale")
                 node = _select(self.history, scope["predecessor"], "inspect")
                 return writer.converse(scope["scope"], node.identity, nonce, command.payload)
         return Decision(nonce, "stale")
@@ -363,10 +377,14 @@ class _Targets:
                 item["nonce"] = row["nonce"]
             yield item
 
-    def report(self, allowed, active, chat):
+    def report(self, allowed, active, chat, statuses):
+        for key, row in self.scopes.items():
+            row["status"] = statuses.get(key, row["status"] if row["status"] == "closed" else "unknown")
         for action, entries in (("steer", self.turns), ("answer", self.requests), ("converse", self.scopes)):
             for key, row in entries.items():
-                if key in allowed:
+                if key in allowed and action == "answer" and not _answerable(row["questions"]):
+                    row["write_exclusion"] = "a question ID or every permitted choice was omitted"
+                elif key in allowed:
                     row["actions"].append(action)
                 else:
                     row["write_exclusion"] = _exclusion(active, self.generation, chat, row)
@@ -382,6 +400,11 @@ def _question(item, private):
 
     return dict(id=choice(item["id"]), prompt=_redact_display(item["prompt"], private),
                 options=[choice(option) for option in item["options"]], free_text=item["free_text"])
+
+
+def _answerable(questions):
+    return all(q["id"] is not None and (q["free_text"] or any(option is not None for option in q["options"]))
+               for q in questions)
 
 
 def _exclusion(active, generation, chat, row):
@@ -408,13 +431,14 @@ def _recovery(snapshot, active):
     return "resume, then refresh"
 
 
-def report_live(capture, files, *, workspace=None):
+def report_live(capture, files, *, workspace=None, history=None):
     """Read questions and action rights at the same checked journal frontier as the report."""
     snapshot = capture.snapshot
     if not snapshot.live.turns and not snapshot.live.scopes:
         return None
-    history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
-    generation, allowed, chat = None, set(), False
+    if history is None:
+        history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
+    generation, allowed, chat, statuses = None, set(), False, {}
     if capture.active:
         try:
             response = _exchange(files, frontier=snapshot.complete_bytes)
@@ -423,6 +447,9 @@ def report_live(capture, files, *, workspace=None):
             generation = response["generation"]
             allowed = set(response["allowed"])
             chat = response["chat"]
+            statuses = response["statuses"]
+            if type(statuses) is not dict or type(chat) is not bool or not text(generation, 64):
+                raise ValueError("invalid live rights")
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
-            generation = None
-    return _Targets(snapshot, history, generation).report(allowed, capture.active, chat)
+            generation, allowed, chat, statuses = None, set(), False, {}
+    return _Targets(snapshot, history, generation).report(allowed, capture.active, chat, statuses)

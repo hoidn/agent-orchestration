@@ -111,6 +111,7 @@ class Projection:
     status: str
     nodes: tuple[Node, ...]
     sessions: tuple[Session, ...]
+    controls: Mapping | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,19 @@ class _Revision:
             start_offset=entry.offset, result_path=result_path,
         )
 
+    def lead(self, entry: JournalEntry, snapshot: MemoSnapshot, history: _History) -> Node:
+        scope, agent = entry.data["scope"], entry.data["agent"]
+        *path, leaf = scope.split(SEPARATOR)
+        origin = _origin(class_in(self.sites, scope))
+        source = self.sources.get(origin)
+        allocation = history.current[agent].node
+        return self.node(
+            "lead", (scope, agent, entry.offset), label=_label(leaf), identity=scope,
+            activation=tuple(path), parent=self.parent(tuple(path)), origin=origin,
+            source=None if source is None else source.key, agent=agent, agent_key=allocation.key,
+            status="closed" if scope in snapshot.live.scope_closes else "unopened",
+        )
+
 
 class _History:
     def __init__(self):
@@ -327,19 +341,24 @@ def _project_history(authority, snapshot, workspace, *, active, status) -> Proje
     revisions = [_Revision(program, offset, scope) for (program, _), offset in zip(lineage, offsets, strict=True)]
     by_revision = {(revision.program.digest, revision.offset): revision for revision in revisions}
     history = _History()
+    leads = []
     revision_offset = None
     for entry in snapshot.entries:
         kind = entry.data["record"]
-        if kind == "started":
+        if kind in {"started", "live_scope_entered"}:
             program = authority.program_at(entry.offset)
-            history.start(by_revision[program.digest, revision_offset].start(entry))
+            revision = by_revision[program.digest, revision_offset]
+            if kind == "started":
+                history.start(revision.start(entry))
+            else:
+                leads.append(revision.lead(entry, snapshot, history))
         else:
             history.apply(entry)
         if kind == "rebased":
             revision_offset = entry.offset
     attempts = tuple(history.nodes(snapshot, active))
     uses = defaultdict(list)
-    for node in attempts:
+    for node in (*attempts, *leads):
         if node.source is not None:
             uses[node.source].append(node.key)
     scopes = tuple(node for revision in revisions for node in revision.activations.values())
@@ -348,11 +367,11 @@ def _project_history(authority, snapshot, workspace, *, active, status) -> Proje
     )
     sessions = tuple(Session(agent, key, tuple(turns)) for key, (agent, turns) in history.sessions.items())
     return Projection(authority.program.digest, snapshot.complete_bytes, status,
-                      (*scopes, *attempts, *sources), sessions)
+                      (*scopes, *leads, *attempts, *sources), sessions)
 
 
 @contextmanager
-def _inspection(run: Path, workspace: Path | None):
+def _inspection(run: Path, workspace: Path | None, *, controls=False):
     try:
         with closing(WorkspaceFiles(run)) as files:
             root = files.workspace
@@ -361,6 +380,11 @@ def _inspection(run: Path, workspace: Path | None):
             with _capture_evaluated_run(root, run_files=files) as capture:
                 projection = _project_history(capture.authority, capture.snapshot, workspace,
                                               active=capture.active, status=capture.status)
+                if controls:
+                    from .live_control import report_live
+                    live = report_live(capture, files, workspace=workspace, history=projection)
+                    if live is not None:
+                        projection = _with_controls(projection, live)
             yield files, projection
             if not run_root_matches_fd(root, files.root_fd):
                 raise RunAuthorityError("run directory changed during inspection")
@@ -370,8 +394,38 @@ def _inspection(run: Path, workspace: Path | None):
 
 def project(run: Path, *, workspace: Path | None = None) -> Projection:
     """Capture one verified prefix and project its history without loading workflow source."""
-    with _inspection(run, workspace) as (_, projection):
+    with _inspection(run, workspace, controls=True) as (_, projection):
         return projection
+
+
+def _with_controls(projection: Projection, live: Mapping) -> Projection:
+    """Add offered actions to the same occurrence captured for the writer's frontier check."""
+    turns = {row["selection"]: row for row in live["turns"]}
+    scopes = {row["scope"]: row for row in live["scopes"]}
+    requests = defaultdict(list)
+    deliveries = defaultdict(list)
+    for row in live["requests"]:
+        requests[row["target"]].append(row)
+    for row in live["deliveries"]:
+        deliveries[row["target"]].append(row["disposition"])
+
+    def decorate(node):
+        if node.kind == "lead":
+            row = scopes[node.identity]
+            return replace(node, status=row["status"], predecessor=row["predecessor"], predecessor_known=True,
+                           actions=node.actions.union(row["actions"]), write_exclusion=row.get("write_exclusion", ""))
+        if (turn := turns.get(node.key)) is None:
+            return node
+        key = turn["key"]
+        questions = requests[key]
+        actions = node.actions.union(turn["actions"], *(row["actions"] for row in questions))
+        request = questions[0] if len(questions) == 1 else {}
+        return replace(node, actions=actions, route=SEPARATOR.join(turn["route"]),
+                       request_id=request.get("key"), request_deadline=request.get("deadline"),
+                       delivery=deliveries[key][-1] if deliveries[key] else None,
+                       write_exclusion=turn.get("write_exclusion", ""))
+
+    return replace(projection, controls=live, nodes=tuple(decorate(node) for node in projection.nodes))
 
 
 def _select(projection: Projection, selection: str, action: str) -> Node:
@@ -386,7 +440,7 @@ def _select(projection: Projection, selection: str, action: str) -> Node:
 
 
 def resolve(run: Path, selection: str, action: str, *, workspace: Path | None = None) -> Node:
-    """Match one opaque key. A match grants permission only to inspect this projection."""
+    """Match one opaque key and check the advertised action. Only the writer can authorize it."""
     return _select(project(run, workspace=workspace), selection, action)
 
 
@@ -394,11 +448,30 @@ def exchange(run: Path, selection: str, *, workspace: Path | None = None) -> Exc
     """Read exchange bytes through the same pinned run directory as the checked selection."""
     with _inspection(run, workspace) as (files, projection):
         node = _select(projection, selection, "inspect")
-        if node.kind != "attempt" or node.effect_class not in {"provider", "agent_turn"}:
-            raise SelectionError("action_unavailable", "selection is not a provider or agent attempt")
-        if node.exchange_digest is None:
-            return Exchange(None, (), "unavailable")
-        return _read_exchange(files, node)
+        return _exchange_for(files, node)
+
+
+def _exchange_for(files: WorkspaceFiles, node: Node) -> Exchange:
+    if node.kind != "attempt" or node.effect_class not in {"provider", "agent_turn"}:
+        raise SelectionError("action_unavailable", "selection is not a provider or agent attempt")
+    if node.exchange_digest is None:
+        return Exchange(None, (), "unavailable")
+    return _read_exchange(files, node)
+
+
+def recent_activity(files: WorkspaceFiles, node: Node) -> str | None:
+    """Read a small, confined tail from the selected attempt, never a native transport transcript."""
+    if node.kind != "attempt" or node.status not in {"running", "settling"}:
+        return None
+    path = Path(node.result_path).with_name("activity.txt")
+    try:
+        with files.open_read(path) as source:
+            size = os.fstat(source.fileno()).st_size
+            source.seek(max(0, size - 8192))
+            tail = source.read(8192).decode("utf-8", "replace")
+    except (OSError, SafeTreeError):
+        return None
+    return terminal_safe_text(tail)
 
 
 def _read_exchange(files: WorkspaceFiles, node: Node) -> Exchange:
