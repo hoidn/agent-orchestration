@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 import pytest
 
+from orchestrator.cli.commands import join
 from orchestrator.dashboard.commands import chat_state
 from orchestrator.run_lock import run_writer_active
 from orchestrator.workflow.evaluated import live_control
@@ -175,6 +176,22 @@ import signal
 
 mode = Path("loss-mode").read_text()
 display = join._print
+if mode == "setup":
+    tcgetattr = join.termios.tcgetattr
+    def pause_setup(fd):
+        Path("terminal-boundary").touch()
+        wait(Path("release-output").is_file)
+        return tcgetattr(fd)
+    join.termios.tcgetattr = pause_setup
+elif mode == "teardown":
+    close = join.Navigator.close
+    def pause_teardown(self):
+        Path("terminal-boundary").touch()
+        try:
+            wait(Path("release-output").is_file)
+        finally:
+            close(self)
+    join.Navigator.close = pause_teardown
 if mode == "failure":
     write_line = join.write_stderr_line
     def pause_diagnostic(line):
@@ -392,6 +409,52 @@ def test_join_terminal_loss_during_navigation_keeps_writer_running(tmp_path, mon
             (tmp_path / "release-output").touch()
             (tmp_path / "release").touch()
             client.kill()
+
+
+@pytest.mark.parametrize("mode", ["setup", "teardown"])
+def test_standalone_join_terminal_loss_during_attach_lifecycle_detaches(tmp_path, monkeypatch, mode):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path)
+    assert cli(tmp_path, *ARGS).returncode == 0
+    run = run_dir(tmp_path)
+    (tmp_path / "loss-mode").write_text(mode)
+    client = Pty([sys.executable, "-c", TERMINAL_LOSS_HOOK, "join", run.name, "--state-dir", str(run.parent)],
+                 cwd=tmp_path, env=environment(tmp_path))
+    try:
+        if mode == "teardown":
+            client.wait_for(b"> ")
+            client.write(b"quit\n")
+        wait((tmp_path / "terminal-boundary").is_file)
+        client.close()
+        (tmp_path / "release-output").touch()
+        assert client.finish() == 0
+    finally:
+        (tmp_path / "release-output").touch()
+        client.kill()
+
+
+def test_edit_action_output_loss_escapes_its_oserror_handler(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path)
+    assert cli(tmp_path, *ARGS).returncode == 0
+    run = run_dir(tmp_path)
+    input_fd, input_writer = os.pipe()
+    output_reader, output_writer = os.pipe()
+    os.close(output_reader)
+    output = os.fdopen(output_writer, "w", buffering=1)
+    monkeypatch.setattr(join.sys, "stdout", output)
+    navigator = join.Navigator(run, tmp_path, None, input_fd)
+    refreshed = []
+    monkeypatch.setattr(navigator, "refresh", lambda **_: refreshed.append(True))
+    monkeypatch.setattr(join.Navigator, "_edit", lambda self, action: join._print("draft"))
+    try:
+        with pytest.raises(join._TerminalDetached):
+            navigator.dispatch("edit")
+        assert not refreshed
+    finally:
+        output.close()
+        os.close(input_fd)
+        os.close(input_writer)
 
 
 def test_joined_prepublication_terminal_loss_keeps_child_failure_status(tmp_path, monkeypatch):

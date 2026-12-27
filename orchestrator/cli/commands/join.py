@@ -43,6 +43,10 @@ fork opens a separate, confirmed Pi conversation when the checked head is availa
 _INTERVAL = .4
 
 
+class _TerminalDetached(Exception):
+    pass
+
+
 def _display(value):
     return json.dumps(value, ensure_ascii=False) if value is not None else "[omitted]"
 
@@ -479,9 +483,7 @@ def _write(message, *, end="\n"):
         if not _dead_stream_error(exc):
             raise
         silence_if_dead(sys.stdout, exc)
-        if isinstance(exc, BrokenPipeError):
-            raise
-        raise BrokenPipeError(errno.EPIPE, "terminal output disconnected") from exc
+        raise _TerminalDetached from exc
 
 
 def _print(message):
@@ -531,13 +533,12 @@ def _terminal(fd):
     settings[3] |= termios.ISIG | termios.ECHO | termios.ECHOCTL
     settings[6][termios.VMIN] = 1
     settings[6][termios.VTIME] = 0
-    with _detach_signals(_detach):
-        try:
-            termios.tcsetattr(fd, termios.TCSANOW, settings)
-            yield
-        finally:
-            with suppress(OSError, termios.error):
-                termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
+        yield
+    finally:
+        with suppress(OSError, termios.error):
+            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
 
 
 def _fresh_line(fd, label):
@@ -636,11 +637,20 @@ def join_command(args: Namespace) -> int:
 
 def _attach(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None):
     try:
+        with _detach_signals(_detach):
+            return _attach_active(run, selection, finished=finished, lead=lead, recovery=recovery, detached=detached)
+    except KeyboardInterrupt:
+        _flush_output()
+        return 0
+
+
+def _attach_active(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None):
+    try:
         if recovery:
             _print(recovery)
         status = navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
         return status if _flush_output() else 0
-    except (KeyboardInterrupt, BrokenPipeError):
+    except (KeyboardInterrupt, BrokenPipeError, _TerminalDetached):
         _flush_output()
         return 0
     except (OSError, ValueError, RecursionError, termios.error) as exc:
@@ -650,12 +660,12 @@ def _attach(run, selection=None, *, finished=None, lead=None, recovery=None, det
         if not _flush_output():
             return 0
         error = str(exc)
-    write_stderr_line(terminal_safe_text(f"join: {error}"))
-    if recovery:
-        try:
+    try:
+        write_stderr_line(terminal_safe_text(f"join: {error}"))
+        if recovery:
             _print(recovery)
-        except BrokenPipeError:
-            _flush_output()
+    except (KeyboardInterrupt, BrokenPipeError, _TerminalDetached):
+        _flush_output()
     return 2
 
 
