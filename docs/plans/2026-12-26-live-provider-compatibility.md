@@ -116,3 +116,22 @@ successor, no tool activity and metered usage. Keep the profile unavailable
 if the adapter cannot enforce this restriction or recover the same result.
 This check can support a checked answer or a predicate. It cannot establish
 support for steering through an agent tool.
+
+At `33ec0c862` both Pi turns passed. Before each launch, ChatGPT login
+was present and `pi auth check --provider openai-codex --no-refresh --json`
+reported ready with OAuth. ORC prepared a native session and a continuation
+using its built-in Pi adapter. The probe added `--no-tools --no-mcp
+--no-themes --offline` to the built-in exclusions and set a private
+`PI_CODING_AGENT_SESSION_DIR`. Each turn produced one settled assistant
+message, no tool event and the expected JSON Boolean (`false`, then
+`true`). The store’s `completed_turn` accepted the correct marker only
+at the immediate closed successor of the recorded predecessor. The
+persisted text and the transport result agreed. Verify the profile and
+the actual writer socket together before enabling these actions.
+No instruction or steering tool was exercised through Pi.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pi fresh | 496 | 5 | 0 | 0 | 0.00005210 |
+| Pi resumed | 550 | 5 | 0 | 0 | 0.00005750 |
+| Pi total, two of two | 1,046 | 10 | 0 | 0 | 0.00010960 |
