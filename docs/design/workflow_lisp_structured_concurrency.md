@@ -39,8 +39,11 @@ one long call to a writer bound as a provider role.
   (writer (write-guide :brief brief)))
 ```
 
-The same monitor follows direct sequential calls and commands, through retries
-and the expression's pure return:
+The same monitor follows direct sequential calls and commands through retries
+and the expression's pure return. Supported
+[native provider commands](../../specs/providers.md#native-provider-commands)
+on the admitted Codex or Pi profiles can appear in the source spine. Run the
+observation without `--chat`.
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
@@ -121,9 +124,12 @@ Make agents and providers callable wherever a provider effect is legal.
 The frontend resolves the callee statically. A typed prompt `Prompt[R]`
 returns `R`. A literal string abbreviates a string-returning prompt.
 The first example lowers to `(provider-result reviewer :prompt (review :doc draft))`.
+Ordinary lexical procedure names retain precedence. The provider's
+[native command form](workflow_lisp_frontend_specification.md#native-provider-commands)
+is also available in a legal source call.
 An agent continues its conversation. A provider starts an independent call.
 Keep ordinary procedure resolution, effect identity, result validation and
-diagnostics. Keep the long form for explicit call options.
+diagnostics. Use the long form for explicit options on prompt-driven calls.
 
 | What the recipient needs | How to supply it |
 | --- | --- |

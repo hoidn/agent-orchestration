@@ -608,6 +608,16 @@ YAML-fenced snippets are structural notation, not authored workflow files.
     - `orchestrate run --dry-run` may surface non-fatal warnings for migration patterns such as shell gates that should become `assert`, stringly `when.equals` routing that should become typed predicates, raw `goto` diamonds that should become structured control, and imported/exported output-name collisions.
     - Lint warnings are advisory only in the first pass and never change workflow load validity or runtime exit codes.
 
+  - <a id="native-provider-command-syntax"></a>A target 2.40
+    [native provider command](providers.md#native-provider-commands)
+    such as `(providers.codex /review focus)` calls a `Provider` value with an
+    unbound bare command in the prompt position and zero or one pure
+    `String` argument. Only `:model`, `:effort` and `:timeout-sec` may follow,
+    using the rules below. The result is `String`. A quoted prompt uses
+    ordinary provider delivery, and a bound operand retains its lexical
+    meaning. See the
+    [frontend specification](../docs/design/workflow_lisp_frontend_specification.md#native-provider-commands)
+    for the token grammar and checked effect shape.
   - Workflow Lisp `provider-result` call policy:
     - The source grammar adds exactly `:model <String expr>`, `:effort <String
       expr>`, `:timeout-sec <positive Int literal, name or field>`, `:delivery
@@ -1249,7 +1259,7 @@ owns settlement. Native Python `ask` emits this same effect.
 ## Observation of sequential work (target 2.40)
 
 `(with-observer (AGENT :every "5m" :max 4) PROMPT SOURCE)` evaluates a direct sequence of
-independent composed provider calls and commands returning `String` alongside one continuing
+independent provider calls and commands returning `String` alongside one continuing
 reviewer. `AGENT` is allocated before the group; `PROMPT` is a string or typed
 prompt. The result has `value` (the saved source result) and `reviews` (ordered
 validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
@@ -1258,18 +1268,21 @@ validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
 `par-group` shape, version 1. Existing lexical call names retain precedence.
 
 The source is a direct sequential spine with at least one provider or command
-effect and a pure local return; `let*` may bind intermediate results. The reviewer
-contains one direct native agent turn. Provider sources require unmodified
-built-in metered Codex or Pi profiles and independent composed delivery. One source
-clock, reviewer session, evidence cursor and visit cap span all source effects
+effect and a pure local return; `let*` may bind intermediate results. Provider
+sources require unmodified built-in metered Codex or Pi profiles. They can use
+ordinary composed delivery or a [native command](#native-provider-command-syntax)
+supported by the selected profile. The reviewer contains one direct agent turn.
+A native command in the reviewer position fails with `observer_slash_command`.
+One source clock, reviewer session, evidence cursor and visit cap span all source effects
 and attempts. Attempt starts, outcomes and superseded attempts are explicit;
 late progress from an older attempt is tagged stale. Ordinary retry policy
 applies: eligible provider failures may retry within the invocation budget,
 while a command failure is retried through resume.
 
 Effects hidden in helper procedures, effectful branches or loops, agent sources,
-nested groups, host input, child runs, multiple watchers, interactive `--chat`
-task turns and independent heterogeneous fan-out refuse. `Observation`
+nested groups, host input, child runs, multiple watchers and independent
+heterogeneous fan-out refuse. Explicit `--chat` refuses observation during [preflight](cli.md#sequential-observation),
+including `run --dry-run`. `Observation`
 is lexical and nonportable. It cannot escape through a result or storage.
 
 `:every` is a positive literal integer duration in `ms`, `s`, `m` or `h`;

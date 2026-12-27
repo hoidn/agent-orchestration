@@ -13,6 +13,7 @@ import time
 import uuid
 from functools import partial
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
 from dataclasses import dataclass, replace
 
@@ -41,7 +42,7 @@ from .types import (
 )
 from .interactive_terminal import InteractiveMemberInvocation
 from .registry import (AGY_FORK_TUI, CLAUDE_SESSION_NAMES, ProviderRegistry, ProviderSessionRefusal,
-                       continues_sessions, fork_argv, fork_store, forks_in_tui, open_input_argv)
+                       _slash_unsupported, continues_sessions, fork_argv, fork_store, forks_in_tui, open_input_argv)
 from .control import ProviderExecutionControl, live_invocation
 from .host_access import HostProviderWarnings
 from .observation import (
@@ -447,6 +448,7 @@ class ProviderExecutor:
         open_input: Optional[OpenInput] = None,
         on_progress: Optional[Callable[[str, str], None]] = None,
         reviewer: bool = False,
+        slash_command: Optional[str] = None,
     ) -> Tuple[Optional[ProviderInvocation], Optional[Dict[str, Any]]]:
         """
         Prepare a provider invocation.
@@ -469,10 +471,19 @@ class ProviderExecutor:
                 only model and effort are translated into the invocation
             reviewer: Checked observer turn using trusted native read-only tools and final-answer result
             on_progress: Scoped public progress/tool-name sink; the coordinator stamps event identities
+            slash_command: Checked native command at the start of a canonical prompt
 
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
         """
+        try:
+            slash_adapter, slash_argument = self._resolve_slash_call(
+                provider_name, slash_command, prompt_content, reviewer,
+                (session_request, fork_session, open_input, provider_session_dir, provider_session_identity),
+            )
+        except ProviderSessionRefusal as exc:
+            return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
+
         # Get provider template
         provider = self.registry.get(provider_name)
         if not provider:
@@ -626,7 +637,7 @@ class ProviderExecutor:
             input_mode=input_mode,
             params=substituted_params,
             context=context,
-            prompt=prompt_content,
+            prompt=prompt_content if slash_adapter is None else None,
             session_id=command_session_id,
             provider_session_dir=provider_session_dir,
             provider_conf_root=provider_conf_root,
@@ -669,6 +680,14 @@ class ProviderExecutor:
 
         if reviewer:
             command = owner_for_mode(metadata_mode).require().reviewer_argv(command, result_path)
+
+        stdin_prompt = prompt_content
+        env_unset = tuple(provider.env_unset)
+        if slash_adapter is not None:
+            command, stdin_prompt = slash_adapter.prepare_slash(
+                metadata_mode, command, slash_command, slash_argument, prompt_content, prepared_provider_policy,
+            )
+            env_unset += ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH",)
 
         # Resolve secrets and check for missing (AT-41,42,54,55)
         secrets_context = self.secrets_manager.resolve_secrets(
@@ -740,7 +759,7 @@ class ProviderExecutor:
             invocation = ProviderInvocation(
                 command=command,
                 input_mode=input_mode,
-                prompt=prompt_content if input_mode == InputMode.STDIN else None,
+                prompt=stdin_prompt if input_mode == InputMode.STDIN else None,
                 output_file=params.output_file,
                 env=secrets_context.child_env,  # Use composed environment
                 timeout_sec=timeout_sec,
@@ -764,9 +783,10 @@ class ProviderExecutor:
                     else ()
                 ),
                 inherited_fd_authority=attempt_authority,
-                env_unset=tuple(provider.env_unset),
+                env_unset=env_unset,
                 open_input=open_input,
                 on_progress=on_progress,
+                slash_command=slash_command,
             )
         except (TypeError, ValueError) as exc:
             self._remove_prepared_omp_roots(empty_cwd, attempt_authority)
@@ -1161,6 +1181,20 @@ class ProviderExecutor:
         """Reject unsupported reviewers before the coordinator starts its source branch."""
         if not self.registry.supports_observer_reviewer(provider_name):
             raise ProviderSessionRefusal("observer_reviewer_unsupported", "observer reviewer requires a built-in Codex or Pi session provider")
+
+    def _resolve_slash_call(self, provider_name: str, command: str | None, prompt: str | None,
+                            reviewer: bool, session_inputs: tuple[object, ...]) -> tuple[ModuleType | None, str]:
+        if command is None:
+            return None, ""
+        adapter = self.registry.slash_preflight(provider_name, command)
+        if reviewer or any(item is not None for item in session_inputs):
+            raise _slash_unsupported(provider_name, command, "native commands require one closed, non-session call")
+        if prompt == command:
+            return adapter, ""
+        prefix = command + " "
+        if isinstance(prompt, str) and prompt.startswith(prefix) and len(prompt) > len(prefix):
+            return adapter, prompt[len(prefix):]
+        raise _slash_unsupported(provider_name, command, "expected the bare command followed by any literal argument")
 
     def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
                           continue_session: Optional[str] = None, two_turn: bool = False) -> Optional[_ForkSource]:
@@ -1754,6 +1788,8 @@ class ProviderExecutor:
                 expected_session_id=expected_session_id,
             ):
                 return
+            if invocation.slash_command is not None and not self._can_encode_utf8(assistant_text):
+                return  # Finalization reports malformed command output as a transport failure.
             self._append_activity_text(invocation, assistant_text)      # first: a failed console write skips the rest
             if stream_output:
                 self._emit_session_assistant_text(assistant_text, self._console(invocation, "stdout"))
@@ -3357,20 +3393,12 @@ class ProviderExecutor:
             )
             error = dict(parse_error) if parse_error is not None else None
             if error is None and provider_session is not None:
-                normalized_stdout = accumulator.normalized_stdout.encode(
-                    "utf-8"
-                )
-                revalidation_error = self._revalidate_fresh_session(
-                    invocation, provider_session
-                )
-                if revalidation_error is not None:
-                    error = revalidation_error
-                    if exit_code == 0:
-                        exit_code = 2
+                normalized_stdout, error = self._normalize_session_stdout(invocation, accumulator, provider_session)
 
-        if error is not None and not transport_error_fails_call(
-            invocation.metadata_mode, invocation.session_request
-        ):
+        if invocation.slash_command is not None:
+            error = self._settle_slash_text(invocation.slash_command, accumulator, provider_session,
+                                            error=error, exit_code=exit_code)
+        elif error is not None and not transport_error_fails_call(invocation.metadata_mode, invocation.session_request):
             error = None  # a plain metered call: usage reads `unknown`, the result file decides
         if error is not None and exit_code == 0:
             exit_code = 2
@@ -3385,6 +3413,45 @@ class ProviderExecutor:
             provider_session=provider_session,
             error=error,
         )
+
+    def _normalize_session_stdout(
+        self, invocation: ProviderInvocation, accumulator: SessionTransportAccumulator, session: dict[str, Any],
+    ) -> tuple[bytes, dict[str, Any] | None]:
+        try:
+            stdout = accumulator.normalized_stdout.encode("utf-8")
+        except UnicodeEncodeError:
+            if invocation.slash_command is None:
+                raise
+            return b"", {"type": "provider_session_transport_error",
+                        "message": "Native command output is not valid Unicode", "context": {}}
+        return stdout, self._revalidate_fresh_session(invocation, session)
+
+    @staticmethod
+    def _can_encode_utf8(text: str) -> bool:
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    def _settle_slash_text(self, command: str, accumulator: SessionTransportAccumulator | None,
+                           session: dict[str, Any] | None, *, error: dict[str, Any] | None,
+                           exit_code: int) -> dict[str, Any] | None:
+        supports_command = getattr(accumulator, "supports_slash_command", None)
+        if supports_command is not None and not supports_command(command):
+            return {"type": "provider_slash_unsupported",
+                    "message": f"Claude did not list {command!r} as a headless slash command. "
+                               "Check installed skills and plugins or select a listed command.",
+                    "context": {"slash_command": command}}
+        if error is not None or exit_code != 0:
+            return error
+        if session is not None and not session.get("is_error"):
+            text = getattr(accumulator, "last_assistant_text", session.get("last_assistant_text"))
+            if isinstance(text, str) and self._can_encode_utf8(text):
+                session["last_assistant_text"] = text
+                return None
+        return {"type": "provider_session_transport_error", "message": "Native command has no successful final text",
+                "context": {}}
 
     def _revalidate_fresh_session(
         self,

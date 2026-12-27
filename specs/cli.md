@@ -557,18 +557,21 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   that sits beside the wrong source passes here and fails when its call reads
   it, with `asset_file_read_failed`), the template among the built-in provider
   templates. Every provider site of the program counts, including one in a
-  branch a given run would not take. `run --dry-run` checks the same. Manifest
-  entries no site uses are not checked, so the check never refuses a program
-  whose calls would find their files; neither `compile` nor `resume` checks. Each missing file or unknown template gives one
+  branch a given run would not take. This also checks each
+  [native command's dispatch route](providers.md#native-provider-commands).
+  `run --dry-run` checks the same. The check covers only manifest entries
+  used by the program. `compile` checks the source and contracts. `resume`
+  checks adapter availability and each new attempt's dispatch route.
+  Each missing file or unknown template gives one
   diagnostic at its manifest, naming the externs bound to it:
   `[prompt_asset_missing] prompt extern <name>: asset file <path> does not
   exist beside any source file of the program; searched <directories>` (at most
   five, then `and <n> more`) or
   `[provider_template_unknown] provider extern <name>: <template> is not a
   provider template`; the command exits `2` and leaves no run root (the build
-  directory is published, as for any launch refusal). Only existence is
-  checked: a prompt's content is read when its step runs and stays editable
-  during a run.
+  directory is published, as for any launch refusal). A file prompt's content
+  is read when its step runs and stays editable during a run. The provider
+  resolves its installed commands at launch.
 - `run` builds the same bundle (publishing the build directory), binds
   `--input` overrides over `--input-file` against the fresh program, takes the
   workspace lock, publishes the run authority under the run writer lock and
@@ -601,13 +604,14 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   lines carry no timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
-- Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
+- Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each eligible ordinary call of
   `claude_unrestricted_workspace`, `agy` or `pi`, and the task launch of a `:delivery :two-turn` call bound to any of these,
   with its standard input kept open as a stream of messages, the prompt as the first input line, and close the
   input when the call's turn (`agy`: its last turn, one per line written; Pi: settlement after all accepted
   prompts are consumed) ends
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
-  ([state](state.md#attempt-directories)). Every other call launches with its input closed. The three states, the
+  ([state](state.md#attempt-directories)). Every other call launches with its input closed. A
+  [native command](providers.md#native-provider-commands) stays closed under every chat flag. The three states, the
   same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
   every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
   launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
@@ -649,7 +653,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   reports no usage (`<name>_plain`, `gemini`, an OMP template or the plain command of a workflow-registered template, which declares no transport; bind the
   built-in name; an agent turn or a `:delivery :two-turn` call is judged by the template's session
   commands, which it launches), it is a
-  phased provider step, its model (the step's `:model` or the template
+  phased provider step, it is a [Codex `/review`](providers.md#native-provider-commands)
+  whose nested usage is unavailable, its model (the step's `:model` or the template
   default) has no complete rates in the packaged price table, or it is a run
   reference, whose child run is not capped. Otherwise the run sums the spend
   of its provider attempts
@@ -677,8 +682,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (one day) respectively; the parser refuses any other value as a usage
   error (exit `2`) that names the flag and its range. The defaults are `0`,
   which turns retry off, and `30000`. The Python SDK's values are held to
-  the same ranges. When an attempt of a provider call (a `provider-result`
-  call that is neither phased nor an agent turn) fails as
+  the same ranges. When an effect of class `provider`, including a
+  [native command](providers.md#native-provider-commands), fails as
   `provider_exit_nonzero` or `provider_timeout`, the invocation waits and
   then starts the effect's next attempt itself, at most `N` times for one
   effect. The next attempt is made as `resume` makes it after a failed
@@ -888,7 +893,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   suffix always refuses (resume first, so it is reconciled or bootstrapped).
   Any other pending attempt started at or after the chosen commit, which the
   range retires, refuses `resume_attempt_process_alive` when a live process
-  carries its result locator, by the check of the resume preflight (step 10
+  carries its attempt locator, by the check of the resume preflight (step 10
   of "Resume preflight precedence"), naming the attempts and their process ids.
   Only attempts started at or after the chosen commit are affected; the
   receipts required are those of such attempts closed `failed` with a
@@ -913,9 +918,10 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (`load_evaluated_view(..., describe=True)`): each row the replay reaches
   gains `call`, computed on the read path only and never written to
   `state.json` or the journal. Its fields, each present only when it applies:
-  `source` (the checked node's source position), `provider` (the template id)
-  and `prompt` (the prompt asset) of a provider row, `policy` (those of
-  `model`, `effort` and `timeout_sec` the call sets), `command` (the boundary
+  `source` (the checked node's source position), `provider` (the template id),
+  `prompt` (a prompt asset path) or `slash_command` (the checked native token
+  alone, such as `/review`), `policy` (those of `model`, `effort`, `timeout_sec`,
+  `delivery`, `fork_session` and `continue_session` the call sets), `command` (the boundary
   name) of a command row, `workspace` (the launch directory of a row launched
   outside the run workspace), and `files` (the path-typed leaves of a
   committed row's value). Evaluated argv is never included. A row the replay
@@ -1012,8 +1018,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   one reason, by its code, the first that applies: `not_a_provider_call` (a
   command, run reference, host request or agent allocation); `agent_turn`;
   for an ended row, `call_ended` when it has a continue command, else
-  `no_session_id`; for a live row, `phased`, then by its built-in template and
-  call policy: `no_open_input` (an OMP template, one the registry does not know,
+  `no_session_id`; for a live row, `phased`, then by its delivery, built-in template and
+  call policy: `no_open_input` (a [native command](providers.md#native-provider-commands),
+  an OMP template, one the registry does not know,
   a `:fork-session` or `:continue-session` call, a `:delivery :two-turn` call of
   a template that does not open its input, or a Claude template that never
   opens its input, such as the explicit
@@ -1237,7 +1244,7 @@ authority, memo, attempts or views, in this order:
    stored command without argv transport, which step 7 normally refuses
    first with `resume_program_changed`) and interpreter pins (equal to the first program's bare interpreters, a superset of every later program's; `resume_interpreter_missing`; `interpreter_changed` is
    logged and execution continues on the recorded path).
-10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the result locator of a pending attempt (an `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, or a phased provider call, whose exact-attempt cleanup ends its terminal's processes before the rerun ([state](state.md#evaluated-phased-provider-attempts-target-239)), refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
+10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the locator of a pending attempt (`ORCHESTRATOR_ATTEMPT_PROMPT_PATH` for native commands or `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` for other calls, under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, or a phased provider call, whose exact-attempt cleanup ends its terminal's processes before the rerun ([state](state.md#evaluated-phased-provider-attempts-target-239)), refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
     (`effect_input_diverged` at the first divergence, and for a committed
     effect the plan is printed with it; `result_root_missing`
     at a reached result-path form of a header without `result_root`;
@@ -1360,7 +1367,7 @@ the `resume` command.
 | `resume_request_missing` | that the run has no rebuild recipe | none |
 | `resume_attempt_process_alive` | each unfinished attempt with the process ids still running under it; for an attempt whose interactive task turn's client survives ([providers](providers.md#interactive-task-turns-run---chat)), the command that attaches to type into it; or that this platform cannot show which processes are running | for such an attempt `tmux -S <socket> kill-server` first, then `kill PIDS` (every pid named), then `resume`, which starts the next attempt, or after `invalidate` the same `invalidate` command; where the platform cannot show the processes, a fresh `run`. The tmux commands are built only from an `interactive.json` whose reservation the dashboard's check accepts |
 | `spend_cap_reached` | the spent and cap amounts (USD), and that no provider call started | `resume` with `--max-cost-usd` at twice the larger of the two; `resume` without a cap when both are 0 |
-| `spend_cap_unmetered` | why the next call cannot be metered (its template, phased step, unpriced model or run reference), or how many earlier provider attempts were cut off or have no complete priced usage (the first by attempt directory); then `cause <code>` and its fix: `template_unmetered` (bind the built-in name and start a new run with the cap), `model_unpriced` (an alias or missing model: set the step's `:model` to a model id the price table prices and start a new run with the cap), `step_uncapped` (a run reference or phased provider step cannot run under a cap), `attempt_unmetered` (an earlier attempt was cut off or has no complete priced usage) | `resume` without a cap |
+| `spend_cap_unmetered` | why the next call cannot be metered (its template, phased step, Codex `/review`, unpriced model or run reference), or how many earlier provider attempts were cut off or have no complete priced usage (the first by attempt directory); then `cause <code>` and its fix: `template_unmetered` (bind the built-in name and start a new run with the cap), `model_unpriced` (an alias or missing model: set the step's `:model` to a model id the price table prices and start a new run with the cap), `step_uncapped` (a run reference, phased provider step or Codex `/review` cannot run under a cap), `attempt_unmetered` (an earlier attempt was cut off or has no complete priced usage) | `resume` without a cap |
 | `provider_timeout_nonpositive` | the refused step and that it launched nothing; when the value depends on earlier steps' results, a supposition, not a statement: if it comes from the result of one of them (at most three named in journal order, else the first and "or a later step"; when the journal cannot be read, that their order is not known), correct what that step reads, then invalidate it and resume, since a value's dependencies also hold steps sequenced before it, such as a serial map's earlier items; then, and alone when it has no such dependency, that a value reaching the step through an input, its `:default` included, continues in a new run with it corrected, and one written at or before the step in the source and not an input's default after editing it, through the plan `resume` then prints (no plain `resume` alone is offered: it would reach the same value) | for a supposed result: `invalidate RUN_ID 'IDENTITY'` for each step named, then `resume`; a fresh `run` repeating the recorded inputs, to correct before running; none for the edit, whose `resume` prints `resume --accept-changes=TOKEN` |
 
 | Code | Raised by | Exit | Effect on evidence |
@@ -1368,6 +1375,7 @@ the `resume` command.
 | `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume`; `command_boundary_manifest_invalid` also at `run` publication, when a frozen row has a stable-command token that exists as a path inside the workspace and that no declared closure entry covers, or declares a Python module as a single file outside any declared directory ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen closures") | 2 | None; `run` creates no run root |
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
+| `provider_slash_unsupported` | Binding or the check before a new attempt finds that the available template has no route for the [native command](providers.md#native-provider-commands), or Claude omits the command from its advertised list after launch | 2 at binding, 1 during execution | No run root at binding. A refusal before a new attempt creates no `started` row, directory or dispatch. A launched attempt keeps its evidence and can spend a turn. |
 | `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |
 | Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed: <detail>`, `resume` prints `[resume_preflight_failed] Workflow input binding failed: <detail>`; the detail names the input and says why in every case: a missing input is required and has no default, an unknown name is not declared by the workflow (every unknown name is listed), and a value that fails its contract (a mistyped value, a record with a missing or extra field, a missing path, a non-finite `Float`, a failed conversion) gives the violation. When the failing name or value came from the input file (given by `--input-file` or the default `inputs.json`) and no `--input` replaced it, the detail ends with `(from the input file <path>)`; an input file that is not valid JSON or not a JSON object is named in its own `Validation error: Input file <path> ...` | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
 | `resume_preflight_failed` | `resume` refusals without a code of their own: a non-canonical `--run-ref-root`, an input binding failure, an unreadable recipe input file, `--accept-changes` with no unfinished command attempt to accept (last in step 10), or with a token when nothing needs accepting | 2 | None |
@@ -1407,6 +1415,7 @@ the `resume` command.
 | `provider_two_turn_unsupported` | a reached `:delivery :two-turn` provider whose template, looked up as it will be launched, has no session support with a fresh and a resume command and a Claude, Codex or agy stream ([providers](providers.md#two-turn-contract-delivery)), before its `started`; the message names the template | 1 | No row, directory or launch; stops without a terminal; never a one-turn fallback |
 | `duplicate_artifact_name`, `prompt_output_position_destination_collision`, `prompt_output_position_contract_mismatch` | a reached provider, phased provider or agent turn about to be started, before its `started` (not a pending agent turn whose completed work is recovered), whose output slot is named like an artifact that every result has (`duplicate_artifact_name`: a record's fields; a union's discriminant, its shared fields and the fields every variant has, while a field that only some variants have is checked after launch against the variant returned), whose two output slots, or one slot and the result bundle, resolve to one destination (`prompt_output_position_destination_collision`), or whose slot path resolves outside the workspace, for example through a link an earlier step made (`prompt_output_position_contract_mismatch`) | 1; on `resume` at an open phased step, 1 after its old attempt is cleaned up, abandoned and, when pending, closed `failed` with this code; 2 in `resume` preflight at a plain provider's pending start, or at an agent turn's pending start with nothing to recover | No `started`, directory or launch; failed terminal where the journal permits. Not checked against an active commit: a row committed before the check replays. Inside `provider_result_invalid`, `duplicate_artifact_name` remains a violation type of the after-launch check |
 | `effect_attempt_path_exists`, `effect_attempt_allocation_failed` | attempt allocation after `started` | 1 | `failed` row with `exit_info {errno}`; the existing directory is preserved; failed terminal where permitted |
+| `provider_slash_result_invalid` | A [native command](providers.md#native-provider-commands) whose verified reply is unavailable for publication or whose result cannot be created exclusively | 1 | `failed` row with `exit_info {}`. The attempt files are kept. |
 | `command_exit_nonzero`, `command_result_missing`, `command_result_unreadable`, `command_result_contract`, `command_result_projection`, `command_module_origin_mismatch`, `command_closure_written`, `provider_preparation_failed`, `provider_exit_nonzero`, `provider_timeout`, `provider_result_missing`, `provider_result_unreadable`, `provider_result_invalid`, `provider_result_contract`, `provider_result_projection` | a dispatched attempt (no timeout is applied to an evaluated command, so `command_timeout` is not raised on this route) | 1 | `failed` row (`exit_info` where [State](state.md#memo-records) gives one; an agy fork step that fails before the call's first launch is `provider_preparation_failed` with `exit_info.error` `{"type": "agy_fork_failed", "reason": R}`, `R` as [providers](providers.md#agy-fork) lists; `violations` for ordinary-provider `provider_result_invalid`; a first Agent turn's `provider_result_invalid` instead has `exit_info {}`, no `violations` and only logical agent identity/safe code in its public validation diagnostic) and the attempt files kept; failed terminal where permitted; `resume` retries at the next ordinal under the class-specific rules above |
 | `evaluated_execution_failed` | a command `result.json` that fails its declared contract (`failed` row with `exit_info {}` and `violations`); any other failure during evaluation that carries no code of its own; the `failed` code of a run reference that fails before its child | 1 | As above |
 | `pure_expr_*` (a pure operator or refinement failure, for example `pure_expr_division_by_zero`, or `pure_expr_operand_type_mismatch` at a result-path form whose run root is not under `.orchestrate/runs`), `provider_result_path_missing` (a result-path form whose producer is not in scope) | `run`; continuation of `resume` (reached in resume replay it is a refusal, exit 2) | 1 | Failed terminal carrying that code; no `failed` row, since no effect is involved; read-only replay reports the run as it stands |
@@ -2251,8 +2260,9 @@ CLI error or a host-authored settlement.
 `run` and `run --dry-run` admit the checked version-1
 [observation group](dsl.md#one-call-observation-target-240). Before launch they
 print source and reviewer provider/sites, shared data classes, file access,
-interval and visit cap. Unsupported source/reviewer profiles and interactive `--chat` task turns refuse before the
-writer launches. Runtime preflight checks the first source/reviewer provider timeouts and overlap
+interval and visit cap. Both commands reject unsupported source or reviewer
+profiles. Explicit `--chat` refuses observation with `observer_source_unsupported`
+even for a headless source. Runtime preflight checks the first source/reviewer provider timeouts and overlap
 capacity before dispatching the source; later data-dependent policies are checked
 when reached. Dry-run compiles and checks profile admission;
 runtime-dependent policy and capacity checks occur when the group is reached.

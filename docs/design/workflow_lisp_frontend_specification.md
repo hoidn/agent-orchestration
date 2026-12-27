@@ -3561,6 +3561,14 @@ It is a macro over context construction and scoped naming, not a runtime gate.
 
 ## 22. Provider Result
 
+Prompt-driven calls use `(PROVIDER PROMPT)` or `(AGENT PROMPT)`. A literal
+string returns `String` and an applied `Prompt[R]` returns `R`. These calls
+lower to `provider-result` with the same identity and validation. Providers
+start fresh calls and agents continue their run-local conversation. Existing
+lexical procedure names retain precedence. Use the long form for call-local
+options on prompt-driven calls. A Provider can also use the
+[native command form](#native-provider-commands).
+
 ```lisp
 (provider-result providers.execute
   :ctx ctx
@@ -3621,9 +3629,40 @@ sequenceDiagram
 `.orchestrate/runs`. Diagnostics: `provider_bundle_path_source_invalid`,
 `provider_bundle_path_target_invalid`.
 
+### Native provider commands
+
+```lisp
+(providers.codex /review focus)
+(providers.claude /context :timeout-sec 60)
+(defproc triage ((p Provider) (text String)) -> String
+  (p /skill:triage text))
+```
+
+A provider extern or a `Provider` parameter in operator position accepts
+a bare command followed by zero or one effect-free expression of type `String`.
+Bind an effect's result first to use it as the argument. A command starts
+with `/` and has one or more segments separated by `:` or `.`. Each segment
+matches `[A-Za-z0-9_][A-Za-z0-9_-]*`. A bound prompt operand
+retains its lexical meaning. Quoted text uses ordinary prompt delivery.
+The command and optional argument come before any `:model`, `:effort` or
+`:timeout-sec` options, which follow the
+[ordinary policy rules](workflow_lisp_provider_call_policy.md#policy-is-data-on-an-explicit-provider-call).
+An authored call can pass through a macro argument. Introducing the effect
+inside a macro triggers `macro_hidden_effect`.
+
+The checker emits one provider site with `prompt = {"slash_command": "/review"}`
+for the first example, the optional String as its sole input, and a root
+String contract. The
+[provider contract](../../specs/providers.md#native-provider-commands) owns
+binding and launch admission. Native commands can appear in eligible
+[observation sources](workflow_lisp_structured_concurrency.md#observe-one-expression).
+Agent turns, observer reviewer turns and planned provider steps exclude this form.
+
 ### 22.1 Provider Output Authority
 
-The provider must produce structured state, not only prose.
+Ordinary provider calls must produce structured state. For a native
+command, the verified terminal reply supplies the String value and
+the coordinator writes its JSON representation.
 
 Example canonical bundle:
 

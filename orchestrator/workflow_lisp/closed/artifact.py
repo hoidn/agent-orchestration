@@ -125,30 +125,41 @@ def _missing_prompts(built: ClosedProgramBuildResult, request: FrontendBuildRequ
     return diagnostics
 
 
+def _provider_calls(program: ClosedProgram) -> dict[str, set[str]]:
+    """Each referenced template and its native commands, including calls in child programs."""
+    calls: dict[str, set[str]] = {}
+    for node in _perform_nodes(program.tree):
+        if isinstance(name := node.get("provider"), str):
+            commands = calls.setdefault(name, set())
+            if command := node.get("prompt", {}).get("slash_command"):
+                commands.add(command)
+    return calls
+
+
 def _provider_templates(program: ClosedProgram) -> list[str]:
-    """Provider templates referenced anywhere in the checked program."""
-    return sorted({node["provider"] for node in _perform_nodes(program.tree)
-                   if isinstance(node.get("provider"), str)})
+    return sorted(_provider_calls(program))
 
 
 def _unknown_templates(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
     """Diagnose unknown templates and missing integrations for provider externs used by a run."""
     from orchestrator.providers.adapters import ProviderAdapterError
-    from orchestrator.providers.registry import ProviderRegistry
+    from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal
 
-    templates = _provider_templates(built.program)
-    if not templates:
+    calls = _provider_calls(built.program)
+    if not calls:
         return []
     registry = ProviderRegistry()
     externs = [extern for program in built.builder._programs() for extern in program.externs.values()
                if isinstance(extern, ProviderExtern)]
     diagnostics = []
-    for template in templates:
+    for template in sorted(calls):
         try:
             if registry.require_available(template):
+                for command in sorted(calls[template]):
+                    registry.slash_preflight(template, command)
                 continue
             code, message = "provider_template_unknown", f"{template} is not a provider template"
-        except ProviderAdapterError as exc:
+        except (ProviderAdapterError, ProviderSessionRefusal) as exc:
             code, message = exc.code, str(exc)
         names = sorted({extern.name for extern in externs if extern.provider_id == template})
         diagnostics.append(_cli_request_diagnostic(
@@ -168,9 +179,8 @@ def require_provider_adapters(program: ClosedProgram) -> None:
 
 def require_extern_targets(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> None:
     """`run` and `run --dry-run` (design E2): every `asset_file` prompt and every provider template that a
-    provider site of the program uses exists, before any call, every site counted, a branch a given run would not
-    take included. Existence only: a prompt's content is read when its step runs. One diagnostic per missing file or
-    unknown template, at its manifest, naming the extern.
+    provider site of the program uses exists and each slash call has a native dispatch route. All sites count,
+    including untaken branches. Read prompt files and resolve provider-installed skills only when a step runs.
 
     Depends on the files beside the programs' sources and on `ProviderRegistry()` (the templates a run resolves)."""
     diagnostics = [*_missing_prompts(built, request), *_unknown_templates(built, request)]

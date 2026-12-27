@@ -132,6 +132,17 @@ def test_cap_refuses_an_unpriced_model_through_a_wrapper_before_launch(tmp_path)
             "cause model_unpriced" in stopped.stderr) == (1, 0, True, True), stopped.stderr
 
 
+def test_cap_refuses_codex_review_before_spending(tmp_path):
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule main) (export run)
+      (defworkflow run ((message String)) -> String
+        (providers.review /review message :model "gpt-6-luna" :effort "low")))'''
+    root = _capped(tmp_path, "codex", source)
+    stopped = _run(root, "--max-cost-usd", "1")
+    assert (stopped.returncode, _calls(root), "[spend_cap_unmetered]" in stopped.stderr,
+            "cause step_uncapped" in stopped.stderr) == (1, 0, True, True), stopped.stderr
+
+
 def test_cap_refuses_every_unmeterable_parallel_item(tmp_path):
     root = _capped(tmp_path, template="claude_plain", source=PARALLEL)
     for item in "abc":

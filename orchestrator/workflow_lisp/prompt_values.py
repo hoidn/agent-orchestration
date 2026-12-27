@@ -445,7 +445,9 @@ def bind_compile_time_operands(expr: Any, *, context: Any, recurse: Callable, ty
 def _provisional_call(expr: Any, *, unbound_prompt: bool, context: Any, recurse: Callable,
                       typed_factory: Callable) -> Any:
     from .effects import merge_effect_summaries
+    from .expressions import ProviderSlashCommand
     from .prompts import PromptApplicationExpr
+    from .typecheck_effects import typecheck_provider_inputs
 
     if unbound_prompt:
         type_ref = context.value_env[expr.prompt.name].item_type_ref
@@ -455,8 +457,9 @@ def _provisional_call(expr: Any, *, unbound_prompt: bool, context: Any, recurse:
         type_ref = context.type_env.resolve_type(expr.returns_type_name, span=expr.span, form_path=expr.form_path)
     operands = [recurse(each) for each in (expr.model, expr.effort, expr.timeout_sec, expr.fork_session,
                                            expr.continue_session) if each is not None]
+    inputs = typecheck_provider_inputs(expr, recurse) if isinstance(expr.prompt, ProviderSlashCommand) else []
     return typed_factory(expr=expr, type_ref=type_ref,
-                         effect=merge_effect_summaries(*(each.effect_summary for each in operands)))
+                         effect=merge_effect_summaries(*(each.effect_summary for each in operands), *inputs))
 
 
 def refuse_prompt_question(question: object, value_env: Mapping[str, TypeRef]) -> None:

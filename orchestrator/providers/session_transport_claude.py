@@ -74,6 +74,8 @@ class ClaudeStreamJsonAccumulator:
         self._text_parts: list[str] = []
         self._tool_uses: dict[str, str] = {}
         self._terminal: dict[str, Any] | None = None
+        self._slash_commands: set[str] | None = None
+        self._work_after_result = False
         self._event_count = 0
         self._line_number = 0
         self._invalid: dict[str, Any] | None = None
@@ -89,6 +91,21 @@ class ClaudeStreamJsonAccumulator:
     def normalized_stdout(self) -> str:
         with self._lock:
             return "".join(self._text_parts)
+
+    @property
+    def last_assistant_text(self) -> str | None:
+        with self._lock:
+            terminal = self._terminal or {}
+            subtype = terminal.get("subtype")
+            result = terminal.get("result")
+            success = subtype == "success" or (subtype is None and terminal.get("is_error") is False)
+            if self._work_after_result or not success:
+                return None
+            return result if isinstance(result, str) else None
+
+    def supports_slash_command(self, command: str) -> bool:
+        with self._lock:
+            return self._slash_commands is None or command.removeprefix("/") in self._slash_commands
 
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
@@ -202,11 +219,18 @@ class ClaudeStreamJsonAccumulator:
         session_id = event.get("session_id")
         if isinstance(session_id, str) and session_id:
             self._session_ids.add(session_id)
-        if event["type"] == _TERMINAL_TYPE:
+        kind = event["type"]
+        if self._terminal is not None and kind in ("assistant", "user", "stream_event", "tool_progress", _TERMINAL_TYPE):
+            self._work_after_result = True
+        if kind == "system" and event.get("subtype") == "init":
+            commands = event.get("slash_commands")
+            if self._slash_commands is None and isinstance(commands, list):
+                self._slash_commands = {command for command in commands if isinstance(command, str)}
+        if kind == _TERMINAL_TYPE:
             self._terminal = event
             self._tool_uses.clear()
             return "", [*_failure_events(event), ("acknowledgment", _acknowledged(event))]
-        text = _assistant_text(event) if event["type"] == "assistant" else ""
+        text = _assistant_text(event) if kind == "assistant" else ""
         if text:
             self._text_parts.append(text)
         return text, self._stream_events(event, text)

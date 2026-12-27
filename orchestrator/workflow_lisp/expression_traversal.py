@@ -41,6 +41,7 @@ from .expressions import (
     ProcRefLiteralExpr,
     ProviderBundlePathExpr,
     ProviderResultExpr,
+    ProviderSlashCommand,
     RequestInputExpr,
     RecordUpdateExpr,
     RecordExpr,
@@ -225,7 +226,7 @@ def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
         prompt_children = (
             [fill.value_expr for fill in expr.prompt.fills]
             if isinstance(expr.prompt, PromptApplicationExpr)
-            else [expr.prompt]
+            else [] if isinstance(expr.prompt, ProviderSlashCommand) else [expr.prompt]
         )
         children = [expr.provider, *prompt_children, *expr.inputs]
         if expr.prompt_dependencies is not None:

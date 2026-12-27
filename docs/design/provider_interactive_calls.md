@@ -6,7 +6,8 @@ works. The workflow still receives its typed result: the output contract is a se
 same session, which the runtime sends after the client has finished the task turn. It applies to
 `:delivery :two-turn` calls of a run started with `--chat`. It is the "terminal-backed launch
 mode" that the [Chat tab design](dashboard_chat.md#not-chosen) left as option (c), for a separate
-design.
+design. [Native provider commands](../../specs/providers.md#native-provider-commands)
+use closed headless print or exec requests even under `--chat`.
 
 **Status.** `Designed` on 2026-11-30 from the owner's requests of that day. Two independent
 reviews returned "ready after changes". The coordinator's rulings on them are applied here, the

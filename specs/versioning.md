@@ -968,13 +968,16 @@ own delivery status and captured evidence.
     [CLI](cli.md#diagnostics). Candidate cutoff evidence:
     `tests/test_executor_retirement_cutoff.py`; final qualification belongs to R.
 
-  - Provider result delivery rendering: on the evaluated route the output
+  - For evaluated file delivery, the output
     contract block leads with the delivery the runtime selected (the attempt's
     result file, initially `file/1`, now `file/2` with nested JSON type shapes),
     attaches relpath guidance to path nodes, and records the rendering as the
     provider input part `delivery`; a committed effect replays with the
     rendering it recorded, preserving historical bytes when a new rendering
-    version is introduced. Providers
+    version is introduced. The separate `slash/1` rendering binds a
+    [native provider command](providers.md#native-provider-commands) to
+    its canonical request before adapter translation and its coordinator-owned
+    String result. Providers
     bound to `omp` templates keep the earlier rendering (`legacy`). A
     `provider_result_missing` failure carries the head of the provider's
     stdout in its error text. The original through-2.34 flat prompt comparison

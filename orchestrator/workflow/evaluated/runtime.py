@@ -442,7 +442,7 @@ def prepare_effect(
             workspace=workspace, workspace_files=workspace_files, site_classes=site_classes, reader=reader,
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views,
             observer_input=observer_input))
-    _check_two_turn(provider_executor, node, identity)     # before the cap: its refusal names the fix that works
+    _check_provider_delivery(provider_executor, node, identity)     # before the cap: name the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
     snapshot_before(authority, snapshot, node, identity, workspace)
     if baseline is not None and node.get("repeat") == "never":
@@ -494,9 +494,13 @@ def _check_session_source(executor, node, policy, identity) -> None:
         raise effect_inputs._PreflightRefusal(exc.code, f"{identity}: {exc}", identity=identity) from exc
 
 
-def _check_two_turn(executor, node, identity) -> None:
-    """A two-turn call needs a template with resumable session support, looked up as it will be launched; refused
-    before `started`, with no fallback to one turn (two-turn design D2)."""
+def _check_provider_delivery(executor, node, identity) -> None:
+    """Check the actual launch template before `started`, including on resume or retry."""
+    if node["class"] == "provider" and (command := node["prompt"].get("slash_command")):
+        try:
+            executor.registry.slash_preflight(node["provider"], command)
+        except ProviderSessionRefusal as exc:
+            raise effect_inputs._PreflightRefusal(exc.code, f"{identity}: {exc}", identity=identity) from exc
     if is_two_turn(node) and not two_turn_capable(executor.registry.get(node["provider"])):
         raise effect_inputs._PreflightRefusal("provider_two_turn_unsupported",
             f"{identity}: template {node['provider']!r} has no session support with a resume command that a "
@@ -648,7 +652,7 @@ def _validate_attempt_outcome(attempt, outcome):
             workspace_files=attempt.workspace_files, result_path=outcome.result_path)
     else:
         result, digest = provider_result(attempt.node, attempt.resolved, attempt.attempt_files,
-            attempt.workspace_files, outcome.result_path,
+            attempt.workspace_files, outcome.result_path, slash_text=outcome.slash_text,
             transport=provider_transport(attempt.provider_executor, attempt.node))
     return result, digest, None, None
 

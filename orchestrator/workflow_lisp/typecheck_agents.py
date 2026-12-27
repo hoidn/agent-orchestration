@@ -10,15 +10,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from orchestrator.contracts.provider_slash import is_provider_slash_command
+
 from .effects import UsesProviderEffect, effect_summary_from_direct, merge_effect_summaries
 from .expressions import (
     AgentExpr,
+    EnumMemberExpr,
     ExprNode,
     FieldAccessExpr,
     LiteralExpr,
     NameExpr,
     ProcedureCallExpr,
     ProviderResultExpr,
+    ProviderSlashCommand,
 )
 from .prompts import PromptApplicationExpr, literal_prompt_application
 from .prompt_values import PROMPT_PARAMETER_RETURNS
@@ -29,6 +33,23 @@ from .typecheck_effects import _extern_operand_name, typecheck_expected_extern_o
 
 AGENT_TYPE = PrimitiveTypeRef(name="Agent")
 _STRING_TYPE = PrimitiveTypeRef(name="String")
+
+
+def callable_slash_prompt(expr: ProcedureCallExpr, *, context) -> ProviderSlashCommand | None:
+    """Recover a bare token from the positional call while honoring lexical operands."""
+    if not expr.args:
+        return None
+    operand = expr.args[0]
+    externs = getattr(context.extern_environment, "bindings_by_name", {})
+    if isinstance(operand, NameExpr) and operand.name not in context.value_env and operand.name not in externs:
+        token = operand.name
+    elif isinstance(operand, EnumMemberExpr):
+        token = f"{operand.enum_name}.{operand.member_name}"
+    else:
+        return None
+    if not token.startswith("/") or token == "/":
+        return None
+    return ProviderSlashCommand(token, operand.span, operand.form_path, operand.expansion_stack)
 
 
 def callable_provider_application(expr: ProcedureCallExpr, *, context) -> ProviderResultExpr | None:
@@ -50,6 +71,47 @@ def callable_provider_application(expr: ProcedureCallExpr, *, context) -> Provid
         name not in context.value_env and isinstance(provider_binding, ProviderExtern)
     ):
         return None
+    slash = callable_slash_prompt(expr, context=context)
+    if slash is not None:
+        prompt, return_spec = _check_callable_slash(expr, slash, is_agent=value_type == AGENT_TYPE)
+        inputs = expr.args[1:]
+    else:
+        prompt, return_spec = _callable_prompt(expr, context=context)
+        inputs = ()
+    return ProviderResultExpr(
+        provider=NameExpr(
+            name=name,
+            span=expr.authored_callee_span or expr.span,
+            form_path=expr.form_path,
+            expansion_stack=expr.expansion_stack,
+        ),
+        prompt=prompt,
+        inputs=inputs,
+        span=expr.span,
+        form_path=expr.form_path,
+        expansion_stack=expr.expansion_stack,
+        return_spec=return_spec,
+    )
+
+
+def _check_callable_slash(
+    expr: ProcedureCallExpr, slash: ProviderSlashCommand, *, is_agent: bool,
+) -> tuple[ProviderSlashCommand, ReturnSpec]:
+    def refuse(code, message, source, *, span=None):
+        raise_error(message, code=code, span=span or source.span, form_path=source.form_path,
+                    expansion_stack=source.expansion_stack)
+
+    if not is_provider_slash_command(slash.command):
+        refuse("provider_slash_command_invalid", f"invalid provider slash command `{slash.command}`", slash)
+    if is_agent:
+        refuse("provider_slash_provider_invalid", "a slash command requires a Provider operator", expr,
+               span=expr.authored_callee_span)
+    if len(expr.args) > 2:
+        refuse("provider_slash_arity_invalid", "a provider slash command takes at most one String argument", expr.args[2])
+    return slash, ReturnSpec(type_name="String", guidance=None, span=expr.span)
+
+
+def _callable_prompt(expr: ProcedureCallExpr, *, context) -> tuple[ExprNode | PromptApplicationExpr, ReturnSpec]:
     if len(expr.args) != 1:
         raise_error(
             "a callable provider or agent requires exactly one prompt",
@@ -67,20 +129,7 @@ def callable_provider_application(expr: ProcedureCallExpr, *, context) -> Provid
         return_spec = ReturnSpec(type_name=PROMPT_PARAMETER_RETURNS, guidance=None, span=prompt.span)
     else:
         return_spec = ReturnSpec(type_name="String", guidance=None, span=expr.span)
-    return ProviderResultExpr(
-        provider=NameExpr(
-            name=name,
-            span=expr.authored_callee_span or expr.span,
-            form_path=expr.form_path,
-            expansion_stack=expr.expansion_stack,
-        ),
-        prompt=prompt,
-        inputs=(),
-        span=expr.span,
-        form_path=expr.form_path,
-        expansion_stack=expr.expansion_stack,
-        return_spec=return_spec,
-    )
+    return prompt, return_spec
 
 
 def typecheck_agent_expr(expr: AgentExpr, *, context, recurse, typed_factory):

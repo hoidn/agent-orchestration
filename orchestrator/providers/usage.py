@@ -69,6 +69,11 @@ _AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value
 _PI = ProviderSessionMetadataMode.PI_JSON_STDOUT.value
 
 
+def is_codex_review(metadata_mode: str | None, slash_command: str | None) -> bool:
+    """The outer Codex turn's usage omits the review task, even when the task ran tools."""
+    return metadata_mode == _CODEX and slash_command == "/review"
+
+
 class _Malformed(ValueError):
     pass
 

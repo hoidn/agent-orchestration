@@ -44,6 +44,16 @@ own phased commit, settlement and whole-visit recovery. The rendering selector
 and authored phased-delivery policy are separate choices; this design does not
 supply phased admission or its retry policy.
 
+## Native provider commands at target 2.40
+
+The [provider contract](../../specs/providers.md#native-provider-commands)
+defines native command delivery. The coordinator exclusively publishes the
+verified terminal reply as a JSON String at the ordinary result path and
+validates those bytes. [Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235)
+owns the attempt files. [State](../../specs/state.md#memo-records) pins
+`slash/1` and the canonical command line for replay. The file renderers
+and their legacy replay rules below apply to prompt-driven calls.
+
 ## Summary
 
 Every ordinary file-transport provider call on the evaluated route delivers
@@ -360,10 +370,11 @@ must-exist checks keep their diagnostics.
   providers must create it; OMP's parent exclusively creates it from successful
   normalized transport output. Raw stdout, stderr and an ordinary provider's
   reply cannot substitute for the file. Existing or provider-planted leaves
-  are never overwritten or accepted by OMP materialization. Phased candidates
-  follow the separate publication contract above; the evaluated memo owns
-  committed reuse.
-- The contract block is appended exactly once (`specs/providers.md`).
+  are never overwritten or accepted by OMP materialization. Phased candidates and
+  [native commands](#native-provider-commands-at-target-240) follow their
+  respective publication contracts. The evaluated memo owns committed reuse.
+- Prompt-driven calls append the contract block exactly once
+  (`specs/providers.md`).
 - A committed effect is reused on resume if and only if its recorded input
   parts equal the recomputed ones, with the recomputation using the recorded
   `delivery`; a rendering change alone never diverges a committed effect.

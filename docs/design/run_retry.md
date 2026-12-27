@@ -318,9 +318,10 @@ under two values; a run failed under `--max-retries 0` and resumed under `2`).
 
 ### RT3. What is retried
 
-Only an attempt of an effect of class `provider` (a `provider-result` call that is neither
-phased nor on an agent), and only when its `failed` row's code is `provider_exit_nonzero` or
-`provider_timeout`. These are the failures of the launch itself: the CLI's process ended
+Only effects of class `provider` are eligible, including
+[native commands](../../specs/providers.md#native-provider-commands).
+The `failed` row's code must be `provider_exit_nonzero` or `provider_timeout`.
+These are failures of the launch itself. The CLI's process ended
 non-zero, its stream ended in an error marker or failed its transport check, or it ran past
 `:timeout-sec`. Test: plan Tasks 1 and 2.
 
@@ -329,6 +330,7 @@ non-zero, its stream ended in an error marker or failed its transport check, or 
 | Never retried | Why | What happens |
 | --- | --- | --- |
 | A refusal before `started` (`provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, an output-slot collision, an unreadable prompt source, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`) | No attempt exists; the cause is the program, its inputs or the invocation | As today: the refusal's line and its recovery lines |
+| `provider_slash_unsupported` or `provider_slash_result_invalid` | Dispatch is unsupported or the coordinator cannot publish a verified reply | The attempt stands |
 | `provider_preparation_failed` | Nothing was dispatched: a template or parameter error, or an `agy` fork step that failed | As today |
 | A contract failure: `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection` | The call ran to its end and was paid in full; the agent answered wrongly. See below | As today |
 | A call that declares it must not repeat (`repeat: never`: a `:continue-session` call) | A second attempt would append to a person's conversation twice; `resume` refuses it too (`lexical_restore_pending_effect_unsafe`) | As today |
@@ -348,6 +350,7 @@ program:
 | Delivery | Correction inside the attempt | Not covered |
 | --- | --- | --- |
 | composed (the default) | None | Everything: a missing or invalid result fails the attempt |
+| Native provider command | None | One terminal reply supplies the `String` |
 | `:delivery :two-turn` | One launch in the same session with the validator's code and message, then the contract again | A result still invalid after it; an agent turn; `:continue-session` |
 | `:delivery :phased` | Up to `:materialization-attempts` submissions (1 to 3, default 2) | Any template but the interactive `codex`; a parallel map |
 | agent turn | None; `resume` refuses a turn that closed `agent_turn_result_invalid` | Everything |
@@ -421,8 +424,8 @@ What must differ: `resume` is typed by a person after the fact; a retry happens 
 looking. So **a retry is not scheduled while a process of the failed attempt may be alive**.
 Before the `failed` row is written the runtime applies the scan `resume` uses for a pending
 attempt (run visibility P2, `attempt_processes`) to the failed attempt's directory. If a live
-process carries that attempt's result locator, or the platform cannot read process environments,
-the failure stands without a retry. The executor has already ended the call's own process group
+process carries the [attempt locator](../../specs/cli.md#resume-preflight-precedence),
+or the platform cannot read process environments, the failure stands without a retry. The executor has already ended the call's own process group
 on every failure path (P1); the scan finds a descendant that left the group. Test: plan Task 2.
 
 ### RT8. The bound and the delay

@@ -59,7 +59,7 @@ is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that
   `orchestrator/providers/control.py`); `main` in `orchestrator/cli/main.py` returns 128
   plus the signal number (130 for Ctrl-C) after one `resume` line, in a serial step and in
   a parallel map alike. A timeout ends the call's group. `resume` and `invalidate` refuse
-  `resume_attempt_process_alive` while a process carrying a pending attempt's result
+  `resume_attempt_process_alive` while a process carrying a pending attempt's
   locator is alive (`refuse_live_attempts` in
   `orchestrator/workflow/evaluated/resume_prefix.py`, over `attempt_processes` in
   `orchestrator/workflow/evaluated/attempt_processes.py`). Both skip a pending agent turn,
@@ -184,8 +184,10 @@ one optional key, `call`, to each row the replay reaches:
 | Field | Present for | Source |
 | --- | --- | --- |
 | `source` | every reached row | the checked node's source span |
-| `provider`, `prompt` | provider rows | the node's template id and prompt asset |
-| `policy` (`model`, `effort`, `timeout_sec`) | provider rows that set them | the evaluated operands |
+| `provider` | provider rows | the node's template id |
+| `prompt` | calls with a prompt asset | the checked path |
+| `slash_command` | [native commands](../../specs/providers.md#native-provider-commands) | the checked token alone, without the evaluated argument |
+| `policy` | provider rows that set [visible call policies](../../specs/cli.md#evaluated-readers) | the evaluated operands |
 | `command` | command rows | the command boundary name |
 | `workspace` | rows launched outside the run workspace | the launch directory |
 | `files` | committed rows | the path-typed leaves of the committed value |
@@ -256,8 +258,13 @@ usage transport lookup. `<name>_plain` names the unmetered command explicitly.
   change. A run recorded before the change resumes unchanged; its new attempts are metered.
 - `<name>_metered` keeps its meaning.
 - Under metering the console shows decoded assistant text, and `stdout.txt` holds the raw
-  transport stream. The result is unaffected: it is read from `result.json`.
-- Unreadable transport never fails a call; usage is then `unknown`.
+  transport stream. For ordinary file delivery, the validator reads the provider's
+  `result.json`. For a [native provider command](../../specs/providers.md#native-provider-commands),
+  the coordinator creates that result from the verified terminal reply.
+- For ordinary file delivery, unreadable transport alone leaves usage unknown
+  for Claude, Codex and `agy`. Native commands require a verified terminal
+  reply. [Pi](../../specs/providers.md#pi-transport-and-sessions) also requires
+  valid transport evidence of session identity and settlement for success.
 
 Rejected: flipping the built-in templates themselves. The plain command is part of the
 agent-session pin, so a run with an allocated agent would refuse with
@@ -273,7 +280,9 @@ price table shows its tokens and model with cost `unknown`, and a spend cap refu
 `model_unpriced`, as today. No price is invented. Prices come only from a vendor's public
 price page read on a recorded date. A `--price-table` option on `run` and `resume` (as
 `report` has) would let a run cap an unpriced model; it is future work and not part of
-this design.
+this design. Codex `/review` reports partial usage and refuses
+`--max-cost-usd`, as specified under
+[native provider commands](../../specs/providers.md#native-provider-commands).
 
 ## Liveness
 
@@ -313,13 +322,13 @@ signal to the process.
 A run-reference child is a separate run with its own handlers; a signal sent only to the
 parent process is not forwarded to it.
 
-**P2. `resume` does not start an attempt beside a live one.** The runtime can already
-tell whether a live process carries a result locator of a run: it scans process
-environments for the run's `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, which survives the leader's
-exit and is safe against process-id reuse (`run_process_alive`, used by `resume
---accept-changes` and specified in `specs/cli.md`). P2 narrows that check to the attempt:
-before `resume` dispatches a new attempt for an effect whose previous attempt did not end,
-it looks for a live process carrying that attempt's locator. If one exists, `resume`
+**P2. `resume` checks for a surviving attempt process before dispatch.**
+The runtime scans same-user process environments for the attempt's
+`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` or, for a native command,
+`ORCHESTRATOR_ATTEMPT_PROMPT_PATH`. A descendant can retain its locator after
+the leader exits. The [CLI contract](../../specs/cli.md#resume-preflight-precedence)
+defines the scan and its limits. If the scan finds a live process carrying
+that attempt's locator, `resume`
 refuses, names the process ids, prints the command that stops them and writes nothing. It
 does not stop them itself. No new record file is needed. A pending phased provider attempt is
 ended by its own exact-attempt cleanup when `resume` reaches it, so `resume` does not refuse for
@@ -342,8 +351,9 @@ alike.
 
 **E2. Missing prompt files and unknown templates fail before the first call.** `run`
 checks before its first call, and `run --dry-run` checks, that every prompt asset file
-exists and every provider template name resolves. Only existence is checked; a prompt's
-content stays editable during a run.
+exists and every provider template name resolves. A prompt's content stays editable
+during a run. For [native commands](../../specs/providers.md#native-provider-commands)
+both check the dispatch route. The CLI resolves installed skills at launch.
 
 **E3. A run ends with one summary line** on stderr: outcome (completed, failed,
 interrupted or waiting), elapsed time, run root. The
