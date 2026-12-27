@@ -763,6 +763,7 @@ class ParallelCoordinator:
         if token not in self.items or not self.frontiers:
             return frozenset()
         # Prefix discovery proved reachability. Registration proves these items are in the current parallel extent.
+        # Pending starts may span writer lifetimes. Only the current worker pool proves and enforces its item limit.
         return frozenset(identity for identity in self.frontiers if any(
             pattern.fullmatch(identity) for item in self.items.values() for pattern, _ in item.sites))
 
