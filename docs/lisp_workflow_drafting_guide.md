@@ -3814,6 +3814,55 @@ check the [capability matrix](capability_status_matrix.md) before choosing
 a provider. The [observation form](#observe-a-call-or-sequential-task)
 has its own source and reviewer requirements.
 
+### 17.5 Questions and steering
+
+Use `with-lead` when a worker may need advice from an agent in the
+enclosing workflow. The workflow still decides what runs. Put `expose`
+around one call in a named branch when that lead may also steer it.
+You can omit `expose` and still receive questions. To converse with a lead yourself,
+include an ordinary call to that lead before the group. The example below
+uses a responder only.
+
+This example uses a Pi lead and a Codex worker. Use a trusted Linux
+host with the [managed process restriction](../specs/security.md#restricted-managed-provider-processes)
+and [supported provider profiles](../specs/providers.md#managed-restricted-turns-target-240).
+Run these commands in an empty directory with ORC installed. The last
+command checks the workflow and provider configuration without launching
+either model.
+
+```bash
+echo '{"responder":"pi","worker":"codex"}' > providers.json
+cat > live.orc <<'ORC'
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule live) (export run)
+  (defprompt draft (:fills) -> String
+    "Ask via orc_ask whether to add a heading. Use question ID pick and options yes and no. The editor prefers yes. Return the chosen option.")
+  (defworkflow run () -> String
+    (let* ((lead (agent responder :model "gpt-6-luna" :effort "low")))
+      (with-lead lead
+        (parallel
+          ((article
+             (expose
+               (provider-result worker :model "gpt-6-luna" :effort "low"
+                                :prompt (draft) :timeout-sec 120))))
+          article)))))
+ORC
+python -m orchestrator run live.orc --source-root . --max-retries 0 --dry-run
+```
+
+To run it, repeat the last command without `--dry-run`. This uses your
+provider accounts. A lead may use ordinary program turns and
+additional turns to answer questions. Each counts toward usage. Only a
+structured `orc_ask` request opens a question. A worker can also finish without
+asking. A permission request never goes to an agent for approval.
+
+The nearest enclosing lead can answer or pass. Passing a question
+outward leaves steering with the original lead. Only the selected
+attempt may receive a steer. A retry has a new key. Give a lead access
+only to branches whose information it can share.
+To intervene from a second terminal, see
+[answer a live question](workflow_monitoring.md#answer-a-live-question).
+
 ## 18. Effects
 
 Procedural abstraction must not hide effects.

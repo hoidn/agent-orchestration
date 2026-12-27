@@ -3060,6 +3060,15 @@ establish simultaneous execution. Use the [command recipe](../lisp_workflow_draf
 for a complete example. [Observation](../../specs/dsl.md#one-call-observation-target-240)
 uses a different group version with a continuing reviewer.
 
+When a branch has a [scoped lead](live_workflow_interaction.md),
+the same coordinator services questions and new conversation turns.
+It reserves responder capacity, records intent before delivery and
+joins only after native receipts and owned service turns settle.
+A new attempt cannot inherit the previous attempt's steering rights.
+See the [live journal](../../specs/state.md#live-interaction-journal-target-240)
+for replay and the [provider profiles](../../specs/providers.md#managed-restricted-turns-target-240)
+for access limits.
+
 The owner selected target **2.37** for Phase 5 parallel map on 2026-10-12.
 Target 2.37 registration and checked `par-map` construction/read-back are
 qualified ([bounded record](../reports/2026-10-07-evaluated-execution-phase-5-closeout.md#task-1c--checked-compilation-and-read-back)).

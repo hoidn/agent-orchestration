@@ -103,8 +103,8 @@ to the author's progress. The tester can ask the lead a question, but the
 timer cannot direct the tester.
 
 ```lisp
-(let* ((lead     (agent providers.codex))
-       (reviewer (agent providers.codex)))
+(let* ((lead     (agent responder :model "gpt-6-luna" :effort "low"))
+       (reviewer (agent reviewer-pi :model "gpt-6-luna" :effort "low")))
   (with-lead lead
     (let* ((brief (lead (scope-change))))
       (parallel
@@ -117,7 +117,11 @@ timer cannot direct the tester.
         (summarize draft checks)))))
 ```
 
-Here `author` and `tester` are provider bindings with distinct workspaces.
+This fragment assumes a Pi lead and a separate restricted Pi reviewer.
+The author and tester use Codex bindings with distinct workspaces.
+Check [adapter support](../../capability_status_matrix.md) for each
+action. For an example without a timer or skill invocation, see
+[questions and steering](../../lisp_workflow_drafting_guide.md#175-questions-and-steering).
 The prompts declare checked strings and `summarize` is pure.
 The lead's first call produces the brief. The lead remains available after
 that call commits. If the lead subsequently answers the tester, the brief

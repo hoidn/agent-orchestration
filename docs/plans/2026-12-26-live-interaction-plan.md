@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Examples are prospective. Today use [serial host input](../lisp_workflow_drafting_guide.md#durable-host-input) or [one-call observation](../../specs/dsl.md#one-call-observation-target-240).
+- The [headless recipe](../lisp_workflow_drafting_guide.md#175-questions-and-steering) covers the admitted profiles. Keep [durable host input](../lisp_workflow_drafting_guide.md#durable-host-input) and [one-call observation](../../specs/dsl.md#one-call-observation-target-240) separate.
 - Additive at 2.40 only with unchanged accepted program meaning, identity and replay. Keep version 1 observation, batch and ordinary chat intact. Use explicit result contracts independently of L5.
 - L2 owns navigation, L3 timers and L4 edits. None is needed for L1. Dynamic routes make responders harder to infer from helper source, so report them per call.
 - Work from the repository root. Install stand-ins and use `closed_path(...)` from `tests/agent_session_shims.py` for all provider subprocesses. No real providers or spend.

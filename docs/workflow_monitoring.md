@@ -11,9 +11,10 @@ and continue it, see the lifecycle guide's
 
 ## Watch A Running Run
 
-Every view below is read-only; the run's memo is the only authority
-([CLI readers](../specs/cli.md#evaluated-readers)). Three items act on a call:
-`orchestrator message`, the dashboard's message form under `--write`, and
+The [readers](../specs/cli.md#evaluated-readers) inspect the run journal.
+Use [live answers](#answer-a-live-question) for a managed question.
+For ordinary calls the available controls depend on the launch mode.
+They include `orchestrator message`, the dashboard under `--write` and
 the browser terminal.
 
 - **The console.** `run` and `resume` stream each provider call's output to
@@ -226,7 +227,68 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 [attempt directories](../specs/state.md#attempt-directories) and the
 [display contract](../specs/observability.md).
 
+## Answer a live question
+
+For a [managed workflow](lisp_workflow_drafting_guide.md#175-questions-and-steering)
+use a second terminal in the launch workspace on the same trusted Linux
+host, as the run owner. Launch with the default chat setting. The
+`--no-chat` flag disables human input and `--chat` is incompatible with
+managed turns. The writer must still be running. Run IDs come from the
+launch output.
+
+```bash
+python -m orchestrator report --run-id RUN --format json
+```
+
+For a custom runs directory pass `--runs-root DIR` to `report` and
+`--state-dir DIR` to `live` and `resume`. Use the same workspace for each.
+
+Read `run.live.requests`. Match its `target` to a `run.live.turns` key
+and check the branch, attempt, route and deadline. Use the current
+request's `key` if `actions` includes `answer`. A question ID such as
+`pick` can occur in several requests. Reply to every question exactly
+once. Copy option IDs literally from JSON unless free text is allowed.
+An ID or option shown as `null` was withheld. Never submit it as an
+answer. For a single question named `pick` with an option named `no`,
+replace `RUN` and `KEY` with the run ID and request key.
+
+```bash
+printf '%s\n' '{"variant":"Answer","answers":[{"id":"pick","value":"no"}]}' |
+  python -m orchestrator live answer RUN KEY --stdin
+```
+
+The first accepted answer wins. Exit status 0 means the writer accepted
+the command. A fresh report shows `acknowledged` on a request or steer
+when the adapter confirms delivery. The lead can win while you type. On a handoff, a retry or a writer restart,
+refresh the report and check the destination again. Never repeat a
+command when delivery is unknown.
+
+For a suggestion to the current call, copy the key from an eligible
+`run.live.turns` entry. For a separate conversation after the lead's
+first ordinary turn, use the key of an idle lead in `run.live.scopes`.
+Each conversation turn uses the provider account. These are separate
+actions and have different keys.
+
+```bash
+printf '%s' 'Keep the draft under one page.' |
+  python -m orchestrator live steer RUN TURN_KEY --stdin
+printf '%s' 'Which parts of the draft still need review?' |
+  python -m orchestrator live converse RUN SCOPE_KEY --stdin
+```
+
+When an action is unavailable, check `write_exclusion` and
+`run.live.recovery`. If the writer exits, inspect the report, then use
+`python -m orchestrator resume RUN` when recovery is available.
+If a delivery cannot be established, a dependent step cannot run.
+Review prior effects before starting a fresh run. A message, dashboard
+chat or browser terminal cannot answer a managed question. Use
+[durable host input](lisp_workflow_drafting_guide.md#durable-host-input)
+for workflow pauses and keep permission decisions with a human.
+
 ## Type Into A Live Call
+
+For managed turns, use [the live controls](#answer-a-live-question).
+The terminal instructions below apply to ordinary chat-enabled calls.
 
 Pi's TUI task uses a pinned native session and the bundled lifecycle extension.
 Detach writable clients to release the task; switching sessions or navigating its

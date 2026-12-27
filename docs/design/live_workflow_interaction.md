@@ -1,6 +1,6 @@
 # Scoped questions and directed steering
 
-**Partial · L1.** The [architecture](../superpowers/specs/2026-12-26-live-workflows-design.md)
+**Scoped interaction · L1.** The [architecture](../superpowers/specs/2026-12-26-live-workflows-design.md)
 sets the division of responsibility. A lead can answer and steer. The
 program selects the work. This document owns the routing, concurrency
 and delivery rules used by [sessions](live_workflow_sessions.md),
@@ -9,11 +9,12 @@ The [roadmap](../plans/2026-12-26-live-workflows-roadmap.md) and
 [interaction plan](../plans/2026-12-26-live-interaction-plan.md) describe delivery.
 The [checked forms](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) and
 [journal](../../specs/state.md#live-interaction-journal-target-240) define the scope and turn identities.
-The example illustrates routing. Check [adapter availability](../capability_status_matrix.md)
-before using a provider as a lead.
+For a runnable example, see [questions and steering](../lisp_workflow_drafting_guide.md#175-questions-and-steering)
+and check [adapter availability](../capability_status_matrix.md).
+The fragment illustrates the lexical route.
 
 ```lisp
-(let* ((lead (agent providers.codex)))
+(let* ((lead (agent responder :model "gpt-6-luna" :effort "low")))
   (with-lead lead
     (let* ((brief (lead (scope-change))))
       (parallel
@@ -135,7 +136,7 @@ continuation still follows the blocking agent recovery rules.
 | Converse | Operator selects an idle lead in scope and its expected predecessor | Separate metered agent turn, preserving earlier values |
 
 Use the earlier of the owner call deadline and a finite interaction limit
-(proposed default 5 minutes). Divide remaining time across the remaining
+(five minutes). Divide remaining time across the remaining
 lead candidates and the human, reserving the last share for human input.
 At the final deadline cancel the unanswered call with a reason. A human
 may answer at any time before the first valid settlement. Validate the
