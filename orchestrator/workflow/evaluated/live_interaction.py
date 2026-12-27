@@ -230,8 +230,8 @@ class LiveWriter:
             raise MemoError('memo_inconsistent', 'saved scope differs from its checked allocation or profile')
         self.scopes[scope] = reference
 
-    def leave_scope(self, scope):
-        if scope not in self.snapshot().live.scope_closes:
+    def leave_scope(self, scope, completed):
+        if completed and scope not in self.snapshot().live.scope_closes:
             self.append(dict(record='live_scope_closed', scope=scope))
         reference = self.scopes.pop(scope)
         self.routes.expire_queued_operator(scope, reference.json_value()['identity'])
