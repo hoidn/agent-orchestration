@@ -1,5 +1,6 @@
 """Volatile edit proposals across the real terminal, writer and scheduler."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict
 import json
@@ -319,6 +320,74 @@ def test_forged_holds_and_confirmations_do_not_take_over(tmp_path, monkeypatch):
             assert request("status")["token"] == final["token"]
             assert request("cancel")["state"] == "cancelled"
         finished(proc)
+    assert not any(row["record"] == "rebased" for row in rows(run))
+
+
+@pytest.mark.parametrize(("end", "stalled"), [("stale", False), ("cancelled", False), ("stale", True)])
+def test_next_edit_owner_can_attach_during_terminal_send_cleanup(tmp_path, monkeypatch, end, stalled):
+    args = _serial(tmp_path, monkeypatch)
+    if stalled:
+        (tmp_path / "stall-cleanup").touch()
+    hook = '''
+from pathlib import Path
+from threading import Thread
+from tests.test_live_cli import wait
+from orchestrator.workflow.evaluated import live_control
+
+send = live_control._send
+def gate(client, response):
+    if response.get("nonce") == "first" and response.get("state") in {"stale", "cancelled"}:
+        Path("terminal-ready").touch()
+        wait(Path("send-terminal").is_file)
+        send(client, response)
+        Path("terminal-sent").touch()
+        wait(Path("release-cleanup").is_file)
+    else:
+        send(client, response)
+live_control._send = gate
+
+join = Thread.join
+def release_join(thread, *args, **kwargs):
+    if (thread.name == "live-edit-owner" and Path("first-detached").exists()
+            and not Path("stall-cleanup").exists()):
+        Path("release-cleanup").touch()
+    return join(thread, *args, **kwargs)
+Thread.join = release_join
+'''
+    with _launch_hook(tmp_path, args, hook) as proc, ThreadPoolExecutor(1) as pool:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "calls.log").is_file)
+        generation, selection = _selection(tmp_path, run)
+        try:
+            with closing(WorkspaceFiles(run)) as files, live_control._connected(files) as (connection, pid):
+                def first(action, target="", payload=""):
+                    command = live_control.Control(generation, "first", action, target, payload)
+                    return live_control._call(connection, files, pid, edit=asdict(command))
+
+                if end == "cancelled":
+                    assert first("hold", selection, '"replacement"')["state"] == "draining"
+                    prior = pool.submit(first, "cancel")
+                else:
+                    prior = pool.submit(first, "hold", "sel-" + "0" * 64, '"replacement"')
+                try:
+                    wait((tmp_path / "terminal-ready").is_file)
+                    connection.shutdown(socket.SHUT_WR)
+                    with live_control.edit_client(run, generation, "competing") as competing:
+                        assert competing("hold", selection, '"other"')["state"] == "busy"
+                finally:
+                    (tmp_path / "send-terminal").touch()
+                assert prior.result(timeout=6)["state"] == end
+            wait((tmp_path / "terminal-sent").is_file)
+            (tmp_path / "first-detached").touch()
+            with live_control.edit_client(run, generation, "second") as second:
+                assert second("hold", selection, '"another"')["state"] == ("busy" if stalled else "draining")
+                if not stalled:
+                    assert second("cancel")["state"] == "cancelled"
+        finally:
+            (tmp_path / "release-cleanup").touch()
+            (tmp_path / "release").touch()
+        finished(proc)
+    assert len((tmp_path / "calls.log").read_text().splitlines()) == 2
     assert not any(row["record"] == "rebased" for row in rows(run))
 
 

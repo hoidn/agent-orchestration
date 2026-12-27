@@ -220,11 +220,19 @@ class _EditPeer:
     def __init__(self, connection):
         self.closed = Event()
         self.retired = Event()
+        self.terminal = Event()
         self.poll = select.poll()
         self.poll.register(connection, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
+        self.hangup = select.poll()
+        self.hangup.register(connection, select.POLLHUP)
 
     def disconnected(self):
         return self.closed.is_set() or bool(self.poll.poll(0))
+
+    def can_reap(self):
+        # A half-close can still read the terminal frame. Poll independently of the writer.
+        hung_up = self.terminal.is_set() and any(events & select.POLLHUP for _, events in self.hangup.poll(0))
+        return hung_up or self.closed.is_set()
 
 
 def _valid(command, *, selection=False):
@@ -279,6 +287,7 @@ class Listener:
         self.closing = Event()
         self.edit_socket = None
         self.edit_thread = None
+        self.edit_peer = None
         self.hold = None
         if editable:
             from .live_edit import Hold
@@ -346,24 +355,36 @@ class Listener:
             result = dict(nonce=command.nonce, state="denied")
         elif command.generation != self.generation:
             result = dict(nonce=command.nonce, state="stale")
-        elif self.edit_thread is not None and self.edit_thread.is_alive():
+        elif self._edit_busy():
             result = dict(nonce=command.nonce, state="busy")
         else:
             self.edit_socket = client
-            self.edit_thread = Thread(target=self._edit_session, args=(client, packet, command, _EditPeer(client)),
+            self.edit_peer = _EditPeer(client)
+            self.edit_thread = Thread(target=self._edit_session, args=(client, packet, command, self.edit_peer),
                                       name="live-edit-owner", daemon=True)
             self.edit_thread.start()
             return True
         _send(client, dict(challenge=packet["challenge"], **result))
         return False
 
+    def _edit_busy(self):
+        thread = self.edit_thread
+        if thread is None or not thread.is_alive():
+            return False
+        if self.edit_peer.can_reap():
+            thread.join(_FRAME_TIMEOUT)
+        return thread.is_alive()
+
     def _edit_session(self, client, packet, command, peer):
         with client:
             try:
                 while not self.closing.is_set():
                     result = self._dispatch(_EditMessage(command, peer))
+                    terminal = result.get("state") not in {"draining", "checking", "preview", "confirming"}
+                    if terminal:
+                        peer.terminal.set()
                     _send(client, dict(challenge=packet["challenge"], **result))
-                    if result.get("state") not in {"draining", "checking", "preview", "confirming"}:
+                    if terminal:
                         return
                     if not self._wait_for_edit_frame(client, peer):
                         return
