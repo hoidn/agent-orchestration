@@ -18,7 +18,7 @@ from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
-from .live_sessions import _inspection, _project_history, _redact_exchange, _select
+from .live_sessions import _inspection, _project_history, _redact_display, _select
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,9 +367,12 @@ class _Targets:
 
 
 def _question(item, private):
-    return dict(id=_redact_exchange(item["id"], private), prompt=_redact_exchange(item["prompt"], private),
-                options=[_redact_exchange(option, private) for option in item["options"]],
-                free_text=item["free_text"])
+    def choice(value):
+        # A substituted display string could itself name another valid choice.
+        return value if _redact_display(value, private) == value else None
+
+    return dict(id=choice(item["id"]), prompt=_redact_display(item["prompt"], private),
+                options=[choice(option) for option in item["options"]], free_text=item["free_text"])
 
 
 def _exclusion(active, generation, chat, row):

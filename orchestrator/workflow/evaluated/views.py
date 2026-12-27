@@ -414,8 +414,12 @@ def _update_effect_row(target, row, snapshot):
     if kind == "committed":
         active = snapshot.active_commits.get(row["identity"])
         target.update(status="completed" if active is not None else "invalidated",
-                      effect_class=row["effect_class"], value=row["value"], output=row["value"],
-                      completed_at=_timestamp(row["time"]), result_digest=row["result_digest"])
+                      effect_class=row["effect_class"], completed_at=_timestamp(row["time"]),
+                      result_digest=row["result_digest"])
+        reservation = snapshot.live.turns.get((row["identity"], row["attempt"]))
+        anchor = reservation.data["anchor"] if reservation is not None else None
+        if anchor is None or "request_id" not in anchor:
+            target.update(value=row["value"], output=row["value"])
         target["duration_ms"] = int((row["time"] - snapshot.latest_starts[row["identity"]].data["time"]) * 1000)
         if (row["identity"], row["attempt"]) in snapshot.unsettled_coordinators:
             target["status"] = "settling"

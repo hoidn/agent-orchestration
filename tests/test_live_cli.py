@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -96,10 +97,14 @@ def finished(proc):
     assert proc.returncode == 0, stderr
 
 
-def report(root, run):
-    result = cli(root, "report", "--run-id", run.name, "--format", "json")
+def full_report(root, run):
+    result = cli(root, "report", "--run-id", run.name, "--format", "json", "--runs-root", os.path.relpath(run.parent, root))
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)["run"]
+    return json.loads(result.stdout)
+
+
+def report(root, run):
+    return full_report(root, run)["run"]
 
 
 def poll(root, run, condition):
@@ -110,7 +115,7 @@ def poll(root, run, condition):
 
 
 def send(root, run, action, key, payload, nonce=None):
-    args = ["live", action, run.name, key, "--stdin"]
+    args = ["live", action, run.name, key, "--stdin", "--state-dir", os.path.relpath(run.parent, root)]
     if nonce:
         args.extend(["--nonce", nonce])
     text = json.dumps(payload) if action == "answer" else payload
@@ -489,3 +494,70 @@ def test_report_omits_credentials_and_native_locators(tmp_path, monkeypatch):
         assert all(value not in visible for value in ("private-fixture", "sk-fake-secret", turn, "call-1"))
         assert submit(run, control).disposition == "won"
         finished(proc)
+
+
+def test_external_state_dir_control(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_sessions import resolve
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    setup(root, monkeypatch, DIRECT)
+    worker(root, requests=["ask"])
+    with launch(root, *ARGS, "--state-dir", "../runs") as proc:
+        run = wait(lambda: next((tmp_path / "runs").iterdir(), None) if (tmp_path / "runs").exists() else None)
+        live = poll(root, run, lambda state: state["requests"] and state["generation"])
+        request, = live["requests"]
+        assert request["actions"] == ["answer"]
+        refused = subprocess.run(command(tmp_path, "live", "answer", run.name, request["key"],
+                                         "--state-dir", "runs", "--stdin"),
+                                 cwd=tmp_path, env=environment(root), input=json.dumps(answer()),
+                                 capture_output=True, text=True, timeout=6)
+        assert refused.returncode == 2 and not refused.stdout
+        assert send(root, run, "answer", request["key"], answer())["disposition"] == "won"
+        finished(proc)
+    turn, = live["turns"]
+    assert resolve(run, turn["selection"], "inspect", workspace=root).identity == turn["activation"]
+
+
+@pytest.mark.parametrize("identifier", ["pick", "a&b"])
+def test_literal_json_choices(tmp_path, monkeypatch, identifier):
+    setup(tmp_path, monkeypatch, DIRECT)
+    data = question(identifier)
+    data["questions"][0]["options"] = ["red&blue", "red&amp;blue", "<green>"]
+    worker(tmp_path, requests=["ask"], arguments=data)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        live = poll(tmp_path, run, lambda state: state["requests"] and state["generation"])
+        request, = live["requests"]
+        choice, = request["questions"]
+        selected = answer(choice["id"], choice["options"][0])
+        assert send(tmp_path, run, "answer", request["key"], selected)["disposition"] == "won"
+        finished(proc)
+    reply, = [row for row in requests(tmp_path) if row["method"] == "reply"]
+    content = json.loads(reply["result"]["contentItems"][0]["text"])
+    assert content["answers"] == answer(identifier, "red&blue")["answers"]
+    assert choice == data["questions"][0]
+
+
+def test_responder_answer_is_private_in_full_report(tmp_path, monkeypatch):
+    body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"
+    setup(tmp_path, monkeypatch, body, count=0, terminal=answer(value="sk-fake-secret"))
+    data = question("pick")
+    data["questions"][0].update(prompt="Choose. token=private-fixture",
+                                 options=["[redacted]", "sk-fake-secret"])
+    worker(tmp_path, requests=["ask"], arguments=data, result="public result")
+    result = cli(tmp_path, *ARGS)
+    assert result.returncode == 0, result.stderr
+    run = run_dir(tmp_path)
+    snapshot = full_report(tmp_path, run)
+    visible = json.dumps(snapshot)
+    assert "private-fixture" not in visible and "sk-fake-secret" not in visible
+    request, = snapshot["run"]["live"]["requests"]
+    assert request["questions"][0]["options"] == ["[redacted]", None]
+    assert request["delivery"] == "acknowledged"
+    assert snapshot["run"]["workflow_outputs"] == "public result"
+    worker_step, = [step for step in snapshot["steps"] if step["effect_class"] == "provider"]
+    assert worker_step["value"] == "public result"
+    responder, = [step for step in snapshot["steps"] if step["effect_class"] == "agent_turn"]
+    assert responder["status"] == "completed" and "value" not in responder
+    replay(tmp_path, run, tmp_path)

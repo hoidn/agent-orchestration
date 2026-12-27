@@ -448,8 +448,10 @@ must resolve to a directory and agree with the recorded result locator and any
 workspace inferred from the run location. For an older run without a result
 locator, the conventional `WORKSPACE/.orchestrate/runs/RUN` layout identifies
 its workspace. An external state directory can leave the original workspace
-ambiguous. In that case the supplied directory serves only as client context
-for the selection key. Without client context the workspace stays unknown.
+ambiguous. With a recorded external result locator, every reader uses the
+same scoped run location and checked header. A supplied workspace is checked
+against that locator separately. For older runs without a locator or an
+inferable workspace, a supplied directory serves as client context for the key.
 Unreadable evaluated authority refuses inspection. Projection grants inspection
 only and never dispatches, resumes or repairs a run.
 
@@ -535,7 +537,9 @@ request ID, raw question evidence or delivery proof.
   advances the route generation and rotates the answer key. Question text
   uses the [exchange display rules](#evaluated-occurrence-history) for
   terminal controls, private identifiers and recognizable sensitive text.
-  A redacted value is a display omission.
+  The JSON report preserves literal safe IDs and options, including `&`
+  and angle brackets. It uses `null` for an omitted ID or option, preserving
+  its position. A display omission cannot serve as an answer.
 - `scopes` lists `key`, the logical `scope` and `agent`, and the expected
   `predecessor` occurrence selection for a lead conversation.
 - `deliveries` lists `target`, `action` and latest checked `disposition`,
@@ -547,5 +551,7 @@ request ID, raw question evidence or delivery proof.
 
 The [CLI](cli.md#managed-live-controls-target-240) rechecks authority when
 the writer dequeues each command. Managed step rows carry `managed: true`.
-They omit legacy message counts and terminal attachments. The dashboard
-can show managed activity and history with read-only access.
+They omit legacy message counts and terminal attachments. A responder
+service step exposes its status and delivery evidence without the raw answer
+or an answer preview. Workflow results retain their checked values. The
+dashboard can show managed activity and history with read-only access.
