@@ -698,3 +698,21 @@ correction under the same limits, isolated setup, subscription and
 stop rules, one managed turn and one explicitly confirmed fork.
 Maximum five dispatches across these three fork checks. Document any
 remaining mismatch and keep an unproven action closed.
+
+**Passed at `329a00e3d` with Pi 1.10.0.** A managed Pi agent in a
+named branch remembered a synthetic word and returned a different
+checked value. The navigator offered the exact eligible closed head.
+Declining launched no fork. After confirmation the verified idle copy
+recalled the word on one plain text question. Its displayed usage was
+623 input and 6 output tokens (USD 0.00006530). The program turn used
+562 input and 8 output (USD 0.00006020). No cache, retry or quota
+cutoff. Total USD 0.00012550. The run tree, original native bytes,
+historical exchange and value stayed unchanged. The program replayed
+with no new launch.
+
+This qualifies the separate confirmed fork of a verified completed
+head only. An earlier position, a lead with tools, shared native
+viewing and direct typing remain unqualified. For the three checks
+combined, five dispatches, four metered for USD 0.00024630 and one
+unknown. The compatibility cumulative total is 34 dispatches, 32
+metered for USD 0.01156325 plus two of unknown cost.
