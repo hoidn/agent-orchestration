@@ -9,6 +9,7 @@ import subprocess
 import sys
 from uuid import uuid4
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -253,7 +254,8 @@ def test_not_dispatched_needs_a_proven_empty_group_before_any_head_check() -> No
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
     try:
         receipt = _launched_receipt(child.pid, leader_start_time(child.pid))
-        assert _proves_no_dispatch(None, receipt, ProviderPerformerError("provider_exit_nonzero", "x")) is False
+        resolved = SimpleNamespace(restricted_profile=None)
+        assert _proves_no_dispatch(resolved, receipt, ProviderPerformerError("provider_exit_nonzero", "x")) is False
     finally:
         child.kill()
         child.wait()
