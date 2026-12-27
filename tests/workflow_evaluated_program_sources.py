@@ -39,7 +39,7 @@ PAIR = Path(__file__).resolve().parents[1] / "experiments" / "mlevolve_pair"
 LEAVES = "experiments/mlevolve_pair/leaves.py"
 ANSWERS = "experiments/mlevolve_pair/answers.json"
 PROPOSAL = ("operation", "branch", "candidate_a", "candidate_b", "other_a", "other_b", "history_size")
-FRESH = "execute_pure_run.<locals>.handle"
+FRESH = "serial-execution"
 VIEW_REPLAY = "memo-replay"
 _LOOP = "workflow:mlevolve_pair/search_compact::run-search / else"
 PAUSE_SITES = {  # the commit paused at: seed B with budget 2, else the first post-seed evaluation
@@ -420,8 +420,11 @@ def selector_events(monkeypatch: pytest.MonkeyPatch):
         return result
 
     def value(self, node, environment, owner, activation, loops):
-        lane = (VIEW_REPLAY if isinstance(self.effect_handler, replay._Discovery)
-                else getattr(self.effect_handler, "__qualname__", None))
+        lane = None
+        if isinstance(self.effect_handler, replay._Discovery):
+            lane = VIEW_REPLAY
+        elif isinstance(self.effect_handler, runtime._SerialEffects):
+            lane = FRESH
         frames.append((self.program.tree, lane, owner,
                        activation, loops))
         try:

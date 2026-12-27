@@ -33,6 +33,10 @@ from orchestrator.workflow_lisp.expressions import (
     MatchArm,
     MatchExpr,
     NameExpr,
+    NamedBranch,
+    NamedParallelExpr,
+    LeadScopeExpr,
+    ExposeExpr,
     ObserverExpr,
     ProcedureCallExpr,
     ProviderResultExpr,
@@ -734,6 +738,9 @@ def test_expression_traversal_direct_child_classification_matches_exprnode_union
         ProcRefLiteralExpr,
     }
     child_expr_types = {
+        LeadScopeExpr,
+        ExposeExpr,
+        NamedParallelExpr,
         ObserverExpr,
         RecordExpr,
         UnionVariantExpr,
@@ -772,6 +779,24 @@ def test_expression_traversal_direct_child_classification_matches_exprnode_union
 
     assert leaf_expr_types | child_expr_types == expr_types
     assert leaf_expr_types.isdisjoint(child_expr_types)
+
+
+def test_live_children_preserve_branch_order_and_bind_names_only_in_the_join():
+    traversal = _traversal_module()
+    lead, workspace, job, sibling = map(_name, ("lead", "root", "draft", "other"))
+    at = {"span": _test_span(), "form_path": FORM_PATH}
+    exposed = ExposeExpr(job, **at)
+    join = _name("checks")
+    group = NamedParallelExpr((
+        NamedBranch("draft", workspace, exposed),
+        NamedBranch("checks", None, sibling),
+    ), join, **at)
+    scope = LeadScopeExpr(lead, group, **at)
+
+    assert traversal.iter_child_exprs(scope) == (lead, group)
+    assert traversal.iter_child_exprs(exposed) == (job,)
+    assert traversal.iter_child_exprs(group) == (workspace, exposed, sibling, join)
+    assert traversal.free_expr_names(scope) == {"lead", "root", "draft", "other"}
 
 
 @pytest.mark.parametrize("with_join", [False, True])

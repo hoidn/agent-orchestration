@@ -652,11 +652,14 @@ class ParallelCoordinator:
             reply.set_result(result)
         self._grant_deferred()
 
+    def _child_slot_taken(self, kind, args):
+        return self.e1_owner is not None and kind == 'prepare' and args[1]['class'] == 'run_ref'
+
     def _should_defer(self, kind, args):
+        if self._child_slot_taken(kind, args):
+            return True
         if kind == 'prepare':
             _, node, operands, identity, *_ = args
-            if node['class'] == 'run_ref':
-                return self.e1_owner is not None
             if self.managed and self._uses_slot(node['class']):
                 return self._provider_should_wait(node, identity, operands)
         if kind == 'finish' and args[1].managed is not None:
@@ -721,7 +724,11 @@ class ParallelCoordinator:
             for _ in range(len(self.deferred)):
                 if self.fatal is not None:
                     break
-                self._service(self.deferred.popleft())
+                request = self.deferred.popleft()
+                if self._child_slot_taken(request[0], request[1]):
+                    self.deferred.append(request)
+                else:
+                    self._service(request)
             if self.managed and self.fatal is None:
                 self.live.routes.poll()
         finally:

@@ -41,6 +41,15 @@ input/result values and append-only memo own execution, reuse and terminal
 status. Effect sites and activation paths identify effects; source spans explain
 them. Historical state/snapshot formats retain only their explicit read contract.
 
+[Named branches](lisp_workflow_drafting_guide.md#174-named-branches)
+can run in separate workspaces. The evaluator joins their values in a
+pure expression. An [attempt selection](../specs/observability.md#evaluated-occurrence-history)
+identifies one execution, including its retry number. A selection lets
+a reader inspect that history. The [run writer](design/live_workflow_interaction.md#one-writer-and-a-responsive-lead)
+checks the caller's authority and the exact open turn before forwarding
+input on supported adapters. See the [capability matrix](capability_status_matrix.md)
+for the available controls.
+
 ## What Is A View?
 
 Reports, markdown summaries, stdout, prompt audits, pointer files, and
@@ -83,8 +92,8 @@ checked closed program, which the evaluated runtime executes against its memo.
 Resume re-evaluates from the entry and reuses validated committed effects.
 
 Public compilation and execution use one evaluated target, 2.40. It includes
-bounded parallel-map support, bounded Agent Sessions and command-only
-confined run references, and inferred procedure effects with
+named parallel groups, bounded parallel maps, bounded Agent Sessions, command-only
+confined run references and inferred procedure effects with
 optional restrictions and compiler-owned lowering.
 Source compilation, imports and editor analysis require target 2.40;
 runs recorded at 2.35–2.39 stay readable and are not continued, and
