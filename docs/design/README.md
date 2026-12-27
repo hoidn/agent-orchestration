@@ -21,7 +21,7 @@ An author reads the [tutorial](../tutorial_first_pipeline.md), the
 | Document | What it owns | Status |
 | --- | --- | --- |
 | [workflow_lisp_frontend_specification.md](workflow_lisp_frontend_specification.md) | The Workflow Lisp language reference, including [native provider commands](workflow_lisp_frontend_specification.md#native-provider-commands) | Current contract |
-| [workflow_lisp_evaluated_execution.md](workflow_lisp_evaluated_execution.md) | The sole workflow runtime: evaluation, effect identity, the memo, resume, command closures, coordinators, parallel map | Current contract |
+| [workflow_lisp_evaluated_execution.md](workflow_lisp_evaluated_execution.md) | Evaluation, effect identity, the memo, resume, command closures, coordinators and [parallel work](workflow_lisp_evaluated_execution.md#11-parallel-effects) | Current contract |
 | [workflow_language_design_principles.md](workflow_language_design_principles.md) | Cross-frontend semantic authority principles | Design guidance |
 | [workflow_command_adapter_contract.md](workflow_command_adapter_contract.md) | Command boundaries, static argv, closures, adapters | Current contract |
 | [workflow_lisp_executor_retirement.md](workflow_lisp_executor_retirement.md) | The 2.35 source floor, old-executor retirement and recovery policy | Current contract |
@@ -77,14 +77,14 @@ Read the one for a feature when you use it.
 
 | Document | What it proposes | Status |
 | --- | --- | --- |
-| [Structured concurrency](workflow_lisp_structured_concurrency.md) | Follow one expression across agents, checks and retries with `with-observer`, or name concurrent branches explicitly | Direct sequential Codex calls and commands observed through retries and pure return, checked with stand-ins; helper-driven whole-job observation and independent heterogeneous branches remain proposed. For independent batches use the [parallel map](workflow_lisp_evaluated_execution.md#11-parallel-effects) |
+| [Structured concurrency](workflow_lisp_structured_concurrency.md) | Follow one expression across agents, checks and retries with `with-observer`, or name concurrent branches explicitly | Stand-ins cover direct sequential Codex or Pi calls and commands through retries and pure return. Helper-driven whole-job observation remains proposed. See [named branches](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) and [parallel maps](workflow_lisp_evaluated_execution.md#11-parallel-effects) for independent work. |
 | [Consistency observer](../superpowers/specs/2026-12-12-intervention-design.md#a-consistency-observer-alongside-the-primary-agent) | Follow a task alongside its author and decide when a focused pass is warranted | Proposed. The [shadow reader](../../experiments/consistency_decisions/README.md#check-a-change-without-supplying-a-question) runs on demand |
 | [Live workflows in ORC](../superpowers/specs/2026-12-26-live-workflows-design.md) | Architecture and shared decisions for interactive workflows | Selected for implementation in the [roadmap](../plans/2026-12-26-live-workflows-roadmap.md) |
-| [Scoped questions and directed steering](live_workflow_interaction.md) | Enclosing leads, concurrent branches, exact destinations and delivery evidence | Proposed L1 |
-| [Joining a live workflow](live_workflow_sessions.md) | Automatic entry, navigation, detach and historical exchanges | Proposed L2 |
+| [Scoped questions and directed steering](live_workflow_interaction.md) | Enclosing leads, concurrent branches, exact destinations and delivery evidence | Partial. See [scope admission](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240), [journal validation](../../specs/state.md#live-interaction-journal-target-240) and [launch support](../capability_status_matrix.md) |
+| [Joining a live workflow](live_workflow_sessions.md) | Automatic entry, navigation, detach and historical exchanges | Partial. [Attempt history](../../specs/observability.md#evaluated-occurrence-history) is available to readers. Live controls need the interaction writer. |
 | [Sequencing and periodic actions](live_workflow_timing.md) | Guarded `when-ready` bodies and timers bound to named work | Proposed L3 |
 | [Editing an expression during a run](live_workflow_editing.md) | Select a literal, check a replacement and preserve completed calls | Proposed L4 |
-| [Plain text results](live_workflow_results.md) | Distinguish omitted returns from explicit contracts and migrate the language target | Proposed L5 |
+| [Plain text results](live_workflow_results.md) | Distinguish omitted returns from explicit contracts and migrate the language target | [Transport checks](../plans/2026-12-26-live-provider-compatibility.md) cover specific calls. The default still requires a checked result. |
 | [next_action_suggestions.md](next_action_suggestions.md) | When to offer an editable next request, ask an authorized worker or stay quiet | Proposed pattern. Scripted replay illustrates duplicate suppression and closure |
 | [shared_research_context.md](shared_research_context.md) | One investigation shared through a typed brief or parallel forks of an existing native session | Proposed pattern with stand-in examples. Publishing a new session reference within one workflow is open |
 | [model_behavior.md](model_behavior.md) | Observing how models challenge, verify and choose research directions to inform workflow authoring and evolution | Proposal. [Behavior ledger](../plans/2026-12-11-model-behavior-ledger.md) records initial observations |

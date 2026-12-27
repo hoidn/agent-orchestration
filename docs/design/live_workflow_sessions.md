@@ -1,6 +1,7 @@
 # Joining a live workflow
 
-**Proposed component design for L2.** This expands
+**Partial · L2.** The [attempt reader](../../specs/observability.md#evaluated-occurrence-history)
+projects verified history. This design expands
 [Joining, leaving and returning](../superpowers/specs/2026-12-26-live-workflows-design.md#joining-leaving-and-returning).
 The commands below are proposals. For runnable instructions use
 [monitoring](../workflow_monitoring.md#watch-a-running-run) and the

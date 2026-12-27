@@ -1,13 +1,16 @@
 # Scoped questions and directed steering
 
-**Proposed design · L1.** The [architecture](../superpowers/specs/2026-12-26-live-workflows-design.md)
+**Partial · L1.** The [architecture](../superpowers/specs/2026-12-26-live-workflows-design.md)
 sets the division of responsibility. A lead can answer and steer. The
 program selects the work. This document owns the routing, concurrency
 and delivery rules used by [sessions](live_workflow_sessions.md),
 [timers](live_workflow_timing.md) and [editing](live_workflow_editing.md).
 The [roadmap](../plans/2026-12-26-live-workflows-roadmap.md) and
 [interaction plan](../plans/2026-12-26-live-interaction-plan.md) describe delivery.
-The following is proposed syntax.
+The [checked forms](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) and
+[journal](../../specs/state.md#live-interaction-journal-target-240) define the scope and turn identities.
+The example illustrates routing. Check [adapter availability](../capability_status_matrix.md)
+before using a provider as a lead.
 
 ```lisp
 (let* ((lead (agent providers.codex)))

@@ -1,7 +1,8 @@
 # Live workflows in ORC
 
-**Proposed architecture.** The examples sketch proposed extensions to Workflow Lisp.
-The [current contracts](../../../specs/index.md) still govern runnable programs.
+**Selected architecture.** The examples show how the features fit together.
+Check the [capability matrix](../../capability_status_matrix.md) for availability
+and the [current contracts](../../../specs/index.md) for runnable programs.
 The [implementation roadmap](../../plans/2026-12-26-live-workflows-roadmap.md) links
 the component designs and their implementation plans.
 

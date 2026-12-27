@@ -1,6 +1,6 @@
 # Plain text results for provider and agent calls
 
-**Proposed design · L5 · case 6.** This is the language and migration
+**Selected design · L5 · case 6.** This is the language and migration
 decision for [untyped calls](../superpowers/specs/2026-12-26-live-workflows-design.md#untyped-calls-return-text).
 The examples illustrate a future target. Use the [drafting guide](../lisp_workflow_drafting_guide.md)
 and [checked delivery contract](provider_result_delivery.md) for runnable
