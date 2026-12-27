@@ -493,3 +493,42 @@ MCP tools, external skills or API keys. No delegation of spend.
    this cap. Reject ambiguous arguments. No fallback in the product.
    Leave unsupported modes disabled. Protocol evidence by itself does
    not qualify an ORC adapter.
+
+#### Installed Codex 0.180.0 result
+
+The five-call allowance is closed. At `9f1e094b8` all five used
+`gpt-6-luna` at low effort. One local probe failed syntax checking before
+any dispatch. Every model turn was metered. The resumed count subtracts
+the previous thread total. Cache writes were zero.
+
+| Protocol operation | Input | Output | Cache read | USD at packaged rates | Body-only marker returned |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Fresh typed skill and text, ordinary lookup | 1,880 | 10 | 7,296 | 0.00026596 | No |
+| Fresh native mention and argument, explicit root | 2,045 | 17 | 7,296 | 0.00028596 | Yes |
+| Same mention, new key after process restart | 162 | 17 | 9,338 | 0.00011808 | Yes |
+| Steer with native mention and argument | 9,470 | 412 | 9,348 | 0.00124648 | No |
+| Steer with both typed skill and native mention | 9,455 | 295 | 9,348 | 0.00118648 | No |
+| Total | 23,012 | 751 | 42,626 | 0.00310296 | |
+
+Every live and stored user item matched the supplied content and key.
+The first call preserved its skill block but the recorded model input
+lacked the skill body. For the next four checks the local fixture root
+was also registered through `skills/extraRoots/set` before lookup.
+On both checker starts the saved model input included a separate skill
+body, followed by the exact expected terminal reply. The keyed ORC
+store reader matched each unique successor. Two setup choices changed
+between the first two checks, so neither isolates which change mattered.
+
+For both steer checks the server accepted the exact active turn and
+rejected a subsequent steer to the closed turn. The live and native
+records agreed on both user keys. Neither turn's recorded model input
+contained the body. Keep live native skill steering disabled. For a
+separate checker the positive candidate is the registered, confined
+skill root and the provider's native mention. Still require the
+restricted ORC adapter, exact command and argument, and independent
+end-to-end verification. Do not generalize this result to arbitrary
+workspace skills or a different provider.
+
+Through this check there were 24 dispatches, 23 metered for
+USD 0.00876174 in priced tokens, plus one earlier interrupted
+dispatch with unknown cost.
