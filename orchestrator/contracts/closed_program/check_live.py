@@ -249,6 +249,12 @@ class _AgentOwnership:
             return set()
         args = {param[0]: self.value(arg, env, uses)
             for param, arg in zip(definition["params"], node["args"], strict=True)}
+        # Distinct formals can refer to one allocation, even without a lexical alias.
+        seen = set()
+        for bindings in args.values():
+            tokens = {token for _, token in bindings}
+            self.aliases.update(seen & tokens)
+            seen.update(tokens)
         return self._callee(node, definition, args, uses)
 
     def _callee(self, node, definition, args, uses):

@@ -145,6 +145,8 @@ def _visit(node, ctx, source):
     if _head(node) == "steer":
         if len(node.items) != 3 or not _token(node.items[1], source):
             _refuse(node, "steer requires the same sibling and a String", "timing_source")
+        if not isinstance(node.items[2], (SyntaxString, SyntaxIdentifier)):
+            _refuse(node.items[2], "steering requires literal text or a monitor binding", "timing_steer")
         return node.items[2], "steer"
     return _monitor(node, ctx), "check"
 

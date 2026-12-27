@@ -507,3 +507,49 @@ def test_present_timing_fields_contribute_to_local_identity(tmp_path):
     turn = ProviderResultExpr(provider=branch.body, prompt=branch.body, inputs=(), returns_type_name="String",
         span=branch.body.span, form_path=branch.body.form_path)
     assert _semantic_identity(turn) != _semantic_identity(replace(turn, timing_role="monitor"))
+
+
+@pytest.mark.parametrize("focus", ["focus", '"literal"'])
+def test_steer_argument_cannot_hide_an_unscoped_monitor(tmp_path, focus):
+    visit = TIMER[TIMER.index("(let*"):TIMER.index("focus)))))") + len("focus))")]
+    body = TIMER.replace(visit, f"(steer draft (let* ((focus (reviewer (choose-focus)))) {focus}))")
+    with pytest.raises(LispFrontendCompileError) as failure:
+        compile_timing(tmp_path, body, "List[VisitOutcome]")
+    assert any(d.code == "timing_steer" for d in failure.value.diagnostics)
+
+
+def test_helper_formals_must_not_alias_a_timed_agent(tmp_path):
+    visit = TIMER.replace("reviewer", "worker").replace("(steer draft focus)",
+        "(other (choose-focus) :context ctx)")
+    declaration = f"""(defproc monitor ((worker Agent) (other Agent) (draft-dir String) (test-dir String))
+        -> List[VisitOutcome] {visit})"""
+    result = "List[VisitOutcome]"
+    with pytest.raises(LispFrontendCompileError) as failure:
+        compile_timing(tmp_path / "alias", "(monitor reviewer reviewer draft-dir test-dir)", result, declaration)
+    assert any(d.code == "timing_ownership" for d in failure.value.diagnostics)
+    distinct = '(let* ((second (agent provider))) (monitor reviewer second draft-dir test-dir))'
+    tree = deepcopy(compile_timing(tmp_path / "distinct", distinct, result, declaration).tree)
+    call = _one(tree, k="call")
+    call["args"][1] = deepcopy(call["args"][0])
+    with pytest.raises(ClosedProgramInvalid) as failure:
+        ClosedProgram.from_artifact(json.dumps(tree))
+    assert failure.value.rule == "timing_ownership"
+
+
+def test_ordinary_helper_can_use_two_formals_for_one_agent(tmp_path):
+    declaration = """(defproc monitor ((worker Agent) (other Agent)) -> String
+        (let* ((first (worker (choose-focus)))) (other (choose-focus))))"""
+    program = compile_timing(tmp_path, "(monitor reviewer reviewer)", "String", declaration)
+    assert ClosedProgram.from_artifact(program.artifact()).digest == program.digest
+
+
+def test_steering_source_must_return_directly_after_the_turn(tmp_path):
+    tree = deepcopy(compile_timing(tmp_path, TIMER, "List[VisitOutcome]").tree)
+    source = _one(tree, k="par-group")["branches"][0]["body"]
+    assert source["value"]["class"] == "provider" and source["body"]["k"] == "halt"
+    source["body"] = {"k": "let", "name": "ignored",
+        "value": {"k": "lit", "v": "post", "type": {"kind": "primitive", "name": "String"}},
+        "body": source["body"]}
+    with pytest.raises(ClosedProgramInvalid) as failure:
+        ClosedProgram.from_artifact(json.dumps(tree))
+    assert failure.value.rule == "timing_timer"

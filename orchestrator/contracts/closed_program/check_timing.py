@@ -149,13 +149,15 @@ def _outcome():
         {"name": "ordinal", "type": _INT}, {"name": "slot", "type": _INT}, {"name": "outcome", "type": union}]}}
 
 
-def _spine(body):
+def _spine(body, *, direct_source=False):
     names, effects = set(), []
     while body.get("k") == "let":
         name, value = body["name"], body["value"]
         _require(name not in names, "timing bindings may not shadow")
         names.add(name)
         if value.get("k") == "perform":
+            if direct_source:
+                _require(body["body"].get("k") == "halt", "the direct source must immediately return its result")
             effects.append((name, value))
         else:
             _require(not any(item.get("k") in {"call", "perform", "par-group", "lead-scope", "par-map", "loop"}
@@ -189,7 +191,7 @@ def check_timer(node: Mapping, siblings: Mapping) -> None:
     _require(source is not None and "timer" not in source and source["site"] == timer["source_site"],
         "expected a local non-timer sibling")
     if action == "steer":
-        effects, value = _spine(source["body"])
+        effects, value = _spine(source["body"], direct_source=True)
         _require(len(effects) == 1 and effects[0][1].get("class") in ("provider", "agent_turn")
             and _read(value, effects[0][0]) and effects[0][1]["site"] == timer["source_turn"],
             "steering requires a direct call and its exact site")
