@@ -126,18 +126,20 @@ retired-run fixture now consults the shared record registry in
 **Files** — `$P/executor.py` and its existing provider execution,
 session transport and control tests.
 
-- [ ] Compare `prepare_invocation`, `_execute_controlled_invocation` and
+- [x] Compare `prepare_invocation`, `_execute_controlled_invocation` and
   `_finalize_session_result` to `main` with Ruff F and C901 at limit 12.
   Isolate keyed admission and verified terminal extraction from ordinary
   provider handling. Reuse existing checks. No policy, mode, credential,
   timeout, error classification, signature or protocol changes.
-- [ ] Keep any new functions within 12, restore the complexity of the
+- [x] Keep any new functions within 12, restore the complexity of the
   three affected functions to their previous level or lower and check for
   new diagnostics. Preserve terminal absence versus empty text, later
   work, native command delivery, keyed refusal and cleanup on failure.
-- [ ] Run `pytest -q tests/test_provider_{execution,execution_control,session_transport,open_input,observation}.py tests/test_live_{codex,pi}.py`
+- [x] Run `pytest -q tests/test_provider_{execution,execution_control,session_transport,open_input,observation}.py tests/test_live_{codex,pi}.py`
   and an evaluated provider CLI case. Inspect the diff, review and commit
   before changing any result default.
+
+**Evidence** — `5cdab87ae` separates keyed admission and terminal extraction. The 510 collected tests listed above, including the evaluated CLI dispatch case, passed. `prepare_invocation` fell from 49 to 42 (main 43), `_execute_controlled_invocation` from 24 to 22 (main 23) and `_finalize_session_result` from 15 to at most 12. Independent review identified a direct coverage gap. `f99e36ff6` adds the missing positive and negative key cases. Both fail on an isolated copy with key detection disabled and pass with all 154 collected session transport tests on the feature branch. The reviewer accepted the revised coverage. This change leaves the public result default in place.
 
 ### Task 3. Publish and replay text
 
