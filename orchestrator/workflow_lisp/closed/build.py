@@ -436,6 +436,8 @@ class Builder:
         # Workflows whose preparation is in progress, outermost first.
         self.workflows_in_preparation: list[str] = []
         self.io_calls = []
+        self.edit_performs = []
+        self.edit_entry_body = None
         self.provider_io = None
         self._index_owners()
 
@@ -2265,6 +2267,7 @@ class Builder:
             if value.perform_kind == "workflow_call":
                 return self.workflow_call(value, d, env)
             result = translate_perform(self, value, d, env)
+            self.edit_performs.append((d.canonical, value.metadata, result))
             if isinstance(value.operation_payload, Mapping) and value.operation_payload.get("expose"):
                 result["expose"] = True
             return result
@@ -4634,6 +4637,7 @@ def _build_with_builder(typed: Any, builder: Builder) -> ClosedProgram:
                 defaults[wire] = default.normalized_value
     normalized, prepared_children = builder._prepare_command_owner(entry, typed, d,
         type_env=entry_type_env, value_env=value_env)
+    builder.edit_entry_body = normalized
     verify_requests = builder._install_prepared_requests(normalized, d, prepared_children)
     from .command_interfaces import command_native_parameters
 

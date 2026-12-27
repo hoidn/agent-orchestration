@@ -135,6 +135,10 @@ class LiteralExpr:
     span: SourceSpan
     form_path: tuple[str, ...]
     expansion_stack: ExpansionStack = ()
+    authored_literal: bool = field(
+        default=False, repr=False, compare=False, hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 @dataclass(frozen=True)
@@ -1428,6 +1432,7 @@ def _elaborate(
     if isinstance(datum, SyntaxString):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="string",
             span=datum.span,
             form_path=form_path,
@@ -1436,6 +1441,7 @@ def _elaborate(
     if isinstance(datum, SyntaxInt):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="int",
             span=datum.span,
             form_path=form_path,
@@ -1444,6 +1450,7 @@ def _elaborate(
     if isinstance(datum, SyntaxBool):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="bool",
             span=datum.span,
             form_path=form_path,
@@ -1452,6 +1459,7 @@ def _elaborate(
     if isinstance(datum, SyntaxFloat):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="float",
             span=datum.span,
             form_path=form_path,

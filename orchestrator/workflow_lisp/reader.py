@@ -497,6 +497,19 @@ def read_sexpr_text(source: str, *, source_path: str) -> ListExpr:
     return _Reader(source, source_path).read()
 
 
+def _parser_text(decoded: str) -> str:
+    return decoded.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_sexpr_bytes(raw: bytes, *, source_path: str) -> tuple[ListExpr, list[int]]:
+    """Return the real reader tree and byte boundaries for its normalized character offsets."""
+    decoded = raw.decode("utf-8", errors="strict")
+    boundaries = [0]
+    for char in re.finditer(r"\r\n|.", decoded, re.DOTALL):
+        boundaries.append(boundaries[-1] + len(char.group().encode("utf-8")))
+    return read_sexpr_text(_parser_text(decoded), source_path=source_path), boundaries
+
+
 def _read_source_file_views(
     path: Path,
     *,
@@ -537,7 +550,7 @@ def _read_source_file_views(
                 raw_bytes=raw_bytes,
             )
         raise
-    parser_text = raw_decoded_text.replace("\r\n", "\n").replace("\r", "\n")
+    parser_text = _parser_text(raw_decoded_text)
     if source_read_trace is not None:
         source_read_trace._record(
             canonical_path=canonical_path,

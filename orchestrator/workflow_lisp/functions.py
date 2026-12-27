@@ -2027,6 +2027,17 @@ def _inlined_call_site(expr: ProcedureCallExpr, span: SourceSpan,
     return span, expansion_stack
 
 
+def _clone_origin(expr: ExprNode, stack: ExpansionStack) -> ExpansionStack:
+    if not stack or not isinstance(stack[-1], (HelperExpansionFrame, ProcedureExpansionFrame)):
+        return stack
+    previous = next((frame.edit_origin for frame in reversed(expr.expansion_stack)
+                     if isinstance(frame, (HelperExpansionFrame, ProcedureExpansionFrame))
+                     and frame.edit_origin is not None), None)
+    origin = previous or (expr.span, expr.form_path, type(expr).__name__)
+    calls = tuple(call for frame in expr.expansion_stack for call in getattr(frame, "edit_calls", ()))
+    return (*stack[:-1], replace(stack[-1], edit_origin=origin, edit_calls=calls))
+
+
 def _clone_function_expr(
     expr: ExprNode,
     *,
@@ -2034,6 +2045,7 @@ def _clone_function_expr(
     form_path: tuple[str, ...],
     expansion_stack: ExpansionStack,
 ) -> ExprNode:
+    expansion_stack = _clone_origin(expr, expansion_stack)
     if isinstance(expr, NameExpr):
         return replace(expr, span=span, form_path=form_path, expansion_stack=expansion_stack,
                        authored_span=expr.authored_span or expr.span)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
@@ -316,7 +317,19 @@ def _expand_macro_call(
         allocator=allocator,
         active_stack=active_stack + (frame,),
     )
-    return expanded
+    # The output root represents the call. Count copied names before typing discards binder positions.
+    root = expanded.expansion_stack[-1]
+    names = Counter()
+    pending = [expanded]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, SyntaxList):
+            pending.extend(item.items)
+        elif isinstance(item, SyntaxIdentifier) and item.span.start.path == call.span.start.path:
+            if call.span.start.offset < item.span.start.offset < call.span.end.offset:
+                names[item.span] += 1
+    root = replace(root, edit_calls=(call.span, *root.edit_calls), edit_names=tuple(names.items()))
+    return replace(expanded, expansion_stack=(*expanded.expansion_stack[:-1], root))
 
 
 def _bind_macro_arguments(
@@ -378,7 +391,7 @@ def _instantiate_template(
                 form_path=template.form_path,
                 expansion_stack=(frame,),
             )
-        return clone_template_syntax(bound, frame=frame)
+        return clone_template_syntax(bound, frame=replace(frame, edit_argument=True))
     if isinstance(template, (SyntaxKeyword, SyntaxString, SyntaxInt, SyntaxFloat, SyntaxBool)):
         return clone_template_syntax(template, frame=frame)
     if not isinstance(template, SyntaxList):
@@ -406,7 +419,8 @@ def _instantiate_template(
                     form_path=item.form_path,
                     expansion_stack=(frame,),
                 )
-            items.extend(clone_template_syntax(argument, frame=frame) for argument in bound)
+            argument_frame = replace(frame, edit_argument=True)
+            items.extend(clone_template_syntax(argument, frame=argument_frame) for argument in bound)
             continue
         items.append(
             _instantiate_template(

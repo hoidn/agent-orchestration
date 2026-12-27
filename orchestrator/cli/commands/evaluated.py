@@ -472,6 +472,7 @@ def run_evaluated_workflow(
                 workspace=workspace,
                 published=published,
                 source_bundle=source_bundle,
+                source_build=built if editable else None,
             ) as authority:
                 reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),

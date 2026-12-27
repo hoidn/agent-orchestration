@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .live_source import SourceBundle
+    from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult
 
 from orchestrator._common.retry_policy import DEFAULT_DELAY_MS
 from orchestrator.run_lock import ReservedRunRootError, run_root_matches_fd, run_writer_lock
@@ -553,6 +554,7 @@ def publish_run_authority(
     workspace: Path | None = None,
     published: Callable[[RunAuthority], None] | None = None,
     source_bundle: SourceBundle | None = None,
+    source_build: ClosedProgramBuildResult | None = None,
 ) -> Iterator[RunAuthority]:
     """Publish the checked program, header and empty memo under the run lock.
 
@@ -596,9 +598,13 @@ def publish_run_authority(
         )
         _require_retained_root(physical)
         if source_bundle is not None:
-            from .live_source import publish_source
+            from .live_source import publish_edit_index, publish_source
 
             header["source_revision"] = publish_source(physical, source_bundle)
+            if source_build is not None:
+                if source_build.program.digest != program.digest:
+                    raise RunAuthorityError("edit index build differs from the checked program")
+                publish_edit_index(physical, source_bundle, source_build)
             _require_retained_root(physical)
         physical.write_atomic(HEADER_FILENAME, canonical_json_bytes(header))
         os.fsync(physical.root_fd)

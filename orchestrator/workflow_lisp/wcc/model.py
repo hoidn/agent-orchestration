@@ -55,6 +55,18 @@ class WccNodeMetadata:
     proof_context: tuple[object, ...] = ()
     allocation_requests: tuple[object, ...] = ()
     phase_scope: "WccPhaseScope | None" = None
+    authored_literal: bool = field(
+        default=False, repr=False, compare=False, hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
+    edit_prompt: tuple[SourceSpan, ...] | None = field(
+        default=None, compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
+    edit_roots: tuple[SourceSpan, ...] = field(
+        default=(), compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
     binding_label: str | None = field(
         default=None,
         repr=False,

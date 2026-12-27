@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 import hashlib
 from pathlib import Path
 from types import MappingProxyType
@@ -11,6 +11,7 @@ from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canoni
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult, prepare_closed_program_bundle
 from orchestrator.workflow_lisp.reader import SourceReadTrace
+from orchestrator.workflow_lisp.source_sites import EditOrigin, EditOriginIndex, EditUse, _items, build_edit_origin_index
 
 from .run_header import RunAuthorityError, _decode_header_json, _valid_digest, _validate_locator
 
@@ -139,6 +140,91 @@ def publish_source(run_files, bundle: SourceBundle) -> str:
         if run_files.read(name) != payload:
             raise RunAuthorityError("existing source bundle differs from its revision")
     return revision
+
+
+def edit_index_name(revision: str, program_digest: str) -> str:
+    if not _valid_digest(revision) or not _valid_digest(program_digest):
+        raise RunAuthorityError("invalid edit index key")
+    return f"edits.{revision.removeprefix('sha256:')}.{program_digest.removeprefix('sha256:')}.json"
+
+
+def build_edit_index(bundle: SourceBundle, built: ClosedProgramBuildResult) -> EditOriginIndex:
+    """Bind an index to the exact pinned graph, including its read-only inputs."""
+    if built.source_read_trace.raw_bytes_by_path != bundle.sources:
+        raise RunAuthorityError("edit index requires the pinned build")
+    return build_edit_origin_index(built, root=bundle.entry.parent, files=sorted(bundle.editable)).bind(bundle.revision)
+
+
+def _index_artifact(index: EditOriginIndex) -> bytes:
+    data = {"revision": index.revision, "program_digest": index.program_digest,
+            "rows": [{"origin": asdict(row), "uses": [asdict(use) for use in uses]}
+                     for row, uses in index.rows.items()]}
+    return canonical_json_bytes({**data, "digest": canonical_sha256(data)})
+
+
+def publish_edit_index(run_files, bundle: SourceBundle, built: ClosedProgramBuildResult) -> EditOriginIndex:
+    """Publish a private companion for a new revision or restore a missing one under the writer lock."""
+    index = build_edit_index(bundle, built)
+    name = edit_index_name(bundle.revision, built.program.digest)
+    payload = _index_artifact(index)
+    try:
+        run_files.publish_new(name, payload)
+    except FileExistsError:
+        if run_files.read(name) != payload:
+            raise RunAuthorityError("existing edit index differs from the pinned build")
+    return index
+
+
+def _read_origin(record, revision, file_digests, owners, sites, items):
+    raw = record["origin"]
+    row = EditOrigin(**{**raw, "form_path": tuple(raw["form_path"])})
+    if (not isinstance(row.owner, str) or not isinstance(row.kind, str)
+            or row.callee is not None and not isinstance(row.callee, str)
+            or type(row.start) is not int or type(row.end) is not int
+            or any(type(i) is not int for i in row.form_path)):
+        raise RunAuthorityError("invalid edit origin shape")
+    if (row.file_digest != file_digests[row.file] or row.revision != revision
+            or items[row.file].get(row.form_path) != (row.start, row.end)):
+        raise RunAuthorityError("edit index has a stale source occurrence")
+    uses = tuple(EditUse(**{**use, "path": tuple(use["path"])}) for use in record["uses"])
+    if any(use.owner not in owners or use.site is not None and (use.owner, use.site) not in sites
+           or not isinstance(use.node_id, str) or use.binding is not None and not isinstance(use.binding, str)
+           or not use.path or any(type(i) is not int or i < 0 for i in use.path) for use in uses):
+        raise RunAuthorityError("edit index has an unknown closed use")
+    return row, uses
+
+
+def read_edit_index(run_files, bundle: SourceBundle, program) -> EditOriginIndex | None:
+    """Read-only navigation. A missing companion grants no editable selections."""
+    revision = bundle.revision
+    name = edit_index_name(revision, program.digest)
+    try:
+        payload = run_files.read(name)
+    except FileNotFoundError:
+        return None
+    data = _decode_header_json(payload)
+    sources = {str(path): bundle.sources[path] for path in bundle.editable}
+    items = {file: {item.path: (item.start, item.end) for item in _items(raw, file)}
+             for file, raw in sources.items()}
+    try:
+        digests = {file: _digest(raw) for file, raw in sources.items()}
+        owners = {program.tree["entry"], *program.tree["definitions"]}
+        sites = set(program.sites)
+        rows = dict(_read_origin(record, revision, digests, owners, sites, items) for record in data["rows"])
+        index = EditOriginIndex(program.digest, MappingProxyType(rows), MappingProxyType(sources), revision)
+        if _index_artifact(index) != payload:
+            raise RunAuthorityError("edit index is inconsistent with its checked revision")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RunAuthorityError(f"invalid edit index: {exc}") from exc
+    return index
+
+
+def verify_edit_index(run_files, bundle: SourceBundle, built: ClosedProgramBuildResult, selection: EditOrigin):
+    """The writer has rebuilt the authoritative pair. Require the complete companion and selected row to agree."""
+    index = publish_edit_index(run_files, bundle, built)
+    if not index.editable(selection):
+        raise RunAuthorityError("stale or unknown edit selection")
+    return index
 
 
 def capture(request: FrontendBuildRequest, built: ClosedProgramBuildResult, trace: SourceReadTrace) -> SourceBundle:

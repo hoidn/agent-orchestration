@@ -15,17 +15,23 @@ elaborates it, without a call preparator, which leaves the builder and the artif
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
+import hashlib
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 
 from .closed.names import canonical_type_identity
 from .expression_traversal import walk_expr
 from .expressions import (
+    CommandResultExpr,
+    FieldAccessExpr,
+    LiteralExpr,
+    RequestInputExpr,
     AgentExpr,
     CallExpr,
     CondExpr,
@@ -44,22 +50,38 @@ from .expressions import (
 from .loops import LoopControlTypeRef
 from .procedures import TypedProcedureDef, procedure_effect_inspection
 from .prompts import PromptApplicationExpr
-from .syntax import HelperExpansionFrame, ProcedureExpansionFrame
+from .reader import exponent_float_literal, read_sexpr_bytes
+from .sexpr import BoolAtom, FloatAtom, IntAtom, ListExpr, StringAtom, SymbolAtom
+from .spans import SourceSpan
+from .syntax import ExpansionFrame, HelperExpansionFrame, ProcedureExpansionFrame
 from .type_env import render_type_ref
 from .wcc.model import (
     WccBlock,
     WccCall,
     WccCase,
     WccCaseArm,
+    WccFieldAccessAtom,
+    WccHalt,
     WccIf,
+    WccInject,
     WccLet,
+    WccList,
     WccListMap,
+    WccLiteralAtom,
+    WccLoopContinue,
+    WccLoopDone,
+    WccNameAtom,
     WccNodeMetadata,
     WccParallelMap,
     WccPerform,
+    WccPureOp,
+    WccRecordAtom,
     WccRecJoin,
     WccSelect,
 )
+
+if TYPE_CHECKING:
+    from .closed.artifact import ClosedProgramBuildResult
 
 # Provenance and frontend carriers hold no WCC nodes; `Builder._wcc_workflow_calls` skips the same fields.
 SKIPPED_WCC_FIELDS = frozenset({"metadata", "body_metadata", "type_ref", "source_span", "form_path",
@@ -142,12 +164,14 @@ def reelaborate_entry(result) -> Any:
         type_env=typed.workflow_type_env(entry.definition.name), value_env=dict(entry.signature.params))
 
 
-def _prepared_owners(result) -> list[tuple[str, Any, Any]]:
+def _prepared_owners(result, *, entry_body=None) -> list[tuple[str, Any, Any]]:
     """(closed owner canonical name, typed callable it lowers, normalized WCC body) for every closed owner."""
     tree = result.program.tree
     rows = [(request.canonical, getattr(request, "procedure", None) or request.workflow, request.prepared_body)
         for request in result.builder.prepared_by_key.values()]
-    rows.append((tree["entry"], result.typed_program.entry, reelaborate_entry(result)))
+    if entry_body is None:
+        entry_body = reelaborate_entry(result)
+    rows.append((tree["entry"], result.typed_program.entry, entry_body))
     owners, expected = [row[0] for row in rows], {tree["entry"], *tree["definitions"]}
     if len(owners) != len(set(owners)) or set(owners) != expected:
         raise ValueError(f"prepared owners {sorted(owners)} do not match the closed owners {sorted(expected)}")
@@ -236,6 +260,302 @@ def build_manifest(result, *, root: Path, files: Sequence[Path]) -> dict:
         "entry": result.program.tree["entry"],
         "file_digests": {build.relative(path): digest for path, digest in sorted(build.digests.items())},
         "sites": dict(sorted(sites.items()))}
+
+
+@dataclass(frozen=True)
+class EditOrigin:
+    """An item in the original, unexpanded reader tree. File locators are logical absolute paths."""
+
+    file: str
+    file_digest: str
+    owner: str
+    form_path: tuple[int, ...]
+    start: int
+    end: int
+    kind: str
+    revision: str | None = None
+    callee: str | None = None
+
+
+@dataclass(frozen=True)
+class EditUse:
+    """A value occurrence in one prepared owner. Only emitted performs have a site."""
+
+    owner: str
+    path: tuple[int, ...]
+    node_id: str
+    site: str | None = None
+    binding: str | None = None
+
+
+@dataclass(frozen=True)
+class EditOriginIndex:
+    program_digest: str
+    rows: Mapping[EditOrigin, tuple[EditUse, ...]]
+    sources: Mapping[str, bytes] = field(repr=False, compare=False)
+    revision: str | None = None
+
+    def editable(self, origin: EditOrigin) -> bool:
+        return origin in self.rows
+
+    def uses(self, origin: EditOrigin) -> tuple[EditUse, ...]:
+        return self.rows[origin]
+
+    def slice(self, origin: EditOrigin) -> bytes:
+        if not self.editable(origin):
+            raise ValueError("not an authored edit origin")
+        return self.sources[origin.file][origin.start:origin.end]
+
+    def bind(self, revision: str) -> EditOriginIndex:
+        return replace(self, revision=revision, rows=MappingProxyType({
+            replace(row, revision=revision): uses for row, uses in self.rows.items()
+        }))
+
+
+@dataclass(frozen=True)
+class _ReaderItem:
+    datum: Any
+    path: tuple[int, ...]
+    parent: SourceSpan | None
+    start: int
+    end: int
+
+
+def _items(raw: bytes, file: str) -> Iterator[_ReaderItem]:
+    tree, boundaries = read_sexpr_bytes(raw, source_path=file)
+
+    def children(parent, path):
+        for i, datum in enumerate(parent.items):
+            span = datum.span
+            child_path = (*path, i)
+            yield _ReaderItem(datum, child_path, parent.span if path else None,
+                              boundaries[span.start.offset], boundaries[span.end.offset])
+            if isinstance(datum, ListExpr):
+                yield from children(datum, child_path)
+
+    # The synthetic root can have the same span as its only child.
+    yield from children(tree, ())
+
+
+_EDIT_KINDS = {**_KINDS, CommandResultExpr: "command-call", RequestInputExpr: "request-input",
+               LiteralExpr: "literal", NameExpr: "name", FieldAccessExpr: "field",
+               PromptApplicationExpr: "prompt-application"}
+_EDIT_VALUES = {**_VALUE_NODES, "PureOpExpr": (WccPureOp,), "RecordExpr": (WccRecordAtom,),
+                "ListExpr": (WccList,), "UnionVariantExpr": (WccInject,), "DoneExpr": (WccLoopDone,),
+                "ContinueExpr": (WccLoopContinue,), "command-call": (WccPerform,), "request-input": (WccPerform,)}
+_INLINE_FRAMES = (HelperExpansionFrame, ProcedureExpansionFrame)
+_LITERAL_ATOMS = (BoolAtom, IntAtom, FloatAtom, StringAtom)
+
+
+def _authored_kind(expr, datum):
+    if isinstance(expr, LiteralExpr):
+        numeric = isinstance(datum, SymbolAtom) and expr.literal_kind == "float" and exponent_float_literal(datum.value) is not None
+        return "literal" if expr.authored_literal and (isinstance(datum, _LITERAL_ATOMS) or numeric) else None
+    if isinstance(expr, (NameExpr, FieldAccessExpr)):
+        if not isinstance(datum, SymbolAtom) or getattr(expr, "denotes_provider", False):
+            return None
+        if isinstance(expr, NameExpr) and datum.value != expr.name:
+            return None
+        return _EDIT_KINDS[type(expr)]
+    if isinstance(datum, ListExpr):
+        return _EDIT_KINDS.get(type(expr), type(expr).__name__)
+    return None
+
+
+class _EditCatalog:
+    """Join authored reader items to typed expression positions before enumerating checked copies."""
+
+    def __init__(self, sources: Mapping[str, bytes]):
+        self.items = {item.datum.span: item for file, raw in sources.items() for item in _items(raw, file)}
+        self.digests = {file: "sha256:" + hashlib.sha256(raw).hexdigest() for file, raw in sources.items()}
+        self.origins: dict[SourceSpan, EditOrigin] = {}
+        self.typed_origins: dict[SourceSpan, tuple[tuple[str, ...], str]] = {}
+        self.ambiguous: set[SourceSpan] = set()
+        self.uses: dict[SourceSpan, list[EditUse]] = defaultdict(list)
+
+    def add(self, span, owner, kind, callee=None):
+        item = self.items.get(span)
+        if item is None or kind is None or span in self.ambiguous:
+            return
+        file = span.start.path
+        origin = EditOrigin(file, self.digests[file], owner, item.path, item.start, item.end, kind, callee=callee)
+        old = self.origins.get(span)
+        if old is not None and old != origin:
+            self.ambiguous.add(span)
+            del self.origins[span]
+        else:
+            self.origins[span] = origin
+
+    def seed_definitions(self, result):
+        typed = result.typed_program
+        self.externs = typed.externs
+        owners = {}
+        for kind, definitions in (("workflow", typed.workflows), ("procedure", typed.procedures),
+                                  ("function", result.stage3.expression_context.typed_functions_by_name)):
+            for definition in definitions.values():
+                if getattr(definition, "specialization", None) is not None or definition.definition.name.startswith("%"):
+                    continue
+                owner = f"{kind}:{definition.definition.name}"
+                owners[definition.definition.span] = owner
+                self.seed_definition(owner, definition)
+        # A let-proc body has an authored lexical owner even when it lowers under a hidden procedure name.
+        for procedure in typed.procedures.values():
+            local = procedure.definition.generated_local_procedure
+            if local is None or procedure.specialization is not None or local.origin_span not in self.items:
+                continue
+            item = self.items[local.origin_span]
+            enclosing = next((owner for span, owner in owners.items()
+                              if span in self.items and self.inside(self.items[span], item.datum.span)), None)
+            if enclosing is not None:
+                self.seed_definition(enclosing, procedure)
+
+    def seed_definition(self, owner, definition):
+        scope = self.items.get(definition.definition.span)
+        if scope is None or definition.definition.expansion_stack:
+            return
+        expressions = list(walk_expr(definition.typed_body.expr))
+        names = Counter(expr.span for expr in expressions if isinstance(expr, NameExpr))
+        for expr in expressions:
+            for frame in expr.expansion_stack:
+                if isinstance(frame, ExpansionFrame):
+                    self.ambiguous.update(span for span, count in frame.edit_names if names[span] != count)
+        for expr in expressions:
+            self.seed_expr(owner, scope, expr)
+            for prompt in (getattr(expr, "prompt", None), getattr(expr, "question", None)):
+                if isinstance(prompt, PromptApplicationExpr):
+                    self.seed_expr(owner, scope, prompt)
+                    template = prompt.prompt.declaration.template.span
+                    if template == prompt.span and template in self.items:
+                        self.add(template, owner, "prompt-template")
+
+    def seed_expr(self, owner, scope, expr):
+        stack = expr.expansion_stack
+        for frame in stack:
+            if isinstance(frame, ExpansionFrame) and self.inside(scope, frame.call_span):
+                self.add(frame.call_span, owner, "macro-call")
+        if isinstance(expr, NameExpr) and expr.name in self.externs:
+            return
+        if not self.inside(scope, expr.span):
+            return
+        if stack and isinstance(stack[-1], _INLINE_FRAMES):
+            frame = stack[-1]
+            if frame.edit_origin is None and isinstance(expr, LetStarExpr) and expr.span == frame.call_span:
+                if isinstance(frame, HelperExpansionFrame):
+                    self.add(expr.span, owner, "function-call", frame.function_name)
+            return
+        if stack and not any(isinstance(frame, ExpansionFrame) and frame.edit_argument
+                             and self.inside(scope, frame.call_span)
+                             and self.inside(self.items[frame.call_span], expr.span) for frame in stack):
+            return
+        if isinstance(expr, (CallExpr, ProcedureCallExpr)) and not stack:
+            return  # The direct-call catalog also covers calls erased by inlining.
+        item = self.items[expr.span]
+        kind = _authored_kind(expr, item.datum)
+        if kind is not None:
+            self.typed_origins[expr.span] = (expr.form_path, type(expr).__name__)
+            self.add(expr.span, owner, kind, getattr(expr, "callee_name", None))
+
+    def inside(self, scope, span):
+        item = self.items.get(span)
+        return (item is not None and item.datum.span.start.path == scope.datum.span.start.path
+                and item.path[:len(scope.path)] == scope.path and len(item.path) > len(scope.path))
+
+    def seed_calls(self, calls):
+        for call in calls:
+            token = self.items.get(call.authored_callee_span)
+            if token is None or token.parent is None:
+                continue
+            self.add(token.parent, f"{call.owner_kind}:{call.owner_name}", f"{call.callee_kind}-call",
+                     call.callee_name)
+
+    def seed_prompts(self, prompts):
+        for prompt in prompts:
+            declaration = prompt.declaration
+            if not declaration.expansion_stack and declaration.span in self.items:
+                self.add(declaration.template.span, "prompt:" + prompt.qualified_name, "prompt-template")
+
+    def record(self, owner, ordinal, node, site):
+        metadata = node.metadata
+        use = EditUse(owner, (ordinal,), metadata.node_id, site,
+                      json.dumps(_identity(metadata.binding_identity), sort_keys=True)
+                      if metadata.binding_identity is not None else None)
+        span = _value_origin(node, self.origins, self.typed_origins)
+        if span is not None:
+            self.uses[span].append(use)
+        if isinstance(node, WccPerform) and metadata.edit_prompt:
+            for prompt_span in dict.fromkeys(metadata.edit_prompt):
+                if prompt_span in self.origins:
+                    self.uses[prompt_span].append(use)
+        if isinstance(node, WccNameAtom) and span is None:
+            return
+        for root in _value_roots(node):
+            if root in self.origins and root != span:
+                self.uses[root].append(use)
+
+
+def _value_roots(node):
+    if isinstance(node, WccLet):
+        return node.metadata.edit_roots
+    if isinstance(node, (WccHalt, WccBlock)):
+        return ()
+    return tuple(call for frame in node.metadata.expansion_stack for call in getattr(frame, "edit_calls", ()))
+
+
+def _value_origin(node, origins, typed_origins):
+    """Require a matching value carrier, never a generated let, halt or ANF reference."""
+    metadata = node.metadata
+    span = metadata.source_span
+    frames = [frame for frame in metadata.expansion_stack if isinstance(frame, _INLINE_FRAMES)]
+    if frames and frames[-1].edit_origin is not None:
+        span, path, kind = frames[-1].edit_origin
+        if typed_origins.get(span) != (path, kind):
+            return None
+    elif span in typed_origins and metadata.form_path != typed_origins[span][0]:
+        return None
+    row = origins.get(span)
+    if row is None:
+        return None
+    if isinstance(node, WccLiteralAtom):
+        return span if metadata.authored_literal and row.kind == "literal" else None
+    if isinstance(node, WccNameAtom):
+        return span if row.kind == "name" else None
+    if isinstance(node, WccFieldAccessAtom):
+        return span if row.kind == "field" else None
+    if isinstance(node, WccBlock):
+        return None  # The first let of its body is already the inline call's anchor.
+    return span if isinstance(node, _EDIT_VALUES.get(row.kind, ())) else None
+
+
+def _edit_sources(result, root, files):
+    snapshot = result.source_read_trace.raw_bytes_by_path
+    sources = {}
+    for name in files:
+        path = root / name
+        if path not in snapshot:
+            raise ValueError(f"missing pinned source: {path}")
+        if ".orchestrate/python/" in path.as_posix() or path.suffix.lower() != ".orc":
+            continue
+        sources[str(path)] = snapshot[path]
+    return sources
+
+
+def build_edit_origin_index(result: ClosedProgramBuildResult, *, root: Path, files: Sequence[Path]) -> EditOriginIndex:
+    """Index exact reader items of the selected source files without reopening the checkout."""
+    sources = _edit_sources(result, root, files)
+    catalog = _EditCatalog(sources)
+    catalog.seed_definitions(result)
+    catalog.seed_calls(result.typed_program._authored_direct_calls)
+    catalog.seed_prompts(result.typed_program._authored_prompts)
+    checked = set(result.program.sites)
+    sites = {(owner, id(metadata)): emitted["site"] for owner, metadata, emitted in result.builder.edit_performs
+             if (owner, emitted.get("site")) in checked}
+    for owner, _, body in _prepared_owners(result, entry_body=result.builder.edit_entry_body):
+        for ordinal, (node, _) in enumerate(_scoped_nodes(body)):
+            site = sites.get((owner, id(node.metadata))) if isinstance(node, WccPerform) else None
+            catalog.record(owner, ordinal, node, site)
+    rows = {row: tuple(catalog.uses[span]) for span, row in sorted(
+        catalog.origins.items(), key=lambda entry: (entry[1].file, entry[1].start))}
+    return EditOriginIndex(result.program.digest, MappingProxyType(rows), MappingProxyType(sources))
 
 
 def _indexed_definitions(build: _Build) -> Iterator[tuple[str, str, Any, bool]]:
