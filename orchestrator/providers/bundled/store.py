@@ -55,9 +55,9 @@ def _codex_check_item(payload: dict[str, Any], session_id: str, item_ids: set[st
     item_ids.add(item["id"])
 
 
-def _codex_walk(path: Path) -> tuple[str, Events, list[NativePosition], str | None]:
+def _codex_walk(path: Path, *, require_complete: bool = False) -> tuple[str, Events, list[NativePosition], str | None]:
     """Session id, events, completed positions in order, and the open turn id (if any)."""
-    records = _read_jsonl(path)
+    records = _read_jsonl(path, require_complete=require_complete)
     session_id = _codex_session(records)
     events = _codex_events(records)
     active: str | None = None
@@ -95,14 +95,14 @@ def _codex_user_text(payload: dict[str, Any]) -> str | None:
     return _texts(content)
 
 
-def _codex_turn_event_key(kind: str, payload: dict[str, Any]) -> Any:
-    """`task_started`, `task_complete`, `UserMessage`, `final_answer` or another (ignored) key."""
+def _codex_turn_event_key(kind: str, payload: dict[str, Any]) -> str | None:
+    """Classify the four native lifecycle records used to prove completion."""
     if kind != "item_completed":
-        return kind
+        return kind if kind in {"task_started", "task_complete"} else None
     item = payload["item"]
     if item.get("type") == "AgentMessage" and item.get("phase") == "final_answer":
         return "final_answer"
-    return item.get("type")
+    return "UserMessage" if item.get("type") == "UserMessage" else None
 
 
 def _codex_turn_complete(events: Events, turn_id: str, user_line: int) -> bool:
@@ -116,6 +116,26 @@ def _codex_turn_complete(events: Events, turn_id: str, user_line: int) -> bool:
     if users != [user_line] or not len(starts) == len(finals) == len(completions) == 1:
         return False
     return starts[0] < user_line < finals[0] < completions[0]
+
+
+def _codex_keyed_text(events: Events, target: NativePosition) -> str | None:
+    events = [(line, kind, payload) for line, kind, payload in events if payload.get("turn_id") == target.turn_id]
+    final_line, final = next((line, payload["item"]) for line, kind, payload in events
+                             if _codex_turn_event_key(kind, payload) == "final_answer")
+    if any(kind in {"turn_aborted", "task_failed", "error"} or (kind == "item_completed" and line > final_line)
+           for line, kind, _payload in events):
+        return None
+    blocks = final.get("content")
+    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
+        return None
+    text = blocks[0].get("text")
+    if blocks[0].get("type") != "Text" or not isinstance(text, str):
+        return None
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return text
 
 
 class _Codex:
@@ -158,6 +178,24 @@ class _Codex:
         if not _codex_turn_complete(events, target.turn_id, users[0][0]):
             return None
         return NativeTurn(target, users[0][0])
+
+
+    def correlated_turn(
+        self, path: Path, *, after: NativePosition | None, generation: str, request_key: str,
+    ) -> tuple[NativeTurn, str] | None:
+        session_id, events, completed, active = _codex_walk(path, require_complete=True)
+        if generation != session_id and (after is not None or generation != request_key):
+            return None
+        target = None if active is not None else _successor(list(completed), after)
+        if target is None or not request_key:
+            return None
+        users = [(line, payload["turn_id"]) for line, kind, payload in events
+                 if kind == "item_completed" and payload["item"].get("type") == "UserMessage"
+                 and payload["item"].get("client_id") == request_key]
+        if len(users) != 1 or users[0][1] != target.turn_id or not _codex_turn_complete(events, target.turn_id, users[0][0]):
+            return None
+        text = _codex_keyed_text(events, target)
+        return None if text is None else (NativeTurn(target, users[0][0], session_id), text)
 
 
 # --- Claude: per-turn walk of the probe's `inspect_claude_turn`, returning None per turn instead of INCONCLUSIVE ---

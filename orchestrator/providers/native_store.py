@@ -56,6 +56,7 @@ class NativeHead:
 class NativeTurn:
     position: NativePosition
     user_line: int
+    session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,11 +106,13 @@ def _parse_row(path: Path, raw_line: bytes, where: str) -> dict[str, Any]:
     return value
 
 
-def _read_jsonl(path: Path) -> Records:
+def _read_jsonl(path: Path, *, require_complete: bool = False) -> Records:
     try:
         raw = path.read_bytes()
     except OSError as error:
         raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
+    if require_complete and not raw.endswith(b"\n"):
+        raise NativeStoreError(f"native store {path} ends in an incomplete line")
     records: Records = [
         (line_number, _parse_row(path, raw_line, f"line {line_number}"))
         for line_number, raw_line in enumerate(raw.splitlines(), start=1)
@@ -181,6 +184,11 @@ def read_complete_lines(path: Path, cursor: int = 0) -> tuple[list[dict[str, Any
     complete = data[: data.rfind(b"\n") + 1]
     rows = [_parse_row(path, raw_line, f"line at byte {cursor}") for raw_line in complete.split(b"\n")[:-1]]
     return rows, cursor + len(complete)
+
+
+def supports_correlated_turn(metadata_mode: str | None) -> bool:
+    """Whether this store format retains a native request key for replayable text evidence."""
+    return metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
 
 
 def native_store_adapter(metadata_mode: str | None) -> NativeStoreAdapter | None:

@@ -8,11 +8,11 @@ from orchestrator.workflow.type_descriptor import is_transportable_type_descript
 
 from . import check_agents
 from .node_walk import _ast_nodes, _value_children, _value_nodes, group_branches
+from .targets import CURRENT_TARGET_DSL_VERSION
 
 
 _STRING = {"kind": "primitive", "name": "String"}
 _BRANCH_KEYS = {"name", "label", "workspace", "body", "result", "site"}
-_LIVE_TARGET = "2.40"
 _WRITERS = {"provider", "agent_turn", "command"}
 _CONCURRENT_REFUSED = {"provider_phased", "request_input", "run_ref", check_agents.SESSION_APPEND}
 
@@ -26,8 +26,8 @@ def is_live_control(node):
 
 
 def _require_target(checker, node):
-    if checker.tree["target"] != _LIVE_TARGET:
-        checker.fail("live_target", "scoped live interaction requires target 2.40", node)
+    if checker.tree["target"] != CURRENT_TARGET_DSL_VERSION:
+        checker.fail("live_target", f"scoped live interaction requires target {CURRENT_TARGET_DSL_VERSION}", node)
 
 
 def check_lead_shape(checker, node):

@@ -442,6 +442,7 @@ class ProviderSessionRequest:
     session_id: Optional[str] = None
     publish_artifact: Optional[str] = None
     session_id_from: Optional[str] = None
+    request_key: Optional[str] = None
 
 
 @dataclass(frozen=True)

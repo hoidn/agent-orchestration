@@ -29,7 +29,7 @@ from orchestrator.providers.native_store import NativePosition, NativeStoreError
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 
 from . import agent_turns
-from .agent_sessions import Receipt, read_receipt
+from .agent_sessions import Receipt, TEXT_RECEIPT_SCHEMA, read_receipt
 from .agent_turns import AgentTurnError
 from .authority import _require_retained_root
 from .commands import workspace_relative_path
@@ -47,6 +47,7 @@ class PendingTurn:
     receipt: Receipt | None
     native_turn: Any            # NativeTurn | None
     detail: str
+    native_text: str | None = None
 
 
 def quiesce(receipt: Receipt, *, probe_only: bool = False) -> str:
@@ -105,12 +106,14 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         return PendingTurn("not_dispatched", None, None, "attempt directory never created")
     try:
         receipt = read_receipt(files)
-        result_present = files.exists("result.json")
+        result_present = receipt is not None and receipt.schema != TEXT_RECEIPT_SCHEMA and files.exists("result.json")
     finally:
         files.close()
     if receipt is not None and (receipt.turn, receipt.attempt, receipt.input_digest) != (
             identity, pending.data["attempt"], pending.data["input_digest"]):
         raise MemoError("memo_inconsistent", f"receipt of {identity} disagrees with its started reservation")
+    if receipt is not None:
+        _verify_pending_binding(authority, resolved, receipt)
     undispatched = _undispatched(receipt)
     if undispatched is not None:
         return PendingTurn("not_dispatched", receipt, None, undispatched)
@@ -119,11 +122,45 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         return PendingTurn("needs_quiescence", receipt, None, "the dispatched process group is still alive; quiesce under the writer lock")
     if stopped == "unprovable":
         return PendingTurn("unresolved", receipt, None, "the dispatched process group cannot be proven stopped")
+    return _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present)
+
+
+def _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present):
     first_turn = resolved.predecessor is None
-    if receipt.completion == "abandoned":       # an abandoned candidate is never adopted, even with a completed turn
-        return _uncertain(first_turn, receipt, None, "candidate already abandoned")
+    if receipt.completion == "abandoned":
+        return _uncertain(first_turn, receipt, None, "native candidate was abandoned")
+    if receipt.completion == "conflicted":
+        return PendingTurn("unresolved", receipt, None, "native and live evidence conflict")
+    try:
+        live = _captured_live_reply(authority.run_files, pending, receipt)
+    except ValueError as exc:
+        return PendingTurn("unresolved", receipt, None, f"captured live evidence is contradictory or malformed: {exc}")
     marker = workspace_relative_path(workspace, authority.run_root / pending.data["result_path"])
-    return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present)
+    return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present, live)
+
+
+def _captured_live_reply(run_files, pending, receipt):
+    if receipt.schema != TEXT_RECEIPT_SCHEMA:
+        return None
+    with _attempt_files(run_files, pending) as files:
+        return agent_turns.read_captured_reply(files, receipt)
+
+
+def _verify_pending_binding(authority, resolved, receipt: Receipt) -> None:
+    expected_text = resolved.provider_node.get("result_mode") == "text"
+    if (receipt.schema == TEXT_RECEIPT_SCHEMA) != expected_text:
+        raise MemoError("memo_inconsistent", "agent receipt delivery differs from its reservation")
+    if not expected_text:
+        return
+    predecessor = resolved.predecessor
+    expected = None if predecessor is None else predecessor.data
+    if (receipt.run_id, receipt.agent, receipt.adapter, receipt.config_digest) != (
+            authority.header["run_id"], resolved.agent.identity, resolved.adapter.metadata_mode, resolved.agent.config_digest):
+        raise MemoError("memo_inconsistent", "agent text receipt differs from the bound agent or run")
+    actual = (receipt.predecessor, receipt.position_before)
+    expected_binding = (None, None) if expected is None else (expected["identity"], expected["proof"]["position"])
+    if actual != expected_binding or (expected is not None and receipt.locator != expected["proof"]["locator"]):
+        raise MemoError("memo_inconsistent", "agent text receipt differs from the committed native predecessor")
 
 
 def _undispatched(receipt: Receipt | None) -> str | None:
@@ -133,7 +170,7 @@ def _undispatched(receipt: Receipt | None) -> str | None:
     return "receipt records proven non-dispatch" if receipt.completion == "not_dispatched" else None
 
 
-def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_present) -> PendingTurn:
+def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_present, live) -> PendingTurn:
     """After quiescence, project a later exact native completion without its typed result; first turns bootstrap as before."""
     before = None if receipt.position_before is None else NativePosition.from_record(receipt.position_before)
     try:
@@ -142,26 +179,41 @@ def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_prese
         return _uncertain(first_turn, receipt, None, f"native store is unreadable ({type(exc).__name__})")
     if facts is None:
         return _uncertain(first_turn, receipt, None, "native session is missing, ambiguous or unknown")
-    head, turn = facts
-    if turn is not None and _agrees(receipt, turn) and (result_present or not first_turn):
-        return PendingTurn("recoverable", receipt, turn, "native completion confirmed")
-    if turn is None and _head_unchanged(receipt, head, before):
+    head, turn, text = facts
+    if turn is not None:
+        return _classify_completed(first_turn, receipt, turn, text, result_present, live)
+    if _head_unchanged(receipt, head, before):
         return PendingTurn("not_dispatched", receipt, None, "head unchanged, process group quiescent")
+    return _uncertain(first_turn, receipt, None, "native state advanced, open or uncertain without an intact result")
+
+
+def _classify_completed(first_turn, receipt, turn, text, result_present, live):
+    if live is not None and live != (turn.position.turn_id, text):
+        return PendingTurn("unresolved", receipt, turn, "native and captured live replies differ")
+    if _agrees(receipt, turn, text) and (text is not None or result_present or not first_turn):
+        return PendingTurn("recoverable", receipt, turn, "native completion confirmed", text)
     return _uncertain(first_turn, receipt, turn, "native state advanced, open or uncertain without an intact result")
 
 
 def _native_facts(receipt: Receipt, adapter, marker, before):
-    """(head, this attempt's completed turn or None) from the store the receipt's locator names; None when it names no
-    unique store. The locator is only a candidate until this read binds it to the attempt's own prompt marker."""
+    """Read the head, paired completion and optional inline text from the uniquely located native store."""
     located = None if receipt.locator is None else adapter.locate(receipt.locator)
     if located is None or located.path is None:
         return None
-    return adapter.head(located.path), adapter.completed_turn(located.path, after=before, prompt_marker=marker)
+    head = adapter.head(located.path)
+    if head.locator != receipt.locator:
+        return None
+    if receipt.schema == TEXT_RECEIPT_SCHEMA:
+        found = agent_turns.correlated_receipt_turn(receipt, adapter, located.path, before)
+        return (head, None, None) if found is None else (head, *found)
+    return head, adapter.completed_turn(located.path, after=before, prompt_marker=marker), None
 
 
-def _agrees(receipt: Receipt, turn) -> bool:
+def _agrees(receipt: Receipt, turn, text) -> bool:
     """A `completed` receipt's position is frozen: the store must still show exactly that turn."""
-    return receipt.completion != "completed" or receipt.position_after == turn.position.record()
+    return receipt.completion != "completed" or (
+        receipt.position_after == turn.position.record() and (receipt.prepared_text is None or receipt.prepared_text == text)
+    )
 
 
 def _head_unchanged(receipt: Receipt, head, before) -> bool:
@@ -296,4 +348,6 @@ def _recovered_attempt(authority, node, operands, identity, snapshot, classified
 def recover_pending_turn(attempt):
     """Perform step of a recovered attempt: no dispatch; the outcome is the classified native turn."""
     from .effect_execution import ExternalOutcome
-    return ExternalOutcome(result_path=agent_turns._result_path(attempt), agent_turn=attempt.resolved.pending.native_turn)
+    pending = attempt.resolved.pending
+    turn = pending.native_turn if pending.native_text is None else (pending.native_turn, pending.native_text)
+    return ExternalOutcome(result_path=agent_turns._result_path(attempt), agent_turn=turn)

@@ -22,16 +22,18 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from orchestrator.providers.control import ProviderExecutionControl
-from orchestrator.providers.native_store import NativePosition, NativeStoreError, native_store_adapter
+from orchestrator.providers.executor import verified_final_text
+from orchestrator.providers.native_store import NativePosition, NativeStoreError, native_store_adapter, supports_correlated_turn
 from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .agent_sessions import (
-    AgentBinding, Receipt, effective_cwd, merged_receipt, pinned_config_digest, read_receipt, resolve_agent_reference,
+    AgentBinding, Receipt, TEXT_RECEIPT_SCHEMA, effective_cwd, merged_receipt, pinned_config_digest, read_receipt, resolve_agent_reference,
     write_receipt,
 )
 from .attempts import allocate_attempt
@@ -86,9 +88,19 @@ class AgentTurnControl(ProviderExecutionControl):
     Single use: one control per turn attempt.
     """
 
-    def __init__(self, attempt_files) -> None:
+    def __init__(self, attempt_files, request: ProviderSessionRequest) -> None:
         super().__init__()
         self._attempt_files = attempt_files
+        self._keyed = request.request_key is not None
+        self._locator = request.session_id
+
+    def publish_session_snapshot(self, snapshot) -> None:
+        if self._keyed and self._locator is None and snapshot.status == "unique":
+            locator, = snapshot.session_ids
+            # The app-server waits for prompt input until this native locator is durable.
+            update_receipt(self._attempt_files, locator=locator, completion="launching")
+            self._locator = locator
+        super().publish_session_snapshot(snapshot)
 
     def bind(self, process, pgid: int) -> None:
         update_receipt(self._attempt_files, completion="launching", pgid=pgid, leader_start_time=leader_start_time(pgid))
@@ -246,22 +258,25 @@ def _check_output_slots(authority, resolved: ResolvedTurn, result_path, context)
 
 
 def _intent_receipt(attempt, resolved: ResolvedTurn, locator, before) -> Receipt:
+    request_key = str(uuid4()) if resolved.provider_node.get("result_mode") == "text" else None
     return Receipt(run_id=attempt.authority.header["run_id"], agent=resolved.agent.identity, turn=attempt.identity,
                    attempt=attempt.ordinal, predecessor=None if resolved.predecessor is None else resolved.predecessor.data["identity"],
                    input_digest=attempt.input_digest, adapter=resolved.adapter.metadata_mode, config_digest=resolved.agent.config_digest,
                    mode="resume" if locator else "fresh", locator=locator, pgid=None, leader_start_time=None,
                    position_before=None if before is None else before.record(), position_after=None,
-                   completion="intent", result_digest=None)
+                   completion="intent", result_digest=None,
+                   **({"schema": TEXT_RECEIPT_SCHEMA, "request_key": request_key, "generation": locator or request_key}
+                      if request_key is not None else {}))
 
 
 def _result_path(attempt) -> str:
-    """The workspace-relative result path; the prompt renders it, so it also marks this attempt's native user turn."""
+    """The workspace-relative attempt locator, also used as the checked delivery's native prompt marker."""
     return workspace_relative_path(attempt.workspace, attempt.authority.run_root / attempt.result_path)
 
 
 def _launch(attempt, resolved: ResolvedTurn, request, handle):
     """Dispatch at most once on a worker; the single-use control gets the execution Future before anything relies on it."""
-    control = AgentTurnControl(attempt.attempt_files)
+    control = AgentTurnControl(attempt.attempt_files, request)
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-turn") as pool:
         future = pool.submit(launch_provider, resolved.provider_node, resolved.provider, attempt.identity,
             executor=attempt.provider_executor, attempt_files=attempt.attempt_files, workspace_files=attempt.workspace_files,
@@ -293,14 +308,18 @@ def perform_turn(attempt, *, views=None):
 
     resolved: ResolvedTurn = attempt.resolved
     locator, before = _head_or_refuse(resolved)
-    write_receipt(attempt.attempt_files, _intent_receipt(attempt, resolved, locator, before))   # durable before dispatch
-    request = ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id=locator) if locator \
-        else ProviderSessionRequest(mode=ProviderSessionMode.FRESH)
+    intent = _intent_receipt(attempt, resolved, locator, before)
+    write_receipt(attempt.attempt_files, intent)
+    mode = ProviderSessionMode.RESUME if locator else ProviderSessionMode.FRESH
+    request = ProviderSessionRequest(mode=mode, session_id=locator, request_key=intent.request_key)
     handle = None if views is None else views.handle_for(resolved.agent.identity, attempt.identity, attempt.ordinal)
     try:
         execution = _launch(attempt, resolved, request, handle)
         session = execution.provider_session or {}
-        turn = _verify_completion(attempt, resolved, session.get("session_id") or locator, before)
+        live = {} if intent.request_key is None else {
+            "live_text": verified_final_text(execution), "live_turn_id": session.get("native_turn_id"),
+        }
+        turn = _verify_completion(attempt, resolved, session.get("session_id") or locator, before, **live)
         if session.get("is_error"):     # Claude `is_error: true` finalizes as metadata, never as a valid result
             raise _result_invalid(resolved)
     except ProviderPerformerError as exc:
@@ -327,11 +346,14 @@ def _after_launch(attempt, exc: Exception) -> Exception:
     return _unresolved(attempt, stored.locator or _session_from_stdout(attempt), f"{type(exc).__name__} after launch")
 
 
-def _verify_completion(attempt, resolved, session_id, before):
+def _verify_completion(attempt, resolved, session_id, before, *, live_text: str | None = None,
+                       live_turn_id: str | None = None):
     located = resolved.adapter.locate(session_id) if session_id else None
     if located is None or located.path is None:
         raise _unresolved(attempt, session_id, "native session has no unique store after dispatch")
     try:
+        if live_text is not None:
+            return _verify_keyed_completion(attempt, resolved, session_id, located.path, before, live_text, live_turn_id)
         turn = resolved.adapter.completed_turn(located.path, after=before, prompt_marker=_result_path(attempt))
     except NativeStoreError as exc:
         raise _unresolved(attempt, session_id, "native store is unreadable after dispatch") from exc
@@ -339,6 +361,47 @@ def _verify_completion(attempt, resolved, session_id, before):
         raise _unresolved(attempt, session_id, "native store does not show exactly one completed turn for this attempt")
     update_receipt(attempt.attempt_files, locator=session_id, position_after=turn.position.record(), completion="completed")
     return turn
+
+
+def _verify_keyed_completion(attempt, resolved, session_id, path, before, live_text, live_turn_id):
+    receipt = read_receipt(attempt.attempt_files)
+    facts = correlated_receipt_turn(receipt, resolved.adapter, path, before) if receipt.locator == session_id else None
+    if facts is None:
+        raise _unresolved(attempt, session_id, "native store does not bind the text to this request")
+    turn, text = facts
+    if (live_turn_id, live_text) != (turn.position.turn_id, text):
+        raise _conflicted(attempt, "native and live replies differ")
+    update_receipt(attempt.attempt_files, position_after=turn.position.record(), completion="completed")
+    return facts
+
+
+def correlated_receipt_turn(receipt: Receipt, adapter, path, before):
+    """Read one request-qualified successor and its verbatim text."""
+    correlated = getattr(adapter, "correlated_turn", None)
+    if (correlated is None or receipt.schema != TEXT_RECEIPT_SCHEMA
+            or not supports_correlated_turn(receipt.adapter)):
+        return None
+    facts = correlated(path, after=before, generation=receipt.generation, request_key=receipt.request_key)
+    return facts if facts is not None and facts[0].session_id == receipt.locator else None
+
+
+def read_captured_reply(attempt_files, receipt):
+    """Read any complete live evidence left by this keyed attempt."""
+    from orchestrator.providers.bundled.live_codex import captured_reply
+
+    try:
+        stdout = attempt_files.read("stdout.txt")
+    except FileNotFoundError:
+        return None
+    return captured_reply(stdout, thread_id=receipt.locator)
+
+
+def _conflicted(attempt, detail):
+    try:
+        update_receipt(attempt.attempt_files, completion="conflicted")
+    except Exception as exc:
+        detail = f"{detail}, recording the conflict failed ({type(exc).__name__})"
+    return AgentTurnError("agent_turn_unresolved", f"{attempt.identity}: {detail}", keep_pending=True)
 
 
 def _unresolved(attempt, locator, detail):
@@ -380,6 +443,18 @@ def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderP
     return receipt.mode == "resume" and quiesce(receipt) == "quiescent" and _head_unchanged(resolved, receipt)
 
 
+def _live_failure_conflict(attempt, receipt):
+    from orchestrator.providers.bundled.live_codex import AppServerConflict
+
+    try:
+        read_captured_reply(attempt.attempt_files, receipt)
+    except AppServerConflict as exc:
+        return _conflicted(attempt, str(exc))
+    except (OSError, ValueError) as exc:
+        return _unresolved(attempt, receipt.locator, f"could not read captured live evidence ({type(exc).__name__})")
+    return None
+
+
 def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
     """Design failure table rows 3 and 4: only the adapter can prove non-dispatch; exit codes and stdout never do.
 
@@ -389,6 +464,10 @@ def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
         receipt = read_receipt(attempt.attempt_files)
     except MemoError as err:        # receipt evidence is broken: never permission to retry, so keep `started` pending
         return AgentTurnError(err.code, f"{attempt.identity}: {err}", keep_pending=True)
+    if receipt is not None and receipt.schema == TEXT_RECEIPT_SCHEMA and receipt.completion != "intent":
+        conflict = _live_failure_conflict(attempt, receipt)
+        if conflict is not None:
+            return conflict
     if receipt is not None and _proves_no_dispatch(attempt.resolved, receipt, exc):
         try:
             update_receipt(attempt.attempt_files, completion="not_dispatched")
@@ -425,6 +504,8 @@ def project_turn(attempt, outcome):
     """
     resolved: ResolvedTurn = attempt.resolved
     try:
+        if resolved.provider_node.get("result_mode") == "text":
+            return _project_text_turn(attempt, outcome)
         result, digest = provider_result(resolved.provider_node, resolved.provider, attempt.attempt_files,
                                          attempt.workspace_files, outcome.result_path,
                                          transport=resolved.adapter.metadata_mode)
@@ -435,6 +516,24 @@ def project_turn(attempt, outcome):
         raise unresolved_after_projection(attempt, exc) from exc
     proof = {"adapter": resolved.adapter.metadata_mode, "locator": receipt.locator, "position": receipt.position_after,
              "predecessor": receipt.predecessor, "agent": resolved.agent.identity, "config_digest": resolved.agent.config_digest}
+    return result, digest, proof, proof
+
+
+def _project_text_turn(attempt, outcome):
+    from .values import coerce_evaluated_value
+
+    turn, text = outcome.agent_turn
+    receipt = read_receipt(attempt.attempt_files)
+    if (receipt is None or receipt.schema != TEXT_RECEIPT_SCHEMA or receipt.completion != "completed"
+            or receipt.position_after != turn.position.record()
+            or (receipt.prepared_text is not None and receipt.prepared_text != text)):
+        raise MemoError("memo_inconsistent", "prepared agent text disagrees with native completion")
+    digest = canonical_sha256(text)
+    result = coerce_evaluated_value(text, attempt.node["result"], context="agent text result")
+    receipt = update_receipt(attempt.attempt_files, prepared_text=text, result_digest=digest)
+    proof = {"adapter": receipt.adapter, "locator": receipt.locator, "position": receipt.position_after,
+             "predecessor": receipt.predecessor, "agent": receipt.agent, "config_digest": receipt.config_digest,
+             "generation": receipt.generation, "request_key": receipt.request_key, "position_before": receipt.position_before}
     return result, digest, proof, proof
 
 
@@ -457,7 +556,12 @@ def validate_turn(authority, resolved: ResolvedTurn, identity, commit, *, settle
     if (proof["agent"], proof["predecessor"], proof["config_digest"]) != (
             resolved.agent.identity, expected, resolved.agent.config_digest):
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its replayed agent or predecessor")
-    if native_store_adapter(proof["adapter"]) is None:
+    if ("request_key" in proof) != (resolved.provider_node.get("result_mode") == "text"):
+        raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its delivery mode")
+    if "request_key" in proof:
+        if not supports_correlated_turn(proof["adapter"]):
+            raise MemoError("memo_inconsistent", f"agent text proof of {identity} names an adapter without request correlation")
+    elif native_store_adapter(proof["adapter"]) is None:
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} names an unknown native store adapter")
 
 

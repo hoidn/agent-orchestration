@@ -1,5 +1,6 @@
 """Provider executor for running provider commands."""
 
+import json
 import logging
 import os
 import re
@@ -522,6 +523,9 @@ class ProviderExecutor:
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
         """
+        keyed = session_request is not None and session_request.request_key is not None
+        if keyed:
+            require_final_text = True
         capability_error = self._final_text_capability_error(
             provider_name, required=require_final_text, session_request=session_request, fork_session=fork_session,
             open_input=open_input, on_progress=on_progress, slash_command=slash_command,
@@ -731,11 +735,28 @@ class ProviderExecutor:
                 "context": {"missing_placeholders": missing_placeholders}
             }
 
+        if keyed:
+            from .bundled.live_codex import keyed_command
+
+            try:
+                if (metadata_mode != ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
+                        or open_input is not None or fork_session is not None or reviewer or slash_command is not None
+                        or input_mode != InputMode.STDIN or not isinstance(prompt_content, str)
+                        or session_request.mode not in {ProviderSessionMode.FRESH, ProviderSessionMode.RESUME}
+                        or (session_request.mode == ProviderSessionMode.FRESH and session_request.session_id is not None)):
+                    raise ValueError("no keyed Codex closed-input session route")
+                command = keyed_command(command, prepared_provider_policy, session_request)
+            except (TypeError, ValueError) as exc:
+                return None, {"type": "provider_keyed_turn_unsupported", "message": str(exc),
+                              "context": {"provider": provider_name, "mode": command_variant}}
+
         if reviewer:
             command = owner_for_mode(metadata_mode).require().reviewer_argv(command, result_path)
 
         stdin_prompt = prompt_content
         env_unset = tuple(provider.env_unset)
+        if keyed:
+            env_unset += ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY")
         if slash_adapter is not None:
             command, stdin_prompt = slash_adapter.prepare_slash(
                 metadata_mode, command, slash_command, slash_argument, prompt_content, prepared_provider_policy,
@@ -1880,7 +1901,9 @@ class ProviderExecutor:
 
         try:
             stdin_input = None
-            if invocation.input_mode == InputMode.STDIN and invocation.prompt:
+            if self._keyed_codex(invocation):
+                stdin_input = json.dumps(invocation.prompt).encode("ascii")
+            elif invocation.input_mode == InputMode.STDIN and invocation.prompt:
                 stdin_input = invocation.prompt.encode("utf-8")
             logger.debug(f"Executing command: {invocation.command}")
             if invocation.input_mode == InputMode.STDIN:
@@ -2230,6 +2253,7 @@ class ProviderExecutor:
             invocation.session_request is not None or invocation.metadata_mode is not None
         )
         stdout_callback: Optional[Callable[[bytes], None]] = None
+        keyed = self._keyed_codex(invocation)
         if session_enabled:
             stdout_callback = self._build_session_stdout_callback(
                 invocation=invocation,
@@ -2238,7 +2262,7 @@ class ProviderExecutor:
                 accumulator=accumulator,
                 observation_handle=observation_handle,
                 identity_snapshot_callback=(
-                    control.publish_session_snapshot if controlled else None
+                    control.publish_session_snapshot if controlled or keyed else None
                 ),
             )
         else:
@@ -2282,8 +2306,10 @@ class ProviderExecutor:
         capture_threads.extend((stdout_thread, stderr_thread))
         stdin_thread: threading.Thread | None = None
         if stdin_input is not None:
+            writer = (partial(self._write_keyed_stdin, process, expected_session_id) if keyed
+                      else self._stdin_writer(open_writer, process, accumulator))
             stdin_thread = threading.Thread(
-                target=self._stdin_writer(open_writer, process, accumulator),
+                target=writer,
                 args=(process.stdin, stdin_input),
                 kwargs={
                     "stdin_outcomes": stdin_outcomes,
@@ -2470,6 +2496,21 @@ class ProviderExecutor:
             if not session_enabled:
                 natural_result.raw_stdout = None
         return natural_result
+
+    @staticmethod
+    def _keyed_codex(invocation: ProviderInvocation) -> bool:
+        return invocation.session_request is not None and invocation.session_request.request_key is not None
+
+    def _write_keyed_stdin(self, process, expected_session_id, pipe, stdin_input, *, control, **options):
+        while process.poll() is None and not control.cancellation_requested:
+            snapshot = control.session_snapshot
+            if snapshot is not None and snapshot.status == "unique" and snapshot.assistant_text_is_eligible(
+                    expected_session_id=expected_session_id):
+                break
+            time.sleep(0.02)
+        else:
+            stdin_input = b""
+        self._write_controlled_stdin(pipe, stdin_input, control=control, **options)
 
     def _stdin_writer(self, open_writer: Optional[_OpenInputWriter], process: subprocess.Popen,
                       accumulator: SessionTransportAccumulator | None) -> Callable[..., None]:
@@ -3451,6 +3492,14 @@ class ProviderExecutor:
                 normalized_stdout, error = self._normalize_session_stdout(invocation, accumulator, provider_session)
                 if error is None and invocation.require_final_text:
                     final_text = terminal_assistant_text(accumulator, provider_session)
+                    if final_text is not None and self._keyed_codex(invocation):
+                        from .bundled.live_codex import terminal_turn_id
+
+                        turn_id = terminal_turn_id(raw_stdout)
+                        if turn_id is None:
+                            final_text = None
+                        else:
+                            provider_session["native_turn_id"] = turn_id
 
         if invocation.slash_command is not None:
             error = self._settle_slash_text(invocation.slash_command, accumulator, provider_session,

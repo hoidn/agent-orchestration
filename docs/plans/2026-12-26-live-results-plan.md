@@ -78,7 +78,7 @@ for the narrower real check. Native agent text still requires Task 2.
 
 **Interfaces** — Add `correlated_turn(path: Path, *, after: NativePosition | None, generation: str, request_key: str) -> tuple[NativeTurn, str] | None` on capable store adapters. Extend `ProviderSessionRequest` with optional `request_key: str | None`. Consume Task 1's verified text.
 
-- [ ] Use private turn fixtures until Task 5. Interrupt alternating checked and text turns after native completion, after preparation, after commit and after settlement. Stop on the last text turn and count only its commits. Repeat identical prompts and swap keys, generations, positions, attempts and prepared digests.
+- [x] Use private turn fixtures until Task 5. Interrupt alternating checked and text turns after native completion, after preparation, after commit and after settlement. Stop on the last text turn and count only its commits. Repeat identical prompts and swap keys, generations, positions, attempts and prepared digests.
 
 ```python
 def test_correlated_resume(resumed, before, after, commits, text):
@@ -89,11 +89,26 @@ def test_crossed_pending_receipts(refused, new_appends, new_commits):
     assert refused.returncode != 0 and new_appends == new_commits == 0
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_evaluated_agent_turn_recovery.py -k 'correlated or crossed'`. Expect marker-based recovery to fail.
-- [ ] Add `agent_turn_receipt.v2` with a unique immutable request key and generation at intent, before dispatch. Retain v1 decoding and checked marker handling. Thread the key through the executor and chosen adapter's native invocation and recover it from the store. A shim echo alone cannot enable the adapter. Require native out-of-band linkage to the exact closed successor of the recorded predecessor. Compare the live final with the native one. Never use prompt equality, process identity or a file path as proof of a text turn.
-- [ ] Use the same check in `_verify_completion` and `classify_pending_turn` after quiescence on recovery. Bind prepared text and canonical digest atomically to the completed receipt and existing reservation. Recover unprepared text only from that native completion. Preserve bootstrap limits and block uncertain continuations. Validate the inline proof at commit and settle from it even after store deletion.
-- [ ] Run `pytest -q tests/test_workflow_evaluated_agent_{turn_recovery,turns,bootstrap}.py tests/test_provider_native_store.py`. Require all green before L3 consumes this path.
-- [ ] Commit with `git commit -m "Correlate agent receipts without prompt markers" -- $P/{types,native_store,executor,session_transport,bundled/adapter,bundled/store}.py $E/{agent_sessions,agent_turns,agent_turn_recovery,memo_reducer_agents}.py tests/{agent_session_shims,test_workflow_evaluated_agent_turn_recovery}.py`.
+- [x] Run `pytest -q tests/test_workflow_evaluated_agent_turn_recovery.py -k 'correlated or crossed'`. Expect marker-based recovery to fail.
+- [x] Add `agent_turn_receipt.v2` with a unique immutable request key and generation at intent, before dispatch. Retain v1 decoding and checked marker handling. Thread the key through the executor and chosen adapter's native invocation and recover it from the store. A shim echo alone cannot enable the adapter. Require native out-of-band linkage to the exact closed successor of the recorded predecessor. Compare the live final with the native one. Never use prompt equality, process identity or a file path as proof of a text turn.
+- [x] Use the same check in `_verify_completion` and `classify_pending_turn` after quiescence on recovery. Bind prepared text and canonical digest atomically to the completed receipt and existing reservation. Recover unprepared text only from that native completion. Preserve bootstrap limits and block uncertain continuations. Validate the inline proof at commit and settle from it even after store deletion.
+- [x] Run `pytest -q tests/test_workflow_evaluated_agent_{turn_recovery,turns,bootstrap}.py tests/test_provider_native_store.py`. Require all green before L3 consumes this path.
+- [x] Commit with `git commit -m "Correlate agent receipts without prompt markers" -- $P/{types,native_store,executor,session_transport,bundled/adapter,bundled/store}.py $E/{agent_sessions,agent_turns,agent_turn_recovery,memo_reducer_agents}.py tests/{agent_session_shims,test_workflow_evaluated_agent_turn_recovery}.py`.
+
+**Evidence** — At `26ba303bd`, collection and
+`pytest -q -n 8 --dist=worksteal tests/test_workflow_evaluated_agent_{turn_recovery,turns,bootstrap}.py tests/test_provider_native_store.py tests/test_provider_session_transport.py`
+passed all 308 cases. Independent review found that a crash could lose
+a live disagreement, an unsupported adapter could appear in an inline
+proof and malformed protocol events could pass. Recovery now preserves
+a conflict after possible dispatch. Four new setup cases proved that
+a contradiction *before* release leaves an explicit retry possible.
+Re-review accepted both rounds. The 10% sample at `000dfa6f1` passed
+3,004 tests with 115 skips and one expected failure (seed 321163).
+The installed Codex 0.180.0 evidence at `37124d35f` covers two closed
+turns with the same prompt and distinct keys. One earlier attempt was
+interrupted. See the [provider ledger](2026-12-26-live-provider-compatibility.md).
+The executable source target is still 2.40. These tests select the new path
+in private fixtures.
 
 ### Task 3. Publish and replay text
 

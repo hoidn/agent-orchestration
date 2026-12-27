@@ -367,3 +367,46 @@ def test_claude_prompt_after_an_unsupported_pre_prompt_row_is_not_a_position(tmp
     _jsonl(path, rows)
     head = native_store_adapter("claude_stream_json_stdout").head(path)
     assert (head.position, head.open_turn) == (None, True)
+
+
+@pytest.mark.parametrize("case", ["exact", "empty", "wrong-generation", "prior-key", "wrong-position", "repeated-key",
+                                  "wrong-content", "another-final", "truncated-close", "trailing-item", "aborted", "pretend-final"])
+def test_correlated_codex_successor_uses_native_user_key(tmp_path, case) -> None:
+    from orchestrator.providers.native_store import NativePosition, NativeStoreError
+
+    first_key = "0ac3a509-c2e7-4c82-8094-ad7246588379"
+    request_key = "f304c426-f0b8-425a-98a1-6158626ceda3"
+    exact_text = '  "yes"\r\n⌘  ' if case != "empty" else ""
+    rows = _codex_rows([("first", "identical prompt", True), ("second", "identical prompt", True)])
+    rows[2]["payload"]["item"]["client_id"] = request_key if case == "repeated-key" else first_key
+    rows[6]["payload"]["item"]["client_id"] = request_key
+    rows[7]["payload"]["item"]["content"] = [{"type": "Text", "text": exact_text}]
+    rows[8]["payload"]["last_agent_message"] = exact_text
+    if case == "pretend-final":
+        rows[7]["payload"]["item"]["type"] = "final_answer"
+    if case == "wrong-content":
+        rows[7]["payload"]["item"]["content"] = [{"type": "Text"}]
+    if case in {"another-final", "trailing-item"}:
+        phase = "commentary" if case == "trailing-item" else "final_answer"
+        extra = {**rows[7]["payload"], "item": {**rows[7]["payload"]["item"], "id": "another-item", "phase": phase}}
+        rows.insert(8, {"type": "event_msg", "payload": extra})
+    if case == "aborted":
+        rows.insert(8, {"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "second"}})
+    path = _codex_store(tmp_path, rows)
+    if case == "truncated-close":
+        path.write_bytes(path.read_bytes().rstrip(b"\n"))
+    adapter = native_store_adapter("codex_exec_jsonl_stdout")
+    if case == "truncated-close":
+        with pytest.raises(NativeStoreError, match="incomplete line"):
+            adapter.correlated_turn(path, after=NativePosition("first", 5), generation=CODEX_SID, request_key=request_key)
+        return
+    result = adapter.correlated_turn(
+        path, after=NativePosition("first", 7 if case == "wrong-position" else 5),
+        generation=CLAUDE_SID if case == "wrong-generation" else CODEX_SID,
+        request_key=first_key if case == "prior-key" else request_key)
+    if case in {"exact", "empty"}:
+        assert result is not None
+        turn, text = result
+        assert (turn.position, turn.user_line, text) == (NativePosition("second", 9), 7, exact_text)
+    else:
+        assert result is None

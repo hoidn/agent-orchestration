@@ -9,10 +9,15 @@ the resume-time prefix validation.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
+
+from orchestrator.providers.native_store import NativePosition, supports_correlated_turn
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 DISPATCHED_FAILURE_CODES = frozenset({"agent_bootstrap_restarted", "agent_turn_result_invalid", "provider_result_invalid"})
 
 _PROOF_FIELDS = {"adapter", "locator", "position", "predecessor", "agent", "config_digest"}
+_TEXT_PROOF_FIELDS = _PROOF_FIELDS | {"generation", "request_key", "position_before"}
 
 
 def check_started(reducer, identity: str, kind: str) -> None:
@@ -25,13 +30,16 @@ def check_started(reducer, identity: str, kind: str) -> None:
         raise reducer.inconsistent(f"agent turn {identity} started without an active allocation commit")
 
 
-def latest_turn(reducer, agent: str) -> str | None:
-    """Identity of the allocation's latest active committed turn."""
-    same_agent = (
+def _agent_turns(reducer, agent: str):
+    return (
         commit for commit in reducer.active.values()
         if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == agent
     )
-    latest = max(same_agent, key=lambda commit: commit.offset, default=None)
+
+
+def latest_turn(reducer, agent: str) -> str | None:
+    """Identity of the allocation's latest active committed turn."""
+    latest = max(_agent_turns(reducer, agent), key=lambda commit: commit.offset, default=None)
     return None if latest is None else latest.data["identity"]
 
 
@@ -51,6 +59,40 @@ def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
         reservation.data["agent"], reservation.data["predecessor"], reducer.live.bindings[key].native_turn
     ):
         raise reducer.inconsistent("agent receipt differs from the reserved native binding")
+    if "request_key" in proof:
+        _check_text_proof(reducer, row, proof)
+
+
+def _check_text_proof(reducer, row, proof) -> None:
+    if not supports_correlated_turn(proof["adapter"]):
+        raise reducer.inconsistent("agent text proof names a native adapter without request correlation")
+    key = proof["request_key"]
+    try:
+        if str(UUID(key)) != key:
+            raise ValueError("invalid key")
+        if proof["position_before"] is not None:
+            NativePosition.from_record(proof["position_before"])
+    except (TypeError, ValueError) as exc:
+        raise reducer.inconsistent("agent text proof has a malformed key or predecessor position") from exc
+    latest = reducer.active.get(proof["predecessor"])
+    previous = None if latest is None else latest.data["proof"]
+    _check_text_predecessor(reducer, proof, previous)
+    if any(commit.data["proof"].get("request_key") == key for commit in _agent_turns(reducer, proof["agent"])):
+        raise reducer.inconsistent("agent text proof repeats a request key")
+    if not isinstance(row["value"], str) or canonical_sha256(row["value"]) != row["result_digest"]:
+        raise reducer.inconsistent("agent text proof disagrees with the inline result digest")
+
+
+def _check_text_predecessor(reducer, proof, previous) -> None:
+    if previous is None:
+        if proof["position_before"] is not None or proof["generation"] != proof["request_key"]:
+            raise reducer.inconsistent("agent text proof lacks a fresh native generation")
+    elif (proof["generation"], proof["locator"], proof["position_before"], proof["adapter"]) != (
+            previous["locator"], previous["locator"], previous["position"], previous["adapter"]):
+        raise reducer.inconsistent("agent text proof disagrees with its native predecessor")
+    elif (proof["position"]["turn_id"] == previous["position"]["turn_id"]
+          or proof["position"]["end_line"] <= previous["position"]["end_line"]):
+        raise reducer.inconsistent("agent text proof does not advance its predecessor")
 
 
 def check_invalidation_cut(reducer, anchor: int) -> None:
@@ -101,9 +143,9 @@ def _proof_shape(reducer, value: Any) -> dict[str, Any]:
     from .memo_reducer import _object, _text
 
     proof = _object(value, "agent turn proof")
-    if set(proof) != _PROOF_FIELDS:
-        raise reducer.inconsistent("agent turn proof must contain exactly " + ", ".join(sorted(_PROOF_FIELDS)))
-    for field in ("adapter", "locator", "config_digest"):
+    if set(proof) not in (_PROOF_FIELDS, _TEXT_PROOF_FIELDS):
+        raise reducer.inconsistent("agent turn proof fields do not match either receipt version")
+    for field in ("adapter", "locator", "config_digest", *(() if "request_key" not in proof else ("generation", "request_key"))):
         _text(proof[field], f"proof.{field}")
     position = _object(proof["position"], "proof.position")
     if set(position) != {"turn_id", "end_line"} or type(position["end_line"]) is not int or position["end_line"] < 1:
