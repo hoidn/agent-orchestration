@@ -1513,8 +1513,9 @@ def _elaborate_list(
             form_path=form_path,
             expansion_stack=datum.expansion_stack,
         )
-    lexical_forms = {"parallel", "with-observer", "watch", "with-lead", "expose"}
-    if (head.resolved_name in lexical_forms
+    observation_forms = {"parallel", "with-observer", "watch"}
+    live_forms = {"with-lead", "expose"}
+    if (head.resolved_name in observation_forms
             and head.resolved_name not in procedure_names | session_state.function_names
             and head.resolved_name not in available_names):
         from .live import elaborate_live
@@ -1524,8 +1525,8 @@ def _elaborate_list(
         head.resolved_name,
         target_dsl_version=session_state.target_dsl_version,
     )
-    if head.resolved_name in lexical_forms:
-        form_spec = None  # The unshadowed forms returned above; keep existing lexical calls.
+    if head.resolved_name in observation_forms | live_forms:
+        form_spec = None  # Keep the existing callable and prompt routes ahead of new forms.
     if head.resolved_name in _PRIVATE_EXPANSION_FORM_OWNERS:
         if not _has_packaged_private_form_origin(head):
             _raise_error(
@@ -1623,6 +1624,10 @@ def _elaborate_list(
             session_state=session_state,
             operator_is_lexical_binding=True,
         )
+    if head.resolved_name in live_forms:
+        from .live import elaborate_live
+        return elaborate_live(datum, form_path=form_path, bound_names=bound_names,
+            procedure_names=procedure_names, session_state=session_state)
     if (retired := retired_form_message(head.resolved_name, head.display_name)) is not None:
         _raise_error(
             retired,

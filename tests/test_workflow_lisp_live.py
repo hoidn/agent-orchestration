@@ -121,6 +121,26 @@ def test_live_callable_precedence(tmp_path):
     assert all("expose" not in node for node in _ast_nodes(program.tree["body"]))
 
 
+@pytest.mark.parametrize("name", ["with-lead", "expose"])
+def test_local_procedure_shadows_live_form(tmp_path, name):
+    from orchestrator.workflow.evaluated.machine import evaluate_closed_program
+
+    body = f'(let-proc (({name} ((x Int)) -> Int (+ x 3))) ({name} 5))'
+    program = compile_live(tmp_path, body, result="Int")
+    assert evaluate_closed_program(program, {}, effect_handler=None).json_value() == 8
+
+
+@pytest.mark.parametrize("name", ["with-lead", "expose"])
+@pytest.mark.parametrize("has_fill", [False, True])
+def test_prompt_application_shadows_live_form(tmp_path, name, has_fill):
+    slots, fills, text = ('(word :text)', ':word "ready"', '{word}') if has_fill else ("", "", "ready")
+    declarations = f'(defprompt {name} (:fills {slots}) -> String "{text}")'
+    program = compile_live(tmp_path, f'(author ({name} {fills}))', declarations)
+    provider, = [node for node in _ast_nodes(program.tree["body"]) if node.get("class") == "provider"]
+    assert not provider.get("expose")
+    assert len(provider["prompt"]["fills"]) == int(has_fill)
+
+
 def test_helper_body_and_shadowed_branch_roundtrip(tmp_path):
     body = """(let* ((lead (agent provider)))
         (with-lead lead
@@ -149,6 +169,15 @@ def test_item_local_agent_with_sequential_turns(tmp_path):
               draft))))"""
     program = compile_live(tmp_path, body, result="List[String]")
     assert ClosedProgram.from_artifact(program.artifact()).digest == program.digest
+
+
+def test_item_local_agent_can_enter_lead_scope_through_helper(tmp_path):
+    declaration = '(defproc use ((lead Agent)) -> String (with-lead lead (lead (scope-change))))'
+    body = """(list/map-effect ((repo (list "a" "b"))) :max 2 :parallel 2 :workspace repo
+        (let* ((local (agent provider))) (use local)))"""
+    program = compile_live(tmp_path, body, declaration, result="List[String]")
+    loaded = ClosedProgram.from_artifact(program.artifact())
+    assert any(row["body"]["k"] == "lead-scope" for row in loaded.tree["definitions"].values())
 
 
 def test_command_index_passes_through_live_owners(tmp_path):
@@ -212,6 +241,54 @@ def test_group_scheduling_is_an_inferred_effect(tmp_path):
     with pytest.raises(LispFrontendCompileError, match="live_group_join") as failure:
         compile_live(tmp_path, body, declaration)
     assert failure.value.diagnostics[0].phase != "lowering"
+
+
+_PURE_MAP = '(list/map-effect ((item (list "a"))) :max 1 :parallel 1 :workspace item item)'
+
+
+@pytest.mark.parametrize("position", ["workspace", "join"])
+@pytest.mark.parametrize("helper", [False, True])
+def test_parallel_map_cannot_schedule_in_named_group_pure_context(tmp_path, position, helper):
+    value = f'(let* ((items {_PURE_MAP})) "out")'
+    declaration = f'(defproc work () -> String {value})' if helper else ""
+    value = '(work)' if helper else value
+    body = (f'(parallel ((draft :workspace {value} "ready")) draft)' if position == "workspace"
+            else f'(parallel ((draft "ready")) {value})')
+    with pytest.raises(LispFrontendCompileError, match=f"live_group_{position}"):
+        compile_live(tmp_path, body, declaration)
+
+
+@pytest.mark.parametrize("position", ["workspace", "join"])
+def test_checked_named_group_rejects_forged_parallel_map(tmp_path, position):
+    program = compile_live(tmp_path / "group", '(parallel ((draft "ready")) draft)')
+    mapped = compile_live(tmp_path / "map", _PURE_MAP, result="List[String]")
+    tree = deepcopy(program.tree)
+    group = tree["body"]
+    scheduled = {"k": "join", "name": "target", "params": [["batch", mapped.tree["result"]]],
+        "result": mapped.tree["result"], "body": mapped.tree["body"], "cont": group["join"]}
+    if position == "workspace":
+        scheduled["cont"] = {"k": "halt", "value": {"k": "lit", "v": "out", "type": group["result"]}}
+        group["branches"][0]["workspace"] = {"k": "block", "body": scheduled}
+    else:
+        group["join"] = scheduled
+    with pytest.raises(ClosedProgramInvalid, match=f"live_group_{position}"):
+        ClosedProgram.from_artifact(json.dumps(tree))
+
+
+@pytest.mark.parametrize("collection", [False, True])
+def test_checked_named_group_rejects_nontransportable_branch_result(tmp_path, collection):
+    program = compile_live(tmp_path, '(parallel ((draft "ready")) "done")')
+    tree = deepcopy(program.tree)
+    branch, = tree["body"]["branches"]
+    descriptor = {"kind": "primitive", "name": "Json"}
+    value = {"draft": "ready"}
+    if collection:
+        descriptor = {"kind": "list", "item": descriptor}
+        value = [value]
+    branch["result"] = descriptor
+    branch["body"]["value"] = {"k": "lit", "v": value, "type": descriptor}
+    with pytest.raises(ClosedProgramInvalid, match="live_result_type"):
+        ClosedProgram.from_artifact(json.dumps(tree))
 
 
 @pytest.mark.parametrize("body", [

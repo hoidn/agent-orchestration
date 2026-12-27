@@ -3,9 +3,10 @@
 from collections.abc import Mapping
 import re
 
-from . import check_agents
 from orchestrator.workflow.agent_value import contains_agent_descriptor
+from orchestrator.workflow.type_descriptor import is_transportable_type_descriptor
 
+from . import check_agents
 from .node_walk import _ast_nodes, _value_children, _value_nodes, group_branches
 
 
@@ -60,8 +61,7 @@ def check_named_group_shape(checker, node):
 def check_live_body(checker, node, env, **context):
     from .check import _BodyOutcome
 
-    checker._validate_descriptor(node["result"], node=node)
-    check_agents.require_no_agent(checker, node["result"], node)
+    _check_data_result(checker, node["result"], node)
     if node["k"] == "lead-scope":
         origins = check_agents.check_agent_origins(checker, node)
         check_agents.check_agent_operand(checker, node, env, origins, {**context, "loops": ()})
@@ -70,6 +70,15 @@ def check_live_body(checker, node, env, **context):
     else:
         _check_named_group(checker, node, env, context)
     return (_BodyOutcome("halt", node["result"]),)
+
+
+def _check_data_result(checker, result, node):
+    checker._validate_descriptor(result, node=node)
+    check_agents.require_no_agent(checker, result, node)
+    # The frontend admits checked named record and union results directly.
+    if result["kind"] not in {"record", "union"} and not is_transportable_type_descriptor(
+            result, allow_nested_structures=True):
+        checker.fail("live_result_type", "live work must return a checked data value", node)
 
 
 def _check_local_result(checker, body, result, env, context):
@@ -86,8 +95,7 @@ def _check_named_group(checker, node, env, context):
         name, result = branch["name"], branch["result"]
         if name in joined:
             checker.fail("live_group_binder", "branch binder collides with an enclosing binding", node)
-        checker._validate_descriptor(result, node=node)
-        check_agents.require_no_agent(checker, result, node)
+        _check_data_result(checker, result, node)
         _check_workspace(checker, branch["workspace"], env, context)
         _check_local_result(checker, branch["body"], result, env, context)
         joined[name] = result
@@ -153,13 +161,17 @@ def _check_group_boundaries(reach, node, fail):
 
 def _check_pure_edges(reach, nodes, owner, fail, rule):
     for node in nodes:
-        if is_live_control(node) or node.get("k") == "perform":
+        if _requires_scheduling_or_effects(node):
             fail(rule, "parallel workspaces and joins must be pure", owner)
         if node.get("k") == "call":
             callee = reach.definitions.get(node["callee"])
-            if callee is not None and any(is_live_control(child) or child.get("k") == "perform"
+            if callee is not None and any(_requires_scheduling_or_effects(child)
                     for child in reach.nodes(callee["body"])):
                 fail(rule, "parallel workspace or join reaches a helper with effects", owner)
+
+
+def _requires_scheduling_or_effects(node):
+    return is_live_control(node) or node.get("k") in {"perform", "par-map"}
 
 
 def _legacy_transport(node):
