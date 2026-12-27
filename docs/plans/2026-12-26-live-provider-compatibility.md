@@ -685,3 +685,16 @@ before the new user and assistant messages. Its empty content and sole
 `cwd` section described the private working directory. The open-input
 validator rejected that extra entry. Preserve the original prefix and
 accept only that precise, checked working-directory change.
+
+At `b28883b23` a private offline SDK 1.10.0 test exercised the actual
+RPC implementation over the saved synthetic history with an in-memory
+reply stream. It reproduced rejection on the prior validator. The
+corrected adapter verified the exact working-directory update, full
+appended message sequence, identity, reply and metering. No subscription
+or network was used. The closed-path terminal run also passed.
+
+The coordinator authorizes one final pair of installed calls on this
+correction under the same limits, isolated setup, subscription and
+stop rules, one managed turn and one explicitly confirmed fork.
+Maximum five dispatches across these three fork checks. Document any
+remaining mismatch and keep an unproven action closed.
