@@ -308,3 +308,46 @@ binding for two different booleans, a private exchange for each turn
 and stable replay with zero provider invocations. This covers the
 restricted tool-free profile alone. It cannot prove the steering
 extension, Codex worker transport or public multi-agent CLI.
+
+This allocation closed on `3e4640113`. A closed-path stand-in first
+exercised the entire probe. A second check stopped at the prepared
+invocation before provider dispatch. On the installed route the guarded
+executor then dispatched exactly twice. The first call returned `true`
+and the continuation returned `false` in 3,479 ms and 3,411 ms
+respectively. Both returned one terminal assistant message with zero tool
+events. The writer checked the session predecessor, recorded two native
+bindings and closes and committed the corresponding results. Reading both
+distinct attempt selections after the second call returned the verified
+private exchanges. Repeating evaluation returned `false`, left the
+journal byte-identical and triggered no additional provider invocation.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Restricted fresh | 546 | 5 | 0 | 0 | 0.00005710 |
+| Restricted continuation | 647 | 5 | 0 | 0 | 0.00006720 |
+| Two of two | 1,193 | 10 | 0 | 0 | 0.00012430 |
+
+The fourteen model attempts to date have USD 0.00236791 in observed
+priced tokens plus the interrupted attempt with missing usage. This
+exercise bound `PiRestricted` directly. The actual operator socket,
+scoped tool and public launch path require their own evidence.
+
+### Managed Codex worker through the evaluated writer
+
+The coordinator authorizes up to three new Codex 0.180.0 dispatches, one
+direct worker followed by a fresh agent turn and a continuation. Use
+`gpt-6-luna` low, ChatGPT login only and the read-only, no-approval
+sandbox on the host. Isolate the synthetic work and allow only the
+scoped ordinary question tool for interaction. Do not authorize a lead
+or an interactive terminal. Limit each call to 120 seconds. Count every
+attempt including a cutoff, allow no retries or model substitution, and
+stop on a usage limit or an ambiguous offer. The coordinator alone may
+use these calls.
+
+Use the real managed adapter and a scripted in-process operator on the
+writer thread. Require positive question provenance, verified receipt
+of a checked response, acknowledgement of a steer to the exact open
+turn and local rejection of a stale target on a later turn. Check
+metering, native linkage for both agent turns, result carriage and
+no-dispatch replay separately. This does not exercise the CLI listener,
+Pi responder or concurrent model calls.
