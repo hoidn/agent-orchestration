@@ -144,8 +144,8 @@ with pytest.raises(ValueError):
 
 **Interfaces** — Extend L1's `submit(run_root: Path, command: Control) -> Decision` with hold, cancel and confirm. Add `require_reuse(plan: Plan) -> None` in `E/live_edit.py`.
 
-- [ ] Move a completed, effect-free lead scope across a committed effect. Also change a captured allocation or the order of nested scopes. Strict replay must preserve each binding and the positions of its entry and exit in the committed prefix. An unchanged ordinary call sequence alone cannot establish reuse.
-- [ ] In `test_shared_helper` select iteration four, change a helper used in iteration one and exercise another closed owner of the same source. Verify refusal keeps the prior source and program active and preserves the committed result. Compare a future-only literal. Exercise the protected C8, C10 and agent guards. In `test_hold` race sibling progress, two clients and expiry under virtual time.
+- [x] Move a completed, effect-free lead scope across a committed effect. Also change a captured allocation or the order of nested scopes. Strict replay must preserve each binding and the positions of its entry and exit in the committed prefix. An unchanged ordinary call sequence alone cannot establish reuse.
+- [x] In `test_shared_helper` select iteration four, change a helper used in iteration one and exercise another closed owner of the same source. Verify refusal keeps the prior source and program active and preserves the committed result. Compare a future-only literal. Exercise the protected C8, C10 and agent guards. In `test_hold` race sibling progress, two clients and expiry under virtual time.
 
 ```python
 with pytest.raises(PlanRefusal):
@@ -155,12 +155,60 @@ assert sibling_finished and next_launches == 0
 assert expired_at - preview_at == 60
 ```
 
-- [ ] Run `pytest -q tests/test_live_edit.py`. Expect missing hold.
-- [ ] Send the selection and replacement through L1. Reject restricted worker attempts to hold or confirm with `assert not forged_apply and checkout == original`. Let one proposal request a volatile hold. Report blockers while draining admitted attempts, retries, questions and monitor cleanup. Stop before the next enclosing effect. Require a nonterminal root without pending starts, unsettled coordinators, deferred deliveries, active timers or host requests. Freeze idle lead input and prove identical replayed binding, route and predecessor.
-- [ ] Re-resolve and rebuild under the writer. Call `compute_plan` with candidate provider I/O. Require strict prefix replay, `record == "rebased"`, `cut is None` and empty cancelled, retired and unproven sets. Preserve C8, C10 and agent guards. Show first conflict, affected uses and explicit fresh rerun on refusal.
-- [ ] Show final diff, binding, uses, kept calls, new effects, permissions, known costs and next dispatch. Bind confirmation to client nonce, writer generation, run, both source revisions, selection range, current program, full journal prefix digest and length, recipe, policy and C10 token. Recompute before accepting. Service controls continuously. Release on cancellation, error, disconnect, writer loss, terminal race or 60 seconds from preview.
-- [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_edit_resume_plan.py` to pass including stale frontier, changed lead and forged confirmation.
-- [ ] Commit `feat: reserve a safe boundary for future-only changes`.
+- [x] Run `pytest -q tests/test_live_edit.py`. Expect missing hold.
+- [x] Send the selection and replacement through L1. Reject restricted worker attempts to hold or confirm with `assert not forged_apply and checkout == original`. Let one proposal request a volatile hold. Report blockers while draining admitted attempts, retries, questions and monitor cleanup. Stop before the next enclosing effect. Require a nonterminal root without pending starts, unsettled coordinators, deferred deliveries, active timers or host requests. Freeze idle lead input and prove identical replayed binding, route and predecessor.
+- [x] Re-resolve and rebuild under the writer. Call `compute_plan` with candidate provider I/O. Require strict prefix replay, `record == "rebased"`, `cut is None` and empty cancelled, retired and unproven sets. Preserve C8, C10 and agent guards. Show first conflict, affected uses and explicit fresh rerun on refusal.
+- [x] Show final diff, binding, uses, kept calls, new effects, permissions, known costs and next dispatch. Bind confirmation to client nonce, writer generation, run, both source revisions, selection range, current program, full journal prefix digest and length, recipe, policy and C10 token. Recompute before accepting. Service controls continuously. Release on cancellation, error, disconnect, writer loss, terminal race or 60 seconds from preview.
+- [x] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_edit_resume_plan.py` to pass including stale frontier, changed lead and forged confirmation.
+- [x] Commit `feat: reserve a safe boundary for future-only changes`.
+
+**Evidence** — `08b6e77b7` introduced the prefix proof. Independent
+review caught scope-order, retry and recovery cases. `4139a6237`,
+`139d2951e` and `024cb5559` cover matching service receipts, branch
+barriers, failed attempts, same-table reads and retained retry chains
+after explicit invalidation. The respective checks included 245 + 7,
+240 and 209 passes. `b6235a252` preserved the checked skill pin on a
+future-only rebuild. Changed or missing skill content failed the proof
+and left the run intact. No permit or credential is created by a plan.
+
+`a7cacae88` added holds while the existing writer drains active work.
+`40666ce7b` fixed a post-hold dispatch after fatal error, expiration
+with a silent client, cancellation during long reproof and parent-only
+interruption during child setup and execution. The regressions failed
+on the earlier implementation. All 232 hold and child checks and 119
+CLI, editor and join checks passed. `5ac9cecc3` covered interruption
+while a phased provider awaited submission or natural shutdown.
+The first correction copied the prepared attempt and failed same-run
+resume. Keeping the original attempt restored exact proof. All 470
+checks passed. A separate run passed 78 ordinary recovery tests.
+
+
+`86cadb7bd` closed two races identified by review. Stop admission runs
+before launch. The worker keeps a validated handle for cleanup if a
+registration fails. Emergency group and server signalling independently
+require a pinned process descriptor and a matching recorded identity.
+The signal handler never substitutes an unverified numeric target for
+either one. The ten focused interruption cases passed. Two fixtures
+now wait for the actual binding or startup condition under load.
+The 476 phased, adapter and hold checks passed along with 161 ordinary
+signal and CLI tests and nine interactive cases.
+
+At `c6aa50b4a` the terminal rehearsal used Neovim with closed Pi and
+Codex stand-ins. It previewed a real edit, held dispatch, cancelled and
+ran the original call exactly once. Timed rehearsals inside and after a
+lead scope retained six calls, delivered the review, released the guard,
+ran the future call once and replayed the same 42 and 39 rows. The Ruff
+comparison at complexity 12 found no new or increased findings.
+
+Review required portable coverage of supported and unavailable
+operations. At `fd7f0b6b3` a signal-zero capability probe guards the
+real group test. Eight targeted checks passed on this host, including
+actual termination. Removing both pidfd APIs under test passed seven
+and skipped only the real-delivery case. Simulated group failure still
+exercised a separate server signal. All 62 module cases passed on the
+host. Independent re-review approved. The [interrupt rules](../../specs/providers.md#evaluated-phased-provider-delivery-target-239)
+and the [operator guide](../runtime_execution_lifecycle.md#interrupt-a-run)
+describe the remaining cleanup obligation.
 
 ### Task 5c. Offer recovery commands that apply to pinned source
 
