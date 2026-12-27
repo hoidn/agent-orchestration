@@ -209,7 +209,8 @@ def _require_fresh_invocation(snapshot):
 
 def _checked_completed_run(authority, snapshot):
     value = snapshot.terminal.data["value"]
-    if snapshot.live.turns or snapshot.live.scopes or snapshot.deadlines.settled:
+    checked = snapshot.lineage.tables[-1].authority
+    if snapshot.live.turns or snapshot.live.scopes or checked.timing_sites:
         from .replay import discover_prefix
         prefix = discover_prefix(authority, snapshot)
         if not prefix.halted or canonical_sha256(prefix.value) != canonical_sha256(value):

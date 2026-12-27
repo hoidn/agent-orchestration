@@ -237,7 +237,8 @@ class _Reducer:
     def _requires_reachability(self, row):
         if row["record"] in {"live_scope_entered", "timing_settled", "timing_woken"}:
             return True
-        return self.deadlines.settled and row["record"] == "terminal" and row["outcome"] == "completed"
+        checked = getattr(self.site_classes, "authority", None)
+        return bool(checked and checked.timing_sites and row["record"] == "terminal" and row["outcome"] == "completed")
 
     def _prove_reachability(self, raw, entry):
         from dataclasses import replace

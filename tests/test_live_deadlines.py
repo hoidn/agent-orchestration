@@ -88,9 +88,12 @@ def _projection(monkeypatch, program):
     for module in (machine, runtime, views):
         monkeypatch.setattr(module, 'site_classes', projected)
     continuation = machine._Machine._continue
+    bodies = [program.tree['body'], *(row['body'] for row in program.tree['definitions'].values())]
+    ready = [node['name'] for body in bodies for node in machine._ast_nodes(body) if node['k'] == 'loop'][-1]
 
     def wait(self, node, environment, owner, activation, loops):
-        self._deadline(site, activation, loops)
+        if node['loop'] == ready:
+            self._deadline(site, activation, loops)
         return continuation(self, node, environment, owner, activation, loops)
 
     monkeypatch.setattr(machine._Machine, '_continue', wait)
@@ -277,6 +280,12 @@ def test_checked_timing_history(tmp_path, monkeypatch):
         first = next(i for i, row in enumerate(rows) if row['record'] == 'timing_settled')
         pending = rows[:first + 1]
         wake = rows[first + 1]
+        forged = _raw([*rows[:first], rows[-1]])
+        with pytest.raises(MemoError):
+            reduce_memo(forged, sites, run='run-1', authority=authority)
+        unaudited = reduce_memo(forged, sites, run='run-1')
+        with pytest.raises(MemoError):
+            runtime._checked_completed_run(authority, unaudited)
         clock.boot = 'B'
         for name, value in [('run', 'other'), ('revision', 'other'), ('site', 'other'), ('activation', 'other'),
                             ('predecessor', 0), ('interval_ms', 0), ('anchor_ms', True)]:
@@ -427,3 +436,102 @@ def test_four_concurrent_managed_calls(tmp_path, monkeypatch, service_first):
                                         provider_slots=4, on_error=errors.append) == (0, 'done'), errors
         assert overlap == [4]
         assert len(adapter.started) == 3
+
+
+def _nested_body():
+    inner = mapped(LOOP.replace('probe.py" repo', 'probe.py" child'), source='(list "b")', label='child')
+    return mapped(inner, source='(list "a")').replace(':parallel 2', ':parallel 1')
+
+
+def test_sequential_child_pools_close_on_settlement(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import parallel
+
+    original = parallel.ThreadPoolExecutor
+    open_pools, peak = set(), []
+
+    class TrackedPool(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            open_pools.add(self)
+            peak.append(len(open_pools))
+
+        def shutdown(self, *args, **kwargs):
+            super().shutdown(*args, **kwargs)
+            open_pools.discard(self)
+
+    monkeypatch.setattr(parallel, 'ThreadPoolExecutor', TrackedPool)
+    calls = []
+    _install_launcher(monkeypatch, lambda event: 3, calls)
+    inner = _nested_body()
+    body = mapped(f'''(loop/recur ((outer (loop-state (i Int 0)))) :max 4 :on-exhausted 0
+        (let* ((values {inner}))
+          (if (= outer.i 3) (done 3) (continue (loop-state :like outer :i (+ outer.i 1))))))''',
+        source='(list "c")', label='outer_repo').replace(':parallel 2', ':parallel 1')
+    with replay_case(tmp_path, body) as authority:
+        _projection(monkeypatch, authority.program)
+        assert _run(authority, tmp_path) == (0, [3])
+        assert len(calls) == 4
+        assert max(peak) <= 3
+        assert not open_pools
+
+
+@pytest.mark.parametrize('failure', ['initial', 'queued', 'wake', 'child_callback'])
+def test_failed_submission_drains_without_a_phantom_worker(tmp_path, monkeypatch, failure):
+    from orchestrator.workflow.evaluated import parallel
+
+    clock = VirtualClock()
+    monkeypatch.setattr(timing, 'clock', clock)
+    calls = []
+    _install_launcher(monkeypatch, lambda event: 1 if failure == 'wake' else 3, calls)
+    body = _nested_body() if failure == 'child_callback' else mapped(LOOP, source='(list "a")')
+    result = 'List[List[Int]]' if failure == 'child_callback' else 'List[Int]'
+    fail_at = {'initial': 1, 'queued': 1, 'wake': 2, 'child_callback': 3}[failure]
+    submissions = []
+    error = RuntimeError('worker creation failed')
+    original = parallel.ThreadPoolExecutor.submit
+
+    def submit(pool, *args, **kwargs):
+        submissions.append(pool)
+        if len(submissions) == fail_at:
+            if failure == 'queued':
+                from threading import Event
+
+                entered = Event()
+
+                def enqueued():
+                    entered.set()
+                    return args[0](*args[1:], **kwargs)
+
+                original(pool, enqueued)
+                assert entered.wait(5)
+            raise error
+        return original(pool, *args, **kwargs)
+
+    if failure == 'queued':
+        monkeypatch.setattr(parallel, '_evaluate_item', lambda *args: calls.append('orphan'))
+    monkeypatch.setattr(parallel.ThreadPoolExecutor, 'submit', submit)
+    pump = ParallelCoordinator._pump
+
+    def guard(writer, done):
+        if len(submissions) == fail_at:
+            assert not any(step.running for step in writer.steps.values())
+        pump(writer, done)
+
+    monkeypatch.setattr(ParallelCoordinator, '_pump', guard)
+
+    def advance(row):
+        if row['record'] == 'timing_settled':
+            clock.now += 40
+
+    with replay_case(tmp_path, body, result=result) as authority:
+        sites = _projection(monkeypatch, authority.program)
+        errors = []
+        assert runtime.execute_pure_run(replace(authority, observer=advance), {}, run_id='run-1',
+                                        workspace=tmp_path, on_error=errors.append) == (1, None)
+        assert len(submissions) == fail_at
+        assert isinstance(errors[0], parallel.ParallelPublicationError)
+        assert str(errors[0]) == str(error)
+        assert len(calls) == int(failure in {'wake', 'child_callback'})
+        snapshot = read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        assert snapshot.terminal is None
+        assert all(not thread.is_alive() for pool in submissions for thread in pool._threads)

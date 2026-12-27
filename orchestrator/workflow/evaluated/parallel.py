@@ -406,22 +406,42 @@ class ParallelCoordinator:
         for token in tokens:
             self.steps[token] = _Step(pool, Future())
         futures = self.groups[key] = tuple(self.steps[token].result for token in tokens)
-        for token, future in zip(tokens, futures, strict=True):
+        for future in futures:
             future.add_done_callback(lambda _: self._group_done(tokens, futures))
+        for token in tokens:
             self._submit_step(token)
         return futures
 
     def _group_done(self, tokens, futures):
         if all(future.done() for future in futures):
+            pool = self.steps[tokens[0]].pool
             self._unregister(tokens)
+            for token in tokens:
+                del self.steps[token]
+            pool.shutdown(wait=True, cancel_futures=True)
 
     def _submit_step(self, token):
+        if self.fatal is not None:
+            return
         step = self.steps[token]
-        if self.fatal is not None or step.running or step.result.done():
+        if step.running or step.result.done():
+            return
+        # An executor can enqueue work before raising on thread creation. Only acknowledged submissions may run.
+        admitted = Future()
+
+        def evaluate():
+            admitted.result()
+            return _evaluate_item(self, token, self.items[token])
+
+        try:
+            future = step.pool.submit(evaluate)
+            future.add_done_callback(lambda done: self.queue.put(('step_done', (token, done), None)))
+        except BaseException as exc:
+            admitted.set_exception(exc)
+            self._stop(exc)
             return
         step.running = True
-        future = step.pool.submit(_evaluate_item, self, token, self.items[token])
-        future.add_done_callback(lambda done: self.queue.put(('step_done', (token, done), None)))
+        admitted.set_result(None)
 
     def _step_done(self, token, future):
         step = self.steps[token]
@@ -931,7 +951,7 @@ class ParallelCoordinator:
         self.fatal = exc if kept else ParallelPublicationError(exc)
         self.stopping.set()
         self.elapsed.clear()
-        for step in self.steps.values():
+        for step in tuple(self.steps.values()):
             if not step.running and not step.result.done():
                 step.result.set_exception(self.fatal)
         if self.managed:
