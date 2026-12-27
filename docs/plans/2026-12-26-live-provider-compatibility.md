@@ -773,3 +773,24 @@ rejected a different path, argument or digest. The stand-in harness
 initially waited for the wrong journal event. After correcting that
 name it verified two visits and replay without the local skill or
 native store.
+
+At `2a03e37dc` both visits completed on the installed Codex 0.180.0
+checker. Each returned the marker supplied only in the skill body.
+Two distinct request keys, the exact predecessor and one native
+thread with two closed turns agreed. The report and journal agreed
+on both completed visits. After removal of the skill, replay retained
+the journal, native bytes and output without a dispatch. The preceding
+dry run made no calls. The separate stand-in replay also removed the
+native history. The source was a local command. This demonstrates a
+separate checker on the selected profile. No active-turn skill steer
+or unrestricted command is qualified.
+
+| Checker call | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh | 2,035 | 14 | 7,296 | 0 | 0.00028346 |
+| Same checker, new request | 142 | 14 | 9,328 | 0 | 0.00011448 |
+| Both | 2,177 | 28 | 16,624 | 0 | 0.00039794 |
+
+This allowance is closed. Cumulative compatibility traffic is 38
+dispatches, 36 metered for USD 0.01209889 plus two interruptions
+of unknown cost.
