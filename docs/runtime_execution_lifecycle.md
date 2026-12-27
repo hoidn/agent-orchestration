@@ -304,7 +304,15 @@ and refer to it from the step with `:prompt prompts.two`. Inline
 while the writer is active. On an ordinary run,
 [edit the workflow and continue](#edit-the-workflow-and-continue).
 
-The examples below are copied from runs of
+For an `--editable` run, external prompt files and command scripts
+still count as inputs. If ORC cannot prove a command left its declared files
+unchanged, restore those files before resuming or start a fresh run
+from the checkout. A change shared with a committed step can also
+affect unfinished work. Follow an `invalidate` command only if the
+refusal offers it. An existing editable run always rejects offline
+`--accept-changes` flags.
+
+The examples below show ordinary runs of
 [`tests/test_workflow_evaluated_prompt_edit_continue.py`](../tests/test_workflow_evaluated_prompt_edit_continue.py)'s
 fixture, with a stand-in `codex` on a closed `PATH` (no model is called):
 a workflow `main.orc` whose three provider steps, in a `let*`, use those
@@ -408,16 +416,14 @@ refusal says what changed and prints the new plan with a new token:
 The two commands after it, `invalidate` then `resume`, do the same in two
 steps. To undo the edit instead, restore the file's old contents and resume.
 
-**A command step failed because of its script.** The same works for the
-script of a command step: fix the script and resume. When the step failed,
-the runtime rehashed its declared files and recorded `closure: unchanged` on
-its `failed` row, so the retry runs with the fixed script and its
-`[effect_rerun]` line ends with `changed_files=<script>`. A step that was
-killed, that changed its own declared files, or that is an item of a
-parallel map is refused (`effect_input_diverged`) until you resume with
-`--accept-changes`, which the refusal prints. When the script is shared with
-a step that already committed, the refusal prints `invalidate` for that step
-and then `resume`. [`tests/test_workflow_evaluated_script_fix_retry.py`](../tests/test_workflow_evaluated_script_fix_retry.py)
+**A command step failed because of its script.** If the runtime
+recorded `closure: unchanged` on a failed serial step, fix the script
+and resume. The retry’s `[effect_rerun]` line ends with
+`changed_files=<script>`. A killed attempt, an attempt that changed
+its own files or a parallel item lacks that proof. On an ordinary run,
+check the affected steps in the refusal before using `--accept-changes`.
+If a committed step shares that script, follow the listed recovery
+commands in order. [`tests/test_workflow_evaluated_script_fix_retry.py`](../tests/test_workflow_evaluated_script_fix_retry.py)
 pins these cases.
 
 **Limits.**

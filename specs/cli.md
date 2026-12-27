@@ -1378,6 +1378,16 @@ code is unchanged. A code without a row below gets one line pointing to this
 table, except after a failed step's block, which already names the step and
 the `resume` command.
 
+The table describes ordinary launches. On a run with a recorded
+`source_revision`, the program comes from pinned source. Recovery
+must never offer either spelling of `--accept-changes`. A changed
+script without the required proof calls for restoring the files before
+`resume` or starting a fresh run from the checkout. This also applies
+when a committed step shares the changed files with an unfinished
+attempt. Offer explicit invalidation only when the remaining checks
+permit the retry. A timeout written into pinned source needs a new run
+with the corrected value.
+
 | Code | Recovery lines name | Commands printed |
 | --- | --- | --- |
 | `resume_program_changed` | each effect site added, removed or changed between the recorded and the current program, by identity (provenance ignored), or that only code between effects changed; then the plan (kept, cancelled with recorded cost, marked `≥`, `≤` or `~` as `report` marks it, the commit at the cut and what differed, asked again, unfinished steps retried, what runs first) and the command that accepts it, all before the restore line, or the reason no plan can be accepted | `resume --accept-changes=TOKEN` when a plan can be accepted; `resume` after restoring the source (not offered when the installed orchestrator differs from the one the run's run references recorded); or a fresh `run`, in which every step runs again |
