@@ -295,6 +295,13 @@ See the [idea backlog](TODO.md) for open proposals, the
 for selected work and the [capability status matrix](docs/capability_status_matrix.md)
 for what works today.
 
+- **Live workflows** (partial). Try the
+  [named branch example](docs/lisp_workflow_drafting_guide.md#174-named-branches)
+  to run two commands in separate workspaces and combine their results
+  without calling a model. The [live workflows roadmap](docs/plans/2026-12-26-live-workflows-roadmap.md)
+  tracks work on question routing, steering and reopening conversations.
+  Check [adapter availability](docs/capability_status_matrix.md) before
+  using a provider for these roles.
 - **Interactive calls in more agent CLIs** (built for Claude Code, Codex and
   `agy`; an `agy` call's launch directory is trusted for its session only).
   Under
