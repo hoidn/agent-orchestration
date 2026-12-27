@@ -119,19 +119,23 @@ class Navigator:
                 node = _select(view, self.focus, "inspect")
                 lines = self._focused(files, node, view.controls, exchange)
             rendered = "\n".join(lines)
-        # Input may have arrived during capture or while rendering the candidate
-        # view. Keep the last displayed authority until the terminal queue drains.
-        if self.view is not None and select.select([self.fd], [], [], 0)[0]:
+        if not force and select.select([self.fd], [], [], 0)[0]:
             return False
-        self.view = view
-        self.displayed_focus = self.focus
-        if force or rendered != self.last:
-            self.last = rendered
+        if force or rendered != self.last or self.focus != self.displayed_focus:
             _print(f"{self.run.name} · {view.status} · frontier {view.frontier}\n{rendered}")
         elif prior != view.frontier:
             _print(f"{view.status} · frontier {view.frontier}")
         else:
             return False
+        # Output itself can block. A draft queued before the display finished
+        # must not inherit its authority. The first view can still serve reads.
+        if select.select([self.fd], [], [], 0)[0]:
+            if self.view is None:
+                self.view = view
+            return True
+        self.view = view
+        self.displayed_focus = self.focus
+        self.last = rendered
         return True
 
     def _index(self, view):

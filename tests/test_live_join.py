@@ -36,13 +36,13 @@ def run_dir(root):
 
 
 @contextmanager
-def joined(root, run, selection=None, *, pause_refresh=False):
+def joined(root, run, selection=None, *, pause_refresh=False, pause_output=False):
     args = ["join", run.name, "--state-dir", str(run.parent)]
     if selection is not None:
         args.extend(["--select", selection])
     argv = command(root, *args)
-    if pause_refresh:
-        # Pause the actual CLI between checking for input and capturing its next view.
+    if pause_refresh or pause_output:
+        # Pause the actual CLI at the requested capture or output boundary.
         argv = [sys.executable, "-c", """
 from pathlib import Path
 from tests.test_live_cli import wait
@@ -56,6 +56,14 @@ def paused(*args, **kwargs):
         wait(Path("release-refresh").is_file)
     return inspect(*args, **kwargs)
 join._inspection = paused
+display = join._print
+def paused_output(message):
+    marker = Path("pause-output")
+    if marker.exists() and "Predecessor" in message and marker.read_text() not in message:
+        Path("output-started").touch()
+        wait(Path("release-output").is_file)
+    display(message)
+join._print = paused_output
 entry()
 """, *args]
     operator = Pty(argv, cwd=root, env=environment(root))
@@ -78,8 +86,9 @@ def test_terminal_only(tmp_path, monkeypatch):
     with joined(tmp_path, run) as operator:
         selection = next(n.key for n in project(run).nodes if n.kind == "attempt")
         operator.wait_for(selection.encode())
-        operator.write(b"quit\n")
+        operator.write(b"list\nselect " + selection.encode() + b"\nexchange\nquit\n")
         assert operator.finish() == 0
+        assert b"Exchange verified" in operator.output
     assert _tree_bytes(run) == before
 
 
@@ -383,6 +392,39 @@ def test_draft_queued_during_refresh(tmp_path, monkeypatch, queued):
         (tmp_path / "release").touch()
         finished(proc)
     assert len(captures(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("first_render", [False, True])
+def test_draft_queued_during_output(tmp_path, monkeypatch, first_render):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief))) (result {WORK})) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "ready").is_file)
+        live = poll(tmp_path, run, lambda state: state["scopes"] and state["scopes"][0]["actions"])
+        scope, = live["scopes"]
+        marker = tmp_path / "pause-output"
+        if first_render:
+            marker.write_text("before first display")
+        with joined(tmp_path, run, scope["selection"], pause_output=True) as operator:
+            if not first_render:
+                operator.wait_for(scope["predecessor"].encode())
+                marker.write_text(scope["predecessor"])
+                assert send(tmp_path, run, "converse", scope["key"], "advance")["disposition"] == "queued"
+                poll(tmp_path, run, lambda state: state["scopes"][0]["predecessor"] != scope["predecessor"])
+            wait((tmp_path / "output-started").is_file)
+            operator.write(b"converse discarded")
+            operator.wait_for(b"converse discarded")
+            (tmp_path / "release-output").touch()
+            operator.write(b"\n")
+            operator.wait_for(b"invalid" if first_render else b"stale", timeout=5)
+            operator.write(b"quit\n")
+            assert operator.finish() == 0
+        (tmp_path / "release").touch()
+        finished(proc)
+    assert len(captures(tmp_path)) == (1 if first_render else 2)
 
 
 def test_lead_and_earlier_exchange(tmp_path, monkeypatch):
