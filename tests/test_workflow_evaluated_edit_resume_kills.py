@@ -240,7 +240,7 @@ def test_journal_with_a_record_reduced_without_the_kind_is_memo_inconsistent(tmp
     before = tree(root)
     older = memo_reducer._RECORDS - {"rebased"}
     monkeypatch.setattr(memo_reducer, "_RECORDS", older)
-    monkeypatch.setattr(memo, "_RECORDS", older)
+    assert not memo.known_record("rebased")  # The writer and reader share the reducer’s registry.
     monkeypatch.setattr(memo_reducer, "_LAST", None, raising=False)
 
     for words, code in ((("resume", run_root.name), 2), (("invalidate", run_root.name, "workflow:pipe::run / s4"), 2),
