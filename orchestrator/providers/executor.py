@@ -1345,8 +1345,10 @@ class ProviderExecutor:
             self.restricted_preflight(self.registry, provider_name, profile)
             if session_request is None or any(options.get(key) for key in (
                     "reviewer", "slash_command", "open_input", "fork_session", "provider_session_dir",
-                    "provider_session_identity", "on_progress")):
+                    "provider_session_identity")):
                 raise ProviderSessionRefusal("live_profile_unsupported", "restricted turn requires closed session input")
+            if options.get("on_progress") is not None and profile != RestrictedProfile.CODEX_MANAGED_V1:
+                raise ProviderSessionRefusal("live_profile_unsupported", "profile has no public progress channel")
         except ProviderSessionRefusal as exc:
             return None, {"type": exc.code, "message": str(exc)}
         checker = profile == RestrictedProfile.CODEX_SKILL_V1

@@ -1388,9 +1388,10 @@ Only the final action of a visit can request a native command.
 `(CHECKER /skill:name [ARG])` starts a separate read-only Agent turn and
 returns its exact String reply. The checker has its own allocation.
 `(steer SOURCE /skill:name [ARG])` requires independent native steering
-support for the exact attempt. The brackets indicate an optional pure
-String expression. In each form an authored bare token selects the
-command. Neither generated text nor a quoted string can select it.
+support for the exact attempt. Both forms accept an optional String
+argument. For steering, use a literal or the last checked String monitor
+result. In each form an authored bare token selects the command. Neither
+generated text nor a quoted string can select it.
 Reject unsupported modes before dispatch. See the
 [profile and delivery rules](providers.md#managed-restricted-turns-target-240).
 

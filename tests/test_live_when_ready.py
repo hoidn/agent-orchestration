@@ -80,6 +80,52 @@ def test_canonical_guard_history_without_terminal_field(tmp_path, monkeypatch):
         assert _replay(authority, rows).terminal.data["value"] is False
 
 
+
+@pytest.mark.parametrize("shared", [False, True], ids=["dedicated-reviewer", "shared-lead"])
+def test_when_ready_in_lead_scope_requires_distinct_reviewer(tmp_path, monkeypatch, shared):
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+    from tests.workflow_evaluated_timing_helpers import AGENT, GUARD, _publish, build, call, captures, install, source
+
+    boundaries = install(tmp_path, monkeypatch, [False, True])
+    lead = "reviewer" if shared else "lead"
+    scoped = source(f"(let* ((lead {AGENT})) (with-lead {lead} {GUARD}))")
+    if shared:
+        with pytest.raises(LispFrontendCompileError) as failure:
+            build(tmp_path, scoped, providers={"pi": "pi"}, boundaries=boundaries)
+        assert any(item.code == "timing_ownership" for item in failure.value.diagnostics)
+        assert not (tmp_path / "pi-launches.jsonl").exists()
+        return
+    checked = build(tmp_path, scoped, providers={"pi": "pi"}, boundaries=boundaries)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, checked, inputs=inputs) as authority:
+        result, errors = call(tmp_path, authority, inputs)
+        assert errors == [] and result == (0, False), (result, errors)
+        memo = authority.memo_path.read_bytes()
+        assert len(captures(tmp_path)) == 2
+        assert call(tmp_path, authority, inputs, resume=True) == (result, [])
+        assert authority.memo_path.read_bytes() == memo and len(captures(tmp_path)) == 2
+
+
+def test_guard_timeout_reaches_process_deadline(tmp_path, monkeypatch):
+    from orchestrator.providers.executor import ProviderExecutor
+    from tests.workflow_evaluated_timing_helpers import GUARD, _publish, build, call, install, source
+
+    boundaries = install(tmp_path, monkeypatch, [True])
+    checked = build(tmp_path, source(GUARD), providers={"pi": "pi"}, boundaries=boundaries)
+    wait = ProviderExecutor._wait_for_controlled_process
+    timeouts = []
+
+    def observe(executor, *, process, control, timeout_sec):
+        timeouts.append(timeout_sec)
+        return wait(executor, process=process, control=control, timeout_sec=timeout_sec)
+
+    monkeypatch.setattr(ProviderExecutor, "_wait_for_controlled_process", observe)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, checked, inputs=inputs) as authority:
+        assert call(tmp_path, authority, inputs) == ((0, False), [])
+    assert timeouts == [600]
+
+
 def test_public_cli_and_history(tmp_path, monkeypatch):
     from tests.test_workflow_evaluated_observer_cli import cli, memo
     from tests.workflow_evaluated_timing_helpers import install, source, CHECK, captures
