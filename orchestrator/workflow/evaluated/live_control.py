@@ -149,7 +149,8 @@ class Listener:
     def __init__(self, coordinator):
         self.coordinator = coordinator
         self.files = coordinator.authority.run_files
-        self.generation = uuid4().hex
+        self.workspace = _digest(os.fspath(coordinator.context["workspace"]))
+        self.generation = _digest(uuid4().hex, self.workspace)
         self.decisions = {}
         self.closing = Event()
         self.socket = socket.socket(socket.AF_UNIX)
@@ -215,7 +216,8 @@ class Listener:
         if writer.coordinator.context["chat"]:
             projection = _history(writer.coordinator.authority, snapshot, self.generation)
             allowed = [row["key"] for row in projection.rows() if projection.available(writer, row)]
-        return dict(generation=self.generation, allowed=allowed, chat=writer.coordinator.context["chat"])
+        return dict(generation=self.generation, allowed=allowed, chat=writer.coordinator.context["chat"],
+                    workspace=self.workspace)
 
     def _decide(self, writer, snapshot, command):
         nonce = command.nonce
@@ -409,6 +411,8 @@ def report_live(capture, files, *, workspace=None):
     if capture.active:
         try:
             response = _exchange(files, frontier=snapshot.complete_bytes)
+            if workspace is not None and response["workspace"] != _digest(os.fspath(workspace.resolve(strict=True))):
+                raise ValueError("live workspace differs from the writer workspace")
             generation = response["generation"]
             allowed = set(response["allowed"])
             chat = response["chat"]

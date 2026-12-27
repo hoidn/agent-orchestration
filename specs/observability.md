@@ -524,7 +524,9 @@ The JSON report for a run with checked interactions includes `run.live`
 at the same memo frontier as its steps and outputs. The writer checks
 availability against that frontier. A lost writer, mismatched frontier or
 unavailable listener leaves `generation` null and `actions` empty.
-A control key belongs to its writer generation. The report never carries
+A control key belongs to its writer generation. The live CLI verifies the
+caller’s workspace against the writer’s actual workspace, including when
+sibling workspaces share an external relative locator. The report never carries
 the listener address, native session locator, native turn ID, provider
 request ID, raw question evidence or delivery proof.
 

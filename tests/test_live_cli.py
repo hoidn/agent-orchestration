@@ -508,11 +508,15 @@ def test_external_state_dir_control(tmp_path, monkeypatch):
         live = poll(root, run, lambda state: state["requests"] and state["generation"])
         request, = live["requests"]
         assert request["actions"] == ["answer"]
-        refused = subprocess.run(command(tmp_path, "live", "answer", run.name, request["key"],
-                                         "--state-dir", "runs", "--stdin"),
-                                 cwd=tmp_path, env=environment(root), input=json.dumps(answer()),
-                                 capture_output=True, text=True, timeout=6)
-        assert refused.returncode == 2 and not refused.stdout
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        for other in (tmp_path, sibling):
+            refused = subprocess.run(command(other, "live", "answer", run.name, request["key"],
+                                             "--state-dir", os.path.relpath(run.parent, other), "--stdin"),
+                                     cwd=other, env=environment(root), input=json.dumps(answer()),
+                                     capture_output=True, text=True, timeout=6)
+            assert refused.returncode == 2
+            assert not any(row["record"] == "live_proposed" for row in rows(run))
         assert send(root, run, "answer", request["key"], answer())["disposition"] == "won"
         finished(proc)
     turn, = live["turns"]
