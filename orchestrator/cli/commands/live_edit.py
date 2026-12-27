@@ -168,6 +168,9 @@ def _final_lines(preview, token):
     lines.extend(f"Future site {site} · {kind}" for site, kind in preview["future"])
     lines.extend(f"Retained cost {identity} · {cost if cost is not None else 'unknown'} · {bound}"
                  for identity, cost, bound in preview["costs"])
-    lines.append("Next dispatch · " + (", ".join(preview["next"]) or "none"))
+    next_dispatch = list(preview["next"])
+    if preview.get("next_pending", not next_dispatch):
+        next_dispatch.append("pending transition")
+    lines.append("Next dispatch · " + (", ".join(next_dispatch) or "no further dispatch"))
     lines.append(f"confirm {token} · within 60 seconds · cancel")
     return lines

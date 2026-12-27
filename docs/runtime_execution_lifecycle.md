@@ -214,14 +214,17 @@ file starts over and runs them again. When `run` starts in a workspace that
 holds a failed or interrupted run of the same workflow with at least one
 committed step, it prints a `stopped` notice after its `run` line: that
 run's id, how and when it stopped, its committed steps and their recorded
-time, whether the program is unchanged since (plain `resume` continues it)
-or was edited (`resume` prints a plan of the steps it keeps and cancels,
-as in [Edit the workflow and continue](#edit-the-workflow-and-continue)),
-and the `resume` command. The new run continues. In an ordinary
-foreground launch you can press Ctrl-C and run the printed command
-to continue the old run instead. `--quiet` and
-`--log-level error` drop the notice. Which run is named, and when none is:
-[CLI, terminal lines](../specs/cli.md#evaluated-execution-target-235).
+time, and the `resume` command. For an earlier editable run, that command
+continues the saved program in force, including any confirmed switch, and
+may start work immediately even if the checkout has changed. For an earlier
+ordinary run, plain `resume` continues an unchanged program or prints a
+plan for a changed program under
+[Edit the workflow and continue](#edit-the-workflow-and-continue).
+The new run continues. In an ordinary foreground launch you can press
+Ctrl-C and run the printed command to continue the earlier run. `--quiet`
+and `--log-level error` suppress the notice. See the
+[CLI terminal contract](../specs/cli.md#evaluated-execution-target-235)
+for how the earlier run is selected.
 
 ### Interrupt a run
 

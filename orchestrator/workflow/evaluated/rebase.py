@@ -128,7 +128,7 @@ def _plan_with(run_root: Path, workspace: Path, run_files) -> Plan:
 
 
 def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path, provider_io, diverged=None,
-                 full_reuse=False, adapter=None, interactive=False) -> Plan:
+                 full_reuse=False, adapter=None, interactive=False, forecast=False) -> Plan:
     """Rule C10 for `candidate` against the run's journal, the refusals of design §5, then the strict replay on the
     journal as it will be. Raises `PlanRefusal` (or the strict pass's own coded error) when no plan can be accepted,
     `resume_preflight_failed` when nothing needs accepting.
@@ -138,7 +138,7 @@ def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path
     that program). That pass compared, in offset order, every reached commit before the divergent one, so neither
     the cut nor the strict replay on the journal as it will be compares them again."""
     if full_reuse:
-        return _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive)
+        return _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive, forecast)
     _refuse_child(authority)
     rebased = candidate.digest != authority.program.digest
     if rebased:
@@ -161,7 +161,7 @@ def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path
                  prefix, workspace)
 
 
-def _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive):
+def _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive, forecast):
     from .live_edit import Trace, prove_reuse, require_reuse
     from .live_interaction import preflight_managed
 
@@ -187,7 +187,7 @@ def _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, 
         prefix = _strict_replay(planning, after, inputs, workspace, provider_io, trace=trace)
         plan = _plan(authority, snapshot, candidate, None, "", None, kept, cancelled, retired, after, prefix, workspace)
         proof = prove_reuse(authority, snapshot, planning, after, prefix, trace,
-                            _costs(authority, snapshot, kept))
+                            _costs(authority, snapshot, kept), inputs=inputs, provider_io=provider_io, forecast=forecast)
         plan = replace(plan, reuse=proof)
         require_reuse(plan)
         return plan

@@ -179,6 +179,7 @@ from pathlib import Path
 import os, signal
 from runpy import run_module
 from threading import Event
+from types import SimpleNamespace
 from orchestrator.providers import control
 from orchestrator.providers import _interactive_terminal_lifecycle as lifecycle
 from orchestrator.providers.interactive_terminal import InteractiveTerminalTurnQueueAdapter
@@ -214,8 +215,8 @@ if identity != "owned":
         if flags:
             raise OSError("kernel does not support group signalling")
     lifecycle.start_token = changed_process
-    os.pidfd_open = pin
     os.kill = os.killpg = signal_spy
+    lifecycle.os = SimpleNamespace(**{**vars(os), "pidfd_open": pin})
     signal.pidfd_send_signal = pidfd_spy
 run_module("orchestrator", run_name="__main__")
 '''
@@ -331,13 +332,15 @@ def test_editable_phased_protects_both_sides_of_start(tmp_path, window):
 from pathlib import Path
 from runpy import run_module
 import os
+from types import SimpleNamespace
 from orchestrator.providers import control
+from orchestrator.providers import _interactive_terminal_lifecycle as lifecycle
 from orchestrator.providers.interactive_terminal import InteractiveTerminalTurnQueueAdapter
 from orchestrator.workflow.evaluated.phased_providers import EvaluatedPhasedBindings
 from orchestrator.workflow.provider_phased_delivery.coordinator import PhasedProviderAttemptCoordinator, _runtime_diagnostic
 from orchestrator.workflow.provider_phased_delivery.bindings import PhasedOperationFailure
 window = os.environ["ORC_TEST_PHASED_WINDOW"]
-os.pidfd_open = lambda pid: os.open(os.devnull, os.O_RDONLY)
+lifecycle.os = SimpleNamespace(**{**vars(os), "pidfd_open": lambda pid: os.open(os.devnull, os.O_RDONLY)})
 if window == "prestart":
     create = EvaluatedPhasedBindings.create_ledger
     def pause_after_ledger(bindings, *args):

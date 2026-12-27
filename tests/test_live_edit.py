@@ -13,7 +13,7 @@ from orchestrator.workflow.evaluated import live_control, live_edit
 from orchestrator.workflow.evaluated.authority import RunAuthorityError, load_run_authority, program_artifact_name
 from orchestrator.workflow.evaluated.effect_inputs import _resolve_provider_effect_input
 from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter, PiRestricted
-from orchestrator.workflow.evaluated.live_sessions import _inspection
+from orchestrator.workflow.evaluated.live_sessions import _inspection, project
 from orchestrator.workflow.evaluated.live_source import rebuild, source_artifact_name
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import MemoError, read_memo
@@ -303,6 +303,59 @@ def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypat
         assert [node.key for node in view.nodes if node.kind == "attempt"] == old_keys
     _refuse_bad_lineage(root, run, authority)
     _read_legacy_return(root, run, authority)
+
+
+def test_focused_navigator_recovers_after_switch_and_lead_closure(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, f"""(let* ((lead {LEAD})) (with-lead lead
+      (let* ((initial (lead (draft-work :brief brief)))
+             (one (parallel ((actor :workspace "one" {WORK})) actor))
+             (two (parallel ((actor :workspace "two" {WORK})) actor)))
+        (lead (draft-work :brief "future")))))""")
+    _arm_editor(tmp_path, monkeypatch)
+    for directory in ("one", "two"):
+        worker(tmp_path / directory, pause=True, result=directory)
+    with launch(tmp_path, *ARGS, "--editable") as proc:
+        run = run_dir(tmp_path)
+        _, start = _idle(tmp_path, run, "one")
+        with joined(tmp_path, run) as operator:
+            _draft(tmp_path, run, operator)
+            operator.write(b"propose\n")
+            operator.wait_for(b"draining")
+            operator.write(b"list\nselect " + start["selection"].encode() + b"\n")
+            operator.wait_for(start["predecessor"].encode())
+            (tmp_path / "one/release").touch()
+            operator.wait_for(b"Final preview")
+            token = re.search(rb"confirm (edit-[0-9a-f]{64})", operator.output)[1]
+            operator.write(b"confirm " + token + b"\n")
+            _, middle = _idle(tmp_path, run, "two")
+            assert middle["selection"] != start["selection"]
+            invalid = b"selection does not identify one occurrence"
+            key = middle["selection"].encode()
+            wait(lambda: key in operator.output or invalid in operator.output)
+            assert key in operator.output
+            operator.wait_for(b"Edit applied")
+            mark = len(operator.output)
+            operator.write(b"converse stale\n")
+            wait(lambda: b"invalid" in operator.output[mark:])
+            assert len(captures(tmp_path)) == 1
+            operator.write(b"select " + key + b"\n")
+            wait(lambda: b"converse TEXT" in operator.output[mark:])
+
+            # A draft already bound to the open lead must not target its closed history.
+            operator.write(b"converse draft")
+            operator.wait_for(b"converse draft")
+            (tmp_path / "two/release").touch()
+            finished(proc)
+            lead, = [node for node in project(run).nodes if node.kind == "lead"]
+            assert lead.status == "closed" and lead.key == start["selection"]
+            mark = len(operator.output)
+            operator.write(b"\n")
+            wait(lambda: lead.key.encode() in operator.output[mark:] or invalid in operator.output[mark:])
+            assert lead.key.encode() in operator.output[mark:]
+            operator.write(b"quit\n")
+            assert operator.finish() == 0
+    assert len(captures(tmp_path)) == 2
+    assert not any(row["record"] == "live_proposed" for row in rows(run))
 
 
 def _plan(capture, workspace, source):

@@ -55,11 +55,13 @@ class Prefix:
     checks: set[str] = field(default_factory=set)
     timers: set[str] = field(default_factory=set)
     visit_text: dict[tuple[str, int], str] = field(default_factory=dict)
+    pending_transition: bool = False
 
 
 class _Discovery:
-    def __init__(self, authority, snapshot, *, trace=None):
+    def __init__(self, authority, snapshot, *, trace=None, forecast=False):
         self.trace = trace
+        self.forecast = forecast
         self.authority = authority
         self.snapshot = snapshot
         self.prefix = Prefix()
@@ -161,7 +163,7 @@ class _Discovery:
     def decision(self, identity, verdict):
         decision = self.snapshot.deadlines.decided.get(identity)
         if decision is None:
-            raise MissingCommit(identity)
+            self._transition(identity)
         if (decision.data['value'] is True) != verdict.value:
             raise MemoError('memo_inconsistent', 'decision differs from its reached predicate')
         if self.trace is not None:
@@ -178,7 +180,7 @@ class _Discovery:
         self.prefix.deadlines.add(identity)
         wake = self.snapshot.deadlines.woken.get(identity)
         if wake is None:
-            raise MissingCommit(identity)
+            self._transition(identity)
         if self.trace is not None:
             self.trace.record('deadline', identity)
         self.order.map_barrier = max(self.order.map_barrier, wake.offset)
@@ -243,6 +245,10 @@ class _Discovery:
         self.agent_cursor[agent] = commit.data['identity']
         if sorted(set(dependencies) | ({head} if head else set())) != commit.data['depends_on']:
             raise MemoError('memo_inconsistent', 'committed dependencies differ from reached operands')
+
+    def _transition(self, identity):
+        self.prefix.pending_transition = True
+        raise MissingCommit(identity)
 
     def _frontier(self, reached):
         self.frontiers.add(reached.identity)
@@ -357,17 +363,17 @@ class _Discovery:
         if self.trace is not None:
             if entry is None:
                 self.trace.boundary_route = machine.lead_route
-                raise MissingCommit(scope)
+                self._transition(scope)
             self.trace.enter(scope, reference, owner, machine, self.agent_workspaces)
         local = replace(machine, lead_route=(scope, *machine.lead_route))
         result = local._body(node['body'], environment, owner, activation, loops)
         close = self.snapshot.live.scope_closes.get(scope)
-        if entry is not None and close is None:
+        if entry is not None and close is None and (self.trace is not None or not self.forecast):
             if self.trace is not None:
                 self.trace.boundary_route = local.lead_route
                 self.trace.admission = ('close', scope, ())
                 self.trace.record('close_due', scope)
-            raise MissingCommit(scope)
+            self._transition(scope)
         if close is not None:
             self._check_barrier(close, 'lead scope close')
             self.order.map_barrier = close.offset
@@ -415,7 +421,7 @@ class _Discovery:
         identity = periodic.activation(machine, branch, activation, loops)
         period = self.snapshot.deadlines.timers.get(identity)
         if period is None:
-            raise MissingCommit(identity)
+            self._transition(identity)
         self.prefix.timers.add(identity)
         if self.trace is not None:
             self.trace.record('timer', identity, self.trace.timing[checked_site(identity)])
@@ -426,6 +432,7 @@ class _Discovery:
             self._check_barrier(started)
             self.order.map_barrier = started.offset
             before = len(self.prefix.frontiers)
+            pending_before = self.prefix.pending_transition
             try:
                 result = machine._body(branch['body'], environment, owner, activation, (*loops, ('visit', ordinal)))
             except MissingCommit as exc:
@@ -433,6 +440,7 @@ class _Discovery:
                 if settled is None:
                     raise
                 self._finish_missing_visit(period, ordinal, settled, before, exc)
+                self.prefix.pending_transition = pending_before
             else:
                 self.prefix.visit_text[identity, ordinal] = result.json_value()
                 ready = period.ready.get(ordinal)
@@ -441,7 +449,7 @@ class _Discovery:
             if ordinal in period.results:
                 self.order.map_barrier = period.results[ordinal].offset
         if not period.closed or period.closed.data['failed'] or period.active:
-            raise MissingCommit(identity)
+            self._transition(identity)
         self.order.map_barrier = max(self.order.map_barrier, period.closed.offset)
         return periodic.aggregate(branch, period, self.snapshot, descriptor)
 
@@ -486,7 +494,7 @@ class _Discovery:
             raise faults[0]
         # An unfrozen final visit is still owed even with no ordinary effect frontier.
         if closed is None or not visits or not visits[-1].data['final']:
-            raise MissingCommit(group)
+            self._transition(group)
         result, reviews = results['source'], results['watch']
         dependencies = result.dependencies | frozenset(d for review in reviews for d in review.dependencies)
         review_value = coerce_evaluated_value([review.json_value() for review in reviews],
@@ -564,8 +572,9 @@ def committed_value(authority, node, commit, identity, *, started=None, operands
 
 
 def discover_prefix(authority, snapshot, *, inputs=None, run_id=None, provider_io=None,
-                    evaluate=evaluate_closed_program, trace=None):
-    discovery = _Discovery(authority, snapshot, trace=trace)
+                    evaluate=evaluate_closed_program, trace=None, forecast=False):
+    """Replay recorded effects. A display forecast may also pass deterministic lead transitions."""
+    discovery = _Discovery(authority, snapshot, trace=trace, forecast=forecast)
     arguments = dict(effect_handler=discovery, run_id=run_id or authority.header['run_id'])
     if provider_io is not None:
         arguments['provider_io'] = provider_io

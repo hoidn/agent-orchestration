@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 
+from orchestrator.cli.commands.live_edit import proposal_lines
 from orchestrator.providers.live_confinement import socket_scope_available, socket_scoped_command
 from orchestrator.workflow.evaluated import live_control
 from orchestrator.workflow.evaluated.live_sessions import _inspection, project
@@ -21,6 +22,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 from tests.test_live_cli import ARGS, LEAD, WORK, answer, finished, launch, poll, rows, run_dir, send, setup, wait, worker
 from tests.test_live_editor import _editor
 from tests.test_live_join import joined
+from tests.test_live_pi import captures
 from tests.test_workflow_evaluated_run_ref import _public_fixture
 from tests.test_workflow_evaluated_observer_cli import environment
 from tests.test_workflow_evaluated_prompt_edit_continue import _fixture
@@ -146,6 +148,85 @@ def _await_preview(request):
         return reply if reply["state"] == "preview" else None
 
     return wait(ready)
+
+
+def _dispatch_workflow(root, monkeypatch, layout):
+    future_work = WORK.replace(':brief brief', ':brief "future"')
+    leading = f'(left :workspace "left" (with-lead lead {future_work}))'
+    sibling = f'(right :workspace "right" {WORK})'
+    turn = '(lead (draft-work :brief "future"))'
+    timed = ('(checks (every (ctx left) :interval "1h" :max 1'
+             ' (monitor (draft-work :brief "Review") :context ctx)))')
+    map_work = ('(list/map-effect ((item (list "{directory}"))) :max 2 :parallel 2 :workspace item'
+                ' (parallel ((actor {work})) actor))')
+    future_map = map_work.format(directory="right", work=future_work)
+    future = {
+        "serial": f"(with-lead lead {turn})",
+        "lead-first": f"(parallel ({leading} {sibling}) left)",
+        "lead-last": f"(parallel ({sibling} {leading}) left)",
+        "lead-closed": f'(parallel ((right :workspace "right" {future_work})) right)',
+        "map-closed": f'(let* ((mapped {future_map})) "done")',
+        "pure-completion": f'(if (= brief "future") "done" {WORK})',
+        "timer": f"(parallel ({leading} {timed}) left)",
+    }[layout]
+    monitor = f"(monitor {LEAD})" if layout == "timer" else ""
+    blocker = f'(parallel ((actor :workspace "before" {WORK})) actor)'
+    if layout == "map-closed":
+        blocker = map_work.format(directory="before", work=WORK)
+    if layout in {"lead-closed", "map-closed"}:
+        blocker = f"(with-lead lead {blocker})"
+    setup(root, monkeypatch, f"(let* ((lead {LEAD}) {monitor} (before {blocker})) {future})")
+    if layout == "timer":
+        workflow = root / "live.orc"
+        workflow.write_text(workflow.read_text().replace("(export run)", "(import std/timing :only (VisitOutcome)) (export run)"))
+    worker(root / "before", pause=True, result="before")
+    worker(root / "left", result="left")
+    worker(root / "right", result="right")
+
+
+@pytest.mark.parametrize(("layout", "launches"), [
+    ("serial", 1), ("lead-first", 2), ("lead-last", 2), ("lead-closed", 1),
+    ("map-closed", 1), ("pure-completion", 0), ("timer", 1),
+])
+def test_final_preview_names_dispatch_across_transitions(tmp_path, monkeypatch, layout, launches):
+    _dispatch_workflow(tmp_path, monkeypatch, layout)
+    closed = layout in {"lead-closed", "map-closed"}
+    with launch(tmp_path, *ARGS, "--editable") as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "before/ready").is_file)
+        wait(lambda: any(row["record"] == "live_turn_bound" for row in rows(run)))
+        generation, key = _selection(tmp_path, run)
+        replacement = '"Write a guide."' if layout == "pure-completion" else '"replacement"'
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", key, replacement)["state"] == "draining"
+            (tmp_path / "before/release").touch()
+            proof = _await_preview(request)
+            retained = rows(run)
+            assert not any(row["record"] == "rebased" for row in retained)
+            assert sum(row["record"] == "live_scope_entered" for row in retained) == closed
+            assert sum(row["record"] == "live_scope_closed" for row in retained) == closed
+            assert not (tmp_path / "pi-launches.jsonl").exists()
+            assert not any((tmp_path / branch / "requests.jsonl").exists() for branch in ("left", "right"))
+            assert proof["preview"]["kept"] == [
+                [row["identity"], row["attempt"]] for row in retained if row["record"] == "committed"
+            ]
+            assert request("confirm", payload=proof["token"])["state"] == "confirming"
+            assert _confirmation_result(request)["state"] == "applied"
+        finished(proc)
+
+    history = rows(run)
+    switch, = [index for index, row in enumerate(history) if row["record"] == "rebased"]
+    assert history[:switch] == retained
+    launched = [row["identity"] for row in history[switch + 1:] if row["record"] == "started"]
+    assert len(launched) == launches
+    dispatch, = [line for line in proposal_lines(proof) if line.startswith("Next dispatch")]
+    assert ("pending transition" in dispatch) == (layout == "timer")
+    assert ("no further dispatch" in dispatch) == (layout == "pure-completion")
+    assert sorted(proof["preview"]["next"]) == sorted(launched)
+    if layout == "serial":
+        assert len(captures(tmp_path)) == 1
+    else:
+        assert not (tmp_path / "pi-launches.jsonl").exists()
 
 
 @contextmanager

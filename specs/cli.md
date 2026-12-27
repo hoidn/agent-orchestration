@@ -771,13 +771,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `interrupted`, `<when>` the time of its last journal row as
   `YYYY-MM-DD HH:MM:SS UTC`, `<n> committed steps` (`1 committed step`) its
   active commits and `<time> of step time` the sum of their recorded
-  durations. The second line is `the program is unchanged; to continue that
-  run instead of starting over:` when the new run's program digest equals
-  the program in force of that run (the last `rebased` record's, else the
-  header's), and otherwise `the program was edited since; resume prints a
-  plan of the steps it keeps and cancels:` (the `resume_program_changed`
-  refusal and its plan, below); the third is the `resume` command, as on
-  the `resume` line. The runs are read with the readers of `report` and the
+  durations. For an earlier editable run, the second line explains that
+  `resume` continues its saved program in force and may start work
+  immediately. The program in force is the last `rebased` record's program
+  or the header's program. For an earlier ordinary run, the second line is
+  `the program is unchanged; to continue that run instead of starting
+  over:` when the new run's program digest equals the program in force.
+  Otherwise it is `the program was edited since; resume prints a plan of
+  the steps it keeps and cancels:` (the `resume_program_changed` refusal
+  and its plan, below). The third line is the `resume` command, as on the
+  `resume` line. The runs are read with the readers of `report` and the
   dashboard (the header, then the view of a run of the same workflow); a run
   that cannot be read is skipped. The notice is a view: it is not a prompt
   or a refusal, the new run proceeds, and it changes no exit code, digest or
@@ -2460,9 +2463,12 @@ loss detach with exit 0. The executor determines the run outcome independently.
 Use `list` to see activation paths, attempts, leads and checked source sites.
 `select N` or `select KEY` opens a node. Local numbers stay with their
 original keys. The navigator refreshes while idle. `refresh` rereads the
-selection. Sibling progress leaves focus intact. A failed or superseded
-attempt stays inspectable. `activity` reads the last 8,192 bytes of the
-selected live attempt's readable activity when available. `exchange` opens
+selection. Sibling progress leaves focus intact. When a program switch or
+lead closure removes the focused key, the navigator returns to the index
+and keeps polling an attached proposal. Select again before sending
+input. A failed or superseded attempt stays inspectable. `activity` reads
+the last 8,192 bytes of the selected live attempt's readable activity when
+available. `exchange` opens
 the selected attempt's recorded exchange, with its evidence status and
 omissions. Treat activity and exchanges as sensitive. Native terminal
 viewing and direct input are unavailable.
@@ -2519,9 +2525,13 @@ releases the hold.
 
 At the held boundary the writer rebuilds the checked replacement and proves
 reuse of the retained prefix. The final preview shows the replacement,
-bindings and uses, retained attempts and costs, checked permissions, and the
-next dispatch. Enter `confirm TOKEN` with the token shown in that preview
-within 60 seconds. The writer acknowledges the request and recomputes the proof.
+bindings and uses, retained attempts and costs, checked permissions, and
+any next effect identities reachable through deterministic scope transitions.
+If a branch's next effect is undetermined, the preview shows a pending
+transition alongside any known dispatches. If the run can finish without
+another effect, the preview shows no further dispatch. Enter `confirm TOKEN`
+with the token shown in that preview within 60 seconds. The writer
+acknowledges the request and recomputes the proof.
 Use `refresh` to read its disposition or `cancel` while it is checking.
 A conflicting or stale proposal releases the hold with a diagnostic.
 

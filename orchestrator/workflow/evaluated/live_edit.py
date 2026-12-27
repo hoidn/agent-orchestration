@@ -55,6 +55,8 @@ class Reuse:
     costs: tuple[tuple[str, float | None, str], ...]
     policy: bytes
     boundary: str | None
+    next_dispatch: tuple[str, ...]
+    pending_transition: bool
 
 
 @dataclass(frozen=True)
@@ -79,14 +81,14 @@ def require_reuse(plan: Plan) -> None:
         raise PlanRefusal("live_edit_conflict", "live editing requires a complete retained prefix")
 
 
-def preview_plan(capture, workspace, node, replacement, *, adapter=None, interactive=False):
+def preview_plan(capture, workspace, node, replacement, *, adapter=None, interactive=False, forecast=False):
     """Recheck the selected pinned graph and plan with its own IO, never dispatching."""
     try:
         preview = live_source.preview(capture, workspace, node, replacement)
         authority = replace(capture.authority, run_files=capture.files)
         plan = compute_plan(authority, preview.program, preview.inputs, workspace=workspace,
                             provider_io=preview.provider_io, full_reuse=True, adapter=adapter,
-                            interactive=interactive)
+                            interactive=interactive, forecast=forecast)
         if (plan.reuse.journal_bytes != capture.snapshot.complete_bytes
                 or plan.reuse.journal_digest != _digest(capture.snapshot)):
             raise PlanRefusal("live_edit_stale", "the checked journal prefix changed during preview")
@@ -287,18 +289,23 @@ class Hold:
             node = _select(view, proposal.selection, "edit")
             if node.edit_origin != proposal.origin:
                 raise PlanRefusal("live_edit_stale", "the checked expression selection changed")
+            initial = proposal.proof is None
             candidate, plan = preview_plan(capture, workspace, node, proposal.replacement,
-                                           adapter=coordinator.adapter, interactive=coordinator.context["interactive"])
+                                           adapter=coordinator.adapter, interactive=coordinator.context["interactive"],
+                                           forecast=initial)
             require_reuse(plan)
             token = "edit-" + wire_digest(
                 self.listener.generation, self.run_key, proposal.nonce, proposal.ticket, proposal.selection,
                 base.revision, candidate.bundle.revision, asdict(node.edit_origin), authority.program.digest,
                 plan.reuse.journal_digest, plan.reuse.journal_bytes, sha256(proposal.replacement).hexdigest(),
                 base.recipe_digest, sha256(plan.reuse.policy).hexdigest(), plan.token)
-            display = _edit_display(node, candidate, plan, coordinator.context["site_classes"])
-            reply = dict(nonce=proposal.nonce, state="preview", token=token, preview=display)
-            if bounded_json(dict(reply, challenge="0" * 32)) is None:
-                raise PlanRefusal("live_edit_preview_too_large", "the checked preview exceeds the live message limit")
+            if initial:
+                display = _edit_display(node, candidate, plan, coordinator.context["site_classes"])
+                reply = dict(nonce=proposal.nonce, state="preview", token=token, preview=display)
+                if bounded_json(dict(reply, challenge="0" * 32)) is None:
+                    raise PlanRefusal("live_edit_preview_too_large", "the checked preview exceeds the live message limit")
+            else:
+                display = proposal.proof.display
             return _Proof(candidate, plan, token, display)
 
     def _checked_proof(self, proposal):
@@ -485,7 +492,8 @@ def _edit_display(node, candidate, plan, base_sites):
                 uses=[asdict(use) for use in candidate.index.uses(candidate.row)],
                 old_uses=[asdict(use) for use in node.checked_uses], retained_uses=list(node.uses),
                 kept=[(entry.data["identity"], entry.data["attempt"]) for entry in plan.kept],
-                next=list(plan.runs_first), future=reuse.future_sites, costs=reuse.costs,
+                next=list(reuse.next_dispatch), next_pending=reuse.pending_transition,
+                future=reuse.future_sites, costs=reuse.costs,
                 new_sites=[(site, kind) for site, kind in reuse.future_sites if base_sites.get(site) != kind],
                 leads=[(scope, reuse.bindings[scope].predecessor, reuse.bindings[scope].profile) for scope in reuse.open_scopes],
                 policy=sha256(reuse.policy).hexdigest())
@@ -600,7 +608,7 @@ class Trace:
         except MissingCommit:
             if len(self.events) != before:
                 self.refuse(identity, "a group containing retained work has not drained")
-            self.admission = ("group", identity, loops)
+            self.admission = machine._group_admission(node, activation, loops)
             raise
         if len(self.events) != before:
             self.events.insert(before, ("group", identity, (owner, loops, node["k"])))
@@ -725,7 +733,15 @@ def prove_source_switch(authority, entry, before, after):
         raise _inconsistent(f"invalid source switch: {exc}") from exc
 
 
-def prove_reuse(authority, snapshot, planning, after, prefix, trace, costs):
+def _forecast_prefix(planning, after, prefix, inputs, provider_io):
+    # The proof stops before an unrecorded scope transition, even in a parallel branch.
+    try:
+        return discover_prefix(planning, after, inputs=inputs, provider_io=provider_io, forecast=True)
+    except (ValueError, OSError):
+        return prefix
+
+
+def prove_reuse(authority, snapshot, planning, after, prefix, trace, costs, *, inputs, provider_io, forecast):
     """Compare adjacent programs on the same work and check the actual transport."""
     original = Trace(authority, snapshot)
     discover_prefix(authority, snapshot, trace=original)
@@ -740,5 +756,9 @@ def prove_reuse(authority, snapshot, planning, after, prefix, trace, costs):
         raise PlanRefusal("live_edit_conflict", "candidate changes the checked execution policy")
     reached = snapshot.active_commits.keys() | snapshot.live.scopes.keys()
     future = tuple((site, kind) for site, kind in after.lineage.tables[-1].items() if site not in reached)
+    display = prefix
+    if forecast and prefix.pending_transition:
+        display = _forecast_prefix(planning, after, prefix, inputs, provider_io)
     return Reuse(_digest(snapshot), snapshot.complete_bytes, MappingProxyType(trace.bindings), trace.open_scopes,
-                 tuple(prefix.frontiers), future, costs, policy, trace.boundary)
+                 tuple(prefix.frontiers), future, costs, policy, trace.boundary,
+                 tuple(item.identity for item in display.frontiers), display.pending_transition or display.fault is not None)

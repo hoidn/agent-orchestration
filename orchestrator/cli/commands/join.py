@@ -185,12 +185,23 @@ class Navigator:
     def _render(self, files, view, exchange):
         if self.lead is not None:
             self._follow(view)
-        if self.focus is None:
-            lines = self._index(view)
-        else:
-            node = _select(view, self.focus, "inspect")
-            lines = self._focused(files, node, view, exchange)
+        node = self._refresh_focus(view)
+        lines = self._index(view) if node is None else self._focused(files, node, view, exchange)
         return "\n".join(lines)
+
+    def _refresh_focus(self, view):
+        if self.focus is None:
+            return None
+        try:
+            return _select(view, self.focus, "inspect")
+        except SelectionError as exc:
+            if exc.code != "selection_absent" or self.view is None:
+                raise
+        # A lead can change keys at a revision switch and again when it closes.
+        # Revoke the old display even if queued input delays the new index.
+        self._switch_index(self.expressions)
+        self.view = self.displayed_focus = self.owner = self.last = self.conversation = None
+        return None
 
     def _follow(self, view):
         lead = next((n for n in view.nodes if n.kind == "lead" and n.identity == self.lead), None)

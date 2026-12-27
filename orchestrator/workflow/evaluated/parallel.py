@@ -463,7 +463,7 @@ class ParallelCoordinator:
 
     def parallel_map(self, machine, node, environment, owner, activation, loops, *, parent=None):
         if parent is None:
-            self._edit_boundary(('group', machine._identity((*activation, node['label'])), loops))
+            self._edit_boundary(machine._group_admission(node, activation, loops))
         source, items = _items(machine, node, environment, owner, activation, loops,
             self.context['workspace'], parent, self.managed)
         if not items:
@@ -473,7 +473,7 @@ class ParallelCoordinator:
 
     def parallel_group(self, machine, node, environment, owner, activation, loops, *, parent=None):
         if parent is None:
-            self._edit_boundary(('group', machine._identity((*activation, node['label'])), loops))
+            self._edit_boundary(machine._group_admission(node, activation, loops))
         if node['version'] == 2:
             items = named_items(machine, node, environment, owner, activation, loops, self.context['workspace'], parent)
             results = self._evaluate_items(items, len(items), (parent, id(node), activation, loops))

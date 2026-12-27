@@ -452,9 +452,14 @@ selections and keep recorded history and its keys available.
 The private full-prefix planner for an editable run binds its preview to the
 complete journal byte length and digest, the checked candidate and the C10
 token. It reports the retained commits and their known costs, possible
-future sites, the next reached effects and any enclosing idle lead with its
-current predecessor. Future sites are checked locations, including repeated
-sites whose next activation is unknown. The first conflict names the affected
+future sites, any enclosing idle lead with its current predecessor, and
+the next reachable effect identities. The dispatch preview can look through
+a deterministic scope transition while the reuse proof stays at the held
+admission. A pending transition can appear alongside known dispatches
+from other branches. The preview reports no further dispatch when
+evaluation can finish without another effect. Future sites are checked
+locations, including repeated sites whose next activation is unknown.
+The first conflict names the affected
 occurrence when available. A refusal leaves the journal, source and program
 untouched. No preview grants dispatch or publication rights.
 

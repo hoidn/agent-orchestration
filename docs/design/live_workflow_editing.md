@@ -24,9 +24,13 @@ Changing the focus to `"Check the rollback example."` prepares a candidate
 while the author keeps working. Enter `propose` to hold the next step.
 The final preview shows the diff, binding, other uses of the same
 definition, calls kept or affected, new effects, permissions, known costs
-and the next dispatch. Only the operator can confirm that preview within
-60 seconds. Use `cancel` to keep the current program. A steer remains the
-way to change an open turn. A timer or lead cannot edit the program.
+and the next dispatch. Read-only evaluation can identify the next effect
+through a deterministic scope transition without extending the reuse proof.
+The preview shows pending transitions alongside known dispatches from
+other branches. When evaluation can finish without another effect, it
+reports no further dispatch. Only the operator can confirm that preview
+within 60 seconds. Use `cancel` to keep the current program. A steer remains
+the way to change an open turn. A timer or lead cannot edit the program.
 
 ## Source and revision identity
 
@@ -182,7 +186,9 @@ left by a failed publication cannot select a program.
 Resolve historical turns against their original revision at the journal
 offset. A switch revokes outstanding live selections. Reconstruct the
 idle lead under the new revision with its proven predecessor, without
-reopening a finished call. Require a fresh selection for new input.
+reopening a finished call. Replay checks the exact parallel group
+activation even when groups share the same label. Require a fresh
+selection for new input.
 
 Before the complete record, recovery uses the previous revision and
 ignores orphan artifacts. After it, the named bundle and program are

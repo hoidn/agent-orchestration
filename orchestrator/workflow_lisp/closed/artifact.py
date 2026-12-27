@@ -229,12 +229,11 @@ def _prepare_closed_program_bundle(
     *,
     source_read_trace: SourceReadTrace | None = None,
 ) -> ClosedProgramBuildResult:
-    trace = source_read_trace or SourceReadTrace()
     configuration_trace = ConfigurationReadTrace()
     try:
         return _prepare_closed_program_bundle_checked(
             request,
-            source_read_trace=trace,
+            source_read_trace=source_read_trace,
             configuration_read_trace=configuration_trace,
         )
     except (LispFrontendCompileError, OSError, UnicodeError) as exc:
@@ -249,7 +248,7 @@ def _prepare_closed_program_bundle(
 def _prepare_closed_program_bundle_checked(
     request: FrontendBuildRequest,
     *,
-    source_read_trace: SourceReadTrace,
+    source_read_trace: SourceReadTrace | None,
     configuration_read_trace: ConfigurationReadTrace,
 ) -> ClosedProgramBuildResult:
     """Prepare a checked program and carrier in memory, without cache writes."""
@@ -257,8 +256,8 @@ def _prepare_closed_program_bundle_checked(
     from .target import refuse_retired_entry_target
 
     resolved = request
-    trace = source_read_trace
-    refuse_retired_entry_target(resolved.source_path, source_read_trace=trace)
+    refuse_retired_entry_target(resolved.source_path, source_read_trace=source_read_trace)
+    trace = source_read_trace or active_source_trace() or SourceReadTrace()
     provider_externs = _load_string_mapping(
         resolved.provider_externs_path,
         label="provider externs manifest",
