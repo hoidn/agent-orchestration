@@ -1,5 +1,6 @@
-"""Closed-PATH Codex app-server stand-in for managed transport tests."""
+"""Closed-PATH Codex stand-in for managed transport and ordinary exec."""
 
+from hashlib import sha256
 import json
 import os
 import socket
@@ -249,7 +250,7 @@ class AppServer:
         assert msg["method"] == "turn/steer" and params["threadId"] == self.thread
         assert params["expectedTurnId"] == self.turn
         self.steers += 1
-        pause({"pause": self.plan.get("pause_steer")})
+        pause(self.plan, "pause_steer")
         response = self.plan.get("steer_response")
         if self.plan.get("collide_receipts"):
             self.ask(msg["id"], "item/tool/requestUserInput")
@@ -283,7 +284,7 @@ class AppServer:
         self.item(final,
                   {"type": "AgentMessage", "id": final["id"], "content": [{"type": "Text", "text": text}],
                    "phase": "final_answer"})
-        pause({"pause": self.plan.get("pause_terminal")})
+        pause(self.plan, "pause_terminal")
         self.usage()
         self.event("task_complete")
         if self.steer_reply is not None:
@@ -292,7 +293,7 @@ class AppServer:
         self.notice("turn/completed", turn={"id": terminal, "status": "completed", "error": None})
 
     def fail(self, scenario):
-        pause({"pause": self.plan.get("pause_terminal")})
+        pause(self.plan, "pause_terminal")
         self.usage()
         if scenario == "mixed-final":
             self.notice("item/completed", item=self.final_item("contradictory final reply"))
@@ -343,15 +344,16 @@ class AppServer:
         emit({"method": "turn/completed", "params": terminal})
 
 
-def pause(plan):
-    if not plan.get("pause"):
+def pause(plan, phase="pause"):
+    if not (hold := plan.get(phase)):
         return
-    Path("ready").touch()
-    wait_for(Path("release"))
+    prefix = f"{hold}-" if isinstance(hold, str) else ""
+    Path(prefix + "ready").touch()
+    wait_for(Path(prefix + "release"), plan.get("hold_timeout", 8))
 
 
-def wait_for(path):
-    deadline = monotonic() + 8
+def wait_for(path, timeout=8):
+    deadline = monotonic() + timeout
     while not path.is_file():
         if monotonic() >= deadline:
             raise TimeoutError("stand-in release did not arrive")
@@ -373,16 +375,32 @@ def check_socket_scope(name):
     assert descendant.returncode == 1 and b"PermissionError" in descendant.stderr
 
 
+def ordinary_exec(plan):
+    assert "exec_result" in plan and "--json" in sys.argv and "resume" not in sys.argv
+    content = sys.stdin.buffer.read()
+    request_log({"method": "exec", "sent": "sha256:" + sha256(content).hexdigest()})
+    result = plan["exec_result"]
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(result))
+    emit({"type": "thread.started", "thread_id": str(uuid4())})
+    emit({"type": "turn.started"})
+    emit({"type": "item.completed", "item": {"id": "final", "type": "agent_message", "text": "Ordinary checked delivery"}})
+    emit({"type": "turn.completed", "usage": {
+        "input_tokens": 12, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 3}})
+    return 0
+
+
 def main():
+    plan = json.loads(Path(PLAN_FILE).read_text()) if Path(PLAN_FILE).is_file() else {}
+    if "exec" in sys.argv:
+        return ordinary_exec(plan)
     assert "app-server" in sys.argv and "chatgpt" in sys.argv and "stdio://" in sys.argv
     assert not any(name.startswith("OPENAI_") for name in os.environ)
     assert "CODEX_API_KEY" not in os.environ
     assert "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in os.environ
-    plan = json.loads(Path(PLAN_FILE).read_text()) if Path(PLAN_FILE).is_file() else {}
     if plan.get("check_hooks"):
         assert any(left == "--disable" and right == "hooks" for left, right in zip(sys.argv, sys.argv[1:]))
     if "wait_for" in plan:
-        wait_for(Path(plan["wait_for"]))
+        wait_for(Path(plan["wait_for"]), plan.get("hold_timeout", 8))
     if plan.get("probe_socket"):
         check_socket_scope(plan["probe_socket"])
     if "probe_file" in plan:

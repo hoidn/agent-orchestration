@@ -94,7 +94,7 @@ def pause(plan):
     if "wait_for" not in plan:
         return
     Path(plan.get("ready", "pi-ready")).touch()
-    deadline = monotonic() + 8
+    deadline = monotonic() + plan.get("hold_timeout", 8)
     while not Path(plan["wait_for"]).is_file():
         if monotonic() >= deadline:
             raise TimeoutError("stand-in release did not arrive")
