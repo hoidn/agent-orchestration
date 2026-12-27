@@ -228,7 +228,7 @@ without the file or a new turn. See the [separate installed check](2026-12-26-li
 
 **Interfaces** — Consume L1’s writer method `offer_steer(target: TurnKey, payload: Steer) -> Decision`. Return ordered integer ordinal and slot with `COMPLETED(text String)`, `ACKNOWLEDGED`, `EXPIRED`, `FAILED(code String)` or `CANCELLED`.
 
-- [ ] Script an idle first slot, overlap, starvation, downtime and closure during review. Use shadowed names in two concurrent activations, crashing after send before acknowledgement on one. Retry another source during review.
+- [x] Script an idle first slot, overlap, starvation, downtime and closure during review. Use shadowed names in two concurrent activations, crashing after send before acknowledgement on one. Retry another source during review.
 
 ```python
 def test_visits(tmp_path):
@@ -248,12 +248,14 @@ def test_retry_during_review(tmp_path):
     assert t["outcomes"] == ["EXPIRED"] and t["retry_offers"] == []
 ```
 
-- [ ] Run `pytest -q tests/test_live_every.py`. Expect missing periodic scheduling.
-- [ ] Anchor at source entry across retries. Skip busy, missed and unavailable slots. Atomically freeze the bounded observation with omissions and recovery gaps, group and source activation, timer site, slot, ordinal and exact target before review. Consume budget on every start, meter each attempt, enforce timeout and cost caps, expire missing or stale targets and journal before send.
-- [ ] Prioritize closure. Revoke, cancel, reap and settle without a final tick. Retain valid late turns once. Preserve source failure and saved siblings. Reconcile interrupted visits and send-before-ack crashes from receipts. Only proven intact monitor failures are advisory. Block join on corruption, uncertain ownership or unknown delivery.
-- [ ] Repeat the selector with `tests/test_workflow_evaluated_observer{,_cli,_resume,_scope}.py`. Expect PASS. Exercise public run, report and resume with stand-ins, including zero replay dispatches. Record unavailable capabilities.
-- [ ] If L4 Task 6 is present, include the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) in this batch.
-- [ ] Commit with `git commit -m "feat(runtime): settle periodic visits against their original targets"`.
+- [x] Run `pytest -q tests/test_live_every.py`. Expect missing periodic scheduling.
+- [x] Anchor at source entry across retries. Skip busy, missed and unavailable slots. Atomically freeze the bounded observation with omissions and recovery gaps, group and source activation, timer site, slot, ordinal and exact target before review. Consume budget on every start, meter each attempt, enforce timeout and cost caps, expire missing or stale targets and journal before send.
+- [x] Prioritize closure. Revoke, cancel, reap and settle without a final tick. Retain valid late turns once. Preserve source failure and saved siblings. Reconcile interrupted visits and send-before-ack crashes from receipts. Only proven intact monitor failures are advisory. Block join on corruption, uncertain ownership or unknown delivery.
+- [x] Repeat the selector with `tests/test_workflow_evaluated_observer{,_cli,_resume,_scope}.py`. Expect PASS. Exercise public run, report and resume with stand-ins, including zero replay dispatches. Record unavailable capabilities.
+- [x] If L4 Task 6 is present, include the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) in this batch.
+- [x] Commit with `git commit -m "feat(runtime): settle periodic visits against their original targets"`.
+
+**Evidence** — `18a340ee4` introduced visits on the writer’s scheduler. One integration run failed the superseded-responder test. `6bb7bf7a8` now exercises both writer orderings and their distinct receipts. Review found that a recovered literal steer could pick up an unrelated result, that a changed monitor value could retain a stale digest, and that busy and interrupted visits needed direct coverage. `5b1543472` also handles surrounding whitespace in checked Boolean replies. The reviewer accepted the corrections. Both timing modules collected and passed 59 cases, and 419 integration cases passed. A coordinator replay independently rejected a changed value and admitted one body for a padded true reply. Both guide examples ran with stand-ins, including no available review slot, two acknowledged steering visits and review without steering. Reports and replay retained the decisions without relaunch. All 204 generated timing outcomes matched the prior readback, including 108 guards and 12 timers. The compiler comparison also preserved the 220 generated cases, 36 shadowing cases, 80 group cases and 58 exports. No installed periodic skill is claimed here. The combined CLI scenario belongs to the later edit publication batch.
 
 ### Task 5. Gate optional skill actions
 
