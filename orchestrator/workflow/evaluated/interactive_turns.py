@@ -183,9 +183,11 @@ class _Live:
     """A process group in the run's live calls (`control.live_invocation`): the run's signal handler latches
     `cancellation_requested` at a first or second signal and SIGKILLs `_pgid` at a third (design N11 P1)."""
 
-    def __init__(self, pgid: int) -> None:
+    def __init__(self, pgid: int, *, emergency_kill=None) -> None:
         self._pgid = pgid
         self.cancellation_requested = False
+        if emergency_kill is not None:
+            self.emergency_kill = emergency_kill
 
     def request_cancel(self, *, reason: str = "external", grace: float | None = None) -> None:
         self.cancellation_requested = True

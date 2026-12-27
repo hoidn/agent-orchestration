@@ -2,6 +2,7 @@
 
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Queue, Empty
@@ -385,8 +386,26 @@ class ParallelCoordinator:
 
             with service_waits(self._service_serial_wait):
                 return perform(attempt)
+        phased = attempt.node["class"] == "provider_phased"
+        options = {"phased_stop": self.stopping} if phased else {}
         with ThreadPoolExecutor(max_workers=1) as pool:
-            return self._wait_for([pool.submit(perform, attempt)])[0]
+            future = pool.submit(perform, attempt, **options)
+            try:
+                return self._wait_for([future])[0]
+            except BaseException:
+                if phased:
+                    self._close_unpublished_phase(future)
+                raise
+
+    @staticmethod
+    def _close_unpublished_phase(future):
+        if not future.done() or future.cancelled() or future.exception() is not None:
+            return
+        prepared = future.result().phased
+        if prepared is not None:
+            with suppress(Exception):
+                prepared.coordinator.close()
+                prepared.bindings.candidates.close()
 
     def _service_serial_wait(self, delay):
         self._pump(lambda: False, limit=delay)
