@@ -528,7 +528,10 @@ def _check_reply(reducer: _Reducer, row: dict) -> RequestKey:
 def _check_steer(reducer: _Reducer, turn: TurnKey, row: dict) -> None:
     if row["request_id"] is not None or row["generation"] is not None:
         raise _inconsistent("steer cannot participate in question settlement")
-    _text(row["payload"], "steer text")
+    if "command" not in row:
+        _text(row["payload"], "steer text")
+    elif "timer" not in row:
+        raise _inconsistent("skill steer requires a checked timer")
     if "timer" in row:
         from .memo_reducer_periodic import check_proposal
         return check_proposal(reducer, turn, row)
@@ -543,7 +546,7 @@ def _check_steer(reducer: _Reducer, turn: TurnKey, row: dict) -> None:
 
 def _propose(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
-    _shape(row, {"record", "turn", "request_id", "generation", "scope", "nonce", "action", "payload"}, {"version", "timer"})
+    _shape(row, {"record", "turn", "request_id", "generation", "scope", "nonce", "action", "payload"}, {"version", "timer", "command"})
     if "version" in row:
         _check_proposal_payload(row)
     turn = _active_turn(reducer, row["turn"])
@@ -553,7 +556,7 @@ def _propose(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     if "timer" not in row and any(timer.active and nonce == timer.nonce for timer in reducer.deadlines.timers.values()):
         raise _inconsistent("action nonce belongs to a periodic visit")
     if row["action"] == "reply":
-        if "timer" in row:
+        if "timer" in row or "command" in row:
             raise _inconsistent("a timer cannot answer a question")
         _check_reply(reducer, row)
     elif row["action"] == "steer":
@@ -565,11 +568,11 @@ def _propose(reducer: _Reducer, entry: JournalEntry) -> Attempt:
 
 
 def _check_proposal_payload(row):
-    from .live_protocol import bounded_json, text
+    from .live_protocol import bounded_json, steer_argument, text
 
     if type(row["version"]) is not int or row["version"] != 1 or not text(row["nonce"], 128):
         raise _inconsistent("invalid live proposal version or nonce")
-    if row["action"] == "steer" and not text(row["payload"]):
+    if row["action"] == "steer" and not steer_argument(row.get("command"), row["payload"]):
         raise _inconsistent("steering text exceeds its limit")
     if row["action"] == "reply" and bounded_json(row["payload"]) is None:
         raise _inconsistent("reply exceeds its limit")
@@ -618,6 +621,10 @@ def _check_delivery_evidence(row, proposal):
         expected = native_delivery_key(_turn(row["turn"]), row["nonce"], proposal["action"])
         if proof["native_key"] != expected or not _object(proof.get("receipt"), "bound native receipt"):
             raise _inconsistent("delivery evidence differs from its native action key")
+        if "command" in proposal and proof["receipt"] != {
+                "turn": row["turn"]["native_turn"], "client_action": expected,
+                "command": proposal["command"], "argument": proposal["payload"]}:
+            raise _inconsistent("skill steering receipt differs from the exact command and turn")
         if bounded_json(proof["receipt"]) is None:
             raise _inconsistent("native delivery receipt exceeds its limit")
 

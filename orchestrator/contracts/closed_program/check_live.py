@@ -193,7 +193,8 @@ def _legacy_transport(node):
         return False
     policy = node["policy"]
     delivery = policy.get("delivery")
-    return delivery is not None and delivery.get("v") != "composed" or "slash_command" in node["prompt"]
+    return (delivery is not None and delivery.get("v") != "composed"
+            or "slash_command" in node["prompt"] and node.get("timing_role") != "monitor")
 
 
 def _check_exposure(reach, local_nodes, fail):

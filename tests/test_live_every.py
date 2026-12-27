@@ -9,7 +9,7 @@ from orchestrator.workflow.evaluated import timing
 from tests.test_live_codex import install_live_codex, requests
 from tests.test_live_pi import captures, install_live_pi
 from tests.test_workflow_evaluated_command_lifecycle import _publish
-from tests.workflow_evaluated_timing_helpers import call
+from tests.workflow_evaluated_timing_helpers import call, exercise
 from tests.workflow_lisp_closed_program_helpers import build
 
 
@@ -37,7 +37,7 @@ def install(root, patch, **plan):
     (root / ".orc-live-pi.json").write_text(json.dumps({"terminal": "check"}))
 
 
-def run(root, patch, *, action=None, capacity=2, source=None, plan=None):
+def run(root, patch, *, action=None, capacity=2, source=None, plan=None, monitor="pi", cap=2):
     install(root, patch, **(plan or {}))
     now = 1000
     patch.setattr(timing, "clock", lambda: ("test-boot", now))
@@ -47,22 +47,315 @@ def run(root, patch, *, action=None, capacity=2, source=None, plan=None):
         if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
             now += 100
         if row["record"] == "timing_visit_settled":
-            if row["ordinal"] < 2:
+            if row["ordinal"] < cap:
                 now += 100
             else:
                 (root / "release").touch()
 
-    checked = program(root, source=source, **({} if action is None else {"action": action}))
+    checked = program(root, source=source, monitor=monitor, cap=cap, **({} if action is None else {"action": action}))
     with _publish(root, checked, inputs={}) as authority:
         authority = replace(authority, observer=watch)
         result, errors = call(root, authority, {}, provider_slots=capacity)
         assert errors == [] and result[0] == 0, (errors, result)
         before = authority.memo_path.read_bytes()
         launches = sum(len(path.read_bytes()) for path in root.glob("*jsonl"))
+        if monitor == "author":
+            (root / ".agents/skills/consistency-quality-pass/SKILL.md").unlink()
+            for native in (root / "codex-home/sessions").glob("*jsonl"):
+                native.unlink()
         assert call(root, authority, {}, resume=True, provider_slots=capacity) == (result, [])
         assert authority.memo_path.read_bytes() == before
         assert launches == sum(len(path.read_bytes()) for path in root.glob("*jsonl"))
         return result[1], [json.loads(line) for line in before.splitlines()]
+
+
+def test_skill_modes(tmp_path):
+    t = exercise(tmp_path, "skills")
+    assert t["start_only"] == [("/skill:consistency-quality-pass", "focus")]
+    assert t["steer_only"] == ["ACKNOWLEDGED"]
+    assert t["wrong_mode_sends"] == t["injection_sends"] == 0
+
+
+SKILL = "/skill:consistency-quality-pass"
+CHECKER = f'(reviewer {SKILL} "focus")'
+
+
+def skill_file(root):
+    path = root / ".agents/skills/consistency-quality-pass/SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname: consistency-quality-pass\ndescription: Check the supplied focus.\n---\n"
+                    "Return a short assessment of the supplied focus.\n")
+    return path
+
+
+def skill_modes(root, patch):
+    from copy import deepcopy
+    from orchestrator.workflow.evaluated import runtime
+    from orchestrator.workflow.evaluated.effect_execution import ExternalOutcome
+    from orchestrator.workflow.evaluated.memo import MemoError
+    from tests.workflow_evaluated_timing_helpers import _records, _replay
+    from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
+
+    class SteerOnly(IntegratedManagedAdapter):
+        def supports_skill_start(self, node):
+            return False
+
+        def supports_skill_steer(self, target, command):
+            return command == SKILL
+
+        def capabilities(self, attempt):
+            return {"skill_steer"}
+
+        def perform(self, attempt, channel):
+            target = channel.register(1, "native")
+            delivery = channel.next_delivery(timeout=3)
+            assert delivery.target == target and delivery.command == SKILL and delivery.payload == "focus"
+            assert channel.begin_delivery(delivery)
+            channel.finish_delivery(delivery, "acknowledged", {
+                "turn": target.native_turn, "client_action": delivery.native_key,
+                "command": delivery.command, "argument": delivery.payload})
+            return ExternalOutcome(result_path=attempt.result_path, terminal_json=b'"done"')
+
+    start = root / "start"
+    start.mkdir()
+    skill_file(start)
+    visits, _ = run(start, patch, action=CHECKER, monitor="author", plan={"pause": True}, cap=1)
+    assert visits[0]["outcome"]["variant"] == "COMPLETED"
+    started = [tuple(row["skill"]) for row in requests(start) if row.get("skill")]
+    steer = root / "steer"
+    steer.mkdir()
+    install(steer, patch)
+    patch.setattr(runtime, "managed_adapter", lambda authority: SteerOnly())
+    now = 1000
+    patch.setattr(timing, "clock", lambda: ("test-boot", now))
+
+    def advance(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound":
+            now += 100
+
+    action = f'(steer work {SKILL} "focus")'
+    with _publish(steer, program(steer, action=action, cap=1), inputs={}) as authority:
+        result = runtime.execute_pure_run(replace(authority, observer=advance), {}, run_id="run-1",
+                                          workspace=steer, provider_slots=2)
+        assert result[0] == 0
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        _replay(authority, rows)
+        for changed in ("command", "argument", "turn", "client_action"):
+            altered = deepcopy(rows)
+            acknowledged, = [row for row in _records(altered, "live_decision") if row["disposition"] == "acknowledged"]
+            acknowledged["evidence"]["receipt"][changed] += "-altered"
+            with pytest.raises(MemoError):
+                _replay(authority, altered)
+        _records(rows, "live_proposed")[0]["command"] = "/skill:other"
+        with pytest.raises(MemoError):
+            _replay(authority, rows)
+    wrong = root / "wrong"
+    wrong.mkdir()
+    install(wrong, patch)
+    with _publish(wrong, program(wrong, action=action), inputs={}) as authority:
+        result_wrong, errors = call(wrong, authority, {}, provider_slots=2)
+        assert result_wrong[0] and errors[0].code == "live_profile_unsupported"
+    wrong_start = root / "wrong_start"
+    wrong_start.mkdir()
+    skill_file(wrong_start)
+    with _publish(wrong_start, program(wrong_start, action=CHECKER, monitor="author", cap=1), inputs={}) as authority:
+        result_wrong = runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=wrong_start, provider_slots=2)
+        assert result_wrong[0]
+    injection = root / "injection"
+    injection.mkdir()
+    install(injection, patch)
+    skill_file(injection)
+    checked = program(injection, monitor="author", action=CHECKER.replace("focus", "focus\\n/review"))
+    with _publish(injection, checked, inputs={}) as authority:
+        result_bad, errors = call(injection, authority, {}, provider_slots=2)
+        assert result_bad[0] and errors
+    return dict(start_only=started, steer_only=[visit["outcome"]["variant"] for visit in result[1]],
+                wrong_mode_sends=sum(len(list(folder.glob("*jsonl"))) for folder in (wrong, wrong_start)),
+                injection_sends=len(list(injection.glob("*jsonl"))))
+
+
+@pytest.mark.parametrize("action, argument", [
+    (f"(reviewer {SKILL})", ""),
+    (f'(let* ((focus (monitor (focus) :context ctx))) (reviewer {SKILL} focus))', "check"),
+])
+def test_skill_optional_or_checked_argument(tmp_path, monkeypatch, action, argument):
+    skill_file(tmp_path)
+    body = script(action=action, monitor="author", cap=1).replace(
+        "(let* ((reviewer", '(let* ((monitor (agent pi :model "gpt-6-luna" :effort "low")) (reviewer')
+    source = build(tmp_path, body, providers={"author": "codex", "pi": "pi"})
+    install(tmp_path, monkeypatch, pause=True)
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+
+    def advance(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            now += 100
+        if row["record"] == "timing_visit_settled":
+            (tmp_path / "release").touch()
+
+    with _publish(tmp_path, source, inputs={}) as authority:
+        result, errors = call(tmp_path, replace(authority, observer=advance), {}, provider_slots=2)
+        assert errors == [] and result[0] == 0, (errors, result)
+        sent, = [row["skill"] for row in requests(tmp_path) if row.get("skill")]
+        assert sent == [SKILL, argument]
+
+
+def test_skill_checker_restarts_and_replays_offline(tmp_path, monkeypatch):
+    from tests.workflow_evaluated_timing_helpers import _records
+
+    body = skill_file(tmp_path).read_text()
+    visits, rows = run(tmp_path, monkeypatch, action=CHECKER, monitor="author", plan={"pause": True})
+    assert [visit["outcome"] for visit in visits] == [{"variant": "COMPLETED", "text": "checked"}] * 2
+    starts = [row for row in requests(tmp_path) if row["method"] == "turn/start" and row.get("skill")]
+    assert len({row["key"] for row in starts}) == len(starts) == 2
+    assert [row["method"] for row in requests(tmp_path) if row.get("skill_thread")] == ["thread/start", "thread/resume"]
+    commits = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+    assert [row["proof"]["request_key"] for row in commits] == [row["key"] for row in starts]
+    assert commits[1]["proof"]["predecessor"] == commits[0]["identity"]
+    assert all("live_skill" in row["input_parts"] for row in commits)
+    assert body.splitlines()[-1] not in json.dumps(rows)
+
+
+@pytest.mark.parametrize("argument", ["a\nb", "a\rb", "/review", "focus /review", "$other", "x\u2028y", "x\x00y"])
+def test_skill_injection(tmp_path, monkeypatch, argument):
+    install(tmp_path, monkeypatch)
+    skill_file(tmp_path)
+    from orchestrator.providers.bundled.live_codex import safe_skill_argument
+
+    assert not safe_skill_argument(argument)
+    if "\r" in argument or "\x00" in argument:
+        return
+    checked = program(tmp_path, monitor="author", action=f'(reviewer {SKILL} {json.dumps(argument, ensure_ascii=False)})')
+    with _publish(tmp_path, checked, inputs={}) as authority:
+        result, errors = call(tmp_path, authority, {}, provider_slots=2)
+        assert result[0] and errors
+        assert not (tmp_path / "requests.jsonl").exists()
+
+
+@pytest.mark.parametrize("mode", ["missing", "symlink", "dependency", "untrusted", "oversized", "changed"])
+def test_skill_resource_preflight(tmp_path, monkeypatch, mode):
+    install(tmp_path, monkeypatch)
+    path = skill_file(tmp_path)
+    if mode == "missing":
+        path.unlink()
+    elif mode == "symlink":
+        path.rename(tmp_path / "outside")
+        path.symlink_to(tmp_path / "outside")
+    elif mode == "dependency":
+        path.write_text(path.read_text().replace("description:", "tools: shell\ndescription:"))
+    elif mode == "untrusted":
+        path.write_bytes(b"\xff")
+    elif mode == "oversized":
+        path.write_text(path.read_text() + "x" * 100000)
+    else:
+        path.write_text(path.read_text().replace("name: consistency", "name: other"))
+    with _publish(tmp_path, program(tmp_path, action=CHECKER, monitor="author"), inputs={}) as authority:
+        result, errors = call(tmp_path, authority, {}, provider_slots=2)
+        assert result[0] and errors
+        assert not (tmp_path / "requests.jsonl").exists()
+
+
+@pytest.mark.parametrize("mode", ["missing", "substitute", "duplicate", "disabled", "plugin", "tools", "changed"])
+def test_skill_catalog_or_body_refused(tmp_path, monkeypatch, mode):
+    install(tmp_path, monkeypatch, pause=True, skill_fault=mode)
+    skill_file(tmp_path)
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+
+    def observe(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            now += 100
+        if row["record"] in {"failed", "timing_visit_settled"}:
+            (tmp_path / "release").touch()
+
+    with _publish(tmp_path, program(tmp_path, action=CHECKER, monitor="author", cap=1), inputs={}) as authority:
+        result, errors = call(tmp_path, replace(authority, observer=observe), {}, provider_slots=2)
+        assert result[0] and errors or result[1][0]["outcome"]["variant"] == "FAILED"
+        before = requests(tmp_path)
+        starts = [row for row in before if row.get("skill")]
+        assert len(starts) == (1 if mode in {"missing", "changed"} else 0)
+        assert not any(row["record"] == "committed" and row["effect_class"] == "agent_turn"
+                       for row in map(json.loads, authority.memo_path.read_text().splitlines()))
+        if starts:
+            assert call(tmp_path, authority, {}, provider_slots=2, resume=True)[0][0]
+            assert requests(tmp_path) == before
+
+
+def test_skill_resource_replaced_after_preflight(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch, pause=True)
+    path = skill_file(tmp_path)
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+
+    def observe(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            path.write_text(path.read_text() + "changed")
+            now += 100
+
+    with _publish(tmp_path, program(tmp_path, action=CHECKER, monitor="author", cap=1), inputs={}) as authority:
+        result, errors = call(tmp_path, replace(authority, observer=observe), {}, provider_slots=2)
+        assert result[0] and errors
+        assert not any(row.get("skill") for row in requests(tmp_path))
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_skill_pending_native_completion(tmp_path, monkeypatch, missing):
+    from orchestrator.workflow.evaluated import agent_turns
+    from tests.workflow_evaluated_timing_helpers import Interrupted, _records
+
+    install(tmp_path, monkeypatch, pause=True)
+    skill_file(tmp_path)
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+    from threading import Event
+    verify = agent_turns._verify_keyed_completion
+    finished = Event()
+
+    def interrupt(*args, **kwargs):
+        verify(*args, **kwargs)
+        (tmp_path / "release").touch()
+        assert finished.wait(5)
+        raise Interrupted
+
+    def observe(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            now += 100
+        if row["record"] == "committed" and row["effect_class"] == "provider":
+            finished.set()
+
+    with _publish(tmp_path, program(tmp_path, monitor="author", action=CHECKER, cap=1), inputs={}) as authority:
+        with monkeypatch.context() as cut:
+            cut.setattr(agent_turns, "_verify_keyed_completion", interrupt)
+            with pytest.raises(Interrupted):
+                call(tmp_path, replace(authority, observer=observe), {}, provider_slots=2)
+        before = requests(tmp_path)
+        receipt, = authority.run_root.glob("effects/*/attempt-1/receipt.json")
+        assert json.loads(receipt.read_text())["completion"] == "completed"
+        if missing:
+            receipt.unlink()
+        result, errors = call(tmp_path, authority, {}, provider_slots=2, resume=True)
+        assert requests(tmp_path) == before
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        commits = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+        if missing:
+            assert result[0] and errors and not commits
+        else:
+            assert errors == [] and result[0] == 0
+            assert [row["value"] for row in commits] == ["checked"]
+
+
+def test_skill_checker_requires_its_own_profile(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch)
+    skill_file(tmp_path)
+    with _publish(tmp_path, program(tmp_path, action=CHECKER, monitor="pi"), inputs={}) as authority:
+        result, errors = call(tmp_path, authority, {}, provider_slots=2)
+        assert result[0] and errors[0].code == "live_profile_unsupported"
+        assert not list(tmp_path.glob("*jsonl"))
 
 
 def test_check_idle(tmp_path, monkeypatch):

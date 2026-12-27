@@ -1349,13 +1349,18 @@ class ProviderExecutor:
                 raise ProviderSessionRefusal("live_profile_unsupported", "restricted turn requires closed session input")
         except ProviderSessionRefusal as exc:
             return None, {"type": exc.code, "message": str(exc)}
-        if profile == RestrictedProfile.CODEX_MANAGED_V1 and options.get("timeout_sec") is None:
+        checker = profile == RestrictedProfile.CODEX_SKILL_V1
+        codex = checker or profile == RestrictedProfile.CODEX_MANAGED_V1
+        if checker != bool(session_request.skill_command) or checker != bool(session_request.skill_digest):
+            return None, {"type": "live_profile_unsupported", "message": "checker mode and skill input differ"}
+        if codex and options.get("timeout_sec") is None:
             options["timeout_sec"] = 300
-        invocation, error = self.prepare_invocation(provider_name=provider_name, session_request=session_request, **options)
+        request = replace(session_request, skill_command=None, skill_digest=None) if checker else session_request
+        invocation, error = self.prepare_invocation(provider_name=provider_name, session_request=request, **options)
         if error is not None or invocation is None:
             return invocation, error
         try:
-            if profile == RestrictedProfile.CODEX_MANAGED_V1:
+            if codex:
                 from .bundled.live_codex import managed_command
                 executable = self.registry.get(provider_name).command[0]
                 command = managed_command(executable, invocation.prepared_provider_policy, session_request)
@@ -1367,12 +1372,12 @@ class ProviderExecutor:
         except ValueError as exc:
             return None, {"type": "live_profile_unsupported", "message": str(exc)}
         drop = ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY")
-        if profile == RestrictedProfile.CODEX_MANAGED_V1:
+        if codex:
             drop += ("CHATGPT_BASE_URL", *[name for name in os.environ if name.startswith("OPENAI_")])
         if profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
             drop += ("NODE_OPTIONS", "NODE_PATH", "CHATGPT_BASE_URL",
                      *[name for name in os.environ if name.startswith("OPENAI_")])
-        return replace(invocation, command=command, env_unset=(*invocation.env_unset, *drop),
+        return replace(invocation, command=command, session_request=session_request, env_unset=(*invocation.env_unset, *drop),
                        private_stderr=profile == RestrictedProfile.PI_SCOPED_LEAD_V1), None
 
     @staticmethod
@@ -1380,7 +1385,7 @@ class ProviderExecutor:
         from .live_confinement import socket_scope_available
         from .types import RestrictedProfile
 
-        if profile == RestrictedProfile.CODEX_MANAGED_V1:
+        if profile in {RestrictedProfile.CODEX_MANAGED_V1, RestrictedProfile.CODEX_SKILL_V1}:
             return ProviderExecutor._managed_codex_preflight(registry, name)
         if profile in {RestrictedProfile.PI_JSON_V1, RestrictedProfile.PI_SCOPED_LEAD_V1} and name in {"pi", "pi_metered"}:
             try:

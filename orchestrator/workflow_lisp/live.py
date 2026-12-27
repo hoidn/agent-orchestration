@@ -253,5 +253,7 @@ def build_live_body(builder, node, d, env):
         if (timer := source.timer) is not None:
             branch["timer"] = {"source": wires[timer.source], "interval_ms": timer.interval_ms,
                 "max_visits": timer.max_visits, "action": timer.action}
+            if timer.command:
+                branch["timer"]["command"] = timer.command
     return {"k": "par-group", "version": 2, "label": "parallel", "branches": branches,
         "join": _prepend_lets(builder.body(node.join_body, joined, joined_env), capture_prefix), "result": result}

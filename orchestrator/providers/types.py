@@ -162,6 +162,7 @@ class RestrictedProfile(str, Enum):
     PI_JSON_V1 = "pi-restricted-json.v1"
     PI_SCOPED_LEAD_V1 = "pi-scoped-lead-json.v1"
     CODEX_MANAGED_V1 = "codex-managed-json.v1"
+    CODEX_SKILL_V1 = "codex-checker-skill.v1"
 
 
 # A readiness judgment receives only the tool-free Pi terminal channel.
@@ -456,6 +457,8 @@ class ProviderSessionRequest:
     publish_artifact: Optional[str] = None
     session_id_from: Optional[str] = None
     request_key: Optional[str] = None
+    skill_command: Optional[str] = None
+    skill_digest: Optional[str] = None
 
 
 @dataclass(frozen=True)

@@ -223,7 +223,8 @@ def _check_agent_turn(checker, node, env, walk) -> None:
     origins = check_agent_origins(checker, node)
     if not isinstance(node["policy"], Mapping) or set(node["policy"]) - {"timeout_sec"}:
         checker.fail("effect_shape", "agent turn policy may only carry timeout_sec", node)
-    if isinstance(node["prompt"], Mapping) and "slash_command" in node["prompt"]:
+    if (isinstance(node["prompt"], Mapping) and "slash_command" in node["prompt"]
+            and node.get("timing_role") != "monitor"):
         checker.fail("effect_shape", "agent turns cannot use a provider slash command", node)
     check_agent_operand(checker, node, env, origins, walk)
     provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins", "observation", "show", "timing_role", "timer_site"}}

@@ -227,6 +227,7 @@ def check_turn(reducer, row):
 def check_terminal_result(reducer, row, identity):
     """Check the exact terminal bytes independently of the result file and native store."""
     from .live_protocol import MAX_BYTES
+    from .live_interaction import checked_site
     from .timing import monitor
 
     checked = getattr(reducer.site_classes, 'authority', None)
@@ -240,6 +241,13 @@ def check_terminal_result(reducer, row, identity):
     value = row['value']
     if type(value) is not expected:
         raise _inconsistent('timing terminal value differs from its checked type')
+    if monitor_turn and checked.timers[checked_site(monitor_turn[0])].checker == checked_site(identity):
+        proof = row.get("proof")
+        if ('timing_terminal' in row or not isinstance(proof, dict) or 'request_key' not in proof
+                or proof.get('adapter') != ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
+                or row['result_digest'] != canonical_sha256(value)):
+            raise _inconsistent('checker lacks its keyed native text proof')
+        return
     if 'timing_terminal' not in row and predicate_turn and row['result_digest'] == canonical_sha256(value):
         return  # Previously admitted canonical predicates have only the original result digest.
     terminal = row.get('timing_terminal')

@@ -255,7 +255,7 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
     if managed:
         from .live_interaction import preflight_managed
         has_transport = preflight_managed(authority.program, checked_classes=site_classes,
-                                          adapter=adapter, interactive=interactive)
+                                          adapter=adapter, interactive=interactive, workspace=workspace)
     coordinator = ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive, provider_capacity=provider_slots),
@@ -691,7 +691,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
 
 
 def _attach_live_exchange(attempt, committed, outcome):
-    if attempt.node.get('timing_role') in {'predicate', 'monitor'}:
+    if attempt.node.get('timing_role') in {'predicate', 'monitor'} and "slash_command" not in attempt.node["prompt"]:
         committed['timing_terminal'] = outcome.terminal_json.decode('utf-8')
     if attempt.node['class'] not in {'provider', 'agent_turn'} or (attempt.managed is None and not attempt.recovered):
         return

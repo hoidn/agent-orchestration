@@ -74,6 +74,21 @@ def _prepared_declaration_identity(call, source_program, owner_name):
     return list(_callable_header(selected, typed=source_program)[:3])
 
 
+def _closed_slash_payload(perform, payload):
+    required = {"return_spec", "slash_command"}
+    if perform.perform_kind == "agent_turn":
+        _payload_fields(payload, required | {"agent_origins", "timing_role"}, set(), "checker")
+        if payload["timing_role"] != "monitor" or len(perform.positional_args) not in (1, 2):
+            raise ValueError("prepared executable checker command is invalid")
+    else:
+        _payload_fields(payload, required, {"model", "effort", "timeout_sec"}, "slash command")
+        if len(perform.positional_args) > 1:
+            raise ValueError("prepared executable slash command takes at most one input")
+    if (not is_provider_slash_command(payload["slash_command"]) or perform.prompt_name is not None
+            or perform.returns_type_name != "String"):
+        raise ValueError("prepared executable slash command is invalid")
+
+
 def _closed_perform_payload(perform, builder):
     from .effects import require_closed_perform
 
@@ -134,12 +149,8 @@ def _closed_perform_payload(perform, builder):
                 else:
                     raise ValueError("prepared executable command transport part has an unknown kind")
         return
-    if kind == "provider_result" and isinstance(payload, Mapping) and "slash_command" in payload:
-        _payload_fields(payload, {"return_spec", "slash_command"}, {"model", "effort", "timeout_sec"}, "slash command")
-        if (not is_provider_slash_command(payload["slash_command"]) or perform.prompt_name is not None
-                or len(perform.positional_args) > 1 or perform.returns_type_name != "String"):
-            raise ValueError("prepared executable slash command is invalid")
-        return
+    if kind in {"agent_turn", "provider_result"} and isinstance(payload, Mapping) and "slash_command" in payload:
+        return _closed_slash_payload(perform, payload)
     allowed = {"prompt_application", "prompt_dependencies", "model", "effort", "timeout_sec", "fork_session",
         "continue_session", "delivery",
         "session_artifact", "context_expr", "capture_context", "materialization_attempts", "expose"}

@@ -22,6 +22,8 @@ CAPABILITIES = frozenset({"question", "reply", "steer"})
 
 
 def action_frame(delivery):
+    if delivery.command is not None:
+        raise AppServerConflict("native Codex skill steering is unavailable")
     return dict(native_turn=delivery.target.native_turn, key=delivery.native_key, action=delivery.action,
                 request_id=delivery.request_id, payload=delivery.payload)
 
@@ -159,7 +161,7 @@ def wire_receipt(delivery, thread):
 
 def binding_delivery(target, row):
     return Delivery(target, row["nonce"], row["action"], json.dumps(row["payload"], ensure_ascii=False),
-                    row["request_id"], row["generation"])
+                    row["request_id"], row["generation"], row.get("command"))
 
 
 def target_actions(live, target):
