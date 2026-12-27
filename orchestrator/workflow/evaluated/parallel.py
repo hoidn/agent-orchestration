@@ -170,6 +170,8 @@ class _WorkspaceProbe:
                 pass
         if len(results) != len(items):
             raise _WorkspaceFrontier
+        for token in tokens:
+            self.directories.pop(token, None)
         return results
 
     def _branch(self, item, token):
@@ -421,10 +423,11 @@ class ParallelCoordinator:
         return True
 
     @staticmethod
-    def _agent_busy(snapshot, agent):
+    def _agent_busy(snapshot, agent, *, recovering=None):
         from orchestrator.workflow.run_ref.contracts import canonical_sha256
         agent_digest = canonical_sha256(agent)
-        return any(start.data['input_parts'].get('agent') == agent_digest for start in snapshot.pending_starts.values()) or any(
+        return any(identity != recovering and start.data['input_parts'].get('agent') == agent_digest
+            for identity, start in snapshot.pending_starts.items()) or any(
             reservation.data['agent'] == agent['identity'] and (
                 key not in snapshot.live.outcomes or key in snapshot.unsettled_coordinators)
             for key, reservation in snapshot.live.turns.items())
@@ -630,7 +633,7 @@ class ParallelCoordinator:
             return False
         limit = self.capacity - int(self.capacity > 1 and bool(self.live.scopes))
         return len(self.provider_slots) >= limit or (
-            node['class'] == 'agent_turn' and self._agent_busy(snapshot, operands[0].json_value()))
+            node['class'] == 'agent_turn' and self._agent_busy(snapshot, operands[0].json_value(), recovering=identity))
 
     @staticmethod
     def _uses_slot(effect):

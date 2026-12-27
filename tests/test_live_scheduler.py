@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, replace
 import os
+import signal
 import subprocess
 import sys
 from threading import Event, Lock, get_ident
@@ -11,9 +12,11 @@ import pytest
 
 from orchestrator.workflow.evaluated import agent_turns, effect_execution, observer, runtime
 from orchestrator.workflow.evaluated.attempts import attempt_result_path
+from orchestrator.workflow.evaluated.commands import CommandPerformerError
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import append_record, read_memo
 from orchestrator.workflow.evaluated.views import load_evaluated_view
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from tests.agent_session_shims import closed_path, install_agent_shims
 from tests.test_workflow_evaluated_command_lifecycle import _publish
 from tests.workflow_lisp_closed_program_helpers import build
@@ -241,6 +244,18 @@ def test_unselected_nested_root_does_not_reserve_workspace(tmp_path, monkeypatch
     assert len(snapshot.live.closes) == 2
 
 
+def test_sequential_nested_groups_release_their_probe_workspaces(tmp_path, monkeypatch):
+    (tmp_path / 'shared').mkdir()
+    body = f'''(parallel ((outer
+      (let* ((first (parallel ((skipped :workspace "shared" (if false {JOB} "skip"))) skipped))
+             (second (parallel ((work :workspace "shared" {JOB})) work)))
+        (string/concat first second)))) outer)'''
+    adapter = _Adapter(3)
+    result, failures, _, _ = _run(tmp_path, monkeypatch, _program(tmp_path, body), adapter)
+    assert result == (0, 'skipdone'), failures
+    assert len(adapter.started) == 1
+
+
 def test_interrupt_reaps_the_managed_worker(tmp_path, monkeypatch):
     def interrupt(writer):
         raise KeyboardInterrupt
@@ -333,6 +348,131 @@ def test_named_and_observed_groups_in_one_program(tmp_path, monkeypatch):
     assert threads == {get_ident()}
     run = tmp_path / '.state' / 'runs' / 'run-1'
     assert load_evaluated_view(run)['status'] == 'completed'
+
+
+def test_pending_legacy_watch_resumes_before_a_named_group(tmp_path, monkeypatch):
+    from tests.test_workflow_evaluated_observer import setup_case
+    from tests.test_workflow_lisp_observer import SHORT, source
+
+    text = source(SHORT.replace(':max 4', ':max 1')).replace(
+        '(record Observed :value observed.value :reviews observed.reviews)',
+        '(parallel ((saved observed.value)) (record Observed :value saved :reviews observed.reviews))')
+    program = setup_case(tmp_path, monkeypatch, early=True, text=text)
+
+    def cut(row):
+        if row['record'] == 'started' and ' / watch[' in row['identity']:
+            raise KeyboardInterrupt
+
+    def timed_out(_signal, _frame):
+        pytest.fail('watch resume stalled')
+
+    with _publish(tmp_path, program) as authority:
+        with pytest.raises(KeyboardInterrupt):
+            runtime.execute_pure_run(replace(authority, observer=cut), {}, run_id='run-1', workspace=tmp_path)
+        before = read_memo(authority.memo_path, site_classes(program), run_files=authority.run_files)
+        pending, = before.pending_starts.values()
+        assert not authority.run_files.exists(pending.data['result_path'].rsplit('/', 1)[0])
+        previous = signal.signal(signal.SIGALRM, timed_out)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 5)
+            status, value = runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+    assert (status, value) == (0, {'value': 'saved', 'reviews': ['defer']})
+
+
+@pytest.mark.parametrize(('limit', 'forged'), [(1, True), (1, False), (2, True), (2, False)])
+def test_managed_map_resume_checks_proven_overlap(tmp_path, monkeypatch, limit, forged):
+    release = Event()
+    calls = []
+
+    def wait_for_cut(_item):
+        assert release.wait(5)
+
+    program, launches = _managed_command_map(tmp_path, monkeypatch, limit, wait_for_cut)
+
+    def cut(row):
+        if row['record'] == 'started':
+            calls.append(row)
+            if len(calls) == limit:
+                release.set()
+                raise KeyboardInterrupt
+
+    with _publish(tmp_path, program) as authority:
+        with pytest.raises(KeyboardInterrupt):
+            runtime.execute_pure_run(replace(authority, observer=cut), {}, run_id='run-1', workspace=tmp_path)
+        launches.clear()
+        snapshot = read_memo(authority.memo_path, site_classes(program), run_files=authority.run_files)
+        assert len(snapshot.pending_starts) == limit
+        if forged:
+            _forge_pending_map_item(authority, program, calls[0], limit)
+            before = authority.run_files.read('memo.jsonl')
+            assert runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path) == (2, None)
+            assert authority.run_files.read('memo.jsonl') == before
+            assert launches == []
+        else:
+            assert runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path) == (0, 'done')
+            assert set(launches) == {'a', 'b', 'c'}
+
+
+def test_managed_map_preserves_pending_work_across_earlier_item_retry(tmp_path, monkeypatch):
+    failed = False
+
+    def fail_once(item):
+        nonlocal failed
+        if item == 'a' and not failed:
+            failed = True
+            raise CommandPerformerError('command_exit_nonzero', 'first item failed before the next item started')
+
+    program, launches = _managed_command_map(tmp_path, monkeypatch, 1, fail_once)
+
+    def interrupt_at(index, attempt):
+        def cut(row):
+            if row['record'] == 'started' and row['attempt'] == attempt and f'dir[{index}]' in row['identity']:
+                raise KeyboardInterrupt
+        return cut
+
+    with _publish(tmp_path, program) as authority:
+        kwargs = dict(run_id='run-1', workspace=tmp_path)
+        with pytest.raises(KeyboardInterrupt):
+            runtime.execute_pure_run(replace(authority, observer=interrupt_at(1, 1)), {}, **kwargs)
+        with pytest.raises(KeyboardInterrupt):
+            runtime.execute_pure_resume(replace(authority, observer=interrupt_at(0, 2)), {}, **kwargs)
+        cut = read_memo(authority.memo_path, site_classes(program), run_files=authority.run_files)
+        pending = sorted(cut.pending_starts.values(), key=lambda row: row.offset)
+        assert [row.data['attempt'] for row in pending] == [1, 2]
+        assert runtime.execute_pure_resume(authority, {}, **kwargs) == (0, 'done')
+        assert launches == ['a', 'a', 'b', 'c']
+
+
+def _managed_command_map(tmp_path, monkeypatch, limit, before_launch):
+    (tmp_path / 'probe.py').write_text('pass\n')
+    for item in 'abc':
+        (tmp_path / item).mkdir()
+    program = _program(tmp_path, f'''(parallel ((group
+        (list/map-effect ((dir (list "a" "b" "c"))) :max 3 :parallel {limit} :workspace dir
+          (command-result fetch :argv ("python" "probe.py") :returns String)))) "done")''')
+
+    launches = []
+
+    def launch(node, argv, *, attempt_files, launch_cwd, **kwargs):
+        launches.append(launch_cwd.name)
+        before_launch(launch_cwd.name)
+        attempt_files.write_atomic('result.json', b'"completed"')
+        return str(attempt_files.workspace / 'result.json')
+
+    monkeypatch.setattr(effect_execution, 'launch_command', launch)
+    return program, launches
+
+
+def _forge_pending_map_item(authority, program, existing, index):
+    static, = site_classes(program)
+    identity = static.replace('[*]', f'[{index}]')
+    parts = dict(existing['input_parts'], launch_cwd=canonical_sha256('abc'[index]))
+    row = dict(existing, identity=identity, result_path=attempt_result_path(identity, 1),
+        input_parts=parts, input_digest=canonical_sha256(parts))
+    append_record(authority.memo_path, row, run_files=authority.run_files)
 
 
 def test_managed_keyed_receipts_share_the_writer(tmp_path, monkeypatch):

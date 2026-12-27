@@ -56,6 +56,29 @@ def compile_observer(tmp_path, body=SHORT, declarations="", text=None):
         providers={"provider": "probe-provider", "writer": "writer-provider"})
 
 
+@pytest.mark.parametrize('through_helper', [False, True])
+@pytest.mark.parametrize('artifact', [False, True])
+def test_lead_refuses_nested_version_one_observation(tmp_path, monkeypatch, through_helper, artifact):
+    from orchestrator.contracts.closed_program import check_live
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+
+    declarations = (f'(defproc follow ((monitor Agent)) -> Observed (let* ((draft {SHORT})) '
+                    '(record Observed :value draft.value :reviews draft.reviews)))') if through_helper else ''
+    observation = '(follow monitor)' if through_helper else SHORT
+    body = f'(with-lead monitor {observation})'
+    if artifact:
+        with monkeypatch.context() as patch:
+            patch.setattr(check_live, 'check_live_boundaries', lambda *_: None)
+            forged = compile_observer(tmp_path, body, declarations).artifact()
+        with pytest.raises(ClosedProgramInvalid) as raised:
+            ClosedProgram.from_artifact(forged)
+        assert raised.value.rule == 'lead_observer_boundary'
+    else:
+        with pytest.raises(LispFrontendCompileError) as raised:
+            compile_observer(tmp_path, body, declarations)
+        assert any(item.code == 'lead_observer_boundary' for item in raised.value.diagnostics)
+
+
 def test_relocated_and_whitespace_identity(tmp_path):
     first = compile_observer(tmp_path / 'a')
     second = compile_observer(tmp_path / 'b', text='\n\n' + source(SHORT).replace('Review.', 'Review.'))

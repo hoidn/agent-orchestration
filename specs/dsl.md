@@ -1315,6 +1315,10 @@ its body ends and returns the body's value. The checked `lead-scope` retains the
 agent operand, its provider origins and stable sites for responder and operator
 turns.
 
+Version 1 observation requires its own scope outside `with-lead`, including
+when reached through a helper. A workflow may use observation and scoped leads
+in separate sequential expressions.
+
 `(parallel ((NAME [:workspace PATH] BODY) ...) JOIN)` evaluates ordered named
 branches. A branch body can include sequential work, helper invocations and
 nested named groups. Workspaces are pure String or path expressions in the
