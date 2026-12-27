@@ -194,6 +194,19 @@ socket isolation of the launcher and descendant. Checked replay,
 installed qualification and access through the actual owner listener
 remain separate checks.
 
+After integrating session history and agent receipts at `2df6cd71e`,
+the related live, evaluated runtime, Pi and packaging selectors passed
+556 tests. The 10% sample caught repeated processing of a queued child
+while its predecessor owned the slot. All four injected publication
+faults in `tests/test_workflow_evaluated_parallel_e1_faults.py`
+reproduced it. The waiting child was examined repeatedly. Only its
+predecessor launched. `6dee0ba3b` keeps the child queued and
+services other eligible requests. Independent review cleared the fix.
+The focused six cases and the 246 parallel and live regressions passed.
+The working tree with the fix passed
+`pytest -q -n 16 --dist=worksteal --sample 10` using the retained
+seed 296644, with 3,008 passes and 108 skips.
+
 ### Task 5. Recover interrupted delivery
 
 **Files** — Modify `E/{live_interaction,replay,resume_prefix,agent_turn_recovery,agent_guards,runtime}.py`. Create `tests/test_live_recovery.py`.
