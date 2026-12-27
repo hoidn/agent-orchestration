@@ -213,6 +213,44 @@ def test_managed_overload_requires_terminal_and_settled_interactions(tmp_path, m
     assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
 
 
+@pytest.mark.parametrize(("stage", "field", "value"), [
+    *[(stage, field, "unrelated-turn") for stage in ("response", "started", "failed")
+      for field in ("clientTurnId", "rootTurnId")],
+    ("response", "itemsView", False), ("started", "itemsView", None),
+])
+def test_managed_overload_requires_consistent_turn_lineage(tmp_path, monkeypatch, stage, field, value):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch,
+        plan={"failure": "overload", "turn_overrides": {stage: {field: value}}})
+    assert result[0] != 0 and errors[0].code == "live_codex_unresolved"
+    assert len(snapshot.pending_starts) == 1 and not snapshot.live.closes
+
+
+@pytest.mark.parametrize(("option", "fault"), [
+    *[("user_start", fault) for fault in ("wrong-text", "wrong-id", "wrong-key", "unkeyed", "duplicate")],
+    ("late_user_start", "unrelated"), ("late_user_start", "reused-key"),
+    *[("steer_start", fault) for fault in ("wrong-text", "wrong-id", "duplicate", "unfinished")],
+])
+def test_managed_overload_requires_consistent_input_start(tmp_path, monkeypatch, option, fault):
+    steer = option == "steer_start"
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, steer=steer, answer=steer,
+        plan={option: fault, "failure": "overload", "requests": ["ask"] if steer else [], "steers": int(steer)})
+    expected = "live_delivery_uncertain" if fault == "unfinished" else "live_codex_unresolved"
+    assert result[0] != 0 and errors[0].code == expected
+    pending, = snapshot.pending_starts.values()
+    assert not snapshot.live.closes
+    attempt = (tmp_path / ".state/runs/run-1" / pending.data["result_path"]).parent
+    assert not any(json.loads(line)["type"] == "orc.failed" for line in (attempt / "stdout.txt").read_text().splitlines())
+    if steer:
+        dispositions = {action.proposed.data["action"]: action.disposition for action in snapshot.live.actions.values()}
+        assert dispositions == {"reply": "acknowledged", "steer": "uncertain" if fault == "unfinished" else "acknowledged"}
+
+
+def test_managed_success_accepts_existing_user_completion_evidence(tmp_path, monkeypatch):
+    result, errors, _, _ = launch(tmp_path, monkeypatch, plan={"user_start": "wrong-text",
+        "turn_overrides": {"response": {"itemsView": None}, "started": {"rootTurnId": "unrelated-turn"}}})
+    assert result == (0, "done") and errors == []
+
+
 def test_parent_eof_cannot_prove_a_confirmed_native_failure(capsys):
     from queue import Queue
     from types import SimpleNamespace

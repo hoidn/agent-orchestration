@@ -607,6 +607,7 @@ class _ManagedTurn(_Turn):
         self.steers, self.steer_responses = {}, {}
         self.client_request_id = 3
         self.confirm_overload = confirm_overload
+        self.user_starts = {}
         self.overload = None
         self.server_eof = False
 
@@ -657,7 +658,7 @@ class _ManagedTurn(_Turn):
             self.confirm_overload = False
             return
         if method == "turn/started":
-            self.confirm_overload = _in_progress(_object(row.get("turn")))
+            self.confirm_overload = _empty_started_turn(_object(row.get("turn")), self.turn_id)
         elif method.startswith("turn/"):
             self.confirm_overload = (method in {"turn/diff/updated", "turn/plan/updated"}
                                      and row.get("threadId") == self.thread_id and row.get("turnId") == self.turn_id)
@@ -666,7 +667,7 @@ class _ManagedTurn(_Turn):
         self._require_context(row)
         error = _object(row.get("error"))
         message = error.get("message")
-        if (not self.started or not self.user_seen or self.final is not None or self.complete
+        if (not self.started or not self.user_seen or self.user_starts or self.final is not None or self.complete
                 or row.get("willRetry") is not False or error.get("codexErrorInfo") != OVERLOAD_CODE
                 or not _wire_text(message, _MAX_FRAME) or not message.strip()
                 or error.get("misalignment") is not None
@@ -678,7 +679,7 @@ class _ManagedTurn(_Turn):
     def _failed_completion(self, row):
         self._require_context(row, turn="turnId" in row)
         turn = _object(row.get("turn"))
-        if (turn.get("id") != self.turn_id or turn.get("status") != "failed"
+        if (not _fresh_turn_identity(turn, self.turn_id) or turn.get("status") != "failed"
                 or turn.get("error") != self.overload or turn.get("items") != []
                 or turn.get("itemsView") != "notLoaded"):
             raise AppServerConflict("managed Codex failed completion differs from the overload")
@@ -763,15 +764,40 @@ class _ManagedTurn(_Turn):
 
     def _item(self, method, item):
         kind = item.get("type")
-        if method == "item/completed" and kind == "userMessage" and self.user_seen:
+        completed_user = method == "item/completed" and kind == "userMessage"
+        if completed_user and self.user_seen:
             self._manage_user(item)
-            return
-        if method == "item/completed" and kind == "userMessage":
-            if plain_user_text(item.get("content")) != self.opening["prompt"]:
+        else:
+            if completed_user and plain_user_text(item.get("content")) != self.opening["prompt"]:
                 raise AppServerConflict("managed Codex initial user text differs")
-        super()._item(method, item)
+            super()._item(method, item)
+        if self.confirm_overload and kind == "userMessage":
+            self._track_overload_user_item(item, completed=completed_user)
         if method == "item/completed" and kind == "dynamicToolCall":
             self._tool_completed(item)
+
+    def _track_overload_user_item(self, item, *, completed):
+        key, item_id = item.get("clientId"), item["id"]
+        if completed:
+            started_id = self.user_starts.get(key)
+            if started_id == item_id:
+                del self.user_starts[key]
+            elif started_id is not None:
+                self.confirm_overload = False
+            return
+        if (not isinstance(key, str) or key in self.user_starts
+                or item_id in self.item_ids or item_id in self.user_starts.values()):
+            self.confirm_overload = False
+            return
+        steer = self.steers.get(key)
+        if key == self.request_key and not self.user_seen:
+            expected = self.opening["prompt"]
+        else:
+            expected = None if steer is None or steer.item_ok else steer.sent["payload"]
+        if expected is None or plain_user_text(item.get("content")) != expected:
+            self.confirm_overload = False
+            return
+        self.user_starts[key] = item_id
 
     def _manage_user(self, item):
         steer = self.steers.get(item.get("clientId"))
@@ -812,8 +838,15 @@ class _ManagedTurn(_Turn):
                                     for key, name in _USAGE_FIELDS.items()})
 
 
-def _in_progress(turn):
-    return turn.get("status") == "inProgress" and turn.get("error") is None and turn.get("items") == []
+def _fresh_turn_identity(turn, turn_id):
+    return (turn.get("id") == turn_id and turn.get("clientTurnId") is None
+            and turn.get("rootTurnId", turn_id) == turn_id)
+
+
+def _empty_started_turn(turn, turn_id):
+    return (_fresh_turn_identity(turn, turn_id) and turn.get("status") == "inProgress"
+            and turn.get("error") is None and turn.get("items") == []
+            and turn.get("itemsView", "full") in ("full", "notLoaded", "summary"))
 
 
 def _managed_start(rpc, args, thread_id, opening):
@@ -828,7 +861,7 @@ def _managed_start(rpc, args, thread_id, opening):
             result = _object(event["result"])
             started = _object(result["turn"])
             turn_id = _identity(started.get("id"))
-            confirm = (opening["direct"] and args.thread is None and _in_progress(started)
+            confirm = (opening["direct"] and args.thread is None and _empty_started_turn(started, turn_id)
                        and result.get("threadId", thread_id) == thread_id and result.get("turnId", turn_id) == turn_id)
             return _ManagedTurn(rpc, args, thread_id, turn_id, opening, confirm_overload=confirm), notices
         if len(notices) >= 64:

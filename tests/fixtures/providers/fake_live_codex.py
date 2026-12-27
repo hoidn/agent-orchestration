@@ -109,21 +109,37 @@ class AppServer:
         self.native("event_msg", type=kind, thread_id=self.thread, turn_id=self.turn, **payload)
 
     def notice(self, method, **params):
+        if method == "item/started":
+            params["startedAtMs"] = 1800000000000
+        if method == "item/completed":
+            params["completedAtMs"] = 1800000000001
         emit({"method": method, "params": {"threadId": self.thread, "turnId": self.turn, **params}})
 
     def item(self, live, native):
         self.event("item_completed", item=native)
         self.notice("item/completed", item=live)
 
-    def user(self, message_key, prompt, wire_shape=None):
+    def user(self, message_key, prompt, wire_shape=None, *, start=None):
         item_id = str(uuid4())
         content = [{"type": "text", "text": prompt, "text_elements": []}]
+        item = {"type": "userMessage", "id": item_id, "clientId": message_key, "content": content}
+        if start:
+            self.start_user_item(item, start)
+        if start == "unfinished":
+            return
         self.event("item_completed", item={"type": "UserMessage", "id": item_id,
                                             "client_id": message_key, "content": content})
         if wire_shape == "extra-elements":
             content[0]["text_elements"] = {}
-        self.notice("item/completed", item={"type": "userMessage", "id": item_id,
-                                               "clientId": message_key, "content": content})
+        self.notice("item/completed", item=item)
+
+    def start_user_item(self, item, scenario):
+        mismatches = {"wrong-id": {"id": str(uuid4())}, "wrong-key": {"clientId": str(uuid4())},
+                      "unkeyed": {"clientId": None}, "wrong-text": {"content": [
+                          {"type": "text", "text": "different input", "text_elements": []}]}}
+        self.notice("item/started", item={**item, **mismatches.get(scenario, {})})
+        if scenario == "duplicate":
+            self.notice("item/started", item=item)
 
     def start(self):
         req = read()
@@ -157,17 +173,22 @@ class AppServer:
     def open_turn(self, req, key, prompt):
         self.event("task_started")
         scenario = self.plan.get("failure")
-        turn = {"id": self.turn, "status": "inProgress", "items": []}
+        turn = {"id": self.turn, "status": "inProgress", "items": [], "rootTurnId": self.turn, "clientTurnId": None}
         conflicting = {"items": [self.final_item("contradictory embedded reply")]}
         started = {**turn, **(conflicting if scenario == "start-response-items" else {})}
         if scenario == "start-response-missing-items":
             del started["items"]
-        reply(req, {"turn": started})
+        overrides = self.plan.get("turn_overrides", {})
+        reply(req, {"turn": {**started, **overrides.get("response", {})}})
         emit({"method": "turn/started", "params": {"threadId": self.thread,
-              "turn": {**turn, **(conflicting if scenario == "started-items" else {})}}})
-        self.user(str(uuid4()) if scenario == "wrong-key" else key, prompt)
+              "turn": {**turn, **(conflicting if scenario == "started-items" else {}), **overrides.get("started", {})}}})
+        self.user(str(uuid4()) if scenario == "wrong-key" else key, prompt, start=self.plan.get("user_start"))
         if scenario == "duplicate-user":
             self.user(key, prompt)
+        if late := self.plan.get("late_user_start"):
+            self.notice("item/started", item={"type": "userMessage", "id": str(uuid4()),
+                "clientId": key if late == "reused-key" else str(uuid4()),
+                "content": [{"type": "text", "text": prompt, "text_elements": []}]})
 
     def progress(self):
         self.notice("item/completed", item={"type": "reasoning", "id": str(uuid4()),
@@ -245,7 +266,8 @@ class AppServer:
             self.steer_reply = {"id": msg["id"]}
         elif response != "missing":
             reply(msg, {"turnId": self.turn})
-        self.user(params["clientUserMessageId"], params["input"][0]["text"], self.plan.get("wire_steer_shape"))
+        self.user(params["clientUserMessageId"], params["input"][0]["text"], self.plan.get("wire_steer_shape"),
+                  start=self.plan.get("steer_start"))
 
     def usage(self):
         factor = 2 if self.resumed else 1
@@ -301,7 +323,8 @@ class AppServer:
 
     def fail_terminal(self, scenario, error):
         terminal = {"threadId": self.thread, "turn": {"id": self.turn, "status": "failed",
-                    "items": [], "itemsView": "notLoaded", "error": error}}
+                    "items": [], "itemsView": "notLoaded", "error": error,
+                    "rootTurnId": self.turn, "clientTurnId": None}}
         if scenario == "crossed-terminal":
             terminal["turn"]["id"] = str(uuid4())
         if scenario == "crossed-outer":
@@ -316,6 +339,7 @@ class AppServer:
             del terminal["turn"]["itemsView"]
         if scenario in {"full", "summary", "null-view"}:
             terminal["turn"]["itemsView"] = None if scenario == "null-view" else scenario
+        terminal["turn"].update(self.plan.get("turn_overrides", {}).get("failed", {}))
         emit({"method": "turn/completed", "params": terminal})
 
 

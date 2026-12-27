@@ -166,9 +166,10 @@ def test_public_retry_after_confirmed_managed_codex_failure(tmp_path, monkeypatc
     scoped = policy == "retry"
     setup(tmp_path, monkeypatch,
           f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))" if scoped else DIRECT,
-          responders={"pick": {"fresh": {"terminal": answer(), "count": 0}}})
+          responders={"pick": {"fresh": {"terminal": answer(), "count": int(scoped)}}})
     asked = policy in {"retry", "human"}
-    worker(tmp_path, requests=["ask"] if asked else [], failure="overload", pause_terminal=True)
+    worker(tmp_path, requests=["ask"] if asked else [], steers=int(scoped),
+           user_start="paired", steer_start="paired", failure="overload", pause_terminal=True)
     flags = ("--max-cost-usd", "1") if policy == "cap" else ()
     with launch(tmp_path, *ARGS, "--max-retries", "0" if policy == "budget" else "1", "--retry-delay", "0",
                 *flags) as proc:
@@ -197,7 +198,7 @@ def test_public_retry_after_confirmed_managed_codex_failure(tmp_path, monkeypatc
     assert failed["code"] == "provider_exit_nonzero" and journal.index(closed) < journal.index(failed)
     assert failed["exit_info"]["error"] == {"type": "serverOverloaded"}
     if asked:
-        _assert_managed_answer_before_failure(journal, first, closed, scoped)
+        _assert_managed_inputs_before_failure(journal, first, closed, scoped)
     assert len(starts) == (2 if scoped else 1)
     if scoped:
         _assert_fresh_managed_retry(journal, first, failed, wire, starts)
@@ -207,12 +208,13 @@ def test_public_retry_after_confirmed_managed_codex_failure(tmp_path, monkeypatc
     _assert_managed_failure_artifacts(run, journal, failed, wire)
 
 
-def _assert_managed_answer_before_failure(journal, first, closed, scoped):
-    acknowledged, = [row for row in journal if row["record"] == "live_decision" and row["turn"] == first
-                     and row["disposition"] == "acknowledged"]
-    proposal, = [row for row in journal if row["record"] == "live_proposed" and row["nonce"] == acknowledged["nonce"]]
-    assert (proposal["scope"] is not None) == scoped
-    assert journal.index(acknowledged) < journal.index(closed)
+def _assert_managed_inputs_before_failure(journal, first, closed, scoped):
+    acknowledged = {row["nonce"]: row for row in journal if row["record"] == "live_decision"
+                    and row["turn"] == first and row["disposition"] == "acknowledged"}
+    proposals = [row for row in journal if row["record"] == "live_proposed" and row["nonce"] in acknowledged]
+    assert sorted(row["action"] for row in proposals) == (["reply", "steer"] if scoped else ["reply"])
+    assert all((row["scope"] is not None) == scoped for row in proposals)
+    assert all(journal.index(row) < journal.index(closed) for row in acknowledged.values())
 
 
 def _assert_fresh_managed_retry(journal, first, failed, wire, starts):
@@ -223,6 +225,8 @@ def _assert_fresh_managed_retry(journal, first, failed, wire, starts):
     assert starts[0]["key"] != starts[1]["key"]
     assert len({row["thread"] for row in wire if row["method"] == "thread/start"}) == 2
     assert len([row for row in wire if row["method"] == "reply"]) == 1
+    steer, = [row for row in wire if row["method"] == "turn/steer"]
+    assert steer["expectedTurnId"] == first["native_turn"]
 
 
 def _assert_managed_failure_artifacts(run, journal, failed, wire):
