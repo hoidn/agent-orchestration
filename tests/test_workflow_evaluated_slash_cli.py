@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
 import sys
+import time
 
 import pytest
 
-from tests.test_workflow_evaluated_provider_usage import _attempts, _memo, _orchestrator
+from tests.test_resume_live_attempt import running
+from tests.test_workflow_evaluated_provider_usage import _attempts, _env, _memo, _orchestrator
 
 
 def _workspace(root: Path, provider: str, source: str) -> Path:
@@ -38,7 +41,8 @@ calls = Path("calls.jsonl")
 index = len(calls.read_text().splitlines()) if calls.exists() else 0
 has_output = "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in os.environ
 with calls.open("a", encoding="utf-8") as log:
-    log.write(json.dumps({"argv": argv, "input": incoming, "has_output": has_output}) + "\n")
+    log.write(json.dumps({"argv": argv, "input": incoming, "has_output": has_output,
+        "prompt_path": os.environ.get("ORCHESTRATOR_ATTEMPT_PROMPT_PATH")}) + "\n")
 if argv[:2] == ["exec", "review"]:
     answer = "reviewed"
 elif has_output:
@@ -54,6 +58,72 @@ if index != 2:  # The first skill attempt must not pass without a terminal event
     emit({"type": "turn.completed", "usage": {"input_tokens": 11, "cached_input_tokens": 5,
           "cache_write_input_tokens": 0, "output_tokens": 7, "reasoning_output_tokens": 0}})
 '''
+
+
+def test_resume_refuses_a_surviving_native_attempt_before_launching_another(tmp_path):
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule main) (export run)
+      (defworkflow run () -> String (providers.codex /review)))'''
+    root = _workspace(tmp_path / "ws", "codex", source)
+    standin = root / "bin" / "codex"
+    standin.write_text(f"#!{sys.executable}\n" + r'''import json, os, time
+from pathlib import Path
+if os.environ.get("STANDIN_BLOCK") == "1":
+    child = os.fork()
+    if child == 0:
+        ready = Path("live-peer.pending")
+        ready.write_text(json.dumps({"pids": [os.getppid(), os.getpid()],
+            "prompt_path": os.environ.get("ORCHESTRATOR_ATTEMPT_PROMPT_PATH"),
+            "has_output": "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in os.environ}))
+        ready.replace("live-peer.json")
+        deadline = time.monotonic() + 90
+        while not Path("release-peer").exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        os._exit(0)
+    os.waitpid(child, 0)
+    raise SystemExit(0)
+''' + CODEX_STANDIN, encoding="utf-8")
+    standin.chmod(0o700)
+    marker = root / "live-peer.json"
+    pids = []
+    with subprocess.Popen([sys.executable, "-m", "orchestrator", "run", "main.orc", "--no-chat"],
+                          cwd=root, env=_env(root, block="1"), stdout=subprocess.DEVNULL,
+                          stderr=subprocess.PIPE, text=True) as coordinator:
+        try:
+            deadline = time.monotonic() + 30
+            while not marker.exists() and coordinator.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert marker.exists(), "native stand-in did not launch"
+            peer = json.loads(marker.read_text(encoding="utf-8"))
+            pids = peer["pids"]
+            coordinator.kill()
+            coordinator.communicate(timeout=30)
+            assert all(running(pid) for pid in pids)
+
+            (run_root,) = (root / ".orchestrate" / "runs").iterdir()
+            (attempt,) = _attempts(root)
+            memo = (run_root / "memo.jsonl").read_bytes()
+            refused = _orchestrator(root, "resume", run_root.name)
+
+            assert refused.returncode == 2 and "[resume_attempt_process_alive]" in refused.stderr, refused.stderr
+            kill_line = next(line for line in refused.stderr.splitlines() if " && kill " in line)
+            assert sorted(map(int, kill_line.split(" && kill ")[1].split())) == sorted(pids)
+            assert "attempt 1" in refused.stderr and not (root / "calls.jsonl").exists()
+            assert (run_root / "memo.jsonl").read_bytes() == memo
+            assert peer["prompt_path"] == str(attempt / "prompt.txt") and not peer["has_output"]
+        finally:
+            if coordinator.poll() is None:
+                coordinator.kill()
+            (root / "release-peer").touch()
+            deadline = time.monotonic() + 10
+            while any(running(pid) for pid in pids) and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+    assert not any(running(pid) for pid in pids)
+    resumed = _orchestrator(root, "resume", run_root.name)
+    assert resumed.returncode == 0, resumed.stderr
+    assert [attempt.name for attempt in _attempts(root)] == ["attempt-1", "attempt-2"]
+    assert json.loads(resumed.stdout.splitlines()[-1]) == "reviewed"
 
 
 @pytest.mark.parametrize("flags", [[], ["--dry-run"]])
@@ -99,6 +169,8 @@ def test_public_cli_codex_review_chat_skill_and_resume_keep_string_lineage(tmp_p
 
     review_attempt = next(path for path in _attempts(root)
                           if (path / "prompt.txt").read_text(encoding="utf-8").startswith("/review "))
+    assert calls[0]["prompt_path"] == str(review_attempt / "prompt.txt")
+    assert calls[1]["prompt_path"] is None
     review_usage = json.loads((review_attempt / "usage.json").read_text(encoding="utf-8"))
     assert review_usage["complete"] is False and review_usage["reason"] == "codex_review"
 
@@ -114,6 +186,7 @@ def test_public_cli_codex_review_chat_skill_and_resume_keep_string_lineage(tmp_p
     assert terminal["record"] == "terminal" and terminal["value"] == "final"
     skill_attempts = [path for path in _attempts(root)
                       if (path / "prompt.txt").read_text(encoding="utf-8").startswith("/skill:triage ")]
+    assert [call["prompt_path"] for call in calls[2:]] == [str(path / "prompt.txt") for path in skill_attempts]
     skill_usage = [json.loads((path / "usage.json").read_text(encoding="utf-8")) for path in skill_attempts]
     assert any(row.get("complete") is True and row.get("reason") is None for row in skill_usage)
 
@@ -157,7 +230,8 @@ from pathlib import Path
 argv = sys.argv[1:]
 incoming = sys.stdin.buffer.read().decode("utf-8")
 Path("calls.jsonl").write_text(json.dumps({"argv": argv, "input": incoming,
-    "has_output": "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in os.environ}), encoding="utf-8")
+    "has_output": "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in os.environ,
+    "prompt_path": os.environ.get("ORCHESTRATOR_ATTEMPT_PROMPT_PATH")}), encoding="utf-8")
 for row in json.loads(os.environ["STANDIN_ROWS"]):
     print(json.dumps(row))
 ''', encoding="utf-8")
@@ -171,6 +245,8 @@ for row in json.loads(os.environ["STANDIN_ROWS"]):
         return
     assert result.returncode == 0, result.stderr
     (call,) = [json.loads(line) for line in (root / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    (attempt,) = _attempts(root)
+    assert call["prompt_path"] == str(attempt / "prompt.txt")
     assert not call["has_output"]
     if provider == "pi":
         assert call["input"] == prompt

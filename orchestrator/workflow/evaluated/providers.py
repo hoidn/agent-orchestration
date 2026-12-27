@@ -43,6 +43,7 @@ from orchestrator.contracts.output_contract import (
 )
 
 from . import interactive_turns, operator_messages
+from .attempt_processes import ATTEMPT_PROMPT_PATH_ENV
 from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
@@ -758,7 +759,8 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         context={},
         prompt_content=resolved.prompt,
         session_request=session_request,
-        env={} if slash else {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path},
+        env=({ATTEMPT_PROMPT_PATH_ENV: str(Path(result_path).with_name("prompt.txt"))}
+             if slash else {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path}),
         **({"slash_command": slash} if slash else {}),
         secrets=None,
         timeout_sec=resolved.policy.get("timeout_sec"),
