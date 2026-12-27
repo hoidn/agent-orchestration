@@ -357,17 +357,11 @@ def _provider_effect_core(builder, perform, d, env, inputs):
         input_rows.append([name, renderer_id, builder.value(value, d, env)])
 
     policy: dict[str, Any] = {}
-    for field_name in ("model", "effort", "timeout_sec", "fork_session", "continue_session"):
+    for field_name in ("model", "effort", "timeout_sec", "fork_session", "continue_session",
+                       "delivery", "materialization_attempts"):
         value = payload.get(field_name)
         if value is not None:
             policy[field_name] = builder.value(value, d, env)
-    delivery = payload.get("delivery")
-    if delivery is not None:
-        delivery_value = builder.value(delivery, d, env)
-        policy["delivery"] = delivery_value
-    attempts = payload.get("materialization_attempts")
-    if attempts is not None:
-        policy["materialization_attempts"] = builder.value(attempts, d, env)
 
     contract, source_subjects = _result_contract(builder, perform, d)
     core = {"prompt": prompt_payload, "inputs": input_rows, "dependencies": dependencies,
