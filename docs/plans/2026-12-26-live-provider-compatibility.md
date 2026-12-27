@@ -648,3 +648,11 @@ Verify dry run, decline and replay make zero dispatches, confirm
 idle clone history before input, check one reply and metering, and
 compare source and run bytes. Stop on a limit, ambiguity or wrong
 source, count interruptions and never retry automatically.
+
+The first managed turn took 563 input and 8 output tokens, no cache,
+USD 0.00006030. The completed head was withheld. Pi's stored user text
+matched the first 323 of the 324 committed prompt bytes and omitted
+only the terminal LF. The file and response digests otherwise agreed.
+This ended the exercise at one dispatch with zero fork launches.
+Cumulative usage is 30 dispatches, 29 metered for USD 0.01137725 plus
+the earlier interruption of unknown cost.
