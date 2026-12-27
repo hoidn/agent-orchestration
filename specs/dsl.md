@@ -608,6 +608,11 @@ YAML-fenced snippets are structural notation, not authored workflow files.
     - `orchestrate run --dry-run` may surface non-fatal warnings for migration patterns such as shell gates that should become `assert`, stringly `when.equals` routing that should become typed predicates, raw `goto` diamonds that should become structured control, and imported/exported output-name collisions.
     - Lint warnings are advisory only in the first pass and never change workflow load validity or runtime exit codes.
 
+  - A target 2.40 [native provider command](providers.md#native-provider-commands)
+    such as `(providers.codex /review focus)` uses a static bare command
+    and at most one pure String argument. Only the model, effort and timeout
+    policies below may follow. The call returns a String. Quoted prompt
+    text uses the ordinary provider contract.
   - Workflow Lisp `provider-result` call policy:
     - The source grammar adds exactly `:model <String expr>`, `:effort <String
       expr>`, `:timeout-sec <positive Int literal, name or field>`, `:delivery

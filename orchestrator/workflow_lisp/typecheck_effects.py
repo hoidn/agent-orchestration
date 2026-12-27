@@ -28,6 +28,7 @@ from .expressions import (
     NameExpr,
     ProviderBundlePathExpr,
     ProviderResultExpr,
+    ProviderSlashCommand,
     RequestInputExpr,
     WithLiveProviderPeersExpr,
     WithLiveProvidersExpr,
@@ -656,6 +657,37 @@ def _check_provider_timeout(operand: ExprNode, typed: TypedExpr, *, phased: bool
         refuse("`provider-result :timeout-sec` must have type `Int`", "provider_result_timeout_type_invalid")
 
 
+def _check_slash_operator(expr: ProviderResultExpr, context) -> None:
+    name = _extern_operand_name(expr.provider)
+    if name in context.value_env and context.value_env[name] != PrimitiveTypeRef(name="Provider"):
+        raise_error(
+            "a slash command requires a Provider operator",
+            code="provider_slash_provider_invalid",
+            span=expr.provider.span,
+            form_path=expr.form_path,
+            expansion_stack=expr.expansion_stack,
+        )
+
+
+def typecheck_provider_inputs(expr: ProviderResultExpr, recurse):
+    from .typecheck_agents import require_no_agent
+
+    summaries = []
+    for operand in expr.inputs:
+        typed = recurse(operand)
+        facts = {"span": operand.span, "form_path": operand.form_path, "expansion_stack": operand.expansion_stack}
+        if isinstance(expr.prompt, ProviderSlashCommand):
+            if typed.type_ref != PrimitiveTypeRef(name="String"):
+                raise_error("a provider slash command argument must have type String",
+                            code="provider_slash_input_type_invalid", **facts)
+            if typed.effect_summary.direct_effects or typed.effect_summary.transitive_effects:
+                raise_error("bind the effect result before using it as a provider slash command argument",
+                            code="provider_slash_input_effectful", **facts)
+        require_no_agent(typed.type_ref, where="a provider input", **facts)
+        summaries.append(typed.effect_summary)
+    return summaries
+
+
 def typecheck_provider_result_expr(
     expr: ProviderResultExpr,
     *,
@@ -693,7 +725,10 @@ def typecheck_provider_result_expr(
             form_path=expr.form_path,
             expansion_stack=expr.expansion_stack,
         )
-    from .typecheck_agents import require_no_agent, typecheck_agent_turn
+    from .typecheck_agents import typecheck_agent_turn
+    slash = isinstance(expr.prompt, ProviderSlashCommand)
+    if slash:
+        _check_slash_operator(expr, context)
     expr, provisional = bind_compile_time_operands(expr, context=context, recurse=recurse, typed_factory=typed_factory)
     if provisional is not None:
         return provisional
@@ -939,7 +974,9 @@ def typecheck_provider_result_expr(
         recurse=recurse,
         typed_factory=typed_factory,
     )
-    if typed_prompt_application is not None:
+    if slash:
+        typed_prompt = None
+    elif typed_prompt_application is not None:
         typed_prompt = typed_factory(
             expr=typed_prompt_application,
             type_ref=PrimitiveTypeRef(name="Prompt"),
@@ -961,7 +998,7 @@ def typecheck_provider_result_expr(
             form_path=expr.provider.form_path,
             expansion_stack=expr.provider.expansion_stack,
         )
-    if typed_prompt.type_ref != PrimitiveTypeRef(name="Prompt"):
+    if typed_prompt is not None and typed_prompt.type_ref != PrimitiveTypeRef(name="Prompt"):
         raise_error(
             "`provider-result` prompt operand must resolve to `Prompt`",
             code="provider_result_prompt_invalid",
@@ -987,7 +1024,7 @@ def typecheck_provider_result_expr(
             form_path=expr.provider.form_path,
             expansion_stack=expr.provider.expansion_stack,
         )
-    if typed_prompt_application is None:
+    if typed_prompt_application is None and not slash:
         prompt_extern_name = _extern_operand_name(expr.prompt)
         if prompt_extern_name is None or context.extern_environment is None:
             raise_error(
@@ -1143,12 +1180,7 @@ def typecheck_provider_result_expr(
 
         expression_result_type = contextual_type(return_type, context_type)
 
-    input_summaries = []
-    for input_expr in expr.inputs:
-        typed_input = recurse(input_expr)
-        require_no_agent(typed_input.type_ref, where="a provider input", span=input_expr.span,
-                         form_path=input_expr.form_path, expansion_stack=input_expr.expansion_stack)
-        input_summaries.append(typed_input.effect_summary)
+    input_summaries = typecheck_provider_inputs(expr, recurse)
     provider_names = expr.agent_origins or (provider_extern_name or "provider-result",)
     provider_summary = effect_summary_from_direct(
         direct_effects=tuple(UsesProviderEffect(subject=tuple(name.split("."))) for name in provider_names)
@@ -1162,7 +1194,7 @@ def typecheck_provider_result_expr(
         type_ref=expression_result_type,
         effect=merge_effect_summaries(
             typed_provider.effect_summary,
-            typed_prompt.effect_summary,
+            typed_prompt.effect_summary if typed_prompt is not None else EMPTY_EFFECT_SUMMARY,
             *policy_summaries,
             *prompt_dependency_summaries,
             context_summary,

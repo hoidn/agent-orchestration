@@ -311,7 +311,9 @@ def _provider_effect_core(builder, perform, d, env, inputs):
     payload = perform.operation_payload
     owner_config = builder.configuration_for(d.source_program, d.owner)
     prompt_application = payload.get("prompt_application")
-    if prompt_application is None:
+    if "slash_command" in payload:
+        prompt_payload = {"slash_command": payload["slash_command"]}
+    elif prompt_application is None:
         prompt = owner_config["prompts"].get(perform.prompt_name)
         if not isinstance(prompt, Mapping):
             raise ValueError(f"prompt extern {perform.prompt_name!r} is missing from its owner")
@@ -355,17 +357,11 @@ def _provider_effect_core(builder, perform, d, env, inputs):
         input_rows.append([name, renderer_id, builder.value(value, d, env)])
 
     policy: dict[str, Any] = {}
-    for field_name in ("model", "effort", "timeout_sec", "fork_session", "continue_session"):
+    for field_name in ("model", "effort", "timeout_sec", "fork_session", "continue_session",
+                       "delivery", "materialization_attempts"):
         value = payload.get(field_name)
         if value is not None:
             policy[field_name] = builder.value(value, d, env)
-    delivery = payload.get("delivery")
-    if delivery is not None:
-        delivery_value = builder.value(delivery, d, env)
-        policy["delivery"] = delivery_value
-    attempts = payload.get("materialization_attempts")
-    if attempts is not None:
-        policy["materialization_attempts"] = builder.value(attempts, d, env)
 
     contract, source_subjects = _result_contract(builder, perform, d)
     core = {"prompt": prompt_payload, "inputs": input_rows, "dependencies": dependencies,

@@ -229,6 +229,8 @@ def _check_agent_turn(checker, node, env, walk) -> None:
     origins = _check_agent_origins(checker, node)
     if not isinstance(node["policy"], Mapping) or set(node["policy"]) - {"timeout_sec"}:
         checker.fail("effect_shape", "agent turn policy may only carry timeout_sec", node)
+    if isinstance(node["prompt"], Mapping) and "slash_command" in node["prompt"]:
+        checker.fail("effect_shape", "agent turns cannot use a provider slash command", node)
     agent = node["agent"]
     checker._require_type(checker._value(agent, env, allow_effect=False, **walk), AGENT_DESCRIPTOR, "type_mismatch", node)
     traced = agent.get("k") == "name" and _allocated_providers(checker).get(id(env.get(agent.get("n"))))

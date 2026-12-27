@@ -1281,7 +1281,8 @@ steps:
 
 The built-in `pi` requires an explicit `:model`; optional `:effort` becomes
 `--thinking` and accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or
-`max`. It selects `--provider openai-codex`. Every mode retains
+`max`. It selects `--provider openai-codex`. Apart from the single
+[native command](#native-provider-commands) discovery exception, every mode retains
 `--system-prompt '' --append-system-prompt '' --no-context-files --no-skills
 --no-prompt-templates --no-extensions --no-approve`. Global Pi configuration
 and account state remain trusted; provider selection alone does not establish
@@ -1353,8 +1354,8 @@ identity or program digest refers to it, and a run recorded before it existed ha
 unchanged. Like the rest of the run tree it is trusted as found: a hand-edited `usage.json` changes
 what a spend cap counts; a `usage.json` that is not a regular file reads as unmetered. It holds either
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
-(with `reason: "includes_session_history"` when it is an upper bound: see
-[launches with history](#launches-with-history))
+(with `reason: "includes_session_history"` for an [upper bound](#launches-with-history)
+or `reason: "codex_review"` for an [incomplete review count](#native-provider-commands))
 or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed" | "baseline_above_total"}`, plus
 `requested_model`, the call's policy model, when the call has one (a row's `model` is the model the
 stream says answered; Claude and `agy` streams name it, a Codex row repeats the requested one). Unknown usage
@@ -1394,7 +1395,10 @@ per run ([observability](observability.md#report-usage)).
     id. It is a lower bound on output tokens: stream-json assistant lines carry the output count of
     the first streamed chunk, so recorded turns showed tens of output tokens where the `result` line
     showed thousands; input and cache counts matched.
-  - `turn.completed.usage`, `complete: true`: Codex's last `turn.completed`. The model is the call's
+  - `turn.completed.usage` comes from Codex's last `turn.completed`.
+    A successful turn has `complete: true` except for a
+    [native review](#native-provider-commands), whose nested usage is unavailable.
+    The model is the call's
     policy model, and charged input is input minus cached and cache-write tokens (`turn.completed`
     reports no total; the rule is unverified for nonzero cache writes).
   - `step_update.usage`: an `agy` call, one row whose model is `init.model` (the call's policy model
@@ -1479,10 +1483,61 @@ per run ([observability](observability.md#report-usage)).
   every rate is finite, nonnegative and at most USD 1 per token (`MAX_USD_PER_TOKEN`) and
   `tokens_per_unit` is at least 1.
 
+## Native provider commands
+
+[Workflow Lisp](../docs/lisp_workflow_drafting_guide.md#native-provider-commands)
+selects this route with a bare command in a Provider call, such as
+`(providers.codex /review focus)`. `compile` checks the expression and
+contract. `run` and `run --dry-run` additionally check the bound transport
+at every site, including untaken branches. A fresh attempt checks the
+actual registry again before `started`. Unavailable routes report
+`provider_slash_unsupported`. A quoted prompt uses ordinary provider delivery.
+
+Only the following unmodified built-ins and their metered variants have
+native routes. The CLI receives a single closed print or exec request,
+even under `--chat`. It inherits the template's model, effort, permissions,
+working directory and timeout rules. The argument is data, with no shell
+evaluation or extra CLI flags. Individual CLIs may trim or parse that data.
+
+| Binding | Command | Native dispatch |
+| --- | --- | --- |
+| Claude Code (`claude*` except `_plain`) | `/name`, `/plugin:name` | Print-mode command line through the template's argv or stdin channel. The terminal `result` supplies the text. |
+| Codex (`codex*` except `_plain`) | `/review` | `codex exec review --uncommitted` for no argument or the empty string. Otherwise `codex exec review -` reads the argument as custom instructions on stdin. The call pins `review_model` to its selected model. |
+| Codex | `/skill:name` | The native `$name` skill mention and any argument on stdin. Names follow the [Codex mention scanner](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/skills/src/mentions.rs), excluding dotted names and reserved environment names such as `HOME`. |
+| Antigravity (`agy`) | `/name`, `/plugin:name` | One `-p` argument. A successful `result.response` supplies the complete text, which may include earlier response steps. Use `agy models` to select an available model and effort. |
+| Pi (`pi`) | `/skill:name` or `/template` | Print JSON with an explicit model. A skill drops only `--no-skills`. A prompt template drops only `--no-prompt-templates`. Pi skill names have no further colon. `--no-approve` remains set, so use user-level resources. |
+
+The `_plain` variants, `gemini`, OMP and custom templates (including
+overrides of built-in names) have no native route. No terminal keystrokes
+are synthesized. A slash command cannot attach to an Agent or use
+two-turn delivery. Use a trusted workspace and inspect installed skills
+before running a call with host access. Command definitions, CLI versions
+and user settings are external to the program digest.
+
+**Availability.** A dry run checks the dispatch route. Only the provider can
+resolve its installed commands and skills. A CLI can treat an unknown name
+as ordinary text and spend a turn. When [Claude Code reports its command
+list](https://code.claude.com/docs/en/agent-sdk/skills#dispatch-commands-by-name)
+in `system/init`, an absent name fails the attempt even if a reply follows.
+This check occurs after launch. There is no equivalent catalog check for
+Codex mentions, [agy skills](https://antigravity.google/docs/skills/) or
+[Pi skills](https://github.com/badlogic/pi-mono/blob/v0.84.2/packages/coding-agent/docs/skills.md).
+Success means the transport completed with a String. It cannot attest to
+the specific actions taken by a skill.
+
+**Results and cost.** Codex uses the final completed assistant message of
+the completed turn. Pi uses the settled assistant reply. Tool activity and
+partial streams cannot substitute for final text. The coordinator exclusively
+creates the [String result](io.md#evaluated-command-and-provider-io-target-235)
+from the verified reply, including when the reply itself looks like JSON.
+Usage is recorded as for other calls. The outer Codex review turn omits
+usage of its review task. A reported row carries `complete: false` and
+`reason: "codex_review"`. `--max-cost-usd` refuses that route before launch.
+
 ## Open-input calls (`run --chat`)
 
 Under `run`, `py run` or `resume`, unless the invocation passes `--no-chat` (design
-[dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a provider call is an *open-input call* when it is a plain call (no provider session, `:fork-session` or
+[dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a provider call is an *open-input call* when it is a plain call (no [native command](#native-provider-commands), provider session, `:fork-session` or
 `:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
 `-p ${PROMPT}` of `agy`, and whose CLI has input flags (`ProviderRegistry.opens_input`). Today those are
 `claude_unrestricted_workspace`, `agy` and `pi`. Pi uses the RPC framing and

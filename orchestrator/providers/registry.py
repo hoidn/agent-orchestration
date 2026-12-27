@@ -5,9 +5,13 @@ Implements provider template storage, lookup, and parameter merging per specs/pr
 """
 
 import logging
+from types import ModuleType
 from typing import Any, Dict, List, Optional
 
-from .adapters import BUNDLED, PI, BUILTIN_OWNERS, ProviderAdapterIncomplete, ProviderAdapterMissing, owner_for_cli
+from ..contracts.provider_slash import is_provider_slash_command
+from .adapters import (
+    BUNDLED, PI, BUILTIN_OWNERS, ProviderAdapterIncomplete, ProviderAdapterMissing, owner_for_cli, owner_for_mode,
+)
 from .types import (
     InputMode,
     InteractiveSessionSupport,
@@ -21,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 class ProviderSessionRefusal(ValueError):
-    """A call from an existing session refused before launch (design D5); `code` is its diagnostic code."""
+    """A native provider call refused before launch; `code` is its diagnostic code."""
 
     def __init__(self, code: str, message: str) -> None:
         self.code = code
@@ -30,6 +34,10 @@ class ProviderSessionRefusal(ValueError):
 
 def _fork_unsupported(template: ProviderTemplate, why: str) -> ProviderSessionRefusal:
     return ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {template.name!r} {why}")
+
+
+def _slash_unsupported(name: str, command: str, why: str) -> ProviderSessionRefusal:
+    return ProviderSessionRefusal("provider_slash_unsupported", f"provider {name!r} command {command!r}: {why}")
 
 
 def fork_store(template: ProviderTemplate) -> str:
@@ -353,6 +361,21 @@ class ProviderRegistry:
                         (ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ["codex", "exec"]),
                         (ProviderSessionMetadataMode.PI_JSON_STDOUT.value, ["pi", "-p"]))
                     and template.session_support.resume_command is not None)
+
+    def slash_preflight(self, name: str, command: str) -> ModuleType:
+        """Resolve the adapter for a trusted metered built-in's native command."""
+        if is_provider_slash_command(command) and not name.endswith("_plain") and self.is_builtin(name):
+            mode = self.plain_call(name).command_metadata_mode
+            owner = owner_for_mode(mode)
+            if owner is not None and owner == BUILTIN_OWNERS[name]:
+                adapter = owner.require()
+                hint = adapter.SLASH_COMMAND_HINTS.get(mode)
+                if hint is not None:
+                    if adapter.supports_slash_command(mode, command):
+                        return adapter
+                    raise _slash_unsupported(name, command, hint)
+        raise _slash_unsupported(name, command, "use a bare command with a metered built-in Claude, agy, "
+                                 "Codex (/review or /skill:<name>), or Pi (/skill:<name> or /<template>) provider")
 
     def opens_input(self, name: str) -> bool:
         """Whether a call of `name` launches with its input kept open (open input, `plain_call`)."""

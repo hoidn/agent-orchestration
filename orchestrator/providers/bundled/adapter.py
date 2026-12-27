@@ -1,5 +1,7 @@
 """Templates and runtime entry points for the full-only providers."""
 
+import json
+import re
 from dataclasses import replace
 from typing import Dict, List
 
@@ -12,6 +14,7 @@ from ..types import (
     CallPolicyBinding,
     InputMode,
     InteractiveSessionSupport,
+    PreparedProviderPolicy,
     ProviderSessionMetadataMode,
     ProviderSessionSupport,
     ProviderTemplate,
@@ -35,6 +38,43 @@ _TRANSPORTS = {
             ("--input-format", "stream-json")),
 }
 _ARGV_PROMPT = ["-p", "${PROMPT}"]
+
+SLASH_COMMAND_HINTS = {
+    _TRANSPORTS["claude"][2]: "use a bare /command or /namespace:command",
+    _TRANSPORTS["agy"][2]: "use a bare /command or /namespace:command",
+    _TRANSPORTS["codex"][2]: "use /review or /skill:<name> with a native Codex skill mention name",
+}
+# Codex's plain $name scanner allows colons and skips common environment names.
+_CODEX_MENTION = re.compile(r"[A-Za-z0-9_:-]+")
+_CODEX_ENV_NAMES = frozenset({"PATH", "HOME", "USER", "SHELL", "PWD", "TMPDIR", "TEMP", "TMP", "LANG", "TERM",
+                             "XDG_CONFIG_HOME"})
+
+
+def supports_slash_command(mode: str, command: str) -> bool:
+    if mode != _TRANSPORTS["codex"][2] or command == "/review":
+        return True
+    prefix, _, name = command.partition(":")
+    return prefix == "/skill" and _CODEX_MENTION.fullmatch(name) is not None and name.upper() not in _CODEX_ENV_NAMES
+
+
+def prepare_slash(mode: str, command: list[str], slash: str, argument: str, prompt: str,
+                  policy: PreparedProviderPolicy) -> tuple[list[str], str | None]:
+    if mode != _TRANSPORTS["codex"][2]:
+        if policy.input_mode == InputMode.STDIN:
+            return command, prompt
+        # Insert the native line after command-template escape processing.
+        index = -1 if mode == _TRANSPORTS["agy"][2] else command.index("${PROMPT}")
+        command[index] = prompt
+        return command, None
+    if slash == "/review":
+        assert policy.model is not None  # All built-in Codex templates bind a prepared model.
+        # TOML basic strings accept JSON's escapes, and require DEL to be escaped too.
+        review_model = json.dumps(policy.model, ensure_ascii=False).replace("\x7f", r"\u007f")
+        target = "-" if argument else "--uncommitted"
+        return [*command[:2], "review", *command[2:], "--config", f"review_model={review_model}", target], argument or None
+    mention = "$" + slash.removeprefix("/skill:")
+    return command, (mention + " " + argument if argument else mention)
+
 
 # The options `codex exec fork --help` lists in codex-cli 0.172.0 (it has no `-s/--sandbox`, `-C/--cd`, `--add-dir`,
 # `-p/--profile`), less `-i/--image`, which takes several values and could swallow the trailing `-`.

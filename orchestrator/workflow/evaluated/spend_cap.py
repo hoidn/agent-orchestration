@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.providers.types import ProviderSessionMetadataMode
-from orchestrator.providers.usage import spent
+from orchestrator.providers.usage import is_codex_review, spent
 
 from .prompts import is_two_turn
 
@@ -76,7 +76,10 @@ def _unmeterable(node, executor, policy, template, table) -> tuple[str, str] | N
         template = registry.plain_call(node.get("provider"))
     if template is None:
         return TEMPLATE_UNMETERED, f"provider {node.get('provider')!r} has no template"
-    if _launch_transport(node, template) not in METERED_TRANSPORTS:
+    transport = _launch_transport(node, template)
+    if is_codex_review(transport, node.get("prompt", {}).get("slash_command")):
+        return STEP_UNCAPPED, "Codex does not report complete usage for /review"
+    if transport not in METERED_TRANSPORTS:
         return TEMPLATE_UNMETERED, f"template {template.name!r} reports no usage; {_bind_hint(template, registry)}"
     model = (policy or {}).get("model") or template.defaults.get("model")
     if not prices_model(table, model):

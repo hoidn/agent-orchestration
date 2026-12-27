@@ -5,6 +5,7 @@ import re
 
 from .effects import merge_effect_summaries
 from .expressions import FieldAccessExpr, ObserverExpr, NameExpr, ProviderResultExpr, CommandResultExpr, LetStarExpr, RecordExpr, ProcedureCallExpr, _elaborate
+from .expressions import ProviderSlashCommand
 from .syntax import SyntaxIdentifier, SyntaxInt, SyntaxKeyword, SyntaxList, SyntaxString
 from .type_env import ListTypeRef, PrimitiveTypeRef
 from .typecheck_context import raise_error
@@ -156,8 +157,12 @@ def _invalid_context(expr, turn):
 
 def _check_reviewer(expr, context, recurse):
     turn = expr.reviewer_expr
+    if isinstance(turn, ProviderResultExpr) and isinstance(turn.prompt, ProviderSlashCommand):
+        refuse(turn.prompt, "an observer reviewer cannot use a provider slash command", "observer_slash_command")
     if isinstance(turn, ProcedureCallExpr) and expr.reviewer_context_supplied:
-        from .typecheck_agents import callable_provider_application
+        from .typecheck_agents import callable_provider_application, callable_slash_prompt
+        if (slash := callable_slash_prompt(turn, context=context)) is not None:
+            refuse(slash, "an observer reviewer cannot use a provider slash command", "observer_slash_command")
         converted = callable_provider_application(turn, context=context)
         if converted is not None:
             turn = replace(converted, context_expr=NameExpr(name=expr.context_name,

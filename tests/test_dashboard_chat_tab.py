@@ -427,6 +427,48 @@ def test_reason_of_a_continue_session_call_is_no_open_input(tmp_path):
     assert reasons == ["no_open_input"]
 
 
+def _live_direct_provider_prompt(tmp_path, prompt: str, mode: str, *, native=False):
+    kit = build_kit(tmp_path)
+    kit.plan({"serial": mode})
+    if native:
+        standin = kit.bin / "agy"
+        standin.write_text(f"#!{sys.executable}\n" + r'''import os, time
+from pathlib import Path
+kit = Path(os.environ["STAND_IN_KIT"])
+release = kit / "release-serial"
+(kit / "started-serial").write_text(str(os.getpid()))
+deadline = time.monotonic() + 60
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+''', encoding="utf-8")
+        standin.chmod(0o700)
+    (kit.ws / "main.orc").write_text(
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defworkflow run () -> String (providers.agy {prompt})))''')
+    (kit.ws / "inputs.json").write_text("{}")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        kit.wait_started("serial", process=process)
+        (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+        return chat(_tab(kit.ws, run_root, _names(run_root)["serial"]))
+    finally:
+        kit.release("serial")
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+
+
+def test_reason_of_a_live_native_slash_command_under_chat_is_no_open_input(tmp_path):
+    assert _live_direct_provider_prompt(tmp_path, "/plugin:skill", "block", native=True)[
+        "reasons"] == ["no_open_input"]
+
+
+def test_reason_of_a_live_quoted_slash_prompt_under_chat_stays_open(tmp_path):
+    facts = _live_direct_provider_prompt(tmp_path, '"/plugin:skill"', "converse_block")
+    assert (facts["reasons"], facts["commands"][-1][3:5], facts["commands"][-1][-1]) == (
+        [], ["orchestrator", "message"], "<your message>")
+
+
 # A5: level 1 changes no posture
 
 def _response(workspace: Path, target: str, method: str = "GET"):
