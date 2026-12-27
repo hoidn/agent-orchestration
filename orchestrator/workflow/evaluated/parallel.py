@@ -276,6 +276,8 @@ def _durably_failed(snapshot, attempt):
 
 
 class ParallelCoordinator:
+    listener = None
+
     def __init__(self, serial, authority, context, *, frontiers=(), host_provider_warnings=None, managed=False, adapter=None):
         self.serial, self.authority, self.context = serial, authority, context
         self.host_provider_warnings = host_provider_warnings
@@ -388,6 +390,8 @@ class ParallelCoordinator:
         self.live.leave_scope(scope, completed)
 
     def close(self):
+        if self.listener is not None:
+            self.listener.close()
         try:
             if self.managed:
                 self.live.closing.update(self.live.scopes)
@@ -406,6 +410,9 @@ class ParallelCoordinator:
                 self._drain(())
         finally:
             self.service_pool.shutdown(wait=True)
+
+    def _operator(self, value, deadline):
+        return self.listener.handle(value, deadline)
 
     def _live_register(self, channel, key):
         if self.live.channels.get((key.activation, key.attempt)) is not channel:

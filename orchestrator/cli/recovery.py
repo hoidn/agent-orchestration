@@ -392,7 +392,16 @@ def _frozen_changed(exc, context: _Context) -> list[str]:
     return [*restore, *context.fresh_run("or, to adopt an edited check, only if the edit is yours, start a new run:")]
 
 
+def _unresolved_delivery(exc, context: _Context) -> list[str]:
+    """A managed offer still lacks evidence. A new run repeats earlier effects."""
+    lines = ["inspect the managed report and try resume to reconcile the original delivery",
+             "if delivery remains unresolved, a fresh run repeats earlier effects"]
+    return [*lines, *context.fresh_run("to start a fresh run, use this command")]
+
+
 _RECOVERY = {
+    "live_delivery_uncertain": _unresolved_delivery,
+    "live_recovery_pending": _unresolved_delivery,
     "resume_program_changed": _program_changed,
     "resume_inputs_changed": _inputs_changed,
     "effect_input_diverged": _effect_diverged,

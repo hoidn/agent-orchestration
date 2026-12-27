@@ -107,7 +107,7 @@ class IntegratedManagedAdapter:
         self.codex_capabilities = CAPABILITIES if codex_capabilities is None else CAPABILITIES & codex_capabilities
 
     def preflight_program(self, program, classes):
-        from .machine import site_nodes
+        from .machine import _ScopeAllocations, site_nodes
 
         sites = site_nodes(program)
         scopes = classes.authority.scope_origins
@@ -115,9 +115,16 @@ class IntegratedManagedAdapter:
         for origins in scopes.values():
             for provider in origins:
                 self.pi._require_provider(provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
+        turns = _ScopeAllocations(program).turns
+        managed_agents = allocations.copy()
         for identity, node in sites.items():
             managed = identity in classes.authority.managed or any(identity.startswith(f"{scope} / body / ") for scope in scopes)
             self._preflight_site(identity, node, managed, allocations)
+            if managed and identity in turns:
+                managed_agents.update(turns[identity])
+        for identity in managed_agents:
+            if not {"model", "effort"} <= sites[identity]["policy"].keys():
+                raise _PreflightRefusal("live_profile_unsupported", "managed agents require explicit model and effort")
 
     def _preflight_site(self, identity, node, managed, allocations):
         if node["class"] == "provider" and managed:
@@ -131,8 +138,6 @@ class IntegratedManagedAdapter:
                     self._require_worker(name)
             elif allocations and any(self._is_pi(name) for name in node["origins"]):
                 self.pi._require_checked_result(node)
-        elif identity in allocations and "model" not in node["policy"]:
-            raise _PreflightRefusal("live_profile_unsupported", "restricted Pi allocation requires a model")
 
     def preflight(self, *, node, resolved):
         if node["class"] == "lead_scope" or (node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider)):

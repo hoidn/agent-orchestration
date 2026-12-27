@@ -2273,3 +2273,54 @@ result. `resume` uses the ordinary evaluated/native recovery path; a completed
 run dispatches no calls. The [live example](../experiments/consistency_decisions/README.md#observe-a-live-writer)
 uses explicit `--input brief=...` because the sibling `inputs.json` belongs to
 the sequential replay.
+
+## Managed live controls (target 2.40)
+
+For a checked managed scope or named group with provider work, `run` and
+`resume` use the [restricted profiles](providers.md#managed-restricted-turns-target-240).
+A lead uses the scoped Pi profile. Direct managed workers use Codex and
+managed Agent workers use Codex or restricted Pi. Supply explicit model
+and effort. The checked result must fit the terminal JSON channel.
+`run --dry-run` checks profile admission without launching a provider or
+publishing a run. Unsupported profiles refuse with `live_profile_unsupported`
+or `live_result_channel_unavailable`. Explicit `--chat` refuses managed
+provider work with `live_transport_unsupported`. The default keeps the
+managed transport headless and enables owner commands. `--no-chat` closes
+owner input for the current invocation, including direct socket submissions.
+Checked responder turns still run.
+
+Read `orchestrator report --run-id RUN --format json` in the run's workspace.
+Use the exact `key` from [run.live](observability.md#managed-live-controls-target-240).
+When using a custom state directory, pass `--runs-root DIR` to `report`
+and `--state-dir DIR` to the control command.
+
+```sh
+printf '%s\n' '{"variant":"Answer","answers":[{"id":"pick","value":"yes"}]}' |
+  orchestrator live answer RUN REQUEST --stdin
+printf '%s' 'Check the assumptions.' | orchestrator live steer RUN TURN --stdin
+printf '%s' 'Explain the trade-off.' | orchestrator live converse RUN SCOPE --stdin
+```
+
+`answer` takes one strict UTF-8 JSON object with one answer per question ID.
+Each value must be an allowed option or permitted free text. `steer` and
+`converse` take plain UTF-8 text. A conversation needs a preceding committed
+program turn and an idle lead. The selected scope key binds the expected
+predecessor. Each command accepts `--nonce ID` with 1 to 128 ASCII letters,
+digits, dots, underscores or hyphens. The default generates a fresh ID.
+A repeated identical command within a writer generation gets its initial
+decision. Conflicting reuse is rejected. A handoff, closing turn, advanced
+predecessor or replacement writer can make a key stale. Refresh the report
+before selecting again.
+
+The command prints JSON with `nonce` and `disposition`. Exit 0 means `won`
+for an answer, `proposed` for a steer or `queued` for a conversation. Check
+the report for delivery or the conversation's committed effect. A refusal
+exits 2. Invalid input or connection failure can give only a diagnostic.
+If the connection fails after submission, inspect the report before acting.
+A managed attempt cannot receive legacy messages, a dashboard attachment
+or a native continuation. Durable `input answer` stays separate.
+
+After writer loss, inspect the report and use `resume RUN` to reconcile
+evidence. Refresh the report for the new invocation. Unproved delivery
+blocks continuation and the affected join. A fresh run repeats effects.
+Completed managed runs replay without new provider calls.

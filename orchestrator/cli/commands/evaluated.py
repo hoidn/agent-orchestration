@@ -362,13 +362,13 @@ def _prepared(run_root, workspace, token, reporter, *, run_files, **options):
 
 
 def _preflight_managed_launch(program, interactive):
-    from orchestrator.workflow.evaluated import runtime
     from orchestrator.workflow.evaluated.live_interaction import preflight_managed
+    from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
     from orchestrator.workflow.evaluated.parallel import has_managed
 
     if has_managed(program):
         preflight_managed(program, checked_classes=site_classes(program),
-                          adapter=runtime.managed_adapter(program), interactive=interactive)
+                          adapter=IntegratedManagedAdapter(), interactive=interactive)
 
 
 def run_evaluated_workflow(
@@ -635,7 +635,7 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
         exit_code, value = execute(replace(authority, observer=reporter.record, spend_cap_usd=spend_cap_usd,
                                            cut_off_attempts=cut_off, max_retries=retry_policy[0],
                                            retry_delay_ms=retry_policy[1], snapshot_root=snapshot_root),
-                                   inputs, on_error=on_error, **kwargs)
+                                   inputs, on_error=on_error, public_live=True, **kwargs)
     except KeyboardInterrupt:
         reporter.run_failed()
         reporter.ended("interrupted")

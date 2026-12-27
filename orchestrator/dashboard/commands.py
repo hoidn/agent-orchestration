@@ -112,6 +112,7 @@ CHAT_REASONS = {
                    "command below, or type into it with the `tmux ... attach` command without `-r`; while you are "
                    "attached to type, the call waits for you.",
     "no_open_input": "This call cannot be messaged because its input does not stay open.",
+    "managed": "Use the live controls for this managed call.",
     "not_a_provider_call": "This step is not a provider call; there is nothing to message.",
     "input_closed": "This call's input has closed; it accepts no more messages.",
     "call_ended": "This call has ended; continue its conversation in your own terminal with the command below.",
@@ -139,6 +140,8 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     """
     commands = _follow(run_root, payload) if live else []
     kind = payload["effect_class"]
+    if payload.get("managed"):
+        return "managed", commands
     if kind not in _CHAT_CLASSES:
         return "not_a_provider_call", commands
     if kind == "agent_turn":

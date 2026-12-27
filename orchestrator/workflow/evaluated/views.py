@@ -147,6 +147,7 @@ class _ViewCapture:
     prefix: Prefix
     terminal: JournalEntry | None
     active: bool
+    files: WorkspaceFiles
 
     @property
     def status(self) -> str:
@@ -168,7 +169,7 @@ def _capture_evaluated_run(run_root: Path, *, run_files: WorkspaceFiles | None =
         prefix = discover_prefix(authority, snapshot)
         terminal = _checked_terminal(snapshot, prefix.value, prefix.halted)
         active = run_writer_active(root, root_fd=files.root_fd)
-        yield _ViewCapture(authority, snapshot, prefix, terminal, active)
+        yield _ViewCapture(authority, snapshot, prefix, terminal, active, files)
     except (OSError, OverflowError, TypeError, ValueError) as exc:
         if isinstance(exc, (MemoError, RunAuthorityError)):
             raise
@@ -179,7 +180,7 @@ def _capture_evaluated_run(run_root: Path, *, run_files: WorkspaceFiles | None =
 
 
 def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = None,
-                        describe: bool = False) -> dict[str, Any]:
+                        describe: bool = False, live: bool = False) -> dict[str, Any]:
     """Capture one prefix and reconstruct it without source IO or mutation.
 
     `describe=True` adds `call` to each row the replay reached (`_call`); the published view never has it.
@@ -188,6 +189,11 @@ def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = No
         prefix = capture.prefix
         _, next_effect, halted = _outcome(prefix)
         view = _view(capture.authority, capture.snapshot, capture.terminal, next_effect, halted, capture.active)
+        if live:
+            from .live_control import report_live
+            controls = report_live(capture, capture.files)
+            if controls is not None:
+                view["live"] = controls
         if describe:
             for reached in (*prefix.commits, *prefix.frontiers):
                 if reached.identity in view["steps"]:
@@ -323,6 +329,9 @@ def _effect_rows(snapshot):
         rows[identity] = {"name": identity, "identity": identity, "status": "running", "effect_class": kind,
                           "attempt": row["attempt"], "result_path": row["result_path"],
                           "started_at": _timestamp(row["time"])}
+    for identity, target in rows.items():
+        if (identity, target["attempt"]) in snapshot.live.turns:
+            target["managed"] = True
     for entry in snapshot.entries:
         row = entry.data
         identity = row.get("identity")
@@ -573,7 +582,8 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
                          "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row),
-              **live_terminal(run_root, row), **(last_output(run_root, row) if view["status"] != "interrupted" else {})}
+              **({} if row.get("managed") else live_terminal(run_root, row)),
+              **(last_output(run_root, row) if view["status"] != "interrupted" else {})}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]
     per_step, total = run_usage(run_root, metered, table)
@@ -581,8 +591,9 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
         step["usage"] = per_step[step["identity"]]
     if metered:     # a run without provider-class steps has no `run.usage`
         run["usage"] = {**total, "price_table": {"source": table["source"], "date": table["date"]}}
-    _operator_message_counts(run, metered, run_root)
-    _typed_in_terminal(metered, run_root)
+    ordinary = [step for step in metered if not step.get("managed")]
+    _operator_message_counts(run, ordinary, run_root)
+    _typed_in_terminal(ordinary, run_root)
     progress = {status: sum(row["status"] == status for row in steps)
                 for status in ("completed", "running", "failed", "pending", "skipped", "settling", "suspended", "invalidated")}
     progress["total"] = len(steps)

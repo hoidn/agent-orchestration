@@ -28,7 +28,7 @@ from .machine import site_nodes
 from .memo import JournalEntry, MemoSnapshot
 from .memo_reducer import EXCHANGE_BASE_OMISSIONS, class_in
 from .views import (
-    _ViewCapture, _authority_sibling_present, _capture_evaluated_run, has_evaluated_authority, retired_run_refusal,
+    _authority_sibling_present, _capture_evaluated_run, has_evaluated_authority, retired_run_refusal,
 )
 
 _CUT_FIELDS = {"invalidated": "from_commit", "rebased": "from_offset"}
@@ -316,8 +316,11 @@ class _History:
             yield node
 
 
-def _projection(capture: _ViewCapture, scope: tuple) -> Projection:
-    authority, snapshot = capture.authority, capture.snapshot
+def _project_history(authority, snapshot, workspace, *, active, status) -> Projection:
+    root = authority.run_root
+    bound = _workspace(authority, workspace)
+    scope = (None if bound is None else os.fspath(bound), os.fspath(root.parent), root.name,
+             canonical_sha256(authority.header))
     lineage = (*authority.earlier, (authority.program, None))
     offsets = (None, *snapshot.lineage.record_offsets)
     revisions = [_Revision(program, offset, scope) for (program, _), offset in zip(lineage, offsets, strict=True)]
@@ -333,7 +336,7 @@ def _projection(capture: _ViewCapture, scope: tuple) -> Projection:
             history.apply(entry)
         if kind == "rebased":
             revision_offset = entry.offset
-    attempts = tuple(history.nodes(snapshot, capture.active))
+    attempts = tuple(history.nodes(snapshot, active))
     uses = defaultdict(list)
     for node in attempts:
         if node.source is not None:
@@ -343,7 +346,7 @@ def _projection(capture: _ViewCapture, scope: tuple) -> Projection:
         replace(node, uses=tuple(uses[node.key])) for revision in revisions for node in revision.sources.values()
     )
     sessions = tuple(Session(agent, key, tuple(turns)) for key, (agent, turns) in history.sessions.items())
-    return Projection(authority.program.digest, snapshot.complete_bytes, capture.status,
+    return Projection(authority.program.digest, snapshot.complete_bytes, status,
                       (*scopes, *attempts, *sources), sessions)
 
 
@@ -355,11 +358,8 @@ def _inspection(run: Path, workspace: Path | None):
             if _authority_sibling_present(files, "state.json") and not has_evaluated_authority(root, run_files=files):
                 raise _RetiredRunError(retired_run_refusal(root.name))
             with _capture_evaluated_run(root, run_files=files) as capture:
-                authority = capture.authority
-                bound = _workspace(authority, workspace)
-                scope = (None if bound is None else os.fspath(bound), os.fspath(root.parent), root.name,
-                         canonical_sha256(authority.header))
-                projection = _projection(capture, scope)
+                projection = _project_history(capture.authority, capture.snapshot, workspace,
+                                              active=capture.active, status=capture.status)
             yield files, projection
             if not run_root_matches_fd(root, files.root_fd):
                 raise RunAuthorityError("run directory changed during inspection")
