@@ -371,7 +371,19 @@ with `pytest -q -n 10 --dist=worksteal` over
 `tests/test_live_{memo,routes,pi,codex,scheduler,recovery}.py`,
 `tests/test_workflow_evaluated_agent_turn_recovery.py`,
 `tests/test_run_retry.py`, both session transports and
-`tests/test_workflow_evaluated_invalidate_smoke.py`.
+`tests/test_workflow_evaluated_invalidate_smoke.py`. The new 10% sample
+passed 3,055 tests with 112 skips at seed 367456.
+
+At `5da9dec56`, `python -m scripts.ci.checks compiler --base 7b13da4f4`
+with a private `--output` found zero changes in each of the three comparisons.
+The supplemental 220-program comparison against that baseline admitted
+205 programs and evaluated 136. It compared diagnostics, sites, digests,
+effect order, dependencies and results. All 36 additional shadowing
+cases compiled, including 24 local procedures evaluated in process.
+A separate 80-program set for the new syntax compared against `0a96174c9`.
+Seventy built and 50 ran twice with identical journal bytes and no
+provider. All 58 corpus exports matched their baseline. The inventory
+found no changes among 2,245 archived files.
 
 The [installed ledger](2026-12-26-live-provider-compatibility.md#managed-codex-worker-through-the-evaluated-writer)
 records three managed Codex turns and two scoped Pi invocations.
