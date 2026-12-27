@@ -215,6 +215,22 @@ assert replacement_inputs == []
 - [ ] Run `pytest -q tests/test_live_codex.py`. Expect missing transport.
 - [ ] Add an explicit managed Codex App Server binding, retaining ordinary exec JSONL. Require verified ordinary provenance or a dedicated structured ORC question tool. Preserve ordered question and option IDs. Log launches to the fixture’s `requests.jsonl`. Route approvals, credentials and ambiguous requests to human handling or refuse. Require positive reply evidence and exact-turn steer acknowledgement. Preserve session receipts, usage and process controls.
 - [ ] Repeat with `tests/test_agent_session_transport.py tests/test_provider_session_transport.py`. Expect PASS. Record stand-in evidence per capability. Keep unsupported actions disabled. Real adapter qualification needs separate evidence.
+- [ ] Give the independent Pi responder an explicit, scoped steering
+  tool. Use a separately pinned lead profile and retain the tool-free
+  profile for other checks. Reuse the restricted JSON launch with one
+  packaged extension and an explicit tool allowlist. The writer freezes
+  only the current lead's exposed keys for the request. The tool records
+  a proposal. After verifying the native successor and tool results, the
+  adapter submits the proposal through the authenticated channel while
+  the worker remains open. Only the target adapter can establish delivery.
+  A lead receives no confirmation within its own turn. Never infer an
+  action from a final reply or submit one again during recovery.
+- [ ] In `tests/test_live_routes.py` or a focused Pi module, exercise the
+  two-message tool cycle against a valid checked reply, crossed tool IDs,
+  a stale target, interruption and an unavailable extension. Account for
+  all assistant messages. Check the extension in both full and Pi-only
+  distribution layouts. Verify installed behavior separately in the
+  [compatibility ledger](2026-12-26-live-provider-compatibility.md).
 - [ ] Commit `feat: check managed Codex interaction capabilities independently`.
 
 ### Task 7. Prove headless operation through the public CLI
