@@ -10,24 +10,18 @@ from typing import TYPE_CHECKING
 
 from orchestrator._common.safe_tree import SafeTreeError
 from orchestrator.contracts.closed_program.check_timing import guard_bindings
-from orchestrator.contracts.closed_program.node_walk import _value_nodes, group_branches
+from orchestrator.contracts.closed_program.node_walk import _closed_nodes, _value_nodes, group_branches
 from orchestrator.contracts.closed_program.program import ClosedProgram, strip_provenance
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
-from orchestrator.workflow_lisp.build import FrontendBuildRequest
-from orchestrator.workflow_lisp.closed.artifact import (
-    ClosedProgramBuildResult, prepare_closed_program_bundle, refuse_confined_run_ref_sites, require_extern_targets,
-)
-from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from orchestrator.workflow_lisp.reader import SourceChangedDuringReadError, SourceReadTrace, read_expression_bytes
-from orchestrator.workflow_lisp.source_sites import (
-    EditOrigin, EditOriginIndex, EditUse, _closed_nodes, _items, build_edit_origin_index,
-)
-from orchestrator.workflow_lisp.spans import SourcePosition
-
 from .run_header import RunAuthorityError, _decode_header_json, _valid_digest, _validate_locator
 
 
 if TYPE_CHECKING:
+    from orchestrator.workflow_lisp.build import FrontendBuildRequest
+    from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult
+    from orchestrator.workflow_lisp.reader import SourceReadTrace
+    from orchestrator.workflow_lisp.source_sites import EditOrigin, EditOriginIndex
+    from orchestrator.workflow_lisp.spans import SourcePosition
     from .live_sessions import Node
 
 
@@ -73,6 +67,7 @@ class SourceBundle:
     roots: tuple[tuple[Path, ...], ...]
     configuration: tuple[tuple[Path, str], ...]
     recipe_digest: str
+    program_digest: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "sources", MappingProxyType(dict(self.sources)))
@@ -84,6 +79,8 @@ class SourceBundle:
             raise RunAuthorityError("pinned source graph is incomplete")
         if not self.editable <= self.sources.keys() or not _valid_digest(self.recipe_digest):
             raise RunAuthorityError("invalid pinned source authority")
+        if self.program_digest is not None and not _valid_digest(self.program_digest):
+            raise RunAuthorityError("invalid program digest in pinned source")
         self._validate_roots()
         for path, _ in self.configuration:
             _locator(str(path))
@@ -108,6 +105,7 @@ class SourceBundle:
 
     def artifact(self) -> bytes:
         return canonical_json_bytes({
+            **({"program_digest": self.program_digest} if self.program_digest is not None else {}),
             "entry": str(self.entry),
             "stdlib_root": str(self.stdlib_root),
             "recipe_digest": self.recipe_digest,
@@ -122,6 +120,14 @@ class SourceBundle:
     @property
     def revision(self) -> str:
         return _digest(self.artifact())
+
+    def check_program(self, digest: str, *, legacy=False) -> None:
+        if self.program_digest != digest and not (legacy and self.program_digest is None):
+            raise RunAuthorityError("source bundle does not bind the checked program")
+
+    def matches_legacy_header(self, header, digest: str) -> bool:
+        return (self.program_digest is None and digest == header["program_digest"]
+                and self.revision == header["source_revision"])
 
 
 def source_artifact_name(revision: str) -> str:
@@ -147,6 +153,7 @@ def verified_source(read_artifact, revision: str) -> SourceBundle:
             roots=tuple(tuple(map(_locator, roots)) for roots in data["roots"]),
             configuration=tuple((_locator(path), digest) for path, digest in data["configuration"]),
             recipe_digest=data["recipe_digest"],
+            program_digest=data.get("program_digest"),
         )
         if bundle.artifact() != payload:
             raise RunAuthorityError("source bundle is noncanonical or has inconsistent file digests")
@@ -158,7 +165,8 @@ def verified_source(read_artifact, revision: str) -> SourceBundle:
 def check_source_transition(previous: SourceBundle, current: SourceBundle) -> None:
     """A switch edits one authorized file within the same pinned recipe and graph."""
     changed = {path for path, raw in current.sources.items() if previous.sources.get(path) != raw}
-    if replace(current, sources=previous.sources) != previous or len(changed) != 1 or not changed <= previous.editable:
+    if (replace(current, sources=previous.sources, program_digest=previous.program_digest) != previous
+            or len(changed) != 1 or not changed <= previous.editable):
         raise RunAuthorityError("source switch changes its pinned recipe, graph or read-only source")
 
 
@@ -182,6 +190,8 @@ def edit_index_name(revision: str, program_digest: str) -> str:
 
 def build_edit_index(bundle: SourceBundle, built: ClosedProgramBuildResult) -> EditOriginIndex:
     """Bind an index to the exact pinned graph, including its read-only inputs."""
+    from orchestrator.workflow_lisp.source_sites import build_edit_origin_index
+
     if built.source_read_trace.raw_bytes_by_path != bundle.sources:
         raise RunAuthorityError("edit index requires the pinned build")
     return build_edit_origin_index(built, root=bundle.entry.parent, files=sorted(bundle.editable)).bind(bundle.revision)
@@ -212,6 +222,8 @@ def store_edit_index(run_files, index: EditOriginIndex) -> None:
 
 
 def _read_origin(record, revision, file_digests, owners, sites, items):
+    from orchestrator.workflow_lisp.source_sites import EditOrigin, EditUse
+
     raw = record["origin"]
     row = EditOrigin(**{**raw, "form_path": tuple(raw["form_path"])})
     if (not isinstance(row.owner, str) or not isinstance(row.kind, str)
@@ -238,6 +250,8 @@ def read_edit_index(run_files, bundle: SourceBundle, program) -> EditOriginIndex
 
 def read_edit_evidence(run_files, bundle: SourceBundle, program) -> tuple[EditOriginIndex | None, dict[EditOrigin, SourcePosition]]:
     """Validate the companion and retain the reader coordinates for the same occurrences."""
+    from orchestrator.workflow_lisp.source_sites import EditOriginIndex, _items
+
     revision = bundle.revision
     name = edit_index_name(revision, program.digest)
     try:
@@ -274,12 +288,17 @@ def verify_edit_index(run_files, bundle: SourceBundle, built: ClosedProgramBuild
 
 def _surrounding_ranges(raw: bytes, row: EditOrigin):
     """Keep the selected item and every path outside its subtree, including each ancestor."""
+    from orchestrator.workflow_lisp.source_sites import _items
+
     return {item.path: (item.start, item.end) for item in _items(raw, row.file)
             if item.path == row.form_path or item.path[:len(row.form_path)] != row.form_path}
 
 
 def splice(bundle: SourceBundle, node: Node, replacement: bytes) -> SourceBundle:
     """Splice a resolved occurrence into pinned bytes. Lexical checks require the ordinary rebuild."""
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+    from orchestrator.workflow_lisp.reader import read_expression_bytes
+
     row = node.edit_origin
     if (node.kind != "source" or "edit" not in node.actions or not node.matches_edit_key()
             or row.revision != bundle.revision or node.origin is None
@@ -305,7 +324,7 @@ def splice(bundle: SourceBundle, node: Node, replacement: bytes) -> SourceBundle
             raise RunAuthorityError("replacement changed a neighboring token or form")
     except (LispFrontendCompileError, RecursionError) as exc:
         raise RunAuthorityError("replacement is not a readable expression") from exc
-    return replace(bundle, sources={**bundle.sources, path: changed})
+    return replace(bundle, sources={**bundle.sources, path: changed}, program_digest=None)
 
 
 def capture(request: FrontendBuildRequest, built: ClosedProgramBuildResult, trace: SourceReadTrace) -> SourceBundle:
@@ -332,11 +351,16 @@ def capture(request: FrontendBuildRequest, built: ClosedProgramBuildResult, trac
         roots=tuple(trace.roots),
         configuration=built.configuration_trace.revision_vector,
         recipe_digest=_recipe_digest(request),
+        program_digest=built.program.digest,
     )
 
 
 def rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgramBuildResult:
     """Recompile against logical source locators and the current physical configuration."""
+    from orchestrator.workflow_lisp.closed.artifact import prepare_closed_program_bundle
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+    from orchestrator.workflow_lisp.reader import SourceReadTrace
+
     if request.source_path != bundle.entry or _recipe_digest(request) != bundle.recipe_digest:
         raise RunAuthorityError("pinned build request differs from its launch recipe")
     trace = SourceReadTrace(pinned=bundle.sources, edges=bundle.edges, stdlib_root=bundle.stdlib_root)
@@ -472,6 +496,7 @@ def check_program_transition(previous, current):
 
 def _check_preview(capture, workspace, request, base, candidate):
     from orchestrator.cli.commands.evaluated import _checked_inputs
+    from orchestrator.workflow_lisp.closed.artifact import refuse_confined_run_ref_sites, require_extern_targets
     from .authority import frozen_closure_baseline
     from .interpreters import check_command_interpreter
     from .rebase import _check_candidate
@@ -495,6 +520,8 @@ def _check_preview(capture, workspace, request, base, candidate):
 def preview(capture, workspace: Path, node: Node, replacement: bytes) -> Preview:
     """Rebuild both graphs without publishing, claiming the writer lock or replaying effects."""
     from orchestrator.cli.commands.evaluated import _resume_build_request
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+    from orchestrator.workflow_lisp.reader import SourceChangedDuringReadError
 
     authority = capture.authority
     bundle = authority.source_bundle
@@ -511,6 +538,8 @@ def preview(capture, workspace: Path, node: Node, replacement: bytes) -> Preview
             raise RunAuthorityError("selection differs from the checked pinned build")
         candidate = rebuild(request, changed)
         inputs = _check_preview(capture, workspace, request, base, candidate)
+        if not changed.matches_legacy_header(authority.header, candidate.program.digest):
+            changed = replace(changed, program_digest=candidate.program.digest)
         index = build_edit_index(changed, candidate)
     except (LispFrontendCompileError, SafeTreeError, SourceChangedDuringReadError) as exc:
         raise RunAuthorityError(str(exc)) from exc

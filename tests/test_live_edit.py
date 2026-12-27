@@ -202,14 +202,22 @@ def _refuse_bad_lineage(root, run, authority):
         base = authority.source_bundle
         forged = base.sources[base.entry].replace(b'"future"', b'"replacement"').replace(
             b"(initial (lead (draft-work :brief brief)))", b'(initial (lead (draft-work :brief "sabotage")))')
-        bundle = replace(base, sources={**base.sources, base.entry: forged})
+        bundle = replace(base, sources={**base.sources, base.entry: forged}, program_digest=None)
         candidate = rebuild(_resume_build_request(authority.header, root, None), bundle).program
+        bundle = replace(bundle, program_digest=candidate.digest)
         assert candidate.sites == authority.program.sites
         assert live_edit.live_source._execution_policy(candidate) == live_edit.live_source._execution_policy(authority.program)
         (run / source_artifact_name(bundle.revision)).write_bytes(bundle.artifact())
         (run / program_artifact_name(candidate.digest)).write_text(candidate.artifact())
-        first.update(source_revision=bundle.revision, program_digest=candidate.digest)
+        first["source_revision"] = bundle.revision
         second["parent_source_revision"] = bundle.revision
+        journal.write_text("".join(json.dumps(row) + "\n" for row in history))
+        with pytest.raises(RunAuthorityError, match="source bundle.*program"):
+            with _inspection(run, root):
+                pytest.fail("the source of an intermediate revision was paired with an unrelated program")
+        result = _orchestrator(root, "resume", run.name)
+        assert result.returncode == 2 and "memo_inconsistent" in result.stderr, result.stderr
+        first["program_digest"] = candidate.digest
         journal.write_text("".join(json.dumps(row) + "\n" for row in history))
         assert load_run_authority(run).program.digest == authority.program.digest
         with pytest.raises(MemoError, match="invalid source switch.*retained position, declaration or binding changed"):
@@ -217,6 +225,28 @@ def _refuse_bad_lineage(root, run, authority):
                 pytest.fail("invalid intermediate source switch was accepted")
     finally:
         journal.write_bytes(raw)
+
+
+def _read_legacy_return(root, run, authority):
+    from orchestrator.workflow.run_ref.contracts import canonical_json_bytes
+
+    legacy = replace(authority.source_bundle, program_digest=None)
+    (run / source_artifact_name(legacy.revision)).write_bytes(legacy.artifact())
+    header, journal = run / "run.json", run / "memo.jsonl"
+    old_header, old_journal = header.read_bytes(), journal.read_bytes()
+    history = rows(run)
+    first, second = [row for row in history if row["record"] == "rebased"]
+    try:
+        header.write_bytes(canonical_json_bytes(dict(authority.header, source_revision=legacy.revision)))
+        first["parent_source_revision"] = second["source_revision"] = legacy.revision
+        journal.write_bytes(b"".join(canonical_json_bytes(row) + b"\n" for row in history))
+        with _inspection(run, root) as (capture, _):
+            assert capture.authority.source_bundle == legacy
+            assert capture.authority.program.digest == authority.program.digest
+            assert len(capture.authority.source_lineage) == 2
+    finally:
+        header.write_bytes(old_header)
+        journal.write_bytes(old_journal)
 
 
 def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypatch):
@@ -272,6 +302,7 @@ def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypat
     with _inspection(run, root) as (_, view):
         assert [node.key for node in view.nodes if node.kind == "attempt"] == old_keys
     _refuse_bad_lineage(root, run, authority)
+    _read_legacy_return(root, run, authority)
 
 
 def _plan(capture, workspace, source):

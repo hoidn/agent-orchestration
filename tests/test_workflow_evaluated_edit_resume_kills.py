@@ -17,12 +17,14 @@ import signal
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 import pytest
 
 from orchestrator.workflow.evaluated.authority import load_run_authority
 from orchestrator.workflow.evaluated.effect_inputs import _resolve_provider_effect_input
 from orchestrator.workflow.evaluated.live_edit import preview_plan
+from orchestrator.workflow.evaluated.live_control import edit_client
 from orchestrator.workflow.evaluated.live_sessions import _inspection
 from orchestrator.workflow.evaluated.live_source import edit_index_name, source_artifact_name
 from orchestrator.workflow.evaluated.memo import current_digest
@@ -30,7 +32,7 @@ from tests import rebased_fixture as fx
 from tests.stand_in_kit import RUN, call_processes, start_cli
 from tests.test_live_cli import finished, run_dir, wait
 from tests.test_live_edit import _edit_kit, _public_preview, _select
-from tests.test_live_edit_hold import _launch_hook
+from tests.test_live_edit_hold import _await_preview, _confirmation_result, _launch_hook, _selection, _two_blocked_serial
 from tests.test_live_join import joined
 from tests.test_workflow_evaluated_edit_resume_plan import NEW, cmd, edit, run, serial, tree
 from tests.workflow_inprocess_cli_helpers import cli_inprocess
@@ -266,6 +268,72 @@ os.fsync, views.publish_evaluated_view = fail_sync, fail_view
     assert len(records(run, "rebased")) == 1 and not records(run, "terminal")
     finished(start_cli(kit, "resume", run.name, "--no-chat"))
     assert [kit.launches(name) for name in ("item0", "item1", "serial")] == [1, 1, 1]
+
+
+def test_live_edit_retry_syncs_reused_artifacts_before_appending(tmp_path, monkeypatch):
+    args = _two_blocked_serial(tmp_path, monkeypatch)
+    hook = '''
+import os, stat
+from pathlib import Path
+from orchestrator.workflow import workspace_files
+from orchestrator.workflow.evaluated import memo
+
+rename, fsync, append = workspace_files.rename_noreplace_at, os.fsync, memo.append_record
+def renamed(*args):
+    result = rename(*args)
+    if Path("first-confirm").is_file() and args[3].startswith("closed_program."):
+        Path("program-renamed").touch()
+    return result
+def synced(fd):
+    directory = stat.S_ISDIR(os.fstat(fd).st_mode) and (Path(f"/proc/self/fd/{fd}").readlink() / "memo.jsonl").exists()
+    if directory and Path("program-renamed").is_file() and not Path("sync-failed").is_file():
+        Path("sync-failed").touch()
+        raise OSError(5, "injected directory sync failure after rename")
+    fsync(fd)
+    if directory and Path("retry-confirm").is_file():
+        with Path("ordering").open("a") as stream:
+            print("sync", file=stream)
+def appended(path, row, **kwargs):
+    if row["record"] == "rebased":
+        with Path("ordering").open("a") as stream:
+            print("append", file=stream)
+    return append(path, row, **kwargs)
+workspace_files.rename_noreplace_at, os.fsync, memo.append_record = renamed, synced, appended
+'''
+    with _launch_hook(tmp_path, args, hook) as proc:
+        run = run_dir(tmp_path)
+        calls = tmp_path / "calls.log"
+        wait(calls.is_file)
+        generation, selection = _selection(tmp_path, run)
+        with edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release").touch()
+            first = _await_preview(request)
+            (tmp_path / "first-confirm").touch()
+            assert request("confirm", payload=first["token"])["state"] == "confirming"
+            refused = _confirmation_result(request)
+            assert refused["state"] == "refused" and refused.get("change_in_force") is None
+        assert (tmp_path / "sync-failed").is_file()
+        assert not records(run, "rebased")
+        artifact, = run.glob("closed_program.*.json")
+        identity = artifact.stat().st_ino
+        bundle = run / source_artifact_name(first["preview"]["revision"])
+        source_identity = bundle.stat().st_ino
+        wait(lambda: len(calls.read_text().splitlines()) == 2)
+        with edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release-middle").touch()
+            final = _await_preview(request)
+            assert final["preview"]["program"] == first["preview"]["program"]
+            (tmp_path / "retry-confirm").touch()
+            assert request("confirm", payload=final["token"])["state"] == "confirming"
+            assert _confirmation_result(request)["state"] == "applied"
+        finished(proc)
+    ordering = (tmp_path / "ordering").read_text().splitlines()
+    assert ordering.count("append") == 1 and "sync" in ordering[:ordering.index("append")]
+    assert artifact.stat().st_ino == identity
+    assert bundle.stat().st_ino == source_identity
+    assert len(records(run, "rebased")) == 1
 
 
 @pytest.mark.parametrize("window", list(IN_FORCE))

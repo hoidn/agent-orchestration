@@ -203,6 +203,34 @@ assert not any(name.startswith("orchestrator.workflow_lisp") for name in sys.mod
 ''', tmp_path)
 
 
+def test_switched_history_reads_without_compiler(tmp_path, monkeypatch):
+    from tests.test_live_edit_hold import _legacy_source_roundtrip
+
+    run = _legacy_source_roundtrip(tmp_path, monkeypatch)
+    (tmp_path / "main.orc").unlink()
+    _python(BLOCK_COMPILER + '''
+from pathlib import Path
+from orchestrator.workflow.evaluated.authority import load_run_authority
+from orchestrator.workflow.evaluated.live_sessions import _inspection
+from orchestrator.workflow.evaluated.machine import site_classes
+from orchestrator.workflow.evaluated.memo import read_memo
+from orchestrator.workflow.evaluated.views import load_evaluated_view
+
+run, workspace = map(Path, sys.argv[1:])
+authority = load_run_authority(run)
+assert len(authority.source_lineage) == 2
+snapshot = read_memo(authority.memo_path, site_classes(authority.program))
+assert snapshot.terminal.data["outcome"] == "completed"
+view = load_evaluated_view(run)
+assert len(view["programs"]) == 3 and view["status"] == "completed"
+assert view["programs"][0] == {**view["programs"][-1], "time": view["programs"][0]["time"]}
+with _inspection(run, workspace, edits=False) as (capture, projection):
+    assert capture.authority.source_lineage == authority.source_lineage
+    assert projection.status == "completed" and projection.revision == authority.program.digest
+assert not any(name.startswith("orchestrator.workflow_lisp") for name in sys.modules)
+''', run, tmp_path)
+
+
 def test_real_provider_transport_binding_and_freshness_without_compiler(tmp_path):
     _prepare(PREPARE_IO + '''
 from pathlib import Path

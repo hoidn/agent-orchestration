@@ -483,8 +483,10 @@ holds a `rebased` record: those reductions use the child's one program.
 An editable run starts its source chain at the header's `source_revision`.
 Each `rebased` record names the preceding source revision and a different
 source revision. The reader checks both canonical SHA-256 digests, the named
-bundles, and every link from the header onward. Each bundle retains the build
-recipe, configuration digests, graph and read-only files. A source switch
+bundles, and every link from the header onward. Each new bundle binds its
+checked `program_digest` along with the build recipe, configuration digests,
+graph and read-only files. Only the source revision and program already paired
+by a legacy header may omit the bundle's program digest. A source switch
 edits one authorized file. Mixing offline rebases with editable authority
 is `memo_inconsistent`. Orphan bundles, programs and navigation companions
 carry no authority. A writer can rebuild a missing navigation companion from
@@ -825,7 +827,9 @@ before any flat-route status or schema check.
 6. A second writer on the run root and a competing run in the workspace are
    refused; the codes are in [CLI](cli.md#diagnostics).
 7. A source switch publishes its verified bundle and program without replacing
-   prior artifacts. The synchronized `rebased` record is the publication point.
+   prior artifacts. The writer synchronizes the retained directory before
+   appending the record, including when it reuses existing artifacts. The
+   synchronized `rebased` record is the publication point.
    An incomplete record leaves the prior revision in force. After a complete
    record the named artifacts are required. On uncertain sync or view failure,
    the writer reports that the change may be or is in force and stops before

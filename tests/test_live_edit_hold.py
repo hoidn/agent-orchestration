@@ -173,17 +173,14 @@ def test_confirmation_rechecks_external_configuration_and_prefix(tmp_path, monke
     args = _serial(tmp_path, monkeypatch)
     hook = '''
 from pathlib import Path
-from threading import current_thread, main_thread
-from orchestrator.workflow.evaluated import rebase
-compute = rebase.compute_plan
+from orchestrator.workflow.evaluated import live_edit
+check = live_edit.Hold._check_build
 def tamper(*args, **kwargs):
-    plan = compute(*args, **kwargs)
-    if kwargs.get("full_reuse") and current_thread() is main_thread():
-        with Path("providers.json").open("a") as stream:
-            stream.write("\\n")
-        Path("late-change").touch()
-    return plan
-rebase.compute_plan = tamper
+    with Path("providers.json").open("a") as stream:
+        stream.write("\\n")
+    Path("late-change").touch()
+    return check(*args, **kwargs)
+live_edit.Hold._check_build = tamper
 '''
     invocation = _launch_hook(tmp_path, args, hook) if tamper == "late-config" else launch(tmp_path, *args)
     with invocation as proc:
@@ -431,14 +428,19 @@ live_control.Listener.handle = lose_writer
     assert sum(row["record"] == "started" for row in rows(run)) == 1
 
 
-def test_expired_socket_does_not_block_another_hold(tmp_path, monkeypatch):
-    args = _serial(tmp_path, monkeypatch)
-    source = tmp_path / "main.orc"
+def _two_blocked_serial(root, monkeypatch):
+    args = _serial(root, monkeypatch)
+    source = root / "main.orc"
     source.write_text(source.read_text().replace('((first (providers.review "first")))',
         '((first (providers.review "first")) (middle (providers.review "middle")))'))
-    shim = tmp_path / "bin/codex"
+    shim = root / "bin/codex"
     shim.write_text(shim.read_text().replace('if calls == 1:', 'if calls < 3:').replace(
         'Path("release").exists()', 'Path("release" if calls == 1 else "release-middle").exists()'))
+    return args
+
+
+def test_expired_socket_does_not_block_another_hold(tmp_path, monkeypatch):
+    args = _two_blocked_serial(tmp_path, monkeypatch)
     clock = tmp_path / "clock"
     clock.write_text("1")
     hook = '''
@@ -512,6 +514,105 @@ live_edit.Hold._build = gate
                 assert _confirmation_result(request)["state"] == "applied"
         finished(proc)
     assert sum(row["record"] == "rebased" for row in rows(run)) == (action == "finish")
+
+
+@pytest.mark.parametrize("action", ["finish", "cancel"])
+def test_final_acceptance_proof_keeps_poll_and_cancel_available(tmp_path, monkeypatch, action):
+    args = _serial(tmp_path, monkeypatch)
+    hook = '''
+from pathlib import Path
+from tests.test_live_cli import wait
+from orchestrator.workflow.evaluated import rebase
+compute = rebase.compute_plan
+full_proofs = 0
+def gate(authority, *args, **kwargs):
+    global full_proofs
+    plan = compute(authority, *args, **kwargs)
+    if kwargs.get("full_reuse"):
+        full_proofs += 1
+        if full_proofs == 3:
+            Path("final-proof-started").touch()
+            wait(Path("release-final-proof").is_file)
+            assert authority.run_files.read("run.json")
+            Path("final-proof-returned").touch()
+    return plan
+rebase.compute_plan = gate
+'''
+    with _launch_hook(tmp_path, args, hook) as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "calls.log").is_file)
+        generation, selection = _selection(tmp_path, run)
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            try:
+                assert request("hold", selection, '"replacement"')["state"] == "draining"
+                (tmp_path / "release").touch()
+                preview = _await_preview(request)
+                assert request("confirm", payload=preview["token"])["state"] == "confirming"
+                wait((tmp_path / "final-proof-started").is_file)
+                assert request("status")["state"] == "confirming"
+                if action == "cancel":
+                    assert request("cancel")["state"] == "cancelled"
+                    wait(lambda: any(row["record"] == "terminal" for row in rows(run)))
+                    assert not (tmp_path / "final-proof-returned").exists()
+            finally:
+                (tmp_path / "release-final-proof").touch()
+            if action == "finish":
+                assert _confirmation_result(request)["state"] == "applied"
+        finished(proc)
+    assert (tmp_path / "final-proof-returned").is_file()
+    assert sum(row["record"] == "rebased" for row in rows(run)) == (action == "finish")
+
+
+def _legacy_source_roundtrip(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_source import source_artifact_name
+
+    args = _two_blocked_serial(tmp_path, monkeypatch)
+    hook = '''
+from dataclasses import replace
+from orchestrator.workflow.evaluated import live_source
+
+source, index = live_source.publish_source, live_source.publish_edit_index
+def initial_bundle(files, bundle):
+    return bundle if files.exists("run.json") else replace(bundle, program_digest=None)
+def legacy_source(files, bundle):
+    return source(files, initial_bundle(files, bundle))
+def legacy_index(files, bundle, built):
+    return index(files, initial_bundle(files, bundle), built)
+live_source.publish_source, live_source.publish_edit_index = legacy_source, legacy_index
+'''
+    with _launch_hook(tmp_path, args, hook) as proc:
+        run = run_dir(tmp_path)
+        header = json.loads((run / "run.json").read_bytes())
+        calls = tmp_path / "calls.log"
+        for count, old, new, release in (
+            (1, b'"future"', '"replacement"', "release"),
+            (2, b'"replacement"', '"future"', "release-middle"),
+        ):
+            wait(lambda: calls.is_file() and len(calls.read_text().splitlines()) == count)
+            generation, selection = _selection(tmp_path, run, old)
+            with live_control.edit_client(run, generation, uuid4().hex) as request:
+                assert request("hold", selection, new)["state"] == "draining"
+                (tmp_path / release).touch()
+                preview = _await_preview(request)
+                if count == 2:
+                    assert preview["preview"]["revision"] == header["source_revision"]
+                assert request("confirm", payload=preview["token"])["state"] == "confirming"
+                assert _confirmation_result(request)["state"] == "applied"
+        finished(proc)
+    first, second = [row for row in rows(run) if row["record"] == "rebased"]
+    assert first["source_revision"] == second["parent_source_revision"] != second["source_revision"]
+    assert second["source_revision"] == header["source_revision"]
+    assert second["program_digest"] == header["program_digest"]
+    original, intermediate = [json.loads((run / source_artifact_name(revision)).read_bytes())
+                              for revision in (header["source_revision"], first["source_revision"])]
+    assert "program_digest" not in original
+    assert intermediate["program_digest"] == first["program_digest"]
+    assert len(calls.read_text().splitlines()) == 3
+    return run
+
+
+def test_live_edit_returns_to_exact_legacy_source_pair(tmp_path, monkeypatch):
+    _legacy_source_roundtrip(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize("barrier", ["child", "setup"])

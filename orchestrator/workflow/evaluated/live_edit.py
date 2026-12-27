@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from hmac import compare_digest
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from orchestrator.contracts.closed_program.program import strip_node_provenance, strip_provenance
-from orchestrator.workflow_lisp.source_sites import EditOrigin
+from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from . import live_source
 from .agent_sessions import resolve_agent_reference
@@ -29,6 +30,7 @@ from .replay import MissingCommit, ReachedEffect, discover_prefix
 from .values import EvaluatedValue
 
 if TYPE_CHECKING:
+    from orchestrator.workflow_lisp.source_sites import EditOrigin
     from .live_control import _EditPeer
 
 
@@ -121,17 +123,6 @@ class _Proof:
     plan: Plan
     token: str
     display: dict
-
-
-class RevisionChanged(BaseException):
-    """Discard the old evaluation stack after a durable or uncertain switch."""
-
-    def __init__(self, authority=None, *, error=None, prefix_digest=None, decisions=None, operator_nonces=None):
-        self.authority = authority
-        self.error = error
-        self.prefix_digest = prefix_digest
-        self.decisions = decisions
-        self.operator_nonces = operator_nonces
 
 
 class Hold:
@@ -270,8 +261,12 @@ class Hold:
             self.coordinator._pump(lambda: released() or (self.job is not None and self.job.done()))
 
     def _start_proof(self, proposal):
-        self.job = self.pool.submit(self._build, proposal)
-        self.job.add_done_callback(lambda _job: self.coordinator.queue.put_nowait(("wake", (), None)))
+        self._schedule(self._build, proposal)
+
+    def _schedule(self, work, *args):
+        job = self.job = self.pool.submit(work, *args)
+        job.add_done_callback(lambda _job: self.coordinator.queue.put_nowait(("wake", (), None)))
+        return job
 
     def _build(self, proposal):
         from .live_control import _digest as wire_digest, _run
@@ -358,13 +353,17 @@ class Hold:
 
     def _install(self, proposal, proof):
         from .rebase import accept_plan
+        from .runtime import RevisionChanged
 
         coordinator, candidate = self.coordinator, proof.candidate
         try:
             authority = accept_plan(coordinator.authority, candidate.program, candidate.inputs, proof.plan.token,
                 workspace=coordinator.context["workspace"], provider_io=candidate.provider_io,
                 adapter=coordinator.adapter, interactive=coordinator.context["interactive"],
-                source_bundle=candidate.bundle, before_write=lambda plan: self._before_write(proposal, proof, plan))
+                source_bundle=candidate.bundle, read_proof=lambda check: self._read_acceptance(proposal, proof, check),
+                before_write=lambda plan: self._before_write(proposal, proof, plan))
+        except CancelledError:
+            return
         except Exception as exc:
             self.retiring = bool(getattr(exc, "change_in_force", None))
             self._refuse(exc)
@@ -385,13 +384,38 @@ class Hold:
                      identity=(getattr(exc, "identity", None) or "")[:3000],
                      uses=list(getattr(exc, "uses", ()))[:64], change_in_force=getattr(exc, "change_in_force", None))
 
-    def _before_write(self, proposal, proof, plan):
+    def _read_acceptance(self, proposal, proof, compute):
+        from .live_control import _run
+
+        def check():
+            with closing(WorkspaceFiles(self.coordinator.authority.run_root)) as files:
+                if _run(files) != self.run_key:
+                    raise PlanRefusal("live_edit_stale", "the retained run directory changed")
+                plan = compute(files)
+                if self.proposal is not proposal:
+                    raise CancelledError()
+                self._check_build(proof, files)
+                return plan
+
+        job = self._schedule(check)
+
+        def released():
+            return self.proposal is not proposal or not self.pending()
+
+        while not released() and not job.done():
+            self.coordinator._pump(lambda: released() or job.done())
+        if released():
+            raise CancelledError()
+        self.job = None
+        return job.result()
+
+    def _check_build(self, proof, files):
         from orchestrator.cli.commands.evaluated import _checked_inputs, _resume_build_request
         from .authority import frozen_closure_baseline, load_run_authority
         from .interpreters import check_command_interpreter
 
         authority = self.coordinator.authority
-        files, workspace = authority.run_files, self.coordinator.context["workspace"]
+        workspace = self.coordinator.context["workspace"]
         current = load_run_authority(authority.run_root, run_files=files)
         if current != authority or current.source_bundle != authority.source_bundle:
             raise PlanRefusal("live_edit_stale", "the checked authority changed before publication")
@@ -403,15 +427,20 @@ class Hold:
                 or frozen_closure_baseline(built.program, workspace) != authority.header.get("frozen_closures")
                 or any(check_command_interpreter(pin) for pin in authority.header["interpreters"].values())):
             raise PlanRefusal("live_edit_stale", "the checked build or its external inputs changed")
+
+    def _before_write(self, proposal, proof, plan):
         for _ in range(self.coordinator.queue.qsize()):
             self.coordinator._service(self.coordinator.queue.get_nowait())
+        if self.proposal is not proposal or not self.pending():
+            raise CancelledError()
         self._verify_boundary(replace(proof, plan=plan))
         expected = proof.plan.reuse
         if ((plan.reuse.journal_digest, plan.reuse.bindings, plan.reuse.policy, plan.runs_first)
-                != (expected.journal_digest, expected.bindings, expected.policy, proof.plan.runs_first)
-                or not self.pending() or self.proposal is not proposal):
+                != (expected.journal_digest, expected.bindings, expected.policy, proof.plan.runs_first)):
             raise PlanRefusal("live_edit_stale", "the checked preview or owner changed before publication")
-        live_source.store_edit_index(files, candidate.index)
+        if not self.pending():
+            raise CancelledError()
+        live_source.store_edit_index(self.listener.files, proof.candidate.index)
 
 
 def _verify_idle(coordinator, snapshot, reuse):

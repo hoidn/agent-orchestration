@@ -16,6 +16,7 @@ are rehashed and never written. Holds no state.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import partial
 import hashlib
 import json
 import logging
@@ -640,30 +641,33 @@ def plan_token_argument(text: str) -> str:
 
 def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, workspace: Path, provider_io,
                 report=None, source_bundle: SourceBundle | None = None, adapter=None, interactive=False,
-                before_write=None):
+                read_proof=None, before_write=None):
     """Accept the plan `token` names, under the run writer lock the caller holds; return the authority in force.
 
     The plan is recomputed with the full strict pass and compared with the token here, at one place, before any
     write (design §6). Then the edited program is published, or a verified artifact of its digest reused; a torn
     tail is repaired; the record is appended and synchronized; the view is published under the program in force.
-    A `source_bundle` requires full retention and the writer's `before_write` boundary check before publication.
+    For a `source_bundle`, `read_proof` runs the full-reuse check with an independent file owner while the writer
+    services controls. `before_write` then checks the writer's boundary before publication.
     `report(plan)` runs once the record is durable. A failed sync, or any failure after the record, carries
     `change_in_force` ("may" or "is"): the caller stops, dispatches nothing and says so."""
     live = source_bundle is not None
-    if live != (authority.source_bundle is not None) or live != (before_write is not None):
+    if live != (authority.source_bundle is not None) or live != (before_write is not None) or live != (read_proof is not None):
         raise PlanRefusal("live_edit_conflict", "a pinned rebase requires the writer's source and boundary proof")
     if live:
         from .live_control import _owns_lock
         from .live_source import check_source_transition
         if authority.run_files is None or not _owns_lock(authority.run_files, os.getpid()):
             raise PlanRefusal("live_edit_stale", "live publication requires the retained writer lock")
+        source_bundle.check_program(candidate.digest, legacy=source_bundle.matches_legacy_header(authority.header, candidate.digest))
         check_source_transition(authority.source_bundle, source_bundle)
     else:
         from .resume_prefix import RESUME_EXEMPT, refuse_live_attempts
         snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
         refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
-    plan = compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io,
-                        full_reuse=live, adapter=adapter, interactive=interactive)
+    compute = partial(compute_plan, candidate=candidate, inputs=inputs, workspace=workspace, provider_io=provider_io,
+                      full_reuse=live, adapter=adapter, interactive=interactive)
+    plan = read_proof(lambda files: compute(replace(authority, run_files=files))) if live else compute(authority)
     changed = token_difference(token, plan.token)
     if changed:
         raise _stale(authority, candidate, plan, changed)
@@ -757,6 +761,8 @@ def _write(authority, plan, *, source_bundle=None) -> JournalEntry:
     }
     if plan.record == "rebased":
         _store(authority, plan.program)
+        # A previous rename can be visible even when its directory sync failed.
+        os.fsync(files.root_fd)
         row = {"record": "rebased", "program_digest": plan.program.digest, "from_offset": plan.cut,
                "time": time.time(), **source}
     else:

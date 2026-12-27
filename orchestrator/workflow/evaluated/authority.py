@@ -373,6 +373,7 @@ def _checked_source(header, records, read_artifact):
         raise RunAuthorityError("editable run requires its source bundle")
     revision = header["source_revision"]
     bundle = verified_source(read_artifact, revision)
+    bundle.check_program(header["program_digest"], legacy=True)
     if "sha256:" + hashlib.sha256(bundle.sources[bundle.entry]).hexdigest() != header["workflow_checksum"]:
         raise RunAuthorityError("pinned entry differs from the run header")
     lineage = []
@@ -381,6 +382,8 @@ def _checked_source(header, records, read_artifact):
         if parent != revision:
             raise RunAuthorityError("source switch breaks the pinned source ancestry")
         candidate = verified_source(read_artifact, current)
+        digest = entry.data["program_digest"]
+        candidate.check_program(digest, legacy=(current, digest) == (header["source_revision"], header["program_digest"]))
         check_source_transition(bundle, candidate)
         lineage.append((entry.offset, parent, current))
         bundle, revision = candidate, current
@@ -588,6 +591,8 @@ def publish_run_authority(
     run_root = Path(run_root)
     if ClosedProgram.from_artifact(program.artifact()).digest != program.digest:
         raise RunAuthorityError("program is not a stable checked artifact")
+    if source_bundle is not None:
+        source_bundle.check_program(program.digest)
     bound_inputs = _validated_bound_inputs(program, dict(bound_inputs))
     if not _has_command_transport(program):
         raise CommandTransportRequiredError(

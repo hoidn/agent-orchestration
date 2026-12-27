@@ -23,7 +23,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+from orchestrator.contracts.closed_program.node_walk import _closed_nodes
 
 from .closed.names import canonical_type_identity
 from .expression_traversal import walk_expr
@@ -193,12 +193,6 @@ def closed_perform_rows(program) -> list[tuple[str, str, Position]]:
     """(owner, site label path, `@` start) for every perform node of every closed owner body."""
     return [(owner, node["site"], _parse_position(node["@"]["span"]))
         for owner, node in _closed_nodes(program) if node.get("k") == "perform"]
-
-
-def _closed_nodes(program) -> list[tuple[str, dict]]:
-    tree = program.tree
-    owners = [(tree["entry"], tree["body"]), *((name, row["body"]) for name, row in tree["definitions"].items())]
-    return [(owner, node) for owner, body in owners for node in _ast_nodes(body)]
 
 
 def _key(position) -> Position:

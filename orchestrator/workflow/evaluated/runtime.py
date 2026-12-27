@@ -57,6 +57,17 @@ from .agent_views import AgentViews
 logger = logging.getLogger(__name__)
 
 
+class RevisionChanged(BaseException):
+    """Discard the old evaluation stack after a durable or uncertain switch."""
+
+    def __init__(self, authority=None, *, error=None, prefix_digest=None, decisions=None, operator_nonces=None):
+        self.authority = authority
+        self.error = error
+        self.prefix_digest = prefix_digest
+        self.decisions = decisions
+        self.operator_nonces = operator_nonces
+
+
 def observation_backend():
     """`None` selects the tmux backend inside the manager; test drivers replace this attribute in-process."""
     return None
@@ -153,8 +164,6 @@ def execute_pure_run(
     workspace_files = WorkspaceFiles(workspace)
     context = dict(workspace=workspace, run_files=run_files, workspace_files=workspace_files,
                    stream_output=stream_output, chat=chat, interactive=interactive, confined=confined)
-    from .live_edit import RevisionChanged
-
     change = None
     try:
         while True:
@@ -200,9 +209,6 @@ def _reload_revision(previous, accepted, workspace):
 
 def _execute_revision(authority, inputs, run_id, provider_io, context, public_live, provider_slots,
                       expire_host_input, on_error, change):
-    from .live_edit import RevisionChanged
-    from .rebase import _in_force
-
     sites = site_classes(authority.program)
     serial = _SerialEffects(authority, dict(context, site_classes=sites), expire_host_input)
     try:
@@ -221,6 +227,7 @@ def _execute_revision(authority, inputs, run_id, provider_io, context, public_li
                 snapshot=before, change=change)
         except Exception as exc:
             if change is not None:
+                from .rebase import _in_force
                 raise _in_force(exc, "is") from exc
             raise
         try:
@@ -234,6 +241,7 @@ def _execute_revision(authority, inputs, run_id, provider_io, context, public_li
                     close()
                 except Exception as exc:
                     if switching:
+                        from .rebase import _in_force
                         raise _in_force(exc, "may") from exc
                     raise
     finally:
