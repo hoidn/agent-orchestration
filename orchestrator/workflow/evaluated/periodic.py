@@ -165,7 +165,7 @@ class Periodic:
             return
         period = self.period()
         target = TurnKey(**period.active.data['target'])
-        result = self.writer.live.offer_steer(target, Steer(period.nonce, text), timer=self.site)
+        result = self.writer.live.offer_steer(target, Steer(period.nonce, text, self.descriptor.command), timer=self.site)
         if result.disposition == 'invalid':
             self.settle('FAILED', code='invalid_steer')
         elif result.disposition != 'proposed':
@@ -206,8 +206,8 @@ class Periodic:
             self.recover_turns(snapshot)
 
     def expire(self, payload):
-        from .live_protocol import text
-        if text(payload):
+        from .live_protocol import steer_argument
+        if steer_argument(self.descriptor.command, payload):
             self.settle('EXPIRED')
         else:
             self.settle('FAILED', code='invalid_steer')

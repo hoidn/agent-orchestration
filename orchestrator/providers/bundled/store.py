@@ -7,6 +7,7 @@ import re
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
@@ -22,7 +23,7 @@ from ..native_store_claude import (
     _identity,
 )
 from ..types import ProviderSessionMetadataMode
-from .live_codex import plain_user_text
+from .live_codex import plain_user_text, skill_name
 
 
 def _codex_session(records: Records) -> str:
@@ -56,9 +57,10 @@ def _codex_check_item(payload: dict[str, Any], session_id: str, item_ids: set[st
     item_ids.add(item["id"])
 
 
-def _codex_walk(path: Path, *, require_complete: bool = False) -> tuple[str, Events, list[NativePosition], str | None]:
+def _codex_walk(path: Path, *, require_complete: bool = False, records=None) -> tuple[str, Events, list[NativePosition], str | None]:
     """Session id, events, completed positions in order, and the open turn id (if any)."""
-    records = _read_jsonl(path, require_complete=require_complete)
+    if records is None:
+        records = _read_jsonl(path, require_complete=require_complete)
     session_id = _codex_session(records)
     events = _codex_events(records)
     active: str | None = None
@@ -187,6 +189,40 @@ def _managed_items(rows):
     return users, tools, finals
 
 
+def _skill_evidence(records, events, turn, skill):
+    workspace, payload, digest = skill
+    name = skill_name(payload["command"])
+    argument = payload["argument"]
+    mention = "$" + name + (" " + argument if argument else "")
+    expected = Path(workspace) / ".agents" / "skills" / name / "SKILL.md"
+    prefix = f"<skill>\n<name>{name}</name>\n<path>{expected}</path>\n"
+    suffix = "\n</skill>"
+    rows = [(line, row["item"]) for line, kind, row in events
+            if row.get("turn_id") == turn.position.turn_id and kind == "item_completed"]
+    if any(item["type"] not in {"UserMessage", "AgentMessage", "Reasoning"} for _, item in rows):
+        return False
+    if plain_user_text(rows[0][1].get("content")) != mention:
+        return False
+    final = next(line for line, item in rows if item.get("phase") == "final_answer")
+    bodies = [row.get("payload") for line, row in records if turn.user_line < line < final
+              and row.get("type") == "response_item" and isinstance(row.get("payload"), dict)
+              and row["payload"].get("role") == "user" and "<skill>" in str(row["payload"].get("content"))]
+    if len(bodies) != 1:
+        return False
+    body = bodies[0]
+    metadata = body.get("internal_chat_message_metadata_passthrough")
+    content = body.get("content")
+    if (body.get("type") != "message" or not _identity(body.get("id")) or not isinstance(metadata, dict)
+            or metadata.get("turn_id") != turn.position.turn_id or not isinstance(content, list)
+            or len(content) != 1 or not isinstance(content[0], dict) or content[0].get("type") != "input_text"):
+        return False
+    text = content[0].get("text")
+    if not isinstance(text, str) or not text.startswith(prefix) or not text.endswith(suffix):
+        return False
+    data = text[len(prefix):-len(suffix)].encode("utf-8")
+    return digest == "sha256:" + sha256(data).hexdigest()
+
+
 class _Codex:
     metadata_mode = ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
 
@@ -230,9 +266,10 @@ class _Codex:
 
 
     def correlated_turn(
-        self, path: Path, *, after: NativePosition | None, generation: str, request_key: str,
+        self, path: Path, *, after: NativePosition | None, generation: str, request_key: str, skill=None,
     ) -> tuple[NativeTurn, str] | None:
-        session_id, events, completed, active = _codex_walk(path, require_complete=True)
+        records = _read_jsonl(path, require_complete=True) if skill else None
+        session_id, events, completed, active = _codex_walk(path, require_complete=True, records=records)
         if generation != session_id and (after is not None or generation != request_key):
             return None
         target = None if active is not None else _successor(list(completed), after)
@@ -244,7 +281,10 @@ class _Codex:
         if len(users) != 1 or users[0][1] != target.turn_id or not _codex_turn_complete(events, target.turn_id, users[0][0]):
             return None
         text = _codex_keyed_text(events, target)
-        return None if text is None else (NativeTurn(target, users[0][0], session_id), text)
+        turn = NativeTurn(target, users[0][0], session_id)
+        if text is None or (skill and not _skill_evidence(records, events, turn, skill)):
+            return None
+        return turn, text
 
 
 # --- Claude: per-turn walk of the probe's `inspect_claude_turn`, returning None per turn instead of INCONCLUSIVE ---

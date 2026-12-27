@@ -64,6 +64,8 @@ class TimerSite:
     monitors: tuple[tuple[str, str], ...]
     interval_ms: int
     maximum: int
+    command: str | None = None
+    checker: str | None = None
 
     def bind(self, activation, path, ordinal=None):
         indices = _DYNAMIC_INDEX.findall(activation)

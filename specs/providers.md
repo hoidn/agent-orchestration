@@ -2382,6 +2382,23 @@ bounded text through the checked delivery channel and waits for evidence
 of acceptance. A headless command or a tool-enabled reviewer requires
 separate admission.
 
+A final checker call may use a bare `/skill:name` and an optional String
+argument. The built-in Codex checker profile `codex-checker-skill.v1`
+requires a dedicated Agent, model and effort. Before any launch the writer
+checks the local skill and any literal argument. At dispatch the adapter
+rechecks the exact bytes, registers the selected skill root and requires
+one enabled catalog entry with the same name and path, no plugins and no
+tool dependencies. Only the native Codex input uses the `$name` mention.
+The writer requires the keyed user item, the separate model-input message
+with the complete skill body, and matching native and live terminal text.
+Each turn gets a fresh UUID. The result is the exact String reply. A native
+mention by itself cannot prove delivery.
+
+Steering with a command requires its own qualified native transport at
+preflight and delivery. Codex 0.180.0 acknowledged both tested forms
+without supplying the skill body to the model. Its skill steering stays
+disabled. No command can use the plain steering channel or simulated keys.
+
 #### Exploratory Pi forks
 
 The terminal navigator can offer a fork of the current closed head of a

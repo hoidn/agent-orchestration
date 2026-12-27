@@ -97,6 +97,9 @@ def call(root, authority, inputs, resume=False, provider_slots=1, **options):
 
 def exercise(root: Path, scenario: str) -> dict:
     with pytest.MonkeyPatch.context() as patch:
+        if scenario == "skills":
+            from tests.test_live_every import skill_modes
+            return skill_modes(root, patch)
         return _exercise(root, scenario, patch)
 
 

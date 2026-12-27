@@ -361,14 +361,14 @@ def _prepared(run_root, workspace, token, reporter, *, run_files, **options):
     return current, inputs, provider_io.bind(current.program)
 
 
-def _preflight_managed_launch(program, interactive):
+def _preflight_managed_launch(program, interactive, workspace):
     from orchestrator.workflow.evaluated.live_interaction import preflight_managed
     from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
     from orchestrator.workflow.evaluated.parallel import has_managed
 
     if has_managed(program):
         preflight_managed(program, checked_classes=site_classes(program),
-                          adapter=IntegratedManagedAdapter(), interactive=interactive)
+                          adapter=IntegratedManagedAdapter(), interactive=interactive, workspace=workspace)
 
 
 def run_evaluated_workflow(
@@ -408,7 +408,7 @@ def run_evaluated_workflow(
     try:
         interactive = getattr(args, 'chat', False) is True
         require_enabled(built.program, interactive=interactive)
-        _preflight_managed_launch(built.program, interactive)
+        _preflight_managed_launch(built.program, interactive, workspace)
     except (ValueError, _PreflightRefusal) as exc:
         logger.error("[%s] %s", getattr(exc, 'code', 'observer_preflight_failed'), exc)
         return 2, None, None, {}

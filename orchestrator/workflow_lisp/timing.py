@@ -3,9 +3,11 @@
 from dataclasses import replace
 import re
 
+from orchestrator.contracts.provider_slash import is_provider_slash_command
+
 from .effects import merge_effect_summaries
 from .expressions import (
-    LetStarExpr, LiteralExpr, NameExpr, ProcedureCallExpr, ProviderResultExpr, TimerSpec, WhenReadyExpr,
+    LetStarExpr, LiteralExpr, NameExpr, ProcedureCallExpr, ProviderResultExpr, ProviderSlashCommand, TimerSpec, WhenReadyExpr,
     _keyword_sections,
 )
 from .live import _refuse
@@ -124,12 +126,14 @@ def parse_timer(node, parse, siblings, name):
         _refuse(binding, "expected a distinct sibling and a local context", "timing_source")
     sections = _keyword_sections(node.items[2:-1], form_path=node.form_path, label="every")
     interval, cap = _bounds(node, sections, ":interval")
-    visit, action = _visit(node.items[-1], ctx, source)
+    visit, action, command = _visit(node.items[-1], ctx, source)
     body = parse(visit)
+    if command and action == "check":
+        body = _checker(body, command)
     from .expression_traversal import free_expr_names
     if ctx in free_expr_names(body, include_callees=True):
         _refuse(node, "Observation is available only through :context", "timing_context")
-    return TimerSpec(source, ctx, interval, cap, action), body
+    return TimerSpec(source, ctx, interval, cap, action, command if action == "steer" else None), body
 
 
 def _visit(node, ctx, source):
@@ -140,15 +144,44 @@ def _visit(node, ctx, source):
                     or not isinstance(row.items[0], SyntaxIdentifier) or _token(row.items[0], ctx)):
                 _refuse(row, "expected a local monitor binding", "timing_context")
             rows.append(replace(row, items=(row.items[0], _monitor(row.items[1], ctx))))
-        final, action = _visit(node.items[2], ctx, source)
-        return replace(node, items=(node.items[0], replace(node.items[1], items=tuple(rows)), final)), action
+        final, action, command = _visit(node.items[2], ctx, source)
+        return replace(node, items=(node.items[0], replace(node.items[1], items=tuple(rows)), final)), action, command
     if _head(node) == "steer":
-        if len(node.items) != 3 or not _token(node.items[1], source):
+        if len(node.items) < 3 or not _token(node.items[1], source):
             _refuse(node, "steer requires the same sibling and a String", "timing_source")
-        if not isinstance(node.items[2], (SyntaxString, SyntaxIdentifier)):
-            _refuse(node.items[2], "steering requires literal text or a monitor binding", "timing_steer")
-        return node.items[2], "steer"
-    return _monitor(node, ctx), "check"
+        command = _command(node.items[2])
+        if command:
+            if len(node.items) == 3:
+                token = node.items[2]
+                return SyntaxString("", token.span, token.module_path, token.form_path, token.expansion_stack), "steer", command
+            if len(node.items) == 4:
+                return node.items[3], "steer", command
+        if len(node.items) != 3 or not isinstance(node.items[2], (SyntaxString, SyntaxIdentifier)):
+            _refuse(node, "expected text or a command with at most one String", "timing_steer")
+        return node.items[2], "steer", None
+    if isinstance(node, SyntaxList) and len(node.items) in (2, 3) and (command := _command(node.items[1])):
+        return node, "check", command
+    return _monitor(node, ctx), "check", None
+
+
+def _command(token):
+    if not isinstance(token, SyntaxIdentifier) or not token.display_name.startswith("/"):
+        return None
+    if token.introduced_by_expansion_id or not is_provider_slash_command(token.display_name):
+        _refuse(token, "expected an authored bare command", "timing_command")
+    return token.display_name
+
+
+def _checker(node, command):
+    if isinstance(node, LetStarExpr):
+        return replace(node, body=_checker(node.body, command))
+    if not isinstance(node, ProcedureCallExpr) or not node.operator_is_lexical_binding:
+        _refuse(node, "expected a direct checker Agent", "timing_command")
+    token = node.args[0]
+    return ProviderResultExpr(NameExpr(node.callee_name, node.authored_callee_span or node.span,
+        node.form_path, node.expansion_stack), ProviderSlashCommand(command, token.span, token.form_path,
+        token.expansion_stack), node.args[1:], node.span, node.form_path, node.expansion_stack,
+        timing_role="monitor", returns_type_name="String")
 
 
 def _monitor(node, ctx):
@@ -166,7 +199,13 @@ def check_timer_body(typed, timer, context):
             bindings = tuple((name, monitor(value)) for name, value in node.bindings)
             return replace(node, bindings=bindings, body=checked(node.body, bindings[-1][0] if bindings else last))
         if timer.action == "check":
+            if isinstance(node, ProviderResultExpr) and isinstance(node.prompt, ProviderSlashCommand):
+                if not node.agent_origins or node.prompt.command in context.value_env:
+                    _refuse(node, "expected a checker Agent and a bare command", "timing_command")
+                return node
             return monitor(node)
+        if timer.command and timer.command in context.value_env:
+            _refuse(node, "expected a bare command", "timing_command")
         if not isinstance(node, LiteralExpr) and not (isinstance(node, NameExpr) and node.name == last):
             _refuse(node, "steering requires a local checked focus", "timing_steer")
         return node

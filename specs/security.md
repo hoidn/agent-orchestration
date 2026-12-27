@@ -646,6 +646,23 @@ authority comes from the checked timer and the same open native target,
 independent of operator chat and lead exposure. Generated text cannot
 select a different destination or change the target's permissions.
 
+A Codex skill checker uses only the explicitly selected
+`.agents/skills/<name>/SKILL.md` under the trusted invocation workspace.
+The writer opens each component without following links and accepts a
+single-link regular UTF-8 file up to 64 KiB with matching name and
+description-only metadata. The provider must confirm a unique enabled
+local entry without plugins or tool dependencies. The managed channel
+uses a read-only sandbox, disabled approvals, hooks, plugins and MCP,
+no execution environments, no dynamic tools and the same Landlock
+socket scope. The skill body is private native history. Only its digest
+enters the checker input evidence. The host and checkout remain trusted.
+
+Skill arguments are printable, trimmed UTF-8 strings of at most 8192
+bytes. Slash, dollar, control characters and line breaks are refused.
+Arguments cannot choose a command, registration root or target. A
+separately qualified native steer must preserve both fields and the
+exact turn. The Codex adapter permits only plain text steering.
+
 Provider adapter callbacks use the writer's bound turn channel. External question text carries no authority to
 choose a sender, bind another turn or access the owner's command ingress. Scoped selection keys identify one
 attempt granted to the nearest lead scope. The scoped Pi tool returns a proposal without a socket, file access or

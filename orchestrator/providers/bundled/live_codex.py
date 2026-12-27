@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass
+from hashlib import sha256
+import re
+import stat
 import json
 import os
 from pathlib import Path
@@ -15,6 +19,46 @@ from uuid import UUID
 
 class AppServerError(ValueError):
     pass
+
+
+def skill_name(command):
+    if not isinstance(command, str) or not re.fullmatch(r"/skill:[A-Za-z0-9_][A-Za-z0-9_-]{0,62}", command):
+        raise AppServerError("unsupported checker skill token")
+    name = command.removeprefix("/skill:")
+    if name.upper() in {"PATH", "HOME", "USER", "SHELL", "PWD", "TMPDIR", "TEMP", "TMP", "LANG", "TERM", "XDG_CONFIG_HOME"}:
+        raise AppServerError("reserved checker skill token")
+    return name
+
+
+def safe_skill_argument(argument):
+    return (isinstance(argument, str) and argument.isprintable() and len(argument.encode()) <= 8192
+            and "$" not in argument and "/" not in argument and argument == argument.strip())
+
+
+def skill_file(workspace, command):
+    """Read only the declared skill beneath a trusted workspace, without following links."""
+    name = skill_name(command)
+    path = Path(workspace) / ".agents" / "skills" / name / "SKILL.md"
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with ExitStack() as stack:
+        parent = None
+        for component in (workspace, ".agents", "skills", name):
+            parent = os.open(component, flags | os.O_DIRECTORY, dir_fd=parent)
+            stack.callback(os.close, parent)
+        fd = os.open("SKILL.md", flags, dir_fd=parent)
+        stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= 65536:
+            raise AppServerError("checker skill must be a bounded regular file")
+        data = os.read(fd, 65537)
+    if len(data) != info.st_size or b"\x00" in data:
+        raise AppServerError("checker skill file changed or contains invalid bytes")
+    body = data.decode("utf-8")
+    header, sep, instructions = body.partition("\n---\n")
+    if (not sep or not instructions.strip()
+            or not re.fullmatch(rf"---\nname: {re.escape(name)}\ndescription: [^\r\n]+", header)):
+        raise AppServerError("checker skill requires a matching name and description only")
+    return path, body, "sha256:" + sha256(data).hexdigest()
 
 
 class AppServerConflict(AppServerError):
@@ -57,6 +101,8 @@ def _bridge_command(executable, policy, request, *, managed):
     argv.extend([str(Path(__file__).resolve()), executable])
     if managed:
         argv.extend(["--managed", f"--model={policy.model}", f"--effort={policy.effort}"])
+        if request.skill_command is not None:
+            argv.extend(["--checker", request.skill_command, "--skill-digest", request.skill_digest])
     else:
         argv.extend(["--model", policy.model, "--effort", policy.effort])
     argv.extend(["--key", request.request_key, "--sandbox", "read-only" if managed else "danger-full-access"])
@@ -261,6 +307,11 @@ class _Turn:
         if not self.started or self.complete or self.final is not None:
             raise AppServerError("Codex app-server item outside the unsettled turn")
         kind, item_id = _string(item.get("type")), _identity(item.get("id"))
+        if hasattr(self, "checker_prompt"):
+            if kind not in {"userMessage", "agentMessage", "reasoning"}:
+                raise AppServerConflict("checker received unexpected tool activity")
+            if kind == "userMessage" and plain_user_text(item.get("content")) != self.checker_prompt:
+                raise AppServerConflict("checker user input differs from the authorized mention")
         if method == "item/completed":
             if item_id in self.item_ids:
                 raise AppServerError("duplicate completed Codex app-server item")
@@ -306,8 +357,11 @@ def _open_thread(rpc, args):
     config = _managed_thread_config(rpc, cwd, args.effort) if managed else {"model_reasoning_effort": args.effort}
     settings = {"model": args.model, "modelProvider": "openai", "cwd": cwd, "sandbox": args.sandbox,
                 "approvalPolicy": "never", "config": config}
+    checker = getattr(args, "checker", None)
+    if checker:
+        _register_skill(rpc, cwd, args)
     if args.thread is None:
-        tools = {"dynamicTools": [QUESTION_TOOL], "selectedCapabilityRoots": [], "environments": []} if managed else {}
+        tools = {"dynamicTools": [] if checker else [QUESTION_TOOL], "selectedCapabilityRoots": [], "environments": []} if managed else {}
         rpc.send("thread/start", {**settings, "ephemeral": False, "allowProviderModelFallback": False, **tools},
                  request_id=2)
     else:
@@ -320,6 +374,27 @@ def _open_thread(rpc, args):
     if args.thread is not None and thread_id != args.thread:
         raise AppServerError("Codex app-server resumed another thread")
     return thread_id
+
+
+def _register_skill(rpc, cwd, args):
+    path, _, digest = skill_file(cwd, args.checker)
+    if digest != args.skill_digest:
+        raise AppServerError("checker skill changed before registration")
+    rpc.send("skills/extraRoots/set", {"extraRoots": [str(path.parent.parent)]}, request_id=4)
+    rpc.response(4)
+    rpc.send("skills/list", {"cwds": [cwd], "forceReload": True}, request_id=5)
+    result, _ = rpc.response(5)
+    rows = result["data"]
+    if len(rows) != 1 or rows[0]["cwd"] != cwd or rows[0].get("errors") != []:
+        raise AppServerError("checker skill catalog was incomplete")
+    name = skill_name(args.checker)
+    matches = [row for row in rows[0]["skills"] if row["name"] == name or row["path"] == str(path)]
+    if len(matches) != 1:
+        raise AppServerError("checker skill catalog was ambiguous")
+    skill = matches[0]
+    if (skill["name"] != name or skill["path"] != str(path) or skill["enabled"] is not True
+            or skill.get("pluginId") is not None or skill.get("dependencies") not in (None, {"tools": []})):
+        raise AppServerError("checker skill catalog did not confirm the confined resource")
 
 
 def _managed_thread_config(rpc, cwd, effort):
@@ -347,15 +422,31 @@ def _verify_thread_policy(result, settings):
         raise AppServerError("Codex read-only app-server unexpectedly permits network access")
 
 
+def _checker_input(args, value):
+    if (set(value) != {"command", "argument"} or value["command"] != args.checker
+            or not safe_skill_argument(value["argument"])
+            or skill_file(os.getcwd(), args.checker)[2] != args.skill_digest):
+        raise AppServerError("checker input differs from the registered skill")
+    argument = value["argument"]
+    return "$" + skill_name(args.checker) + (" " + argument if argument else "")
+
+
 def _turn(rpc, args, thread_id):
     _emit("thread.started", thread_id=thread_id)
     # EOF without this frame means the coordinator never authorized the append.
-    prompt = _string(json.load(sys.stdin))
+    prompt = json.load(sys.stdin)
+    settings = {}
+    if getattr(args, "checker", None):
+        prompt = _checker_input(args, _object(json.loads(_string(prompt), object_pairs_hook=_unique_object)))
+        settings["environments"] = []
     rpc.send("turn/start", {"threadId": thread_id, "clientUserMessageId": args.key, "model": args.model,
-                            "effort": args.effort, "input": [{"type": "text", "text": prompt}]}, request_id=3)
+                            "effort": args.effort, "input": [{"type": "text", "text": _string(prompt)}],
+                            **settings}, request_id=3)
     result, notices = rpc.response(3)
     turn = _Turn(thread_id, _identity(_object(result.get("turn")).get("id")), args.key,
                  resumed=args.thread is not None)
+    if settings:
+        turn.checker_prompt = prompt
     for method, row in notices:
         turn.observe(method, row)
     if turn.complete:
@@ -740,7 +831,7 @@ def _run(args):
         try:
             rpc = (ManagedAppServer if args.managed else CodexAppServer)(process)
             thread_id = _open_thread(rpc, args)
-            turn = (_managed_turn if args.managed else _turn)(rpc, args, thread_id)
+            turn = (_managed_turn if args.managed and not args.checker else _turn)(rpc, args, thread_id)
             if process.wait() != 0:
                 raise AppServerError("Codex app-server exited unsuccessfully")
             turn.finish()
@@ -763,8 +854,13 @@ def main():
     parser.add_argument("--thread")
     parser.add_argument("--disable-probe-features", action="store_true")
     parser.add_argument("--managed", action="store_true")
+    parser.add_argument("--checker")
+    parser.add_argument("--skill-digest")
     try:
-        _run(parser.parse_args())
+        args = parser.parse_args()
+        if bool(args.checker) != bool(args.skill_digest) or (args.checker and not args.managed):
+            raise AppServerError("checker requires a managed profile and pinned resource")
+        _run(args)
     except AppServerConflict:
         return 1
     except (KeyError, OSError, TypeError, ValueError, RecursionError) as exc:

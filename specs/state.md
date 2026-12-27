@@ -2483,6 +2483,23 @@ value. The same check applies to a late monitor commit in a cancelled visit.
 It requires only journal evidence. Earlier predicate commits without the
 field remain valid when their digest matches the canonical Boolean.
 
+A skill checker uses `agent_turn_receipt.v2` and the keyed String proof.
+The checked declaration binds the static command. The prompt input binds
+the token and argument as separate JSON fields. The `live_skill` input
+part pins the SHA-256 digest of the selected file, and `live_profile` and
+`visit_snapshot` bind the checker profile and visit. Every continuation
+must retain that digest. The writer verifies the exact native successor,
+the user key and input, a distinct body message in that turn and the
+terminal reply before commit. Recovery of a pending checker must prove
+the same facts. A missing receipt after input preparation leaves the turn
+unresolved. Completed results replay from the journal without the file
+or the native store.
+
+A command steer adds `command` to the periodic proposal and keeps the
+argument in `payload`. The reducer requires the checked timer command,
+the ready visit String, exact target and visit nonce. An acknowledgement
+must bind the native turn, client action key, command and argument.
+
 For `when-ready`, the first three records use the checked snapshot site
 and concrete predicate identity. Only a nonfinal false or missing
 decision includes a deadline with `boot`, `anchor_ms` and `interval_ms`.

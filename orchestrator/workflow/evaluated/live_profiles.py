@@ -88,6 +88,9 @@ class PiRestricted:
 
 def terminal_input(resolved, profile, marker):
     """Pin the actual restricted prompt and its result carriage at start."""
+    if profile == RestrictedProfile.CODEX_SKILL_V1:
+        parts = {**resolved.input_parts, "live_profile": "sha256:" + sha256(profile.encode()).hexdigest()}
+        return replace(resolved, input_parts=parts, restricted_profile=profile)
     provider = provider_terminal_input(resolved.provider, resolved.provider_node, profile, marker)
     return replace(resolved, provider=provider, input_parts={**resolved.input_parts, **provider.input_parts},
                    restricted_profile=profile)
@@ -116,9 +119,10 @@ class IntegratedManagedAdapter:
     def __init__(self, *, codex_capabilities=None):
         from .live_codex import CAPABILITIES
         self.pi = PiRestricted()
+        self.skills = {}
         self.codex_capabilities = CAPABILITIES if codex_capabilities is None else CAPABILITIES & codex_capabilities
 
-    def preflight_program(self, program, classes):
+    def preflight_program(self, program, classes, *, workspace=None):
         from .machine import _ScopeAllocations, site_nodes
 
         sites = site_nodes(program)
@@ -130,8 +134,13 @@ class IntegratedManagedAdapter:
             if timer.target:
                 target = sites[timer.target]
                 providers = (target["provider"],) if target["class"] == "provider" else target["origins"]
-                if "steer" not in self.codex_capabilities or any(self._is_pi(name) for name in providers):
+                if timer.command:
+                    if not self.supports_skill_steer(target, timer.command):
+                        raise _PreflightRefusal("live_profile_unsupported", "native skill steering is unavailable")
+                elif "steer" not in self.codex_capabilities or any(self._is_pi(name) for name in providers):
                     raise _PreflightRefusal("live_profile_unsupported", "timer target requires exact-turn steering")
+            if timer.checker:
+                self._preflight_skill(sites[timer.checker], workspace)
         turns = _ScopeAllocations(program).turns
         managed_agents = allocations.copy()
         for identity, node in sites.items():
@@ -143,7 +152,32 @@ class IntegratedManagedAdapter:
             if not {"model", "effort"} <= sites[identity]["policy"].keys():
                 raise _PreflightRefusal("live_profile_unsupported", "managed agents require explicit model and effort")
 
+    def supports_skill_start(self, node):
+        return all(name in {"codex", "codex_metered"} for name in node["origins"])
+
+    def supports_skill_steer(self, target, command):
+        return False
+
+    def _preflight_skill(self, node, workspace):
+        from orchestrator.providers.bundled.live_codex import safe_skill_argument, skill_file
+
+        if not self.supports_skill_start(node):
+            raise _PreflightRefusal("live_profile_unsupported", "native checker skill starts are unavailable")
+        for name in node["origins"]:
+            self.pi._require_provider(name, RestrictedProfile.CODEX_SKILL_V1)
+        command = node["prompt"]["slash_command"]
+        if node["inputs"]:
+            argument = node["inputs"][0][2]
+            if argument["k"] == "lit" and not safe_skill_argument(argument["v"]):
+                raise _PreflightRefusal("live_profile_unsupported", "unsafe checker skill argument")
+        try:
+            self.skills[command] = skill_file(workspace, command)[2]
+        except (OSError, ValueError, TypeError) as exc:
+            raise _PreflightRefusal("live_profile_unsupported", "checker requires a confined local skill") from exc
+
     def _preflight_site(self, identity, node, managed, allocations):
+        if node.get("timing_role") == "monitor" and "slash_command" in node["prompt"]:
+            return
         if node.get("timing_role") in {"predicate", "monitor"}:
             self.pi._require_checked_result(node)
             for name in node["origins"]:
@@ -162,6 +196,12 @@ class IntegratedManagedAdapter:
                 self.pi._require_checked_result(node)
 
     def preflight(self, *, node, resolved):
+        if node.get("timing_role") == "monitor" and "slash_command" in node["prompt"]:
+            self.pi._require_provider(resolved.agent.provider, RestrictedProfile.CODEX_SKILL_V1)
+            self._require_codex_policy(resolved.provider.policy)
+            if not self.supports_skill_start(node) or self.skills.get(node["prompt"]["slash_command"]) != resolved.input_parts.get("live_skill"):
+                raise _PreflightRefusal("live_profile_unsupported", "checker skill changed after preflight")
+            return
         if node["class"] == "lead_scope" or (node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider)):
             self.pi.preflight(node=node, resolved=resolved)
             return
@@ -190,6 +230,8 @@ class IntegratedManagedAdapter:
             raise _PreflightRefusal("live_profile_unsupported", "managed Codex requires explicit model and effort on a checked call")
 
     def checked_profile(self, node, resolved, *, restricted):
+        if node.get("timing_role") == "monitor" and "slash_command" in node["prompt"] and not restricted:
+            return RestrictedProfile.CODEX_SKILL_V1.value
         if node.get("timing_role") in {"predicate", "monitor"} and not self._is_pi(resolved.agent.provider):
             raise _PreflightRefusal("live_profile_unsupported", "timing requires the tool-free Pi profile")
         if node.get("timing_role") in {"predicate", "monitor"} and restricted:
@@ -216,6 +258,10 @@ class IntegratedManagedAdapter:
 
         if attempt.confined is not None:
             raise ConfinedDispatchRefusal(EFFECT_UNSUPPORTED)
+        if channel.profile == RestrictedProfile.CODEX_SKILL_V1:
+            outcome = perform_external(attempt)
+            channel.register(1, outcome.agent_turn[0].position.turn_id)
+            return outcome
         if channel.profile != RestrictedProfile.CODEX_MANAGED_V1:
             outcome = self.pi.perform(attempt, channel)
             if outcome.steering_proposals and not attempt.recovered:

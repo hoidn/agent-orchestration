@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
 from typing import Any
 
 from orchestrator.contracts.prompt_contract import (
@@ -258,6 +259,9 @@ def assemble_provider_prompt_with_cut(
         raise ValueError("native provider commands require slash/1 delivery")
     if "slash_command" in prompt_data:
         argument = input_values[0] if input_values else ""
+        if checked_node.get("timing_role") == "monitor":
+            payload = {"command": prompt_data["slash_command"], "argument": argument}
+            return _cut(json.dumps(payload, ensure_ascii=False).encode("utf-8"), b"")
         line = prompt_data["slash_command"] + (" " + argument if argument else "")
         return _cut(line.encode("utf-8"), b"")
     fill_rows = prompt_data.get("fills", ())

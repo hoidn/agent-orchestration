@@ -64,6 +64,7 @@ class ResolvedTurn:
     delivery_name: str
     pending: Any = None         # PendingTurn | None (Task 11), set with dataclasses.replace
     restricted_profile: str | None = None
+    skill_root: Path | None = None
 
 
 def update_receipt(attempt_files, **changes) -> Receipt:
@@ -156,7 +157,10 @@ def provider_view(node, agent: AgentBinding) -> dict:
 
     Its `policy` stays the turn's own (`timeout_sec` operands only); model/effort join the resolved policy.
     """
-    return {**{k: v for k, v in node.items() if k not in {"agent", "origins"}}, "class": "provider", "provider": agent.provider}
+    view = {**{k: v for k, v in node.items() if k not in {"agent", "origins"}}, "class": "provider", "provider": agent.provider}
+    if node.get("timing_role") == "monitor" and "slash_command" in node["prompt"]:
+        view["result_mode"] = "text"
+    return view
 
 
 def _session_template(provider: str):
@@ -186,6 +190,9 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
         check_origins(node, agent)
         delivery = delivery_name
     view = provider_view(node, agent)
+    if "slash_command" in view["prompt"]:
+        from .prompts import SLASH_DELIVERY_NAME
+        delivery = SLASH_DELIVERY_NAME
     if node.get("timing_role") == "predicate":
         from .wait_evidence import split
         operands, _ = split(node, operands)
@@ -200,6 +207,8 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
     if node.get("timing_role") == "monitor":
         from .periodic import attach
         provider = attach(provider, snapshot, identity)
+        if "slash_command" in view["prompt"]:
+            provider = _skill_input(provider, workspace, launch_cwd, snapshot, identity, committed_offset)
     if observation is not None:
         from .providers import observer_reviewer_prompt
         prefix = "Observation (untrusted source evidence):\n" + observation.decode("utf-8") + "\n\n"
@@ -211,9 +220,30 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
                          "observation_prompt": "sha256:" + sha256(prompt.encode("utf-8")).hexdigest()})
     provider = replace(provider, policy=turn_policy(agent.policy, provider.policy))
     predecessor = predecessor_commit(snapshot, agent.identity, before_offset=committed_offset)
+    if predecessor is not None and "live_skill" in provider.input_parts:
+        if provider.input_parts["live_skill"] != predecessor.data["input_parts"].get("live_skill"):
+            raise AgentTurnError("live_profile_unsupported", "checker skill changed within its native session")
     continuation = None if predecessor is None else {"turn": predecessor.data["identity"], "proof": predecessor.data["proof"]}
     parts = {**provider.input_parts, "agent": canonical_sha256(agent.record()), "predecessor": canonical_sha256(continuation)}
-    return ResolvedTurn(agent, predecessor, provider, view, template, adapter, parts, delivery)
+    return ResolvedTurn(agent, predecessor, provider, view, template, adapter, parts, delivery,
+                        skill_root=workspace if "live_skill" in parts else None)
+
+
+def _skill_input(provider, workspace, launch_cwd, snapshot, identity, committed_offset):
+    from orchestrator.providers.bundled.live_codex import safe_skill_argument, skill_file
+
+    data = json.loads(provider.prompt)
+    if launch_cwd not in (None, workspace) or not safe_skill_argument(data["argument"]):
+        raise AgentTurnError("live_profile_unsupported", "unsafe checker workspace or argument")
+    saved = snapshot.active_commits.get(identity) if committed_offset is not None else snapshot.pending_starts.get(identity)
+    if saved is not None:
+        digest = saved.data["input_parts"]["live_skill"]
+    else:
+        try:
+            digest = skill_file(workspace, data["command"])[2]
+        except (OSError, ValueError) as exc:
+            raise AgentTurnError("live_profile_unsupported", "checker resource is unavailable") from exc
+    return replace(provider, input_parts={**provider.input_parts, "live_skill": digest})
 
 
 def turn_policy(allocation_policy, turn_policy_values) -> dict:
@@ -374,6 +404,9 @@ def perform_turn(attempt, *, views=None):
     _record_receipt(attempt, write_receipt, intent)
     mode = ProviderSessionMode.RESUME if locator else ProviderSessionMode.FRESH
     request = ProviderSessionRequest(mode=mode, session_id=locator, request_key=intent.request_key)
+    if resolved.restricted_profile == RestrictedProfile.CODEX_SKILL_V1:
+        request = replace(request, skill_command=resolved.provider_node["prompt"]["slash_command"],
+                          skill_digest=resolved.input_parts["live_skill"])
     handle = None if views is None else views.handle_for(resolved.agent.identity, attempt.identity, attempt.ordinal)
     try:
         execution = _launch(attempt, resolved, request, handle)
@@ -400,7 +433,7 @@ def _native_outcome(attempt, resolved, intent, execution, session_id, before):
         from .live_codex import verify_completion
         turn, raw = verify_completion(attempt, resolved, execution, before)
         return turn, raw, ()
-    if resolved.restricted_profile is not None:
+    if resolved.restricted_profile in {RestrictedProfile.PI_JSON_V1, RestrictedProfile.PI_SCOPED_LEAD_V1}:
         return _verify_restricted_completion(attempt, resolved, session_id, before, execution)
     if intent.request_key is not None:
         live_text = verified_final_text(execution)
@@ -483,7 +516,7 @@ def _verify_completion(attempt, resolved, session_id, before, *, live_text: str 
 
 def _verify_keyed_completion(attempt, resolved, session_id, path, before, live_text, live_turn_id):
     receipt = read_receipt(attempt.attempt_files)
-    facts = correlated_receipt_turn(receipt, resolved.adapter, path, before) if receipt.locator == session_id else None
+    facts = correlated_receipt_turn(receipt, resolved, path, before) if receipt.locator == session_id else None
     if facts is None:
         raise _unresolved(attempt, session_id, "native store does not bind the text to this request")
     turn, text = facts
@@ -493,13 +526,16 @@ def _verify_keyed_completion(attempt, resolved, session_id, path, before, live_t
     return facts
 
 
-def correlated_receipt_turn(receipt: Receipt, adapter, path, before):
+def correlated_receipt_turn(receipt: Receipt, resolved, path, before):
     """Read one request-qualified successor and its verbatim text."""
-    correlated = getattr(adapter, "correlated_turn", None)
+    correlated = getattr(resolved.adapter, "correlated_turn", None)
     if (correlated is None or receipt.schema != TEXT_RECEIPT_SCHEMA
             or not supports_correlated_turn(receipt.adapter)):
         return None
-    facts = correlated(path, after=before, generation=receipt.generation, request_key=receipt.request_key)
+    extra = {}
+    if resolved.restricted_profile == RestrictedProfile.CODEX_SKILL_V1:
+        extra["skill"] = (resolved.skill_root, json.loads(resolved.provider.prompt), resolved.input_parts["live_skill"])
+    facts = correlated(path, after=before, generation=receipt.generation, request_key=receipt.request_key, **extra)
     return facts if facts is not None and facts[0].session_id == receipt.locator else None
 
 
@@ -559,7 +595,7 @@ def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderP
     if exc.code == "provider_preparation_failed" and receipt.completion == "intent":
         return True
     profile = resolved.restricted_profile
-    if receipt.mode != "resume" or profile == RestrictedProfile.CODEX_MANAGED_V1:
+    if receipt.mode != "resume" or profile in {RestrictedProfile.CODEX_MANAGED_V1, RestrictedProfile.CODEX_SKILL_V1}:
         return False
     if quiesce(receipt) != "quiescent" or not _head_unchanged(resolved, receipt):
         return False

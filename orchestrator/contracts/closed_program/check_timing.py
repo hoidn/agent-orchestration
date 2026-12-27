@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from ..provider_slash import is_provider_slash_command
 from .node_walk import _ast_nodes, _value_nodes
 from .targets import CURRENT_TARGET_DSL_VERSION
 
@@ -24,15 +25,18 @@ def _read(node, name):
     return node.get("k") == "name" and node.get("n") == name
 
 
-def _turn(node, role):
+def _turn(node, role, *, checker=False):
     _require(node.get("k") == "perform" and node.get("class") == "agent_turn"
         and node.get("timing_role") == role and node.get("agent", {}).get("k") == "name"
         and node.get("result") == (_BOOL if role == "predicate" else _STRING),
         "invalid timing turn")
-    _require(node.get("inputs") == [] and node.get("dependencies") is None and node.get("policy") == {}
+    _require(node.get("dependencies") is None and node.get("policy") == {}
         and not {"observation", "expose"} & node.keys(), "invalid timing policy")
     prompt = node.get("prompt")
-    _require(isinstance(prompt, Mapping) and set(prompt) == {"template", "fills"}
+    if checker and isinstance(prompt, Mapping) and "slash_command" in prompt:
+        _require(is_provider_slash_command(prompt["slash_command"]), "invalid checker command")
+        return
+    _require(node.get("inputs") == [] and isinstance(prompt, Mapping) and set(prompt) == {"template", "fills"}
         and isinstance(prompt["fills"], list), "expected an inline checked prompt")
     for fill in prompt["fills"]:
         _require(fill.get("output_role") == "none" and fill.get("kind") != "doc",
@@ -169,8 +173,8 @@ def _spine(body, *, direct_source=False):
 
 def _check_visit(branch, action):
     effects, value = _spine(branch["body"])
-    for _, turn in effects:
-        _turn(turn, "monitor")
+    for index, (_, turn) in enumerate(effects):
+        _turn(turn, "monitor", checker=action == "check" and index == len(effects) - 1)
         _require(turn.get("timer_site") == branch["site"] and "show" not in turn, "invalid visit context")
     if action == "steer" and value.get("k") == "lit":
         _require(value.get("type") == _STRING, "expected plain text")
@@ -183,6 +187,9 @@ def check_timer(node: Mapping, siblings: Mapping) -> None:
     timer = node["timer"]
     fields = {"source", "interval_ms", "max_visits", "action", "visit_site", "action_site", "source_site"}
     action = timer.get("action")
+    if "command" in timer:
+        _require(action == "steer" and is_provider_slash_command(timer["command"]), "invalid steer command")
+        fields.add("command")
     _require(action in ("check", "steer") and set(timer) == fields | ({"source_turn"} if action == "steer" else set()),
         "invalid timer descriptor")
     _require(_positive(timer["interval_ms"]) and _positive(timer["max_visits"]), "invalid timer bounds")

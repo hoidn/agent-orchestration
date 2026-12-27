@@ -41,6 +41,7 @@ class AppServer:
         self.pending = set()
         self.steers = 0
         self.steer_reply = None
+        self.checker = False
 
     def open(self):
         initialize = read()
@@ -53,6 +54,9 @@ class AppServer:
             assert req["params"] == {"cwd": str(Path.cwd()), "includeLayers": False, "excludeOrigins": True}
             reply(req, {"config": config, "origins": {}})
             req = read()
+            if req["method"] == "skills/extraRoots/set":
+                self.checker = True
+                req = self.register_skill(req)
             assert req["params"]["config"] == {"model_reasoning_effort": "low",
                 "mcp_servers": {name: {"enabled": False} for name in config.get("mcp_servers", {})}}
         else:
@@ -66,15 +70,36 @@ class AppServer:
         self.resumed = req["method"] == "thread/resume"
         if req["method"] == "thread/start":
             assert settings["ephemeral"] is False and settings["allowProviderModelFallback"] is False
-            assert [tool["name"] for tool in settings["dynamicTools"]] == ["orc_ask"]
+            assert [tool["name"] for tool in settings["dynamicTools"]] == ([] if self.checker else ["orc_ask"])
             if "ambient_config" in self.plan:
                 assert settings["selectedCapabilityRoots"] == [] and settings["environments"] == []
             self.native("session_meta", id=self.thread)
         else:
             assert req["method"] == "thread/resume" and self.history.is_file()
-        request_log({"method": req["method"], "thread": self.thread})
+        request_log({"method": req["method"], "thread": self.thread, "skill_thread": self.checker})
         reply(req, {**settings, "thread": {"id": self.thread},
                     "sandbox": {"type": "readOnly", "networkAccess": False}})
+
+    def register_skill(self, req):
+        roots = req["params"]["extraRoots"]
+        assert roots == [str(Path.cwd() / ".agents/skills")]
+        assert all(flag in sys.argv for flag in ("hooks", "plugins", "shell_tool", "unified_exec"))
+        reply(req, {})
+        req = read()
+        assert req["method"] == "skills/list" and req["params"] == {"cwds": [str(Path.cwd())], "forceReload": True}
+        self.skill, = Path(roots[0]).glob("*/SKILL.md")
+        fault = self.plan.get("skill_fault")
+        selected = {"name": self.skill.parent.name, "path": str(self.skill), "enabled": fault != "disabled"}
+        if fault == "substitute":
+            selected["path"] = str(self.skill.parent / "other.md")
+        if fault == "plugin":
+            selected["pluginId"] = "untrusted"
+        if fault == "tools":
+            selected["dependencies"] = {"tools": [{"type": "shell"}]}
+        request_log({"method": "skills/list"})
+        reply(req, {"data": [{"cwd": str(Path.cwd()), "errors": [],
+                              "skills": [selected] * (2 if fault == "duplicate" else 1)}]})
+        return read()
 
     def native(self, kind, **payload):
         with self.history.open("a") as file:
@@ -110,11 +135,25 @@ class AppServer:
         if "ambient_config" in self.plan:
             assert start["environments"] == []
         prompt = start["input"][0]["text"]
-        request_log({"method": req["method"], "turn": self.turn, "key": start["clientUserMessageId"]})
+        log = {"method": req["method"], "turn": self.turn, "key": start["clientUserMessageId"]}
+        if self.checker:
+            assert start["environments"] == [] and len(start["input"]) == 1
+            name, _, argument = prompt.partition(" ")
+            assert name == "$" + self.skill.parent.name
+            log["skill"] = ["/skill:" + name[1:], argument]
+        request_log(log)
         self.event("task_started")
         reply(req, {"turn": {"id": self.turn, "status": "inProgress"}})
         self.notice("turn/started", turn={"id": self.turn, "status": "inProgress"})
         self.user(start["clientUserMessageId"], prompt)
+        if self.checker and self.plan.get("skill_fault") != "missing":
+            body = self.skill.read_text()
+            if self.plan.get("skill_fault") == "changed":
+                body += "changed"
+            content = f"<skill>\n<name>{self.skill.parent.name}</name>\n<path>{self.skill}</path>\n{body}\n</skill>"
+            self.native("response_item", type="message", id=str(uuid4()), role="user",
+                        content=[{"type": "input_text", "text": content}],
+                        internal_chat_message_metadata_passthrough={"turn_id": self.turn})
         for index, method in enumerate(self.plan.get("requests", []), start=1):
             self.ask(index, method)
 
@@ -193,7 +232,7 @@ class AppServer:
             "inputTokens": 12 * factor, "cachedInputTokens": 2 * factor, "outputTokens": 3 * factor}})
 
     def complete(self):
-        text = json.dumps(self.plan.get("result", "done"))
+        text = "checked" if self.checker else json.dumps(self.plan.get("result", "done"))
         final_id = str(uuid4())
         self.item({"type": "agentMessage", "id": final_id, "text": text, "phase": "final_answer"},
                   {"type": "AgentMessage", "id": final_id, "content": [{"type": "Text", "text": text}],
@@ -256,7 +295,8 @@ def main():
     try:
         server.open()
         server.start()
-        pause(plan)
+        if not server.checker:
+            pause(plan)
         while server.pending or server.steers < plan.get("steers", 0):
             message = read()
             (server.on_steer if "method" in message else server.on_reply)(message)
