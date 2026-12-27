@@ -142,6 +142,7 @@ class TypedProgram:
 
 def _workflow_io_reader_from_program(program, module):
     from orchestrator.workflow.evaluated.provider_io import WorkflowIOReader
+    from ..reader import active_source_trace
 
     path = program._io_source_paths.get(module)
     if path is None:
@@ -149,7 +150,7 @@ def _workflow_io_reader_from_program(program, module):
     imports = {alias: _workflow_io_reader_from_program(selected, selected.entry_module)
         for alias, selected in program.imported_programs.items()}
     return WorkflowIOReader(Path(path), MappingProxyType(imports),
-        MappingProxyType({}), program._io_source_paths)
+        MappingProxyType({}), program._io_source_paths, logical_source=active_source_trace() is not None)
 
 
 def local_definition_keys_for_module(

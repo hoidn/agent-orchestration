@@ -630,6 +630,7 @@ def _iter_compiled_import_entries(
     payload: object,
     *,
     manifest_path: Path,
+    source_read_trace: SourceReadTrace | None = None,
 ):
     """Validate shared manifest entry fields and yield binding/source/selection."""
 
@@ -698,9 +699,12 @@ def _iter_compiled_import_entries(
                     ),
                 )
             )
-        resolved_source_path = _resolve_manifest_relative_path(
-            manifest_path, raw_path
-        )
+        if source_read_trace is not None and source_read_trace.pinned is not None:
+            resolved_source_path = source_read_trace.edge(manifest_path, canonical_key)
+        else:
+            resolved_source_path = _resolve_manifest_relative_path(manifest_path, raw_path)
+            if source_read_trace is not None:
+                source_read_trace.edge(manifest_path, canonical_key, resolved_source_path)
         if resolved_source_path.suffix.lower() != ".orc":
             raise LispFrontendCompileError(
                 (
@@ -744,7 +748,7 @@ def _load_imported_workflow_bundle_manifest(
     )
     bindings: list[ImportedWorkflowBundleBinding] = []
     for canonical_key, resolved_bundle_path, requested_entry in _iter_compiled_import_entries(
-        payload, manifest_path=manifest_path
+        payload, manifest_path=manifest_path, source_read_trace=source_read_trace
     ):
         raw_entry = payload[canonical_key]
         raw_path = raw_entry["path"]

@@ -147,7 +147,7 @@ def _read_source(node, prompt, *, workspace, reader):
         raise ValueError("checked provider has no prompt source")
     if source_kind == "asset_file" and reader is None:
         raise ValueError("provider file read requires its checked reader")
-    assets = None if reader is None else WorkflowAssetResolver(reader.workflow_path)
+    assets = None if reader is None else WorkflowAssetResolver(reader.workflow_path, logical_source=reader.logical_source)
     # A declared source that cannot be read refuses before `started`: no launch, no attempt.
     text, digest, error = PromptComposer(
         workspace=Path(workspace), asset_resolver=assets

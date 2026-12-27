@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 import hashlib
+import os
 import re
 from pathlib import Path
 from types import MappingProxyType
@@ -68,14 +71,56 @@ class _SourceReadViews:
     parser_text: str
 
 
+# Type descriptor and macro helpers also run without a trace parameter.
+_active_trace: ContextVar[SourceReadTrace | None] = ContextVar("active_source_trace", default=None)
+
+
+def active_source_trace() -> SourceReadTrace | None:
+    return _active_trace.get()
+
+
+def source_path(path: Path, trace: SourceReadTrace | None = None) -> Path:
+    trace = trace or active_source_trace()
+    if trace is None or trace.pinned is None:
+        return resolve_path_preserving_fd(path)
+    logical = Path(os.path.abspath(path))
+    if logical not in trace.pinned:
+        raise OSError(f"source is outside the pinned graph: {logical}")
+    return logical
+
+
 class SourceReadTrace:
     """Ordered source-read collector with fail-closed revision consistency."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, pinned: Mapping[Path, bytes] | None = None,
+                 edges: tuple[tuple[Path, str, Path], ...] = ()) -> None:
+        self.pinned = pinned
+        self.expected_edges = {(parent, name): path for parent, name, path in edges}
+        self.edges: dict[tuple[Path, str], Path] = {}
+        self.roots: list[tuple[Path, ...]] = []
         self._records: list[SourceReadRecord] = []
         self._revisions_by_path: dict[Path, str] = {}
         self._raw_bytes_by_path: dict[Path, bytes] = {}
         self._module_graph_read_attempts: list[ModuleGraphReadAttempt] = []
+
+    @contextmanager
+    def scoped(self):
+        token = _active_trace.set(self)
+        try:
+            yield
+        finally:
+            _active_trace.reset(token)
+
+    def edge(self, parent: Path, name: str, selected: Path | None = None) -> Path:
+        key = parent, name
+        if self.pinned is not None:
+            selected = self.expected_edges.get(key)
+            if selected is None:
+                raise OSError(f"missing pinned import {name!r} from {parent}")
+            selected = source_path(selected, self)
+        if selected is None or self.edges.setdefault(key, selected) != selected:
+            raise OSError(f"inconsistent import {name!r} from {parent}")
+        return selected
 
     @property
     def records(self) -> tuple[SourceReadRecord, ...]:
@@ -133,7 +178,7 @@ class SourceReadTrace:
         self._module_graph_read_attempts.append(
             ModuleGraphReadAttempt(
                 attempt_id=attempt_id,
-                canonical_entry_path=resolve_path_preserving_fd(entry_path),
+                canonical_entry_path=source_path(entry_path, self),
                 started_at_ordinal=len(self._records),
                 completed_at_ordinal=None,
                 module_paths=None,
@@ -164,7 +209,7 @@ class SourceReadTrace:
             attempt,
             completed_at_ordinal=len(self._records),
             module_paths=tuple(
-                resolve_path_preserving_fd(path) for path in module_paths
+                source_path(path, self) for path in module_paths
             ),
         )
 
@@ -458,9 +503,13 @@ def _read_source_file_views(
 ) -> _SourceReadViews:
     """Read one exact source value and derive its strict and parser text views."""
 
-    canonical_path = resolve_path_preserving_fd(path)
+    source_read_trace = source_read_trace or active_source_trace()
+    canonical_path = source_path(path, source_read_trace)
     try:
-        raw_bytes = canonical_path.read_bytes()
+        if source_read_trace is not None and source_read_trace.pinned is not None:
+            raw_bytes = source_read_trace.pinned[canonical_path]
+        else:
+            raw_bytes = canonical_path.read_bytes()
     except FileNotFoundError:
         if source_read_trace is not None:
             source_read_trace._record(

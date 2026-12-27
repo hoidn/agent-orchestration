@@ -14,7 +14,7 @@ from orchestrator.workflow.type_descriptor import (
 )
 
 from .loop_state import carrier_metadata_for_type
-from .reader import SourceReadTrace, read_sexpr_file, read_sexpr_text
+from .reader import SourceReadTrace, active_source_trace, read_sexpr_file, read_sexpr_text
 from .syntax import build_syntax_module
 from .type_env import (
     FrontendTypeEnvironment,
@@ -81,6 +81,7 @@ def _module_export_info(
     *,
     source_read_trace: SourceReadTrace | None = None,
 ) -> tuple[str, frozenset[str]] | None:
+    source_read_trace = source_read_trace or active_source_trace()
     if source_read_trace is None:
         if source_path.startswith("<prelude:"):
             return None

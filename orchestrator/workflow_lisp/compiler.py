@@ -126,7 +126,7 @@ from .procedure_specialization import (
     discover_workflow_ref_specializations as _discover_workflow_ref_specializations_owner,
     procedure_catalog_with_specializations as _procedure_catalog_with_specializations_owner,
 )
-from .reader import SourceReadTrace, _read_source_file_views, read_sexpr_file
+from .reader import SourceReadTrace, _read_source_file_views, read_sexpr_file, source_path
 from .result_guidance import validate_module_result_guidance
 from .spans import SourcePosition, SourceSpan
 from .syntax import WorkflowLispSyntaxModule, SyntaxKeyword, SyntaxList, SyntaxNode, build_syntax_module, syntax_head_name, syntax_identifier, syntax_node_datum
@@ -342,12 +342,15 @@ def _effective_source_roots(
     ordered_roots = (entry_root, _builtin_stdlib_source_root(), *configured_roots)
     deduped_roots: list[Path] = []
     seen_roots: set[Path] = set()
+    pinned = source_read_trace is not None and source_read_trace.pinned is not None
     for root in ordered_roots:
-        resolved_root = resolve_path_preserving_fd(root)
+        resolved_root = root if pinned else resolve_path_preserving_fd(root)
         if resolved_root in seen_roots:
             continue
         seen_roots.add(resolved_root)
         deduped_roots.append(resolved_root)
+    if source_read_trace is not None:
+        source_read_trace.roots.append(tuple(deduped_roots))
     return tuple(deduped_roots)
 
 
@@ -3084,7 +3087,7 @@ def _reject_compiled_workflow_snapshot_conflicts(
         for path, revision in source_read_trace.revision_vector
     }
     for module_name, module_path in source_module_paths.items():
-        canonical_path = resolve_path_preserving_fd(module_path)
+        canonical_path = source_path(module_path, source_read_trace)
         source_digest = revisions_by_path.get(canonical_path)
         if source_digest is None:
             continue

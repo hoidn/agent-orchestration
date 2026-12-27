@@ -95,8 +95,13 @@ def _has_packaged_private_form_origin(head: SyntaxIdentifier) -> bool:
     if frame is None:
         return False
     try:
-        origin = Path(frame.definition_span.start.path).resolve()
+        from .reader import active_source_trace, source_path
+
+        origin = source_path(Path(frame.definition_span.start.path))
         stdlib_root = Path(__file__).resolve().parent / "stdlib_modules"
+        trace = active_source_trace()
+        if trace is not None and trace.pinned is not None:
+            return origin in {stdlib_root / owner for owner in owners}
         return origin in {(stdlib_root / owner).resolve() for owner in owners}
     except (OSError, RuntimeError, ValueError):
         return False

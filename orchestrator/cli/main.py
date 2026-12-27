@@ -382,6 +382,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Path to a Workflow Lisp .orc source file'
     )
     _add_run_options(run_parser)
+    run_parser.add_argument('--editable', action='store_true', help='Pin workflow source for live editing and resume')
     run_parser.add_argument('--join', action='store_true', help='Start an independent run and attach a navigator')
     _add_snapshots(run_parser)
     _add_frontend_flags(run_parser)

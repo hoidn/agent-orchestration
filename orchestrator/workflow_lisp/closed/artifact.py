@@ -11,7 +11,7 @@ from pathlib import Path
 from orchestrator._common.io_atomic import atomic_write_text
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes
 
-from ..build import FrontendBuildRequest
+from ..build import FrontendBuildRequest, FrontendConfigurationTraceSnapshot, FrontendSourceReadTraceSnapshot
 from ..build import _load_imported_workflow_bundle_manifest
 from ..build_manifest_io import (
     ConfigurationReadTrace,
@@ -27,7 +27,7 @@ from ..build_manifest_io import (
 from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
 from ..effects import EffectSummary
 from ..workflows import PromptExtern, ProviderExtern, Stage3CompileResult
-from ..reader import SourceReadTrace
+from ..reader import SourceReadTrace, active_source_trace
 from .build import Builder, build_closed_program
 from .effects import require_command_closures
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
@@ -53,6 +53,8 @@ class ClosedProgramBuildResult:
     typed_program: TypedProgram | None = field(default=None, compare=False, repr=False)
     stage3: Stage3CompileResult | None = field(default=None, compare=False, repr=False)
     builder: Builder | None = field(default=None, compare=False, repr=False)
+    source_read_trace: FrontendSourceReadTraceSnapshot | None = field(default=None, compare=False, repr=False)
+    configuration_trace: FrontendConfigurationTraceSnapshot | None = field(default=None, compare=False, repr=False)
 
 
 class ConfinedRunRefUnavailable(ValueError):
@@ -227,7 +229,8 @@ def _prepare_closed_program_bundle(
     from .target import refuse_retired_entry_target
 
     resolved = request
-    refuse_retired_entry_target(resolved.source_path, source_read_trace=source_read_trace)
+    trace = source_read_trace or SourceReadTrace()
+    refuse_retired_entry_target(resolved.source_path, source_read_trace=trace)
     configuration_trace = ConfigurationReadTrace()
     provider_externs = _load_string_mapping(
         resolved.provider_externs_path,
@@ -253,8 +256,8 @@ def _prepare_closed_program_bundle(
     programs_by_binding = _load_closed_imports(
         resolved,
         configuration_trace=configuration_trace,
+        source_read_trace=active_source_trace(),
     )
-    trace = source_read_trace or SourceReadTrace()
     try:
         typed, stage3 = compile_typed_program_with_result(
             resolved.source_path,
@@ -340,6 +343,8 @@ def _prepare_closed_program_bundle(
         typed_program=typed,
         stage3=stage3,
         builder=builder,
+        source_read_trace=FrontendSourceReadTraceSnapshot(trace.records, trace.revision_vector, trace.raw_bytes_by_path),
+        configuration_trace=FrontendConfigurationTraceSnapshot(configuration_trace.records, configuration_trace.revision_vector),
     )
 
 
@@ -349,7 +354,7 @@ def prepare_closed_program_bundle(
     source_read_trace: SourceReadTrace | None = None,
 ) -> ClosedProgramBuildResult:
     """Resolve once and prepare a checked program without cache publication."""
-    return _prepare_closed_program_bundle(_resolve_request(request), source_read_trace=source_read_trace)
+    return _prepare_closed_program_bundle(_resolve_request(request, source_read_trace), source_read_trace=source_read_trace)
 
 
 def build_closed_program_bundle(
@@ -358,7 +363,7 @@ def build_closed_program_bundle(
     source_read_trace: SourceReadTrace | None = None,
 ) -> ClosedProgramBuildResult:
     """Prepare, validate and atomically publish a closed-program artifact."""
-    resolved = _resolve_request(request)
+    resolved = _resolve_request(request, source_read_trace)
     built = _prepare_closed_program_bundle(resolved, source_read_trace=source_read_trace)
     built.artifact_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(built.artifact_path, built.program.artifact())
@@ -384,6 +389,7 @@ def _load_closed_imports(
     request: FrontendBuildRequest,
     *,
     configuration_trace: ConfigurationReadTrace,
+    source_read_trace: SourceReadTrace | None = None,
 ) -> dict[str, TypedProgram]:
     bindings = _load_imported_workflow_bundle_manifest(
         request.imported_workflow_bundles_path,
@@ -392,7 +398,7 @@ def _load_closed_imports(
         provider_externs_path=request.provider_externs_path,
         prompt_externs_path=request.prompt_externs_path,
         command_boundaries_path=request.command_boundaries_path,
-        source_read_trace=None,
+        source_read_trace=source_read_trace,
         configuration_read_trace=configuration_trace,
     )
     return {binding.canonical_key: binding.typed_program for binding in bindings}

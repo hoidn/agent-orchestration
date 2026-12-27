@@ -242,6 +242,10 @@ this locking rule does not retain workflow supervision or watchdog execution.
   - `orchestrate run <workflow.orc> [--context k=v ...] [--context-file path] [--input name=value ...] [--input-file path] [--clean-processed] [--archive-processed <dst>]`
     - `--dry-run` builds and binds an admitted evaluated entry without executing
       effects; retired targets refuse before publication.
+    - `--editable` pins the checked Lisp source graph for this run, independently
+      of `--join`. The run retains entry, imported module, standard library
+      and typed producer sources. An unpinnable source refuses before dispatch.
+      A dry run publishes no source revision.
     - `--join` starts the executor in a separate session and attaches a
       [navigator](#launching-and-joining-a-run).
   - `orchestrate resume <run_id>`
@@ -509,7 +513,7 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--chat | --no-chat | --join] [--snapshots DIR]
+  [--max-cost-usd USD] [--chat | --no-chat | --join] [--editable] [--snapshots DIR]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD] [--snapshots DIR]
   [--chat | --no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
@@ -1228,6 +1232,8 @@ authority, memo, attempts or views, in this order:
    id and the spelling of any present `resume_request`, `run_ref_root` and
    `result_root` (`memo_inconsistent`). A retired profile refuses with
    `workflow_execution_profile_retired`; any other pair is `memo_inconsistent`.
+   A header with `source_revision` refuses both forms of `--accept-changes`
+   with `resume_editable_acceptance` before planning.
 3. `resume_request` is present (`resume_request_missing`); a historical
    header without it stays readable and invalidatable.
 4. Not `--force-restart` (`evaluated_execution_unavailable`).
@@ -1245,8 +1251,16 @@ authority, memo, attempts or views, in this order:
 7. A fresh in-memory build from the recipe (source, ordered roots, entry and
    manifests resolved under the effective workspace; no build cache read or
    published): compile errors refuse. The run's current program is the header's, or the one named by the journal's last `rebased` record, the only records read here. `resume_program_changed` when the fresh digest differs and no plan token is given; the plan is then computed read-only and printed with the refusal, or the reason no plan can be shown. With `--accept-changes=TOKEN` the fresh program is the candidate of step 10; `resume_program_changed` when its entry, target, representation or bare interpreters do not fit the run; otherwise the plan is computed and its token compared at step 10.
-   Formatting and provenance-only changes build the same digest;
-   `workflow_checksum` is not compared.
+   For an editable run, verify the named source bundle and rebuild against
+   its exact bytes and recorded import choices. The source locators are
+   logical, so removing or replacing the checkout files does not redirect
+   the build or its prompt asset bases. The absolute workspace and build
+   recipe must match the launch. Reopen the manifests and check their
+   digests. Missing or corrupt source authority or changed configuration
+   refuses with `memo_inconsistent`. A different checked program refuses
+   with `resume_pinned_program_changed` before offline planning.
+   For ordinary runs, formatting and provenance-only changes build the
+   same digest and `workflow_checksum` is informational.
 8. Fresh inputs: the recipe's `input_file` is read anew, `input_overrides`
    applied and the result bound against the fresh program; binding errors
    refuse; `resume_inputs_changed` when the digest differs.

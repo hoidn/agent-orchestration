@@ -15,8 +15,8 @@ class AssetResolutionError(ValueError):
 class WorkflowAssetResolver:
     """Resolve source-relative assets against an authored workflow file."""
 
-    def __init__(self, workflow_path: Path):
-        resolved_workflow = resolve_path_preserving_fd(workflow_path)
+    def __init__(self, workflow_path: Path, *, logical_source: bool = False):
+        resolved_workflow = workflow_path if logical_source else resolve_path_preserving_fd(workflow_path)
         self.workflow_path = resolved_workflow
         self.source_root = resolved_workflow.parent
 

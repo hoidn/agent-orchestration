@@ -14,6 +14,7 @@ class WorkflowIOReader:
     imports: Mapping[str, object] = field(default_factory=dict)
     workflows: Mapping[str, object] = field(default_factory=dict)
     source_paths: Mapping[str, Path] = field(default_factory=dict)
+    logical_source: bool = False
 
     def select(self, target, module):
         bundle = self.imports.get(target) or self.workflows.get(target)

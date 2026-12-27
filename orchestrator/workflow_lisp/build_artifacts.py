@@ -6,8 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from orchestrator._common.safe_tree import resolve_path_preserving_fd
-from .reader import SourceReadRecord
+from .reader import SourceReadRecord, source_path
 
 if TYPE_CHECKING:
     from .compiler import LinkedStage3CompileResult
@@ -57,7 +56,7 @@ def _source_file_digests_for_modules(
 
     source_file_digests: dict[str, str] = {}
     for module_name, module_path in sorted(module_paths.items()):
-        revision = revisions_by_path.get(resolve_path_preserving_fd(module_path))
+        revision = revisions_by_path.get(source_path(module_path))
         if revision is None:
             raise ValueError(
                 f"source read trace is missing compiled module `{module_name}`"
