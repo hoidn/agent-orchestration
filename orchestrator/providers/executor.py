@@ -687,7 +687,7 @@ class ProviderExecutor:
         env_unset = tuple(provider.env_unset)
         if slash_adapter is not None:
             command, stdin_prompt = slash_adapter.prepare_slash(
-                metadata_mode, command, slash_command, slash_argument, prompt_content, prepared_provider_policy.model,
+                metadata_mode, command, slash_command, slash_argument, prompt_content, prepared_provider_policy,
             )
             env_unset += ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH",)
 

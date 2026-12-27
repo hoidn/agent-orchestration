@@ -14,6 +14,7 @@ from ..types import (
     CallPolicyBinding,
     InputMode,
     InteractiveSessionSupport,
+    PreparedProviderPolicy,
     ProviderSessionMetadataMode,
     ProviderSessionSupport,
     ProviderTemplate,
@@ -57,16 +58,18 @@ def supports_slash_command(mode: str, command: str) -> bool:
 
 
 def prepare_slash(mode: str, command: list[str], slash: str, argument: str, prompt: str,
-                  model: str | None) -> tuple[list[str], str | None]:
+                  policy: PreparedProviderPolicy) -> tuple[list[str], str | None]:
     if mode != _TRANSPORTS["codex"][2]:
+        if policy.input_mode == InputMode.STDIN:
+            return command, prompt
         # Insert the native line after command-template escape processing.
         index = -1 if mode == _TRANSPORTS["agy"][2] else command.index("${PROMPT}")
         command[index] = prompt
         return command, None
     if slash == "/review":
-        assert model is not None  # All built-in Codex templates bind a prepared model.
+        assert policy.model is not None  # All built-in Codex templates bind a prepared model.
         # TOML basic strings accept JSON's escapes, and require DEL to be escaped too.
-        review_model = json.dumps(model, ensure_ascii=False).replace("\x7f", r"\u007f")
+        review_model = json.dumps(policy.model, ensure_ascii=False).replace("\x7f", r"\u007f")
         target = "-" if argument else "--uncommitted"
         return [*command[:2], "review", *command[2:], "--config", f"review_model={review_model}", target], argument or None
     mention = "$" + slash.removeprefix("/skill:")

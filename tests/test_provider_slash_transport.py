@@ -6,7 +6,7 @@ import pytest
 
 from orchestrator.providers import ProviderExecutor, ProviderParams, ProviderRegistry, ProviderTemplate
 from orchestrator.providers.registry import ProviderSessionRefusal
-from orchestrator.providers.types import OpenInput, ProviderSessionMode, ProviderSessionRequest
+from orchestrator.providers.types import InputMode, OpenInput, ProviderSessionMode, ProviderSessionRequest
 from tests.agent_session_shims import closed_path
 
 
@@ -75,13 +75,31 @@ def test_prepare_refuses_noncanonical_prompt(executor, prompt):
     assert error["type"] == "provider_slash_unsupported"
 
 
-@pytest.mark.parametrize("provider", ["agy", "claude_sonnet_summary_metered"])
-def test_print_metered_slash_is_one_literal_argv_value(executor, provider):
+@pytest.mark.parametrize(("provider", "input_mode"), [
+    ("agy", InputMode.ARGV),
+    ("agy_metered", InputMode.ARGV),
+    ("claude", InputMode.ARGV),
+    ("claude_metered", InputMode.ARGV),
+    ("claude_sonnet_summary", InputMode.ARGV),
+    ("claude_sonnet_summary_metered", InputMode.ARGV),
+    ("claude_haiku_summary", InputMode.ARGV),
+    ("claude_haiku_summary_metered", InputMode.ARGV),
+    ("claude_unrestricted_workspace", InputMode.STDIN),
+    ("claude_unrestricted_workspace_metered", InputMode.STDIN),
+])
+def test_print_metered_slash_preserves_its_literal_prompt_channel(executor, provider, input_mode):
     slash = "/plugin:skill"
     prompt = slash + "  --flag ${PROMPT}\nsecond line \x01{literal}"
-    invocation, error = prepare(executor, provider, slash, prompt)
+    invocation, error = prepare(executor, provider, slash, prompt,
+        provider_call_policy={"model": "my-model", "effort": "low"})
     assert error is None
-    assert invocation.command.count(prompt) == 1
+    assert invocation.input_mode == input_mode
+    if input_mode == InputMode.STDIN:
+        assert prompt not in invocation.command
+        assert invocation.prompt == prompt
+    else:
+        assert invocation.command.count(prompt) == 1
+        assert invocation.prompt is None
     assert "--flag" not in invocation.command
     assert invocation.command[invocation.command.index("--output-format") + 1] == "stream-json"
     assert invocation.prepared_prompt == prompt

@@ -5,7 +5,8 @@ from pathlib import Path
 
 from ..adapters import PI, ProviderAdapterIncomplete
 from ..registry import ProviderSessionRefusal, _fork_unsupported
-from ..types import CallPolicyBinding, InputMode, ProviderSessionMetadataMode, ProviderSessionSupport, ProviderTemplate
+from ..types import (CallPolicyBinding, InputMode, PreparedProviderPolicy, ProviderSessionMetadataMode,
+                     ProviderSessionSupport, ProviderTemplate)
 from .interactive import _PiReader
 from .store import PiNativeStore, pi_session_root
 from .transport import PiJsonAccumulator, frame_rpc_prompt, parse_pi_event
@@ -32,7 +33,7 @@ def supports_slash_command(_mode: str, command: str) -> bool:
 
 
 def prepare_slash(_mode: str, command: list[str], slash: str, _argument: str, prompt: str,
-                  _model: str | None) -> tuple[list[str], str | None]:
+                  _policy: PreparedProviderPolicy) -> tuple[list[str], str | None]:
     flag = "--no-skills" if slash.startswith("/skill:") else "--no-prompt-templates"
     index = command.index(flag, command.index("--no-session") + 1)
     return [*command[:index], *command[index + 1:]], prompt
