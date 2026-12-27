@@ -31,7 +31,7 @@ Paths use `F` for `orchestrator/workflow_lisp/`, `E` for `orchestrator/workflow/
 
 ### Task 1. Pin source at launch and rebuild independently
 
-**Files** — Create `E/live_source.py`, `tests/test_live_source.py`. Modify `F/{reader,modules,build_manifest_io,closed/artifact}.py`, `E/{authority,run_header}.py`, `C/{main,commands/evaluated}.py`, `specs/{cli,state}.md`.
+**Files** — Create `E/live_source.py`, `tests/test_live_source.py`. Modify `F/{reader,modules,build,build_manifest_io,build_artifacts,compiler,closed/artifact,closed/target}.py`, `E/{authority,providers,run_header}.py`, `C/{main,commands/evaluated}.py`, `specs/{cli,state}.md`.
 
 **Interfaces** — In `live_source.py` add `rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgramBuildResult` using `prepare_closed_program_bundle`.
 
@@ -52,7 +52,7 @@ assert bare_accept.returncode == token_accept.returncode == 2
 
 ### Task 2. Build and verify the edit origin index
 
-**Files** — Create `tests/test_workflow_lisp_edit_origins.py`. Modify `F/{reader,functions,source_sites}.py` and `E/live_source.py`. Inspect `F/{syntax,macros,compiler,prompts,procedure_specialization,wcc/model,wcc/elaborate,wcc/anf,closed/build,closed/effects,closed/command_templates}.py` for the propagation points below.
+**Files** — Create `tests/test_workflow_lisp_edit_origins.py`. Modify `F/{reader,functions,source_sites,closed/frontend,closed/build}.py` and `E/live_source.py`. Inspect `F/{syntax,macros,compiler,prompts,procedure_specialization,wcc/model,wcc/elaborate,wcc/anf,closed/effects,closed/command_templates}.py` for the propagation points below.
 
 **Interfaces** — Add `build_edit_origin_index(result: ClosedProgramBuildResult, *, root: Path, files: Sequence[Path]) -> EditOriginIndex` beside `build_manifest` in `source_sites.py`. `live_source.py` supplies the pinned inputs and binds the result to its revision. Each row identifies one authored occurrence by revision, logical file and digest, authored owner, form path and exact half-open byte range. It records zero or more checked uses. Executable uses carry actual closed owners and site labels. Pure and elided uses have no executable label.
 
@@ -118,10 +118,11 @@ with pytest.raises(ValueError):
 
 ### Task 5. Hold dispatch and prove full reuse
 
-**Files** — Create `E/live_edit.py`, `tests/test_live_edit.py`. Modify `E/{live_control,parallel,runtime}.py`, `C/commands/live_edit.py`, `specs/observability.md`.
+**Files** — Create `E/live_edit.py`, `tests/test_live_edit.py`. Modify `E/{live_control,live_interaction,live_sessions,parallel,runtime,rebase,replay,machine}.py`, `C/commands/live_edit.py`, `specs/observability.md`.
 
 **Interfaces** — Extend L1's `submit(run_root: Path, command: Control) -> Decision` with hold, cancel and confirm. Add `require_reuse(plan: Plan) -> None` in `E/live_edit.py`.
 
+- [ ] Move a completed, effect-free lead scope across a committed effect. Also change a captured allocation or the order of nested scopes. Strict replay must preserve each binding and the positions of its entry and exit in the committed prefix. An unchanged ordinary call sequence alone cannot establish reuse.
 - [ ] In `test_shared_helper` select iteration four, change a helper used in iteration one and exercise another closed owner of the same source. Verify refusal keeps the prior source and program active and preserves the committed result. Compare a future-only literal. Exercise the protected C8, C10 and agent guards. In `test_hold` race sibling progress, two clients and expiry under virtual time.
 
 ```python
@@ -141,7 +142,7 @@ assert expired_at - preview_at == 60
 
 ### Task 6. Publish once and recover through replay
 
-**Files** — Modify `E/{live_edit,rebase,authority,memo_reducer_lineage,runtime,views}.py`, `C/commands/{evaluated,live_edit}.py`, `tests/test_{live_edit,workflow_evaluated_edit_resume_kills}.py`, `specs/state.md`, `docs/{runtime_execution_lifecycle,capability_status_matrix}.md`.
+**Files** — Modify `E/{live_edit,rebase,authority,memo_reducer_lineage,memo_reducer_live,live_interaction,live_control,live_sessions,replay,parallel,runtime,views}.py`, `C/commands/{evaluated,live_edit}.py`, `tests/test_{live_edit,workflow_evaluated_edit_resume_kills}.py`, `specs/state.md`, `docs/{runtime_execution_lifecycle,capability_status_matrix}.md`.
 
 **Interfaces** — Extend `accept_plan` with keyword `source_bundle: SourceBundle | None = None` and retain its `RunAuthority` result.
 
@@ -156,6 +157,7 @@ assert serial_digest == expected_digest and checkout == original
 - [ ] Run `pytest -q tests/test_live_edit.py -k apply_once`. Expect missing publication.
 - [ ] Recheck Task 5 against the recomputed plan inside `accept_plan`. Publish verified immutable bundle and program before one synchronized `rebased` row with `parent_source_revision` and `source_revision`. Check uninterrupted ancestry from header through every switch, preserving legacy shapes. Reload authority and view, discard frames and resume through checked root replay. Stop dispatch on uncertain sync or view failure and report `change_in_force`.
 - [ ] Apply two successive edits with the same idle lead. Rebuild historical turns via `program_at` and rotate live selections. Check `assert old_turns_readable and not stale_input_accepted and lead_predecessor == before_switch`.
+- [ ] Switch twice in one open lead scope, including a return to an earlier semantic digest. Require a single entry and close, one history of service ordinals, preserved turn identities at their original reservations and fresh human authority at each switch. A stale command with the correct predecessor must still fail.
 - [ ] Extend kill gates through source publication and W1–W5. Require the previous program and source revision before a complete record, referenced artifacts afterwards, ignored orphan artifacts and index companions, refused broken ancestry and unchanged launch counts after recovery. Rebuild a deleted index companion from the recovered pair. Document opt-in, limits and demonstrated scope.
 - [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_{edit_resume_kills,lineage_readers}.py` to pass.
 - [ ] If L3 Task 4 is present, include the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) in this batch.

@@ -100,7 +100,7 @@ passed 388 tests. The ten-percent suite passed with 3,001 passed and
 
 ### Task 3. Join through the writer and close alternate routes
 
-**Files** — Create `C/commands/join.py` and `tests/test_live_join.py`. Modify `C/main.py`, `E/live_sessions.py`, `E/providers.py`, `E/operator_messages.py`, `D/{run_page,commands,server,terminal}.py`, `specs/cli.md` and `specs/security.md`.
+**Files** — Create `C/commands/join.py` and `tests/test_live_join.py`. Modify `C/main.py`, `E/{live_sessions,live_control,providers,operator_messages,views}.py`, `D/{run_page,commands,server,terminal,projection,models}.py`, `specs/cli.md` and `specs/security.md`.
 
 **Interfaces** — `join_command(args: Namespace) -> int` consumes Task 1 and L1's `E/live_control.py` operation `submit(run_root: Path, command: Control) -> Decision`.
 
@@ -117,12 +117,12 @@ assert not posted_messages and not launched_terminals
 - [ ] Register `join RUN [--state-dir DIR] [--select KEY]` for terminals only. Open the navigator or exact node without starting work. Show bounded activity, sensitive-output warnings, exchanges, routes, request deadlines, delivery and action exclusions at one frontier. Escape terminal controls and HTML. Render a shell-quoted join command without credentials or native locators.
 - [ ] Require current launch policy, adapter support and same-owner socket authentication. Join an invocation that used `--no-chat` and require `assert can_inspect and not can_write`. Recheck on resume. Submit exact-turn steers and explicit request answers. Bind revision, site, activation, attempt, generation, native turn and applicable request or tick. Keep approvals and durable input on their existing paths.
 - [ ] Show unopened, busy and idle leads. Enable serialized conversation after the first program commit. L1 checks scope, generation and expected predecessor again after higher-priority questions. Preserve normal costs and tool restrictions. On refusal retain focus and offer refresh. On writer loss allow inspection only.
-- [ ] Suppress managed legacy message queues, continuation links, direct POST and terminal attachment. Test advanced predecessors, closed scopes, unknown delivery after reconnect and unchanged replay. Expect `pytest -q tests/test_live_join.py tests/test_operator_messages.py tests/test_dashboard_{chat_tab,write_path,terminal}.py` to pass.
+- [ ] Suppress managed legacy message queues, continuation links, direct POST and terminal attachment. Test advanced predecessors, closed scopes, unknown delivery after reconnect and unchanged replay. Verify that JSON and Markdown reports have no writable attachment commands for managed turns. Check ordinary chat still works. Expect `pytest -q tests/test_live_join.py tests/test_operator_messages.py tests/test_dashboard_{chat_tab,write_path,terminal}.py` to pass.
 - [ ] Commit `feat: join exact occurrences through the interaction writer`.
 
 ### Task 4. Separate terminal and executor lifetimes
 
-**Files** — Modify `C/main.py`, `C/commands/{join,evaluated}.py`, `tests/test_live_join.py`, `specs/cli.md` and `docs/workflow_monitoring.md`.
+**Files** — Modify `C/main.py`, `C/commands/{join,evaluated,run}.py`, `E/authority.py`, `tests/test_live_join.py`, `specs/cli.md` and `docs/workflow_monitoring.md`.
 
 **Interfaces** — Add `launch_joined(args: Namespace) -> int` in `join.py`, calling the ordinary run path in a child.
 
@@ -144,7 +144,7 @@ assert project(run).status == "completed"
 
 ### Task 5. Qualify optional adapter actions separately
 
-**Files** — Modify `orchestrator/providers/{bundled,pi}/adapter.py`, `E/live_sessions.py`, `C/commands/join.py`, `specs/providers.md` and `docs/capability_status_matrix.md`. Create `tests/test_live_session_capabilities.py`.
+**Files** — Modify `orchestrator/providers/{bundled/adapter,pi/adapter,pi/store}.py`, `E/{live_sessions,live_control,live_routing,live_interaction,agent_turns,agent_turn_recovery,memo_reducer_agents}.py`, `C/commands/join.py`, `specs/{state,providers}.md` and `docs/capability_status_matrix.md`. Create `tests/test_live_session_capabilities.py`.
 
 **Interfaces** — `native_actions(node: Node) -> frozenset[str]` in `E/live_sessions.py` returns independently evidenced actions.
 
@@ -159,6 +159,7 @@ assert buffered_after_revocation == []
 
 - [ ] Run `pytest -q tests/test_live_session_capabilities.py`. Expect missing capability checks.
 - [ ] Require verified attempt and turn for viewing. Require observable boundaries and exclusive writer-mediated input for typing. Revoke and discard on handoff, disconnect, retry, turn end or writer restart. Test two clients and no completion hold. Fall back to transcript or read-only viewing.
+- [ ] Test an altered Pi history with matching identifiers. Before offering a fork, compare the checked source bytes with a digest recorded at completion and require an exact closed checkpoint. A missing proof, changed header, symlink or ambiguous session must refuse. Verify the clone is idle, has a new identity and retains the selected context before accepting any text. Keep confirmed input and spend separate from navigation.
 - [ ] Require confirmation and an exact-position clone into a distinct conversation with isolated or disabled writes for exploratory forks. Prove unchanged original, workflow outputs and replay. Record exclusions per adapter wherever proof is absent.
 - [ ] Require `pytest -q tests/test_live_session_capabilities.py tests/test_provider_fork_session.py tests/test_workflow_evaluated_interactive_turn.py` to pass. Stand-ins establish no live-provider qualification. Leave native entry, writable access and historical fork open individually until each has a positive installed-adapter demonstration.
 - [ ] Commit `feat: gate native session actions on adapter evidence`.

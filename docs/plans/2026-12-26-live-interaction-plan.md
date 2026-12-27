@@ -313,7 +313,7 @@ cases before declaring recovery complete.
 
 **Interfaces** — Add `classify(event: Mapping) -> Question | None`, `reply(request: Question, answer: Answer) -> Decision` and `steer(target: TurnKey, payload: Steer) -> Decision` and `delivery_status(target: TurnKey, nonce: str) -> Literal["delivered", "unsent", "unknown"]` on the managed transport. An agent receipt cannot substitute for action evidence.
 
-- [ ] Replay mixed events in `test_question_provenance`, disconnect in `test_reply_evidence`, then change turns in `test_expected_turn`. Disable each capability independently.
+- [x] Replay mixed events in `test_question_provenance`, disconnect in `test_reply_evidence`, then change turns in `test_expected_turn`. Disable each capability independently.
 
 ```python
 assert delegated_ids == [ordinary.id]
@@ -322,10 +322,10 @@ assert sent["expectedTurnId"] == original.native_turn
 assert replacement_inputs == []
 ```
 
-- [ ] Run `pytest -q tests/test_live_codex.py`. Expect missing transport.
-- [ ] Add an explicit managed Codex App Server binding, retaining ordinary exec JSONL. Require verified ordinary provenance or a dedicated structured ORC question tool. Preserve ordered question and option IDs. Log launches to the fixture’s `requests.jsonl`. Route approvals, credentials and ambiguous requests to human handling or refuse. Require positive reply evidence and exact-turn steer acknowledgement. Preserve session receipts, usage and process controls.
-- [ ] Repeat with `tests/test_agent_session_transport.py tests/test_provider_session_transport.py`. Expect PASS. Record stand-in evidence per capability. Keep unsupported actions disabled. Real adapter qualification needs separate evidence.
-- [ ] Give the independent Pi responder an explicit, scoped steering
+- [x] Run `pytest -q tests/test_live_codex.py`. Expect missing transport.
+- [x] Add an explicit managed Codex App Server binding, retaining ordinary exec JSONL. Require verified ordinary provenance or a dedicated structured ORC question tool. Preserve ordered question and option IDs. Log launches to the fixture’s `requests.jsonl`. Route approvals, credentials and ambiguous requests to human handling or refuse. Require positive reply evidence and exact-turn steer acknowledgement. Preserve session receipts, usage and process controls.
+- [x] Repeat with `tests/test_agent_session_transport.py tests/test_provider_session_transport.py`. Expect PASS. Record stand-in evidence per capability. Keep unsupported actions disabled. Real adapter qualification needs separate evidence.
+- [x] Give the independent Pi responder an explicit, scoped steering
   tool. Use a separately pinned lead profile and retain the tool-free
   profile for other checks. Reuse the restricted JSON launch with one
   packaged extension and an explicit tool allowlist. The writer freezes
@@ -335,13 +335,61 @@ assert replacement_inputs == []
   the worker remains open. Only the target adapter can establish delivery.
   A lead receives no confirmation within its own turn. Never infer an
   action from a final reply or submit one again during recovery.
-- [ ] In `tests/test_live_routes.py` or a focused Pi module, exercise the
+- [x] In `tests/test_live_routes.py` or a focused Pi module, exercise the
   two-message tool cycle against a valid checked reply, crossed tool IDs,
   a stale target, interruption and an unavailable extension. Account for
   all assistant messages. Check the extension in both full and Pi-only
   distribution layouts. Verify installed behavior separately in the
   [compatibility ledger](2026-12-26-live-provider-compatibility.md).
-- [ ] Commit `feat: check managed Codex interaction capabilities independently`.
+- [x] Commit `feat: check managed Codex interaction capabilities independently`.
+
+**Evidence** — Task 6 ran in two independently reviewed parts. The first
+Codex selector failed nine cases on missing transport, then passed
+24 cases and 507 related checks at `2221010bf`. Review caught ambiguous
+RPC and native evidence, sandbox argument handling and profile checks
+on resume. After fixes in `72ae11f17` and `deb372032`, all 51 Codex
+cases passed. Only the dedicated `orc_ask` path can delegate a question.
+Cleanup alone never proves a reply. A steer needs a target-specific RPC
+and matching native input. The ordinary exec path remains separate.
+
+Seven initial Pi cases failed at the tool-free boundary. `6689aad1c`
+passed 527 provider, writer, recovery and packaging checks. Independent
+review found a supersession window between queue and offer and a
+contradictory Pi stream that could permit a retry. `aefaa8197` rechecks
+the responder grant before offer. Only its own same-generation win
+retains the right to steer while current. Both restricted profiles
+require an unchanged native head and no evidence of a started wire turn
+to prove non-dispatch. Nine regression cases, 160 related checks and
+independent re-review passed. The separate interrupted-body regression
+is tracked under Task 5b.
+
+At `0a96174c9` the full, core and Pi wheels and source packages each
+passed a clean install, dependency check, import check and CLI compilation.
+The 3.15.3 sample passed 2,943 with 110 skips and one expected failure
+(seed 344502). After both fixes at `33edf2925`, 502 checks passed on 3.11.18
+with `pytest -q -n 10 --dist=worksteal` over
+`tests/test_live_{memo,routes,pi,codex,scheduler,recovery}.py`,
+`tests/test_workflow_evaluated_agent_turn_recovery.py`,
+`tests/test_run_retry.py`, both session transports and
+`tests/test_workflow_evaluated_invalidate_smoke.py`. The new 10% sample
+passed 3,055 tests with 112 skips at seed 367456.
+
+At `5da9dec56`, `python -m scripts.ci.checks compiler --base 7b13da4f4`
+with a private `--output` found zero changes in each of the three comparisons.
+The supplemental 220-program comparison against that baseline admitted
+205 programs and evaluated 136. It compared diagnostics, sites, digests,
+effect order, dependencies and results. All 36 additional shadowing
+cases compiled, including 24 local procedures evaluated in process.
+A separate 80-program set for the new syntax compared against `0a96174c9`.
+Seventy built and 50 ran twice with identical journal bytes and no
+provider. All 58 corpus exports matched their baseline. The inventory
+found no changes among 2,245 archived files.
+
+The [installed ledger](2026-12-26-live-provider-compatibility.md#managed-codex-worker-through-the-evaluated-writer)
+records three managed Codex turns and two scoped Pi invocations.
+Each exercise paired an installed adapter with an independent test
+participant. Both verified all acknowledgements and replayed with zero
+new launches. Public control still requires Task 7.
 
 ### Task 7. Prove headless operation through the public CLI
 

@@ -402,3 +402,62 @@ dispatched by a different exposed worker question. Check that the new
 selection is valid for its turn, the prior selection is never reused,
 steering and reply arrive separately, all tool cycles are metered,
 and the result, session history and replay agree.
+
+Two no-credential probes with Pi 1.10.0 showed that Pi sends extension
+stdout writes to the diagnostic stream. The original stand-in would
+have accepted an event that never reached the JSON reader. The packaged
+extension now emits its startup record explicitly on stderr. In five
+more offline launches the complete diagnostic stream matched the same
+42-byte record, independently of the session header. These covered
+fresh and forked RPC and fresh, forked and continued JSON sessions.
+A project extension did not execute. Neither a private copy nor the
+original session changed. Repeating all five checks after disabling
+cache warming produced the same results. The twelve startup checks
+sent no prompt and required no subscription.
+
+The allocation closed at `33edf2925`. A stand-in rehearsal covered
+the complete check. A forced pre-launch stop tested the budget guard.
+The installed Pi adapter then ran one fresh service turn and one
+continuation. Both used exactly one `orc_steer` and a final checked
+answer. The writer bound two distinct exposed branches in succession,
+observed a different selection key for each, and
+verified both steers and both answers through the Codex stand-in.
+It matched the native predecessor, recorded the results `yes` and `no`,
+and left the journal byte-identical on replay with zero new launches.
+The two usage records covered all four assistant messages.
+
+| Invocation | Milliseconds | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pi lead fresh | 6,028 | 1,970 | 72 | 0 | 0 | 0.00023300 |
+| Pi lead continuation | 5,000 | 1,433 | 73 | 1,354 | 0 | 0.00019334 |
+| Two of two | 11,028 | 3,403 | 145 | 1,354 | 0 | 0.00042634 |
+
+Cumulative usage covers 19 dispatches. The 18 metered dispatches total
+USD 0.00565878. One earlier interrupted attempt has no usable price.
+This check used one installed provider and a worker stand-in. It did
+not test the operator socket or live cross-provider dispatch.
+
+### Headless controls through the public CLI
+
+The coordinator authorizes up to three more dispatches across two
+disposable workspaces. Use installed Codex 0.180.0 and Pi 1.10.0 with
+`gpt-6-luna` at low effort, subscription authentication on the host,
+`--max-retries 0`, a USD 0.01 priced-token cap per run and at most
+120 seconds per call. Repeat neither exercise. Count every attempted
+launch. Allow no subagent spend, API key, untrusted provider setup,
+permission approvals or other model. Stop on a limit, missed first
+receipt or ambiguous operator action. Use the same private scratch,
+closed tests and synthetic data policy as above.
+
+1. Run one managed Codex worker with no lead. Use the real report and
+   `live answer` from separate processes. Require a single decision,
+   a verified delivered reply and a result matching the operator.
+2. Run a fresh managed Codex worker under a Pi lead. Require one
+   structured question and one Pi service invocation, checked answer,
+   verified worker result and metering. A steer here is optional and
+   counts as delivered only with the worker's proof.
+
+Use the product CLI entry point with a process-local budget check that
+can refuse a dispatch. Check the actual writer and reader. No alteration
+of admission, grant or delivery logic. Verify dry-run, published
+exchanges and unchanged no-dispatch resume on each successful run.

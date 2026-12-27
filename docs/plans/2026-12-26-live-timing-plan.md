@@ -36,7 +36,7 @@ Paths below use `E` for `orchestrator/workflow/evaluated/` (writer and replay), 
 
 ### Task 1. Recover deadlines without occupying a worker
 
-**Files** — Create `E/timing.py`, `E/memo_reducer_timing.py` and `tests/test_live_deadlines.py`. Modify `E/parallel.py`, `E/memo_reducer.py`, `E/memo.py`, `E/replay.py` and `specs/state.md`.
+**Files** — Create `E/timing.py`, `E/memo_reducer_timing.py` and `tests/test_live_deadlines.py`. Modify `E/{parallel,machine,runtime,memo_reducer,memo,replay,resume_prefix,rebase}.py` and `specs/state.md`. Include the invocation limit in `orchestrator/cli/{main,commands/evaluated,commands/resume,commands/run}.py` and `specs/cli.md`.
 
 **Interfaces** — Extend L1’s `ParallelCoordinator`. Provide `clock() -> tuple[str, int]` (boot ID and elapsed milliseconds), `resume_clock(boot: str, last_ms: int) -> int`, `future_slot(anchor: int, interval: int, now: int) -> int` and `memo_reducer_timing.accept(reducer: _Reducer, entry: JournalEntry) -> None`.
 
@@ -57,12 +57,13 @@ def test_epoch_change(monkeypatch):
 - [ ] Run `pytest -q tests/test_live_deadlines.py`. Expect missing timing support.
 - [ ] Persist run, revision, site, activation, epoch, anchor, interval and predecessor. Validate transitions, cuts and terminal reachability. Reject discontinuities only for pending schedules. Compute the first strictly future slot with integer division.
 - [ ] Park by returning control and releasing worker and provider capacity. Service requests until the nearest deadline. Re-enter by checked prefix replay. Reconstruct a missing wake registration from settlement, waking an overdue wait once. Advance periodic slots past downtime.
+- [ ] For the [combined case](2026-12-26-live-workflows-roadmap.md#combined-acceptance), allow an explicit `--provider-slots 4` on run and resume. Default to three managed slots and preserve lower limits. Keep one shared pool, including nested work. A running responder already occupies its reserved slot. Test both service-first and worker-first admission, invalid limits and the default. Keep invocation policy out of program identity.
 - [ ] Repeat the selector and expect PASS.
 - [ ] Commit with `git commit -m "feat(runtime): recover elapsed deadlines in the single writer"`.
 
 ### Task 2. Compile both timing forms and check their authority
 
-**Files** — Create `F/stdlib_modules/std/timing.orc`, `F/timing.py`, `C/check_timing.py` and `tests/test_workflow_lisp_timing.py`. Modify `F/form_registry.py`, `F/expressions.py`, `F/typecheck_dispatch.py`, `F/wcc/{model,elaborate,analysis,anf}.py`, `F/closed/build.py`, `C/{check,node_walk,sites}.py`, `orchestrator/planning.py` and `specs/dsl.md`.
+**Files** — Create `F/stdlib_modules/std/timing.orc`, `F/timing.py`, `C/check_timing.py` and `tests/test_workflow_lisp_timing.py`. Modify `F/{form_registry,expressions,typecheck_dispatch,conditionals,expression_traversal,functions,live}.py`, `F/wcc/{model,elaborate,analysis,anf}.py`, `F/closed/{build,agent_effects}.py`, `C/{check,check_agents,check_live,node_walk,sites}.py`, `orchestrator/planning.py`, `orchestrator/cli/commands/evaluated.py` and `specs/dsl.md`.
 
 **Interfaces** — Export the syntax `(when-ready (agent prompt :show (paths ...) :every duration :max n) body) -> T`, where `T` is the body's ordinary result type. Add `(every (ctx source) :interval duration :max n body) -> List[VisitOutcome]` to L1’s group. Provide `timing.duration_ms(text: str) -> int` and `check_timing.check_timer(node: Mapping, siblings: Mapping) -> None`.
 
@@ -89,7 +90,7 @@ def test_forged_scope_or_proof(mutated_artifact):
 
 ### Task 3. Commit snapshots and enter the guarded body once
 
-**Files** — Create `E/wait_evidence.py`, `tests/workflow_evaluated_timing_helpers.py` and `tests/test_live_when_ready.py`. Modify `E/{timing,memo_reducer_timing,machine,runtime,parallel,agent_turns,effect_inputs,replay,views}.py`, `orchestrator/providers/types.py` and `specs/{security,observability,providers}.md`.
+**Files** — Create `E/wait_evidence.py`, `tests/workflow_evaluated_timing_helpers.py` and `tests/test_live_when_ready.py`. Modify `E/{timing,memo_reducer_timing,machine,runtime,parallel,agent_turns,agent_turn_recovery,effect_execution,effect_inputs,live_profiles,provider_io,replay,resume_prefix,rebase,views}.py`, `orchestrator/providers/types.py` and `specs/{security,observability,providers}.md`.
 
 **Interfaces** — Provide `capture(root_fd: int, paths: tuple[str, ...]) -> tuple[bytes | None, ...]`. Build test helper `exercise(root: Path, scenario: str) -> dict` using the observer CLI fixture pattern, injected writer clock, shim requests, memo rows and file counters. Each scenario runs the actual program and returns measured fields.
 
@@ -139,7 +140,7 @@ def test_operand_order(tmp_path, order, count):
 
 ### Task 4. Settle periodic visits
 
-**Files** — Create `tests/test_live_every.py`. Modify `tests/workflow_evaluated_timing_helpers.py`, `E/{timing,parallel,live_interaction,memo_reducer_timing,agent_turns,replay}.py`, `docs/lisp_workflow_drafting_guide.md` and `docs/capability_status_matrix.md`.
+**Files** — Create `tests/test_live_every.py`. Modify `tests/workflow_evaluated_timing_helpers.py`, `E/{timing,parallel,live_interaction,memo_reducer_timing,agent_turns,observer,machine,runtime,replay,resume_prefix,rebase,views}.py`, `docs/lisp_workflow_drafting_guide.md` and `docs/capability_status_matrix.md`.
 
 **Interfaces** — Consume L1’s writer method `offer_steer(target: TurnKey, payload: Steer) -> Decision`. Return ordered integer ordinal and slot with `COMPLETED(text String)`, `ACKNOWLEDGED`, `EXPIRED`, `FAILED(code String)` or `CANCELLED`.
 
