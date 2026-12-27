@@ -13,6 +13,7 @@ from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import _ast_nodes, _effect_value_children
 
 from .calls import call_environment, call_result
+from .live_interaction import LiveSiteClasses, SiteAuthority
 from .values import (
     BindingEvaluator,
     EvaluatedValue,
@@ -39,13 +40,11 @@ def site_nodes(program: ClosedProgram) -> dict[str, Mapping[str, Any]]:
     def visit(body: Mapping[str, Any], activation: tuple[str, ...]) -> None:
         nodes = tuple(_ast_nodes(body))
         for node in nodes:
-            if node.get("k") != "perform":
-                continue
-            identity = " / ".join((*activation, *node["site"].split(" / ")))
-            effect_class = node["class"]
-            previous = sites.setdefault(identity, node)
-            if previous["class"] != effect_class:
-                raise ValueError(f"checked effect identity has conflicting classes: {identity}")
+            for site in _projected_nodes(node):
+                identity = " / ".join((*activation, site["site"]))
+                previous = sites.setdefault(identity, site)
+                if previous["class"] != site["class"]:
+                    raise ValueError(f"checked effect identity has conflicting classes: {identity}")
 
         for node in nodes:
             if node.get("k") != "call":
@@ -62,9 +61,25 @@ def site_nodes(program: ClosedProgram) -> dict[str, Mapping[str, Any]]:
     return sites
 
 
+def _projected_nodes(node: Mapping[str, Any]):
+    if node["k"] == "perform":
+        yield node
+    elif node["k"] == "lead-scope":
+        yield {**node, "class": "lead_scope"}
+        for kind in ("responder", "operator"):
+            yield {"k": "lead-service", "class": "agent_turn", "site": node[f"{kind}_site"],
+                   "scope": node["site"], "service": kind, "agent": node["agent"], "origins": node["origins"]}
+
+
 def site_classes(program: ClosedProgram) -> dict[str, str]:
-    """Project classes from the same checked effect identity traversal."""
-    return {identity: node["class"] for identity, node in site_nodes(program).items()}
+    """Project classes from the same checked effect and scope identity traversal."""
+    nodes = site_nodes(program)
+    authority = SiteAuthority(
+        program.digest,
+        frozenset(identity for identity, node in nodes.items() if node.get("expose")),
+        {identity: tuple(node["origins"]) for identity, node in nodes.items() if node["k"] == "lead-scope"},
+    )
+    return LiveSiteClasses({identity: node["class"] for identity, node in nodes.items()}, authority)
 
 
 class _ControlTransfer(Exception):

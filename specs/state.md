@@ -2315,3 +2315,45 @@ Downtime generates no ticks; lost buffered evidence is marked as a recovery gap.
 Uncertain native continuation blocks recovery without resetting the reviewer.
 Invalidation/rebase refuse orphaned evidence or a closed source cut; existing
 agent-history guards still apply.
+
+## Live interaction journal (target 2.40)
+
+The live interaction reducer validates the following record extension. See
+[scoped interactions](../docs/design/live_workflow_interaction.md) for runtime
+admission and adapter requirements.
+
+A turn key has `run`, `revision`, `site`, `activation`, `attempt`,
+`session_generation` and `native_turn`. The checked site includes the call
+frames from the entry to the definition and retains its wildcards.
+The activation supplies all concrete indices. Attempt and session generation
+are positive integers. The run, checked program revision and all fields of
+the bound turn key must agree on later interaction records. Native turn
+keys and adapter evidence belong to the journal.
+
+| Record | Fields beyond `record` | Admission |
+| --- | --- | --- |
+| `live_scope_entered` | `scope`, `agent` | Open one concrete checked lead activation with an active allocation from its checked provider origins. Enclosing lead scopes must already be open. |
+| `live_turn_reserved` | `activation`, `attempt`, `run`, `revision`, `site`, `agent`, `predecessor`, `anchor` | Reserve the next attempt before `started`. Ordinary turns carry a null anchor. Provider turns also carry null agent and predecessor. A responder anchor is `{scope, turn, request_id, generation}` of the current request route. An operator anchor is `{scope}` after the lead's first settled program turn. Service ordinals start at zero per concrete scope and kind. |
+| `live_turn_bound` | `turn` | Bind the native turn once, after its ordinary start. Managed agent starts bind the allocation and latest predecessor in their ordinary input parts. The agent commit proof must agree with the reserved allocation and predecessor and the bound native turn. |
+| `live_request_opened` | `turn`, `request_id`, `questions`, `evidence`, `route`, `deadline` | Freeze the request once for that bound turn and ID. The route lists concrete scopes in nearest-first order, omitting the caller's allocation and repeated allocations. A responder turn inherits only the remainder of the question's route. A finite positive deadline and initial route generation zero apply. |
+| `live_handoff` | `turn`, `request_id`, `generation`, `reason` | Advance the current generation by one and revoke the previous responder. Reasons are `pass`, `invalid`, `busy`, `timeout`, `unavailable` and `cycle`. Pass and invalid answer require a settled service turn at that generation. The operator is available throughout the request and is the final fallback. |
+| `live_request_cancelled` | `turn`, `request_id`, `reason` | Record cancellation of a request with no winning delivery, or after the winner was rejected or expired. Cancellation precludes a successful parent commit. |
+| `live_proposed` | `turn`, `nonce`, `action`, `scope`, `request_id`, `generation`, `payload` | Consume one run-local nonce. `reply` binds the current request generation and a checked object payload. A lead reply requires its current settled service. `steer` carries text, a null request ID and null generation. Lead steering requires exposure to the nearest scope. Null scope identifies an operator submission. |
+| `live_decision` | `turn`, `nonce`, `disposition`, `evidence` | Append the next disposition for the same proposed action and native turn. A reply records its single `won` decision before `offered`. An offer can become `acknowledged`, `rejected` or `uncertain`. Acknowledgement and rejection after offer require adapter evidence. Uncertain delivery remains open until evidence proves acknowledgement or rejection. Unoffered actions can expire or be rejected. |
+| `live_turn_closed` | `activation`, `attempt`, `history_digest` | Close the interactions of a pending attempt after all actions have terminal dispositions, each request was acknowledged or cancelled, and all owned service starts have finished and their commits settled. Its history digest folds the managed records in journal order, including owned service closes and outcomes. |
+| `live_scope_closed` | `scope` | Close one entered scope after its nested scopes and managed turns have finished, including coordinator settlement. |
+
+The writer consults the recorded action disposition for duplicate nonces and
+refuses reuse with changed input. Authentication, question payload validation
+against the provider contract and interpretation of native receipts belong to
+the writer and adapter. The reducer checks the durable transitions and their
+ownership without reading files or clocks. The turn close is separate from
+the ordinary `started`, `committed` and `failed` rows. Their input and
+result rules still apply. Only effect identities with active commits can
+appear in ordinary result dependencies.
+
+A complete reservation, native binding or offer may be the last record of
+an interrupted prefix. A successful terminal requires every managed turn
+finished and scope closed. Invalidation and rebase reject active interaction
+cuts or retirement of evidence needed by a recorded close. Torn tails are
+ignored by readers and repaired under the ordinary writer preflight rules.

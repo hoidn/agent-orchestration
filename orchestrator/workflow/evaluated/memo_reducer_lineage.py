@@ -17,10 +17,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import memo_reducer_agents as agents
+from .live_interaction import LiveSiteClasses
 from .memo_reducer import (
     _CLASSES, _DYNAMIC_INDEX, _decode_line, _digest, _finite_time, _inconsistent, _shape, class_in,
     is_coordinator_class,
 )
+
+_SITE_CLASSES = _CLASSES | {"lead_scope"}
 
 _FIELDS = {"record", "program_digest", "from_offset", "time"}
 
@@ -57,16 +60,20 @@ def checked_tables(site_classes: Mapping[str, str], earlier) -> tuple[dict[str, 
     """The earlier programs' tables in order, then the caller's (the current program's), each well formed."""
     tables = (*earlier, site_classes)
     if any(not isinstance(table, Mapping) or any(
-            not isinstance(site, str) or not site or not isinstance(kind, str) or kind not in _CLASSES
+            not isinstance(site, str) or not site or not isinstance(kind, str) or kind not in _SITE_CLASSES
             for site, kind in table.items()) for table in tables):
         raise _inconsistent("checked site table is malformed")
-    return tuple(dict(table) for table in tables)
+    return tuple(table.copy() if isinstance(table, LiveSiteClasses) else dict(table) for table in tables)
 
 
 def fold_continues(cached, reducer) -> bool:
     """A saved fold continues only under the very tables it was folded with, at the same positions."""
     used = len(cached.record_offsets) + 1
-    return reducer.tables[:used] == cached.tables[:used]
+    tables = reducer.tables[:used]
+    previous = cached.tables[:used]
+    return tables == previous and all(
+        getattr(one, "authority", None) == getattr(two, "authority", None) for one, two in zip(tables, previous)
+    )
 
 
 def apply_rebased(reducer, entry) -> None:

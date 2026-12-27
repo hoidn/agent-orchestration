@@ -25,19 +25,32 @@ def check_started(reducer, identity: str, kind: str) -> None:
         raise reducer.inconsistent(f"agent turn {identity} started without an active allocation commit")
 
 
-def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
-    """Validate the inline proof and refuse forks: the predecessor is the agent's latest active committed turn."""
-    proof = _agent_turn_proof(reducer, row.get("proof"))
-    same_agent = [
+def latest_turn(reducer, agent: str) -> str | None:
+    """Identity of the allocation's latest active committed turn."""
+    same_agent = (
         commit for commit in reducer.active.values()
-        if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == proof["agent"]
-    ]
+        if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == agent
+    )
     latest = max(same_agent, key=lambda commit: commit.offset, default=None)
-    expected = None if latest is None else latest.data["identity"]
+    return None if latest is None else latest.data["identity"]
+
+
+def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
+    """Validate the inline proof and refuse forks or drift from a live reservation."""
+    proof = _agent_turn_proof(reducer, row.get("proof"))
+    expected = latest_turn(reducer, proof["agent"])
     if proof["predecessor"] != expected:
         raise reducer.inconsistent(
             f"agent turn {identity} names predecessor {proof['predecessor']!r}; the agent's latest committed turn is {expected!r}"
         )
+    key = identity, row["attempt"]
+    reservation = reducer.live.turns.get(key)
+    if reservation is not None and (
+        proof["agent"], proof["predecessor"], proof["position"]["turn_id"]
+    ) != (
+        reservation.data["agent"], reservation.data["predecessor"], reducer.live.bindings[key].native_turn
+    ):
+        raise reducer.inconsistent("agent receipt differs from the reserved native binding")
 
 
 def check_invalidation_cut(reducer, anchor: int) -> None:

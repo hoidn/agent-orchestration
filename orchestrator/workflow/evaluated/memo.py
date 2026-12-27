@@ -18,7 +18,7 @@ from .memo_reducer import (
     JournalEntry,
     MemoSnapshot,
     _DYNAMIC_INDEX,
-    _RECORDS,
+    known_record,
     _implementation_files,
     _inconsistent,
     _json_value,
@@ -59,9 +59,8 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
     path = Path(path)
     raw = _read_bytes(path, run_files)
     records = rebased_records(raw, _unscanned(raw))
-    if not records:
-        return reduce_memo(raw, site_classes)
-    return reduce_memo(raw, site_classes, _lineage_tables(path.parent, records, site_classes, run_files))
+    earlier = _lineage_tables(path.parent, records, site_classes, run_files) if records else ()
+    return reduce_memo(raw, site_classes, earlier, run=path.parent.name)
 
 
 def _unscanned(raw: bytes) -> int:
@@ -167,6 +166,16 @@ def _checked_writer_context(path, run_files, authority):
         raise _inconsistent("publication authority and journal root disagree")
 
 
+def _preflight_live_append(authority, encoded: bytes) -> None:
+    from .machine import site_classes
+
+    raw = _read_bytes(authority.memo_path, authority.run_files)
+    if raw and not raw.endswith(b"\n"):
+        raise MemoError("memo_torn_tail", "writer must repair the tail after preflight")
+    reduce_memo(raw + encoded, site_classes(authority.program), earlier_tables(authority),
+                run=authority.run_root.name)
+
+
 def append_record(path: Path, record: Mapping[str, Any], *, run_files: WorkspaceFiles | None = None,
                   checked_authority=None, start_reached=False) -> JournalEntry:
     """Sync one row and publish its view when supplied the checked writer context.
@@ -179,10 +188,12 @@ def append_record(path: Path, record: Mapping[str, Any], *, run_files: Workspace
         _checked_writer_context(path, run_files, checked_authority)
     encoded = _encode_record(record)
     kind = record.get("record")
-    if not isinstance(kind, str) or kind not in _RECORDS:
+    if not known_record(kind):
         raise _inconsistent("record kind is missing or unknown")
     if kind in {"started", "committed"}:
         _implementation_files(record.get("implementation_files"))
+    if checked_authority is not None and kind.startswith("live_"):
+        _preflight_live_append(checked_authority, encoded)
     fd = _open_append(path, run_files)
     start = os.fstat(fd).st_size
     try:
@@ -279,6 +290,9 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
         _refuse_never_repeat_suffix(checked_authority, chosen, suffix)
         from .run_ref import guard_confined_invalidation
         guard_confined_invalidation(checked_authority, snapshot, chosen.offset)
+    from .memo_reducer_live import check_cut
+    check_cut(snapshot.live, snapshot.active_commits, chosen.offset, snapshot.pending_starts,
+              snapshot.unsettled_coordinators)
     from .memo_reducer_observer import check_snapshot_cut
     check_snapshot_cut(snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix
