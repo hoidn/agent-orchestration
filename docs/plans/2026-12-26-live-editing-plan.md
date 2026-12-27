@@ -168,6 +168,46 @@ assert expired_at - preview_at == 60
 
 **Interfaces** — Extend `accept_plan` with keyword `source_bundle: SourceBundle | None = None` and retain its `RunAuthority` result.
 
+**Delivery order** — Work in three reviewable changes. Task 6a closes
+the retry gap below. Task 6b publishes revisions and runs the apply,
+scope and kill checks. Task 6c runs the combined public CLI scenario.
+The first check of 6b must still fail for missing publication before
+implementing it. All three changes are required for acceptance.
+
+**Task 6a, definite failure before the combined retry** — The timer
+tests inject a transient error. The public managed worker currently keeps
+all transport failures pending. The combined test needs an ordinary
+retry while a visit still refers to the previous attempt. Preserve that
+test through the public adapter and scheduler. Use only closed stand-ins.
+
+- [ ] Demonstrate the missing retry with a fresh direct Codex provider
+  through the real CLI. Require a proven close, an ordinary failed
+  outcome with a retry time and a new native binding.
+- [ ] Limit this path to an exact request, thread, started turn and
+  keyed user item. Require a single terminal `serverOverloaded` error
+  with `willRetry` false, the same error on a failed completion, no
+  contrary terminal or delivery evidence, stream exhaustion, successful
+  app-server exit and verified process cleanup. Use a private bridge
+  receipt with the same identity and a distinct failure exit. Keep
+  partial usage incomplete and never persist arbitrary failure text in
+  the receipt. Do not infer closure from a stale file during recovery.
+- [ ] Preserve pending outcomes for missing or contradictory evidence,
+  interrupted work, unknown delivery and unverified cleanup. Exercise
+  limit, timeout, crossed identity, malformed frame, live descendant,
+  missing acknowledgement and late event cases. Prove that attendance,
+  repeat policy, remaining budget and allocation still constrain retry.
+  Never enable retries of Agent, checker or responder turns.
+- [ ] Keep the change in `orchestrator/providers/bundled/live_codex.py`
+  and `E/live_codex.py` with the existing completion and retry checks.
+  Extend the adjacent control or channel only where needed to carry
+  trustworthy evidence. Add stand-in scenarios in `tests/fake_live_codex.py`
+  and focused provider and live CLI tests. Collect and run these plus
+  the managed recovery and retry suites. Update the provider contract.
+  Record installed support only if demonstrated independently. The
+  installed schema alone establishes no failure ordering.
+
+**Task 6b, publication and recovery**
+
 - [ ] In `test_apply_once` adapt `tests/stand_in_kit.py` for two Claude items and a serial call with an inline literal in an imported helper. Run `--editable`, join during `converse_block`, edit while a sibling finishes, request the hold, release, explicitly apply, disconnect before acknowledgement and reopen without the editor. Compare `kit.sent_as_digested("serial")` by digest with the checked candidate.
 
 ```python
@@ -182,5 +222,12 @@ assert serial_digest == expected_digest and checkout == original
 - [ ] Switch twice in one open lead scope, including a return to an earlier semantic digest. Require a single entry and close, one history of service ordinals, preserved turn identities at their original reservations and fresh human authority at each switch. A stale command with the correct predecessor must still fail.
 - [ ] Extend kill gates through source publication and W1–W5. Require the previous program and source revision before a complete record, referenced artifacts afterwards, ignored orphan artifacts and index companions, refused broken ancestry and unchanged launch counts after recovery. Rebuild a deleted index companion from the recovered pair. Document opt-in, limits and demonstrated scope.
 - [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_{edit_resume_kills,lineage_readers}.py` to pass.
-- [ ] If L3 Task 4 is present, include the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) in this batch.
 - [ ] Commit `feat: publish editable revisions through checked rebase recovery`.
+
+**Task 6c, public acceptance**
+
+- [ ] Collect and run the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance)
+  in `tests/test_live_workflow_cli.py` against 6a and 6b. Preserve real
+  process checks, disposition, retry and durable replay. Use the fake
+  elapsed clock only for readiness and periodic scheduling. Retain a
+  redacted trace and the usage and launch counts.
