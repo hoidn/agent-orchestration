@@ -19,6 +19,7 @@ import termios
 from threading import Event
 from uuid import uuid4
 
+from orchestrator._common.console import silence_if_dead, write_stderr_line
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.sites import SEPARATOR
 from orchestrator.providers.observation import terminal_safe_line, terminal_safe_text
@@ -471,8 +472,41 @@ class Navigator:
         return True
 
 
+def _write(message, *, end="\n"):
+    try:
+        print(terminal_safe_text(message), end=end, flush=True)
+    except OSError as exc:
+        if not _dead_stream_error(exc):
+            raise
+        silence_if_dead(sys.stdout, exc)
+        if isinstance(exc, BrokenPipeError):
+            raise
+        raise BrokenPipeError(errno.EPIPE, "terminal output disconnected") from exc
+
+
 def _print(message):
-    print(terminal_safe_text(message), flush=True)
+    _write(message)
+
+
+def _dead_stream_error(exc):
+    return isinstance(exc, OSError) and exc.errno in {errno.EPIPE, errno.EBADF, errno.EIO}
+
+
+def _flush_output():
+    try:
+        sys.stdout.flush()
+    except OSError as exc:
+        if _dead_stream_error(exc):
+            silence_if_dead(sys.stdout, exc)
+            return False
+        raise
+    return True
+
+
+def _terminal_eio(exc):
+    return isinstance(exc, termios.error) and (
+        getattr(exc, "errno", None) == errno.EIO or bool(exc.args) and exc.args[0] == errno.EIO
+    )
 
 
 def _detach(*_):
@@ -508,7 +542,7 @@ def _terminal(fd):
 
 def _fresh_line(fd, label):
     """Require a fresh line after the preceding display or clone check."""
-    print(label, end="", flush=True)
+    _write(label, end="")
     if select.select([fd], [], [], 0)[0]:
         termios.tcflush(fd, termios.TCIFLUSH)
         raise ValueError("queued input discarded")
@@ -521,6 +555,15 @@ def _fresh_line(fd, label):
     return line
 
 
+def _read_terminal_byte(fd):
+    try:
+        return os.read(fd, 1)
+    except OSError as exc:
+        if exc.errno == errno.EIO:
+            return b""
+        raise
+
+
 def _line(fd, navigator, finished):
     """Freeze the displayed binding from the first typed byte until submission."""
     draft = bytearray()
@@ -529,13 +572,13 @@ def _line(fd, navigator, finished):
             return status
         if not select.select([fd], [], [], _INTERVAL)[0]:
             if navigator is not None and not draft and navigator.refresh():
-                print("> ", end="", flush=True)
+                _write("> ", end="")
             continue
-        char = os.read(fd, 1)
+        char = _read_terminal_byte(fd)
         if char in {b"", b"\x04", b"\x03"}:
             return 0
         if char in {b"\r", b"\n"}:
-            print()
+            _write("")
             return draft.decode("utf-8")
         if char in {b"\x08", b"\x7f"}:
             if draft:
@@ -564,7 +607,7 @@ def _navigate(navigator, fd, finished, detached):
     _print(HELP)
     navigator.refresh(force=True)
     while True:
-        print("> ", end="", flush=True)
+        _write("> ", end="")
         try:
             line = _line(fd, navigator, finished)
             if isinstance(line, int):
@@ -579,7 +622,7 @@ def _navigate(navigator, fd, finished, detached):
 
 def join_command(args: Namespace) -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        print("join requires a terminal", file=sys.stderr)
+        write_stderr_line("join requires a terminal")
         return 2
     try:
         if args.run_id in {"", ".", ".."} or Path(args.run_id).name != args.run_id:
@@ -587,7 +630,7 @@ def join_command(args: Namespace) -> int:
         run = _run_root(args.run_id, args.state_dir)
         return _attach(run, args.select)
     except (OSError, ValueError) as exc:
-        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
+        write_stderr_line(terminal_safe_text(f"join: {exc}"))
         return 2
 
 
@@ -595,18 +638,24 @@ def _attach(run, selection=None, *, finished=None, lead=None, recovery=None, det
     try:
         if recovery:
             _print(recovery)
-        return navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
+        status = navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
+        return status if _flush_output() else 0
     except (KeyboardInterrupt, BrokenPipeError):
+        _flush_output()
         return 0
-    except OSError as exc:
-        if exc.errno == errno.EIO:
+    except (OSError, ValueError, RecursionError, termios.error) as exc:
+        if _terminal_eio(exc):
+            _flush_output()
+            return 0
+        if not _flush_output():
             return 0
         error = str(exc)
-    except (ValueError, RecursionError, termios.error) as exc:
-        error = str(exc)
-    print(terminal_safe_text(f"join: {error}"), file=sys.stderr)
+    write_stderr_line(terminal_safe_text(f"join: {error}"))
     if recovery:
-        _print(recovery)
+        try:
+            _print(recovery)
+        except BrokenPipeError:
+            _flush_output()
     return 2
 
 
@@ -667,7 +716,7 @@ def _status(child):
 
 def launch_joined(args: Namespace) -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty() or args.dry_run or args.chat is not None:
-        print("run --join requires a terminal and excludes --dry-run, --chat and --no-chat", file=sys.stderr)
+        write_stderr_line("run --join requires a terminal and excludes --dry-run, --chat and --no-chat")
         return 2
     # Keep the publication pipe intact even if the operator detaches before the run has an ID.
     detached = Event()
@@ -682,14 +731,14 @@ def _launch(argv, detached):
     try:
         child, startup = _spawn(argv)
     except OSError as exc:
-        print(terminal_safe_text(f"run --join: {exc}"), file=sys.stderr)
+        write_stderr_line(terminal_safe_text(f"run --join: {exc}"))
         return 1
     out, err = map(Path, startup["logs"])
     if "run" not in startup:
         child.wait()
         with err.open("rb") as stream:
             stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
-            print(terminal_safe_text(stream.read().decode(errors="replace")), file=sys.stderr)
+            write_stderr_line(terminal_safe_text(stream.read().decode(errors="replace")))
         return _status(child) or 1
     run = Path(startup["run"])
     command = in_workspace(str(Path.cwd())) + launcher() + f" join {shlex.quote(run.name)}"

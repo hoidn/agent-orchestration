@@ -165,6 +165,53 @@ def executor_pid(operator):
     return child
 
 
+TERMINAL_LOSS_HOOK = """
+from pathlib import Path
+import sys
+from tests.test_live_cli import wait
+from orchestrator.cli.commands import join
+from orchestrator.cli.main import entry
+import signal
+
+mode = Path("loss-mode").read_text()
+display = join._print
+if mode == "failure":
+    write_line = join.write_stderr_line
+    def pause_diagnostic(line):
+        write_line(line)
+        Path("diagnostic-written").touch()
+        wait(Path("release-output").is_file)
+    def fail_attachment(*args, **kwargs):
+        raise ValueError("attachment failure")
+    join.write_stderr_line = pause_diagnostic
+    join.navigate = fail_attachment
+def pause_output(message):
+    started = Path("output-started")
+    if mode in {"startup", "navigation"} and not started.exists():
+        sys.stdout.write("pending terminal output")
+        started.touch()
+        wait(Path("release-output").is_file)
+    elif mode == "flush" and not started.exists():
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        sys.stdout.write("pending terminal output")
+        started.touch()
+        wait(Path("release-output").is_file)
+        sys.stdout.flush()
+    display(message)
+
+join._print = pause_output
+entry()
+"""
+EXECUTOR_STARTUP_HOOK = """
+import sys
+from pathlib import Path
+if sys.flags.safe_path and sys.argv[0] == "-c":
+    from tests.test_live_cli import wait
+    Path("starting").touch()
+    wait(Path("continue").is_file)
+"""
+
+
 def test_disconnect_then_rejoin(tmp_path):
     kit = build_kit(tmp_path / "quoted ' &", ("claude", "claude"))
     state = tmp_path / "outside ' state"
@@ -257,14 +304,7 @@ if sys.flags.safe_path:
 def test_joined_sigint_during_startup(tmp_path, monkeypatch, failure):
     setup(tmp_path, monkeypatch, DIRECT)
     worker(tmp_path, pause=True)
-    (tmp_path / "sitecustomize.py").write_text("""
-import sys
-from pathlib import Path
-if sys.flags.safe_path and sys.argv[0] == "-c":
-    from tests.test_live_cli import wait
-    Path("starting").touch()
-    wait(Path("continue").is_file)
-""")
+    (tmp_path / "sitecustomize.py").write_text(EXECUTOR_STARTUP_HOOK)
     args = ("run", "missing.orc") if failure else ARGS
     path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
     with launching(tmp_path, *args, PYTHONPATH=path) as operator:
@@ -284,11 +324,89 @@ if sys.flags.safe_path and sys.argv[0] == "-c":
                 assert os.readlink(f"/proc/{child}/fd/{fd}").encode() in operator.output
             assert run_writer_active(run)
             (tmp_path / "release").touch()
-            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
-            assert project(run).status == "completed"
         finally:
             (tmp_path / "continue").touch()
             (tmp_path / "release").touch()
+        if not failure:
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+
+
+@pytest.mark.parametrize(
+    ("mode", "marker", "status"),
+    [("startup", "output-started", 0), ("failure", "diagnostic-written", 2)],
+    ids=["startup", "attach-failure"],
+)
+def test_joined_terminal_loss_at_launch_output_keeps_writer_running(tmp_path, monkeypatch, mode, marker, status):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "loss-mode").write_text(mode)
+    with launching(tmp_path, *ARGS, launcher=[sys.executable, "-c", TERMINAL_LOSS_HOOK]) as operator:
+        try:
+            wait((tmp_path / marker).is_file)
+            run = run_dir(tmp_path)
+            child = executor_pid(operator)
+            assert run_writer_active(run)
+            operator.close()
+            (tmp_path / "release-output").touch()
+            assert operator.finish() == status
+            if status == 2:
+                assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+            assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
+        finally:
+            (tmp_path / "release-output").touch()
+            (tmp_path / "release").touch()
+
+
+@pytest.mark.parametrize("mode", ["navigation", "flush"])
+def test_join_terminal_loss_during_navigation_keeps_writer_running(tmp_path, monkeypatch, mode):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    with launching(tmp_path, *ARGS) as operator:
+        operator.wait_for(b"> ")
+        child = executor_pid(operator)
+        run = run_dir(tmp_path)
+        wait((tmp_path / "ready").is_file)
+        operator.write(b"\x03")
+        assert operator.finish() == 0
+        assert run_writer_active(run)
+        (tmp_path / "loss-mode").write_text(mode)
+        client = Pty([sys.executable, "-c", TERMINAL_LOSS_HOOK, "join", run.name, "--state-dir", str(run.parent)],
+                     cwd=tmp_path, env=environment(tmp_path))
+        try:
+            wait((tmp_path / "output-started").is_file)
+            client.close()
+            (tmp_path / "release-output").touch()
+            assert client.finish() == 0
+            assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+            assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
+        finally:
+            (tmp_path / "release-output").touch()
+            (tmp_path / "release").touch()
+            client.kill()
+
+
+def test_joined_prepublication_terminal_loss_keeps_child_failure_status(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "sitecustomize.py").write_text(EXECUTOR_STARTUP_HOOK)
+    path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
+    with launching(tmp_path, "run", "missing.orc", PYTHONPATH=path) as operator:
+        try:
+            wait((tmp_path / "starting").is_file)
+            operator.close()
+            (tmp_path / "continue").touch()
+            assert operator.finish() == 1
+        finally:
+            (tmp_path / "continue").touch()
 
 
 @pytest.mark.parametrize("action", ["quit", "eof", "sigint", "hup", "sigterm", "finish"])
