@@ -338,6 +338,7 @@ class ProviderExecutor:
     _CONTROL_WAIT_SLICE_SEC = 0.01
     _CONTROL_CAPTURE_FAILURE_GRACE_SEC = 0.2
     _CONTROL_STDIN_FAILURE_GRACE_SEC = 0.2
+    _CONTROL_KEYED_EOF_GRACE_SEC = 1.0
     _CONTROL_TIMEOUT_GRACE_SEC = 2.0
     _CONTROL_IO_JOIN_TIMEOUT_SEC = 0.2
 
@@ -2502,15 +2503,31 @@ class ProviderExecutor:
         return invocation.session_request is not None and invocation.session_request.request_key is not None
 
     def _write_keyed_stdin(self, process, expected_session_id, pipe, stdin_input, *, control, **options):
+        refusal = None
         while process.poll() is None and not control.cancellation_requested:
             snapshot = control.session_snapshot
-            if snapshot is not None and snapshot.status == "unique" and snapshot.assistant_text_is_eligible(
-                    expected_session_id=expected_session_id):
+            if snapshot is not None and snapshot.status != "missing":
+                if not snapshot.assistant_text_is_eligible(expected_session_id=expected_session_id):
+                    refusal = (snapshot.error or {}).get("message") or "keyed provider session identity differs"
+                    stdin_input = b""
                 break
             time.sleep(0.02)
         else:
             stdin_input = b""
         self._write_controlled_stdin(pipe, stdin_input, control=control, **options)
+        if refusal is not None:
+            with options["stdin_outcome_lock"]:
+                options["stdin_outcomes"]["stdin"] = (False, refusal)
+            self._stop_rejected_keyed_process(process, control)
+
+    def _stop_rejected_keyed_process(self, process, control):
+        # EOF lets the bridge reap its app-server before the process-group cancellation fallback.
+        deadline = time.monotonic() + self._CONTROL_KEYED_EOF_GRACE_SEC
+        while process.poll() is None and not control.cancellation_requested:
+            if time.monotonic() >= deadline:
+                control.request_cancel(reason="keyed_session_refused", grace=self._CONTROL_STDIN_FAILURE_GRACE_SEC)
+                return
+            time.sleep(self._CONTROL_WAIT_SLICE_SEC)
 
     def _stdin_writer(self, open_writer: Optional[_OpenInputWriter], process: subprocess.Popen,
                       accumulator: SessionTransportAccumulator | None) -> Callable[..., None]:

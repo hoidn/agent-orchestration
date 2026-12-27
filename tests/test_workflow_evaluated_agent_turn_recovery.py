@@ -766,3 +766,85 @@ def test_correlated_setup_contradiction_allows_explicit_retry(tmp_path, monkeypa
     assert len(requests) == (1 if fresh else 4)
     if not fresh:
         assert len({request["session"] for request in requests}) == 1
+
+
+_REJECT_KEYED_HANDSHAKE = r'''
+import json, os, threading
+from pathlib import Path
+from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.workflow.evaluated import agent_turns
+
+failure = os.environ["HANDSHAKE_FAILURE"]
+prepare = ProviderExecutor.prepare_invocation
+bind = agent_turns.AgentTurnControl.bind
+write = agent_turns.write_receipt
+callback_for = ProviderExecutor._build_session_stdout_callback
+
+def prepare_without_keyed_timeout(self, *args, **kwargs):
+    invocation, error = prepare(self, *args, **kwargs)
+    if invocation is not None and self._keyed_codex(invocation):
+        invocation.timeout_sec = None
+    return invocation, error
+
+def bind_with_watchdog(self, process, pgid):
+    bind(self, process, pgid)
+    if not self._keyed:
+        return
+    def rescue():
+        if process.poll() is None:
+            Path("handshake-watchdog").touch()
+            process.stdin.close()
+    watchdog = threading.Timer(3, rescue)
+    watchdog.daemon = True
+    watchdog.start()
+
+def fail_locator(files, receipt):
+    if failure == "receipt" and receipt.completion == "launching" and receipt.request_key and receipt.locator:
+        Path("handshake-rejected").touch()
+        raise OSError("injected locator receipt failure")
+    return write(files, receipt)
+
+def changed_identity_callback(self, **kwargs):
+    callback = callback_for(self, **kwargs)
+    if failure == "receipt" or not self._keyed_codex(kwargs["invocation"]):
+        return callback
+    def replace_identity(chunk):
+        row = json.loads(chunk)
+        if row.get("type") == "thread.started":
+            Path("handshake-rejected").touch()
+            wrong = b'{"type":"thread.started","thread_id":"unexpected-session"}\n'
+            chunk = wrong if failure == "mismatch" else chunk + wrong
+        callback(chunk)
+    return replace_identity
+
+ProviderExecutor.prepare_invocation = prepare_without_keyed_timeout
+ProviderExecutor._build_session_stdout_callback = changed_identity_callback
+agent_turns.AgentTurnControl.bind = bind_with_watchdog
+agent_turns.write_receipt = fail_locator
+'''
+
+
+@pytest.mark.parametrize("failure", ["receipt", "mismatch", "ambiguous"])
+def test_keyed_handshake_rejection_closes_input_and_quiesces_without_timeout(tmp_path, monkeypatch, failure) -> None:
+    resumed_thread = failure == "mismatch"
+    plan = [_CORRELATED_PLAN["codex"][0]] if resumed_thread else []
+    _install(tmp_path, monkeypatch, {"codex": [*plan, {"text": "unexpected append"}]})
+    source = _CORRELATED_SOURCE if resumed_thread else _FRESH_CORRELATED_SOURCE
+    script = _FAKE_OBSERVATION + _PRIVATE_TEXT_TURNS + _REJECT_KEYED_HANDSHAKE
+    script += "from orchestrator.cli import main\nraise SystemExit(main())"
+    run = subprocess.run([sys.executable, "-c", script, "run", *fixture(tmp_path, source)],
+                         cwd=tmp_path, capture_output=True, text=True, timeout=12,
+                         env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1",
+                              "HANDSHAKE_FAILURE": failure})
+    expected_code = "provider_exit_nonzero" if resumed_thread else "agent_turn_unresolved"
+    assert run.returncode != 0 and f"[{expected_code}]" in run.stderr, run.stderr
+    assert (tmp_path / "handshake-rejected").exists()
+    assert not (tmp_path / "handshake-watchdog").exists(), "executor left the bridge waiting for prompt input"
+    assert len(shim_requests(tmp_path)) == len(plan)
+    run_root, _authority, classes, memo = memo_of(tmp_path)
+    assert set(turns(memo, classes)) == ({"checked1"} if resumed_thread else set())
+    attempt = next(entry for identity, entry in memo.latest_starts.items() if identity.endswith("/ text1"))
+    receipt = _receipt(run_root, attempt)
+    assert receipt["completion"] == ("not_dispatched" if resumed_thread else "unknown")
+    with pytest.raises(ProcessLookupError):
+        os.killpg(receipt["pgid"], 0)
