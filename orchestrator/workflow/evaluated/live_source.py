@@ -332,7 +332,7 @@ def rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgra
     try:
         with trace.scoped():
             built = prepare_closed_program_bundle(request, source_read_trace=trace)
-    except LispFrontendCompileError as exc:
+    except (LispFrontendCompileError, OSError, UnicodeError) as exc:
         _mark_observed_configuration_drift(exc, bundle.configuration)
         raise
     observed = capture(request, built, trace)
@@ -358,7 +358,7 @@ def _configuration_drift(expected, observed, *, complete: bool) -> tuple[Path, .
     return tuple(changed)
 
 
-def _mark_observed_configuration_drift(error: LispFrontendCompileError, expected) -> None:
+def _mark_observed_configuration_drift(error: Exception, expected) -> None:
     observed = getattr(error, "configuration_revision_vector", None)
     if not isinstance(observed, tuple) or any(
         not isinstance(item, tuple) or len(item) != 2 or not isinstance(item[0], Path) or not isinstance(item[1], str)

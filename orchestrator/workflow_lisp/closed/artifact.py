@@ -237,7 +237,7 @@ def _prepare_closed_program_bundle(
             source_read_trace=trace,
             configuration_read_trace=configuration_trace,
         )
-    except LispFrontendCompileError as exc:
+    except (LispFrontendCompileError, OSError, UnicodeError) as exc:
         _attach_build_configuration_evidence(
             exc,
             configuration_trace.revision_vector,

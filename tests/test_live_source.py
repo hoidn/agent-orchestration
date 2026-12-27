@@ -199,7 +199,7 @@ def test_manifest_drift_refusal_offers_exercisable_restore_and_fresh_run(tmp_pat
     assert (run / "memo.jsonl").read_bytes() == before
 
 
-@pytest.mark.parametrize("damage", ["missing", "malformed"])
+@pytest.mark.parametrize("damage", ["missing", "malformed", "invalid_utf8", "unreadable"])
 def test_incomplete_manifest_refusal_offers_exercisable_restoration(tmp_path, damage):
     from tests.test_cli_recovery_messages import commands
     from tests.test_cli_run_output import shell
@@ -213,8 +213,16 @@ def test_incomplete_manifest_refusal_offers_exercisable_restoration(tmp_path, da
         manifest.unlink()
         error_code = "workflow_lisp_manifest_missing"
     else:
-        manifest.write_bytes(b"{")
-        error_code = "workflow_lisp_manifest_invalid_json"
+        if damage == "malformed":
+            manifest.write_bytes(b"{")
+            error_code = "workflow_lisp_manifest_invalid_json"
+        elif damage == "invalid_utf8":
+            manifest.write_bytes(b"\xff")
+            error_code = "resume_preflight_failed"
+        else:
+            manifest.unlink()
+            manifest.mkdir()
+            error_code = "resume_preflight_failed"
 
     refusal = _cli(tmp_path, "resume", run.name)
 
@@ -223,6 +231,8 @@ def test_incomplete_manifest_refusal_offers_exercisable_restoration(tmp_path, da
     actions = commands(refusal.stderr)
     resume = next(line for line in actions if " resume " in line)
     fresh = next(line for line in actions if " run src/consumer/entry.orc " in line)
+    if damage == "unreadable":
+        manifest.rmdir()
     manifest.write_bytes(original)
     assert shell(tmp_path, fresh).returncode == 0
     assert shell(tmp_path, resume).returncode == 0
