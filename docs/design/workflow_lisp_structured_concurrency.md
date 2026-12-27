@@ -17,8 +17,9 @@ below run through the public CLI with stand-ins; no live-provider qualification
 or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
 and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
 
-A helper-driven `execute-plan` body, effectful branches or loops and independent
-heterogeneous branches remain proposed. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
+Observation of a helper-driven `execute-plan` body, effectful branches or
+loops remains proposed. The compiler handles [independent named branches](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
+in a separate version of the group. This does not broaden observer inputs. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
 stays runnable. Later sections describe the broader design where they exceed
 the current contract. The [capability matrix](../capability_status_matrix.md)
 tracks availability.
@@ -105,8 +106,9 @@ place a branch can refer to a running sibling. Register it before starting
 the body. Reject self-observation, watching another observer and references
 outside the group. No background work escapes the join.
 
-Keep `list/map-effect :parallel` for homogeneous batches. Its existing
-workspace, agent, ordering and recovery rules stay intact.
+Use `list/map-effect :parallel` for homogeneous batches. Each item owns its
+workspace and may allocate a local agent for managed work. It cannot use
+an agent shared with another item. See the [agent ownership rules](workflow_lisp_agent_sessions.md).
 
 ## Calls and context
 
@@ -237,7 +239,7 @@ both branches while their providers run on workers.
 1. **Own the scope.** Give each activation and branch a stable identity.
    Track eligible descendants by activation, effect and attempt. Check
    aliases transitively in source and closed-program read-back. One branch
-   owns each mutable agent until join. Keep the [existing map restrictions](../../orchestrator/contracts/closed_program/check_agents.py).
+   owns each mutable agent until join. Check [per-item ownership](../../orchestrator/contracts/closed_program/check_agents.py) in maps.
    Allow overlapping pending starts only for registered siblings in
    [effect preflight](../../orchestrator/workflow/evaluated/effect_inputs.py).
 2. **Freeze each visit.** Before dispatch, journal the rendered input,

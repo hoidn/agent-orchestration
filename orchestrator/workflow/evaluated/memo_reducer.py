@@ -13,6 +13,8 @@ from orchestrator._common.retry_policy import LAST_TIME
 from orchestrator.workflow.evaluated import memo_reducer_agents as agents
 from orchestrator.workflow.evaluated.closure_evidence import validate_implementation_evidence
 
+from .live_interaction import LiveMemo
+
 if TYPE_CHECKING:
     from orchestrator.workflow.evaluated.memo_reducer_lineage import Lineage
 
@@ -61,6 +63,7 @@ class MemoSnapshot:
     observer_opens: dict[str, JournalEntry] = field(default_factory=dict)
     observer_visits: dict[str, JournalEntry] = field(default_factory=dict)
     observer_closes: dict[str, JournalEntry] = field(default_factory=dict)
+    live: LiveMemo = field(default_factory=LiveMemo)
 
 
 def is_coordinator_class(name: str) -> bool:
@@ -71,6 +74,13 @@ def is_coordinator_class(name: str) -> bool:
 def class_in(table: Mapping[str, str], identity: str) -> str | None:
     """An identity's class in a site table, a `[*]` site matching its instantiated indices."""
     return table.get(identity) or table.get(_DYNAMIC_INDEX.sub("[*]", identity))
+
+
+def known_record(kind: Any) -> bool:
+    if isinstance(kind, str) and kind.startswith("live_"):
+        from .memo_reducer_live import RECORDS
+        return kind in RECORDS
+    return isinstance(kind, str) and kind in _RECORDS
 
 
 def _inconsistent(detail: str) -> MemoError:
@@ -171,7 +181,7 @@ def _implementation_files(value: Any) -> None:
 class _Reducer:
     inconsistent = staticmethod(_inconsistent)
 
-    def __init__(self, site_classes: Mapping[str, str], earlier=()) -> None:
+    def __init__(self, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None) -> None:
         from .memo_reducer_lineage import checked_tables
         self.tables = checked_tables(site_classes, earlier)     # lineage order; the caller's table is the last
         self.record_offsets: list[int] = []                    # offsets of the `rebased` records folded so far
@@ -185,6 +195,7 @@ class _Reducer:
         self.unsettled: dict[tuple[str, int], JournalEntry] = {}
         self.terminal: JournalEntry | None = None
         self.next_ordinal: dict[str, int] = {}
+        self.live = LiveMemo(run=run)
         self.observer_opens, self.observer_visits, self.observer_inputs, self.observer_closes = {}, {}, {}, {}
 
     def reduce(self, raw: bytes, start: int = 0) -> MemoSnapshot:
@@ -216,18 +227,21 @@ class _Reducer:
             dict(self.observer_opens),
             dict(self.observer_visits),
             dict(self.observer_closes),
+            self.live.copy(),
         )
 
     def accept(self, entry: JournalEntry) -> None:
         row = entry.data
         kind = row.get("record")
-        if not isinstance(kind, str) or kind not in _RECORDS:
+        if not known_record(kind):
             raise _inconsistent("record kind is missing or unknown")
-        if self.terminal is not None and kind not in {"started", "invalidated", "rebased"} and not (
-                kind.startswith("observer_") and self.terminal.data["outcome"] == "failed"):
-            raise _inconsistent("record follows a terminal without reopening it")
+        self._terminal_boundary(kind)
         if kind.startswith("observer_"):
             from .memo_reducer_observer import accept
+            accept(self, entry)
+            return
+        if kind.startswith("live_"):
+            from .memo_reducer_live import accept
             accept(self, entry)
             return
         handlers = {
@@ -241,6 +255,15 @@ class _Reducer:
             "rebased": self.rebased,
         }
         handlers[kind](entry)
+
+    def _terminal_boundary(self, kind: str) -> None:
+        if self.terminal is None or kind in {"started", "invalidated", "rebased"}:
+            return
+        if self.terminal.data["outcome"] == "failed" and (
+            kind.startswith("observer_") or kind in {"live_scope_entered", "live_turn_reserved"}
+        ):
+            return
+        raise _inconsistent("record follows a terminal without reopening it")
 
     def identity_attempt(self, row: dict[str, Any]) -> tuple[str, int, str]:
         identity = _text(row.get("identity"), "identity")
@@ -284,7 +307,9 @@ class _Reducer:
         _implementation_files(row["implementation_files"])
         _text(row["result_path"], "result_path")
         _finite_time(row["time"])
+        from .memo_reducer_live import check_start as check_live_start
         from .memo_reducer_observer import check_start
+        check_live_start(self, row, kind)
         check_start(self, row)
         self.next_ordinal[identity] = attempt + 1
         self.latest[identity] = entry
@@ -308,6 +333,7 @@ class _Reducer:
         if started is None or started.data["attempt"] != attempt:
             raise _inconsistent("committed record has no matching started attempt")
         self._same_input(started.data, row)
+        self._check_live_end(identity, attempt, committed=True)
         _digest(row["input_digest"], "input_digest")
         self._parts(row["input_parts"])
         _implementation_files(row["implementation_files"])
@@ -319,17 +345,7 @@ class _Reducer:
         self._dependencies(identity, row["depends_on"])
         if row["effect_class"] != expected_class:
             raise _inconsistent("effect class disagrees with the checked site")
-        if expected_class == 'request_input':
-            from .host_input import validate_reply_payload
-            try:
-                if identity not in self.suspensions or 'proof' in row or row['depends_on'] != started.data['host_request']['depends_on']:
-                    raise ValueError('host commit lacks suspension or has inconsistent dependencies')
-                validate_reply_payload(started.data['host_request'], row)
-            except (TypeError, ValueError, KeyError, OverflowError) as exc:
-                raise _inconsistent(str(exc)) from exc
-            self.suspensions.pop(identity)
-        elif 'host_reply' in row:
-            raise _inconsistent('non-host commit carries host provenance')
+        self._check_host_commit(row, started, identity, expected_class)
         if expected_class == "run_ref":
             self._run_ref_proof(row.get("proof"), identity)
             self.unsettled[(identity, attempt)] = entry
@@ -345,6 +361,35 @@ class _Reducer:
             raise _inconsistent("effect identity already has an active commit")
         self.active[identity] = entry
         self.pending.pop(identity)
+        self._record_outcome((identity, attempt), entry)
+
+    def _record_outcome(self, key: tuple[str, int], entry: JournalEntry) -> None:
+        if key in self.live.turns:
+            self.live.outcomes[key] = entry
+            self._record_service_outcome(key, entry)
+
+    def _record_service_outcome(self, key: tuple[str, int], entry: JournalEntry) -> None:
+        if self.live.services:
+            from .memo_reducer_live import record_service_outcome
+            record_service_outcome(self.live, key, entry)
+
+    def _check_host_commit(self, row, started, identity, expected_class):
+        if expected_class == 'request_input':
+            from .host_input import validate_reply_payload
+            try:
+                if identity not in self.suspensions or 'proof' in row or row['depends_on'] != started.data['host_request']['depends_on']:
+                    raise ValueError('host commit lacks suspension or has inconsistent dependencies')
+                validate_reply_payload(started.data['host_request'], row)
+            except (TypeError, ValueError, KeyError, OverflowError) as exc:
+                raise _inconsistent(str(exc)) from exc
+            self.suspensions.pop(identity)
+        elif 'host_reply' in row:
+            raise _inconsistent('non-host commit carries host provenance')
+
+    def _check_live_end(self, identity: str, attempt: int, *, committed: bool) -> None:
+        if self.live.turns:
+            from .memo_reducer_live import check_end
+            check_end(self, identity, attempt, committed=committed)
 
     def _phased_proof(self, row):
         try:
@@ -406,6 +451,7 @@ class _Reducer:
         _shape(row, {"record", "identity", "attempt", "code", "exit_info"}, {"violations", "closure", "retry_at"})
         identity, attempt, kind = self.identity_attempt(row)
         self._pending_attempt(identity, attempt)
+        self._check_live_end(identity, attempt, committed=False)
         _text(row["code"], "failure code")
         _object(row["exit_info"], "exit_info")
         _retry_at(row)
@@ -416,6 +462,7 @@ class _Reducer:
         if "closure" in row and (kind != "command" or row["closure"] not in ("unchanged", "changed")):
             raise _inconsistent("closure is `unchanged` or `changed`, on a command's failure only")
         self.pending.pop(identity)
+        self._record_outcome((identity, attempt), entry)
 
     def suspended(self, entry: JournalEntry) -> None:
         row = entry.data
@@ -444,6 +491,7 @@ class _Reducer:
             raise _inconsistent("settled.by must be settle or reconcile")
         self.unsettled.pop(key)
         self.settlements.add(key)
+        self._record_service_outcome(key, entry)
 
     def invalidated(self, entry: JournalEntry) -> None:
         row = entry.data
@@ -463,6 +511,8 @@ class _Reducer:
             raise _inconsistent("invalidation anchor is not an active commit")
         if any(item.offset >= anchor and is_coordinator_class(item.data["effect_class"]) for item in self.active.values()):
             raise _inconsistent("invalidation range contains a committed coordinator")
+        from .memo_reducer_live import check_cut
+        check_cut(self.live, self.active, anchor, self.unsettled)
         agents.check_invalidation_cut(self, anchor)
         from .memo_reducer_observer import check_cut
         check_cut(self, anchor)
@@ -473,6 +523,8 @@ class _Reducer:
 
     def rebased(self, entry: JournalEntry) -> None:
         from .memo_reducer_lineage import apply_rebased
+        from .memo_reducer_live import check_cut
+        check_cut(self.live, self.active, entry.data.get("from_offset"), self.unsettled)
         apply_rebased(self, entry)
 
     def finish(self, entry: JournalEntry) -> None:
@@ -482,7 +534,9 @@ class _Reducer:
             _shape(row, {"record", "outcome", "value"})
             if not _json_value(row["value"]):
                 raise _inconsistent("terminal value is not finite JSON")
+            from .memo_reducer_live import check_terminal as check_live_terminal
             from .memo_reducer_observer import check_terminal
+            check_live_terminal(self)
             check_terminal(self)
         elif outcome == "failed":
             _shape(row, {"record", "outcome", "code", "message"})
@@ -497,11 +551,11 @@ class _Reducer:
         self.terminal = entry
 
 
-def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=()) -> MemoSnapshot:
+def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None) -> MemoSnapshot:
     """Reduce complete records without touching journal bytes; `earlier`: one site table per `rebased` record."""
     if not isinstance(raw, bytes):
         raise TypeError("raw memo must be bytes")
-    reducer = _Reducer(site_classes, earlier)
+    reducer = _Reducer(site_classes, earlier, run=run)
     snapshot = reducer.reduce(raw, _resume_cached_prefix(reducer, raw))
     if len(reducer.record_offsets) != len(reducer.tables) - 1:
         raise _inconsistent("journal's rebased records do not end at the caller's program")
@@ -518,7 +572,7 @@ def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=()) -> Memo
 # mutated again; snapshots share its JournalEntry rows, which consumers only read.
 _LAST: tuple[_Reducer, bytes] | None = None
 _STATE = ("entries", "active", "latest", "pending", "suspensions", "settlements", "unsettled", "next_ordinal",
-          "record_offsets", "observer_opens", "observer_visits", "observer_inputs", "observer_closes")
+          "record_offsets", "observer_opens", "observer_visits", "observer_inputs", "observer_closes", "live")
 
 
 def _resume_cached_prefix(reducer: _Reducer, raw: bytes) -> int:
@@ -527,8 +581,13 @@ def _resume_cached_prefix(reducer: _Reducer, raw: bytes) -> int:
     cached = _LAST
     if cached is None or not raw.startswith(cached[1]) or not fold_continues(cached[0], reducer):
         return 0
+    run = reducer.live.run
+    journal_run = cached[0].live.journal_run
+    if run is not None and journal_run is not None and run != journal_run:
+        return 0
     for name in _STATE:
         setattr(reducer, name, getattr(cached[0], name).copy())
+    reducer.live.run = run
     reducer.terminal = cached[0].terminal
     reducer.site_classes = reducer.tables[len(reducer.record_offsets)]
     return len(cached[1])

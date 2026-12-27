@@ -231,8 +231,12 @@ a 2.35 entry never enters the flat lowering below. Evidence:
 WCC is deliberately small. Target construct count is ten; additions require
 amending this document. The implemented model
 (`orchestrator/workflow_lisp/wcc/model.py`) carries more node kinds than this
-table: `if`, `select`, loop `continue`/`done`, `parallel-map`, and payload
-carriers for run references, trials and provider groups.
+table. It adds `if`, `select`, loop `continue`/`done`, `parallel-map`, and
+payload carriers for run references, trials and provider groups.
+`WccParallelGroup` carries the observation pair. `WccNamedParallel` carries
+ordered `WccNamedBranch` bodies and a pure join. `WccLeadScope` keeps the
+agent operand and its provider origins across normalization. A direct call
+retains its exposure flag. See the [checked forms](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240).
 
 | Construct | Shape | Role |
 | --- | --- | --- |

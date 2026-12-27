@@ -106,7 +106,7 @@ delivery, supervision and peer groups. These combinations need their own contrac
 | Sequential loop | A handle created outside is reused; construction inside creates one instance per activation, including repeated identical inputs |
 | Loop state (`loop-state` fields, `loop/recur` outputs) | Refused in the first slice; an outside handle is reused lexically inside the loop body |
 | Conditional creation/use | Only the selected branch allocates or invokes; joins retain the selected handle |
-| Parallel boundary | No agent may enter or leave a worker, including aggregates/captures; worker-local construction/use is a proposed extension pending public parallel proof |
+| Parallel map | Handles cannot cross the worker boundary, even in aggregates or captures. The [live extension](live_workflow_interaction.md#checked-representation) checks agents local to items that reach a lead scope or named group. |
 | Workflow/child-run boundary | No agent in public `defworkflow`/`call` signatures, run-reference transport or child-run results, even when an evaluated call stays in the same process/run |
 | Provider/command data, JSON, artifacts, extern manifests | No agent serialization, coercion, prompt fill or model-authored handle |
 | Pure handling | Binding, projection and forwarding of existing handles are allowed; no user-visible equality, print/string/JSON conversion, public IDs, construction/casts, native-state read or implicit capture |
@@ -358,8 +358,9 @@ explicitly select its model in the future variant. PQ-1a records mechanism quali
 usage checks of that mechanism. Use receipts and validated dataflow, not literal prompt text, as assertions.
 
 Cover factory calls with equal inputs, branch-selected aliases, sequential reuse and per-iteration
-construction; nested aggregate escape and parallel sharing must fail before dispatch. Independent
-worker-local agents require public parallel integration proof before that placement is admitted.
+construction. Nested aggregate escape and parallel sharing must fail before dispatch.
+Exercise worker-local allocations through the public CLI, including calls
+through helpers, and verify one exclusive conversation per allocation.
 Kill before/after intent, native completion, proof persistence, memo commit and settlement. Include
 invalid output after native success, fresh-session orphan, external advancement, session loss,
 old-turn replay after later commits, and clean completed replay after all native sessions disappear.

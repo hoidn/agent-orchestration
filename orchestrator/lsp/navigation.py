@@ -36,6 +36,7 @@ from orchestrator.workflow_lisp.expressions import (
     LoopStateUpdateExpr,
     MatchExpr,
     NameExpr,
+    NamedParallelExpr,
     ProcedureCallExpr,
     ProcRefLiteralExpr,
     ProviderResultExpr,
@@ -2603,6 +2604,12 @@ def _binders(node: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tupl
         yield from _let_binders(node, syntax)
     elif type(node) in (ListMapExpr, ListMapEffectExpr):
         yield _binding_heads(syntax.get(node.span)).get(node.binder_name), (node.body_expr,)
+    elif type(node) is NamedParallelExpr:
+        form = syntax.get(node.span)
+        branches = form.items[1] if type(form) is SyntaxList and len(form.items) > 1 else None
+        if type(branches) is SyntaxList and len(branches.items) == len(node.branches):
+            for branch, branch_form in zip(node.branches, branches.items, strict=True):
+                yield _identifier_at(branch_form, 0, branch.name), (node.join_expr,)
     elif type(node) is LoopRecurExpr:  # `:on-exhausted` is in the binder's scope (specification §13)
         scope = (node.body_expr,) if node.on_exhausted_result_expr is None else (
             node.body_expr, node.on_exhausted_result_expr)

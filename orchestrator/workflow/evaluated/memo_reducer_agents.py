@@ -30,24 +30,40 @@ def check_started(reducer, identity: str, kind: str) -> None:
         raise reducer.inconsistent(f"agent turn {identity} started without an active allocation commit")
 
 
-def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
-    """Validate the inline proof and refuse forks: the predecessor is the agent's latest active committed turn."""
-    proof = _agent_turn_proof(reducer, row.get("proof"))
-    same_agent = [
+def _agent_turns(reducer, agent: str):
+    return (
         commit for commit in reducer.active.values()
-        if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == proof["agent"]
-    ]
-    latest = max(same_agent, key=lambda commit: commit.offset, default=None)
-    expected = None if latest is None else latest.data["identity"]
+        if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == agent
+    )
+
+
+def latest_turn(reducer, agent: str) -> str | None:
+    """Identity of the allocation's latest active committed turn."""
+    latest = max(_agent_turns(reducer, agent), key=lambda commit: commit.offset, default=None)
+    return None if latest is None else latest.data["identity"]
+
+
+def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
+    """Validate the inline proof and refuse forks or drift from a live reservation."""
+    proof = _agent_turn_proof(reducer, row.get("proof"))
+    expected = latest_turn(reducer, proof["agent"])
     if proof["predecessor"] != expected:
         raise reducer.inconsistent(
             f"agent turn {identity} names predecessor {proof['predecessor']!r}; the agent's latest committed turn is {expected!r}"
         )
+    key = identity, row["attempt"]
+    reservation = reducer.live.turns.get(key)
+    if reservation is not None and (
+        proof["agent"], proof["predecessor"], proof["position"]["turn_id"]
+    ) != (
+        reservation.data["agent"], reservation.data["predecessor"], reducer.live.bindings[key].native_turn
+    ):
+        raise reducer.inconsistent("agent receipt differs from the reserved native binding")
     if "request_key" in proof:
-        _check_text_proof(reducer, row, proof, latest, same_agent)
+        _check_text_proof(reducer, row, proof)
 
 
-def _check_text_proof(reducer, row, proof, latest, same_agent) -> None:
+def _check_text_proof(reducer, row, proof) -> None:
     if not supports_correlated_turn(proof["adapter"]):
         raise reducer.inconsistent("agent text proof names a native adapter without request correlation")
     key = proof["request_key"]
@@ -58,9 +74,10 @@ def _check_text_proof(reducer, row, proof, latest, same_agent) -> None:
             NativePosition.from_record(proof["position_before"])
     except (TypeError, ValueError) as exc:
         raise reducer.inconsistent("agent text proof has a malformed key or predecessor position") from exc
+    latest = reducer.active.get(proof["predecessor"])
     previous = None if latest is None else latest.data["proof"]
     _check_text_predecessor(reducer, proof, previous)
-    if any(commit.data["proof"].get("request_key") == key for commit in same_agent):
+    if any(commit.data["proof"].get("request_key") == key for commit in _agent_turns(reducer, proof["agent"])):
         raise reducer.inconsistent("agent text proof repeats a request key")
     if not isinstance(row["value"], str) or canonical_sha256(row["value"]) != row["result_digest"]:
         raise reducer.inconsistent("agent text proof disagrees with the inline result digest")

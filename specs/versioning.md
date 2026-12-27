@@ -2190,3 +2190,12 @@ shape, sites and frozen inputs; source completion remains a full-expression
 close, including pure returns. A later source/body admission extension must
 preserve these identities and frozen input/recovery rules or apply the ordinary
 target/identity migration rules.
+
+## Named groups and leads at target 2.40
+
+[Named groups](dsl.md#scoped-leads-and-named-concurrent-work-target-240)
+use local `par-group` version 2, with one site per named branch and a pure
+join. `lead-scope` owns separate responder and operator sites. Exposure
+marks the checked call without inserting another effect. Existing callable
+bindings keep their meaning. Version 1 observation, ordinary calls and
+previously accepted maps keep their program and site identities.

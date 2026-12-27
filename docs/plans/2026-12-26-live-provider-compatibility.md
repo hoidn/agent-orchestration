@@ -135,3 +135,65 @@ No instruction or steering tool was exercised through Pi.
 | Pi fresh | 496 | 5 | 0 | 0 | 0.00005210 |
 | Pi resumed | 550 | 5 | 0 | 0 | 0.00005750 |
 | Pi total, two of two | 1,046 | 10 | 0 | 0 | 0.00010960 |
+
+### Keyed Codex session, first ORC adapter check
+
+With the bridge at `18aec8a9c` (native event-type validation tightened
+in `6899ce659`), the coordinator exercised `ProviderExecutor`,
+`AgentTurnControl`, closed-successor verification and prepared text on
+Codex 0.180.0. Each invocation used the built-in command with sandbox set
+to read-only and the probe feature exclusions. The launch checked the
+selected OpenAI model, workspace, sandbox and disabled approvals. No
+interactive access or general tool isolation was tested.
+
+The fresh process finished in 1,762 ms. The stored locator was present
+before the prompt was released. The user key, turn ID, five terminal
+bytes and prepared digest agreed. A different key and generation failed
+to resolve. The next process stopped after 725 ms. During resume, a
+`thread/tokenUsage/updated` for the preceding turn arrived after the
+`thread/resume` response. The bridge rejected the event as a mismatched
+turn. An independent resume with no `turn/start` verified the same
+predecessor ID and total of 9,293 tokens. The attempted successor was
+open in the store. Do not resend or reuse this thread.
+
+Both attempts count toward the eight-turn cap. The interrupted turn has
+no new verified usage. Its cost is unknown. The subtotal includes only
+observed usage. Use the remaining two attempts for a new matched pair
+after the bridge handles the predecessor notification.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Keyed fresh | 1,990 | 7 | 7,296 | 0 | 0.00027546 |
+| Interrupted resume | Unknown | Unknown | Unknown | Unknown | Unknown |
+| Codex observed, six attempts | 6,029 | 55 | 23,188 | 0 | 0.00086228 |
+
+### Keyed Codex session after correcting resume
+
+At `37124d35f`, a closed-path replay reproduced the prior-turn usage
+notification. The bridge ignores it only for the same resumed thread
+before the new turn starts. The coordinator repeated the read-only
+check on a fresh session and resumed it in another process. Each process
+ran the same built-in adapter, using `--sandbox read-only` and
+`--disable-probe-features`. The latter disables selected optional
+features. This is insufficient to qualify an agent with restricted tools.
+
+The fresh and resumed attempts took 2,417 ms and 2,048 ms. Both used
+the same synthetic prompt. Each returned a single assistant message,
+a terminal event with the matching native turn ID and the expected five
+UTF-8 bytes. The prepared digests agreed. The continuation started at
+the first receipt’s end position, used a different request key and turn
+ID, and retained the same thread. Neither wrong-generation nor wrong-key
+queries resolved. After the continuation, a query for a fresh append
+using the first key correctly failed. The check uses the installed
+adapter and a private text-mode attempt. Public source admission and
+crash recovery have separate checks in the [results plan](2026-12-26-live-results-plan.md).
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh | 1,990 | 7 | 7,296 | 0 | 0.00027546 |
+| Resumed, after subtracting the first total | 42 | 7 | 9,283 | 0 | 0.00010053 |
+| Codex observed, eight of eight attempts | 8,061 | 69 | 39,767 | 0 | 0.00123827 |
+
+The initial allocation is closed. Counting the two Pi turns, ten
+attempts produced nine completed replies and USD 0.00134787 in
+observed priced tokens, plus one unmetered interrupted attempt.

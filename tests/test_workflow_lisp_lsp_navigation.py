@@ -260,6 +260,95 @@ def _compile_callables(root: Path) -> LinkedStage3CompileResult:
     )
 
 
+def _compile_navigation_source(root: Path, text: str) -> LinkedStage3CompileResult:
+    entry = root / "entry.orc"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text(text, encoding="utf-8")
+    return compile_stage3_entrypoint(
+        entry.resolve(),
+        source_roots=(root.resolve(),),
+        validate_shared=False,
+        workspace_root=root.resolve(),
+    )
+
+
+def test_named_parallel_join_names_resolve_only_in_the_join(tmp_path: Path) -> None:
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule entry) (export run)
+      (defworkflow run ((draft String) (checks String) (workspace String)) -> String
+        (parallel
+          ((draft :workspace draft (string/concat draft checks))
+           (checks :workspace workspace checks))
+          (string/concat draft checks))))'''
+    result = _compile_navigation_source(tmp_path, source)
+    entry = (tmp_path / "entry.orc").resolve()
+    index = _build_index(result)
+    branch_draft_start = source.index("((draft :workspace") + 2
+    branch_checks_start = source.index("(checks :workspace") + 1
+    join_line, join_text = next(
+        (number, line)
+        for number, line in enumerate(source.splitlines())
+        if line.strip().startswith("(string/concat draft checks)")
+    )
+    draft_join_start = join_line, join_text.index("draft")
+    checks_join_start = join_line, join_text.index("checks")
+    links = tuple(link for link in index.definition_links if link.reference_kind == "local-name")
+
+    def references_to(start: int) -> set[int]:
+        return {
+            link.reference_span.start.offset
+            for link in links
+            if link.definition_span.start.offset == start
+        }
+
+    assert references_to(branch_draft_start) == {source.index("draft checks)))")}
+    assert references_to(branch_checks_start) == {source.index("checks)))")}
+    branch_draft_body = source.index("(string/concat draft checks)")
+    assert references_to(source.index("(draft String)") + 1) == {
+        source.index(":workspace draft") + len(":workspace "),
+        branch_draft_body + len("(string/concat "),
+    }
+    assert references_to(source.index("(checks String)") + 1) == {
+        branch_draft_body + len("(string/concat draft "),
+        source.index("workspace checks)") + len("workspace "),
+    }
+    assert references_to(source.index("(workspace String)") + 1) == {
+        source.index(":workspace workspace") + len(":workspace "),
+    }
+    for name, (line, character), definition_start in (
+        ("draft", draft_join_start, branch_draft_start),
+        ("checks", checks_join_start, branch_checks_start),
+    ):
+        target = _definition_at(
+            index,
+            source_path=entry,
+            line=line,
+            character=character,
+            accepted_text_by_path={entry: source},
+        )
+        assert target is not None and target.start.offset == definition_start, name
+
+
+def test_local_parallel_callable_keeps_precedence_over_branch_navigation(tmp_path: Path) -> None:
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule entry) (export run)
+      (defproc parallel ((value Int)) -> Int value)
+      (defworkflow run () -> Int (parallel 7)))'''
+    result = _compile_navigation_source(tmp_path, source)
+    entry = (tmp_path / "entry.orc").resolve()
+    index = _build_index(result)
+    call_line = source.splitlines()[3]
+    target = _definition_at(
+        index,
+        source_path=entry,
+        line=3,
+        character=call_line.index("(parallel") + 1,
+        accepted_text_by_path={entry: source},
+    )
+    assert target is not None
+    assert target.start.offset == source.index("(defproc parallel")
+
+
 @pytest.fixture(scope="module")
 def stdlib_result() -> LinkedStage3CompileResult:
     return compile_stage3_entrypoint(

@@ -462,10 +462,11 @@ def _journal_after(authority, snapshot, candidate, cut):
     raw = snapshot.raw[:snapshot.complete_bytes]
     if candidate is None:
         row = {"record": "invalidated", "from_commit": cut, "time": 0.0}
-        return reduce_memo(raw + _encode_record(row), site_classes(authority.program), earlier_tables(authority))
+        return reduce_memo(raw + _encode_record(row), site_classes(authority.program), earlier_tables(authority),
+                           run=authority.run_root.name)
     row = {"record": "rebased", "program_digest": candidate.digest, "from_offset": cut, "time": 0.0}
     return reduce_memo(raw + _encode_record(row), site_classes(candidate),
-                       (*earlier_tables(authority), site_classes(authority.program)))
+                       (*earlier_tables(authority), site_classes(authority.program)), run=authority.run_root.name)
 
 
 def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_proven=False):

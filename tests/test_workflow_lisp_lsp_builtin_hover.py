@@ -239,6 +239,12 @@ def test_every_entry_has_one_syntax_line_and_a_summary_and_its_keywords_are_keyw
             assert keyword.startswith(":") and line and "\n" not in line, (name, keyword)
 
 
+def test_with_observer_hover_covers_both_builtin_reviewer_profiles() -> None:
+    summary = FORM_TEXT["with-observer"].summary.casefold()
+    assert "codex" in summary
+    assert "pi" in summary
+
+
 def test_the_type_table_names_exactly_the_built_in_primitives_and_constructors() -> None:
     span = SourceSpan(SourcePosition("<t>", 1, 1, 0), SourcePosition("<t>", 1, 2, 1))
     environment = FrontendTypeEnvironment.from_module(WorkflowLispModule("0.1", "2.40", None, (), (), (), span))
