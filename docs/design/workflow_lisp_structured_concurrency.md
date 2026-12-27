@@ -105,9 +105,10 @@ typed prompt the long form is equally explicit.
 Only the direct reviewer turn can consume this binding. It cannot escape
 the visit, become a prompt fill or initialize a native session. The retired
 portable `Context` and `:capture-context` remain unavailable.
-The source position of `watch` is the only
-place a branch can refer to a running sibling. Register it before starting
-the body. Reject self-observation, watching another observer and references
+In a version 1 observation group, only the source position of `watch`
+can refer to a running sibling. Version 2 also supports
+[`every` and `steer`](live_workflow_timing.md) for a named sibling.
+Register the observer before starting the body. Reject self-observation, watching another observer and references
 outside the group. No background work escapes the join.
 
 Use `list/map-effect :parallel` for homogeneous batches. Each item owns its

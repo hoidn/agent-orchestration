@@ -739,8 +739,10 @@ its reply or use it to replace any value.
 An editable run's pinned sources and expression companion are sensitive
 operator data. The navigator's `expressions` command requires the current
 writer's authenticated inspection response for the checked workspace and
-journal frontier, with operator input enabled. Today this listener serves
-managed workflows. `edit` requires the displayed source selection and
+journal frontier, with operator input enabled. An editable top-level run
+opens the Linux owner socket even when all its steps are serial and no
+provider is managed. The writer and operator must trust other processes
+running as the same user. `edit` requires the displayed source selection and
 writer generation. The navigator rechecks both before opening the editor,
 after the editor closes and after rebuilding. A missing companion or lost
 authority returns the user to ordinary inspection. Local numbers and

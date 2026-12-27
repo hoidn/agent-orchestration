@@ -123,7 +123,10 @@ timer cannot direct the tester.
 
 Import `VisitOutcome` from `std/timing`. This fragment assumes a Pi lead
 and a separate tool-free Pi reviewer. The author and tester use Codex
-bindings with distinct workspaces.
+bindings with distinct workspaces. Set `--provider-slots 4` on `run` and
+again on `resume` to allow the review while both workers are busy. With
+the default of three, the lead reserves the remaining slot and a review
+due at that time is skipped.
 Check [adapter support](../../capability_status_matrix.md) for each
 action. For an example without a timer, see
 [questions and steering](../../lisp_workflow_drafting_guide.md#175-questions-and-steering).
@@ -142,12 +145,15 @@ the invocation workspace. This call needs no reviewer.
 ```lisp
 (passes
   (every (ctx draft) :interval "40s" :max 12
-    (checker /skill:consistency-quality-pass "Check the edited guides.")))
+    (checker /skill:consistency-quality-pass
+      "Check these two instructions for agreement. Guide A says save first. Guide B says quit without saving.")))
 ```
 
-This starts a new turn in `checker` each time. A reviewer can also compute
-the extra text for this form. A plain message works wherever a skill
-invocation is unnecessary.
+Each visit starts a turn in `checker`. The checker sees its skill,
+argument and own session history. Give it the material to compare
+in the argument. It has no tools or access to the author’s files.
+A [reviewer can choose the argument](../../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
+from the selected worker’s public progress.
 
 ## Names, lifetimes and authority
 

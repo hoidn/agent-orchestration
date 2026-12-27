@@ -84,17 +84,19 @@ the browser terminal.
   an accepted change), or why a file is not shown (missing, too large, or
   outside the workspace and the standard library). The step's files, inputs
   and outputs are on the other tabs.
-  Without `--write` the Chat tab sends nothing itself
-  ([the message form](#send-from-the-dashboard) is below). It shows one line that says why the
-  call cannot be messaged, when it cannot; the messages its attempts
-  received, each with its state; and the commands that apply to the step, as
-  text to copy into your own terminal: `tail -f` on a live call's stream; for
-  a call that accepts messages, the `orchestrator message` line below with
-  the run and the step filled in; a
-  read-only `tmux attach` for a live phased call; and, for an ended plain
-  call that recorded a session id, the command that continues its
-  conversation (`claude --resume <id> --fork-session`, `codex fork <id>`, or
-  `agy --conversation <id>`, which appends to the call's own conversation).
+  For a managed step, the Chat tab offers a
+  [join command](#launch-and-rejoin-a-workflow) when the exact turn can
+  be selected. Use that command in your terminal to inspect the turn or
+  see which actions are available. The dashboard cannot type into it.
+  For ordinary calls, the Chat tab lists received messages, their status
+  and any reason messaging is unavailable. The
+  [message form](#send-from-the-dashboard) requires `--write`.
+  Copy the command for the selected step into your terminal. Use `tail -f`
+  for a live stream, `orchestrator message` for an open call or a
+  read-only `tmux attach` for a live phased call. After a plain call ends,
+  a recorded session ID can offer `claude --resume <id> --fork-session`,
+  `codex fork <id>` or `agy --conversation <id>`. The last of these
+  appends to the call's own conversation.
   An agent turn has no continue command.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
@@ -328,8 +330,10 @@ python -m orchestrator run joined.orc --source-root . --max-retries 0 --editable
 `--editable` saves the workflow sources with the run. It works independently
 of `--join`, so you can also [join later](#launch-and-rejoin-a-workflow).
 Keep the run directory private. It contains the source text, including
-comments. The navigator needs an active writer with operator input enabled.
-`--no-chat` disables edits.
+comments. Even a serial workflow with no managed agents uses the
+[Linux owner socket](../specs/security.md#private-expression-preview).
+Use an account whose other processes you trust. The navigator needs an
+active writer with operator input enabled. `--no-chat` disables edits.
 
 1. While the lead is still choosing a topic, enter `expressions` and
    locate the quoted template in `draft`. Enter `select N` with its displayed
