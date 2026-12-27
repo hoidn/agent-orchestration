@@ -106,7 +106,7 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         return PendingTurn("not_dispatched", None, None, "attempt directory never created")
     try:
         receipt = read_receipt(files)
-        result_present = files.exists("result.json")
+        result_present = receipt is not None and receipt.schema != TEXT_RECEIPT_SCHEMA and files.exists("result.json")
     finally:
         files.close()
     if receipt is not None and (receipt.turn, receipt.attempt, receipt.input_digest) != (

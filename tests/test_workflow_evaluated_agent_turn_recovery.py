@@ -555,7 +555,11 @@ def test_correlated_resume_commits_one_inline_result(tmp_path, monkeypatch, stop
     assert not path.exists()
     usage = json.loads(path.with_name("usage.json").read_text())
     assert usage["complete"] and usage["rows"][0]["tokens"] == {"input": 20, "output": 2, "cache_read": 10, "cache_write": 0}
-    path.write_text('"stray bundle"')
+    stray = path
+    if stop_at == "native":
+        stray = tmp_path / "unrelated.json"
+        path.symlink_to(stray)
+    stray.write_text('"stray bundle"')
     requests = shim_requests(tmp_path)
     assert len(requests) == 4 and requests[1]["prompt_sha256"] == requests[3]["prompt_sha256"]
     assert requests[1]["request_key"] != requests[3]["request_key"] == receipt["request_key"]
@@ -569,7 +573,7 @@ def test_correlated_resume_commits_one_inline_result(tmp_path, monkeypatch, stop
     commits = [e.data for e in after.entries if e.data["record"] == "committed" and e.data["identity"] == start.data["identity"]]
     assert [(r["value"], r["result_digest"]) for r in commits] == [(_CORRELATED_REPLY, canonical_sha256(_CORRELATED_REPLY))]
     assert after.terminal.data["value"] == _CORRELATED_REPLY
-    assert json.loads(path.read_text()) == "stray bundle"
+    assert json.loads(stray.read_text()) == "stray bundle"
 
 
 @pytest.mark.parametrize("field", ["request_key", "generation", "position_before", "position_after", "attempt", "result_digest"])
@@ -671,3 +675,15 @@ def test_correlated_replay_rejects_checked_proof_substitution(tmp_path, monkeypa
     resumed = _correlated_resume(tmp_path, run_root.name)
     assert resumed.returncode != 0 and "memo_inconsistent" in resumed.stderr
     assert memo_bytes == path.read_bytes() and requests == shim_requests(tmp_path)
+
+
+def test_correlated_prior_usage_is_not_reported_as_new_turn_usage(tmp_path, monkeypatch) -> None:
+    previous = _tokens(120, 10, 60)
+    plan = {"codex": [*_CORRELATED_PLAN["codex"][:3], {"text": _CORRELATED_REPLY, "prior_usage": previous}]}
+    _install(tmp_path, monkeypatch, plan)
+    run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
+    assert run.returncode == 0, run.stderr
+    run_root, _authority, classes, memo = memo_of(tmp_path)
+    attempt = (run_root / turns(memo, classes)["text2"]["result_path"]).parent
+    usage = json.loads((attempt / "usage.json").read_text())
+    assert usage["status"] == "unknown" and not usage.get("rows")
