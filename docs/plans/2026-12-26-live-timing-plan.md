@@ -154,7 +154,7 @@ Dry runs now expose bounds. Runtime admission awaits Tasks 3–4.
 
 **Interfaces** — Provide `capture(root_fd: int, paths: tuple[str, ...]) -> tuple[bytes | None, ...]`. Build test helper `exercise(root: Path, scenario: str) -> dict` using the observer CLI fixture pattern, injected writer clock, shim requests, memo rows and file counters. Each scenario runs the actual program and returns measured fields.
 
-- [ ] Use one slot, a guarded build inside a zero-argument helper, a sibling publishing evidence and a caller ignoring the guarded result. Compare `(f (when-ready c (g)) (h))` with the arguments reversed, counting `h` before release. Crash after capture, replace the guide, resume overdue, interrupt after release and replay to completion.
+- [x] Use one slot, a guarded build inside a zero-argument helper, a sibling publishing evidence and a caller ignoring the guarded result. Compare `(f (when-ready c (g)) (h))` with the arguments reversed, counting `h` before release. Crash after capture, replace the guide, resume overdue, interrupt after release and replay to completion.
 
 ```python
 def test_release(tmp_path):
@@ -192,11 +192,35 @@ def test_operand_order(tmp_path, order, count):
     assert exercise(tmp_path, order)["h_before_release"] == count
 ```
 
-- [ ] Run `pytest -q tests/test_live_when_ready.py`. Expect missing dispatch or dependency evidence.
-- [ ] Reserve each contiguous ordinal before capture. Recover reservations in place. Use the read root fixed on entry. Exercise an authorized publication from a sibling and refusal of its private files. Check path authorization, then use `orchestrator/_common/safe_tree.py::read_regular_file` with a proposed shared 16 KiB budget matching `E/observer.py::EVIDENCE_LIMIT`. Only an underlying `ENOENT` records a missing marker. Persist ordered paths, contracts, digests and immutable bytes before invoking the activation’s exclusive, initially fresh tool-free session. Pin its profile and restrict input to frozen instructions, snapshots and prior checks.
-- [ ] Bind each outcome to its snapshot and validated turn receipt, omitting the turn for missing evidence. Anchor the next deadline at settlement. Extend the immutable machine context on guard success. Include the release in checked inputs at `_perform` even without operands, through `_call`, nested groups and nested guards. Preserve it on the result. Restore context on exit. Contrast a consuming caller with a discarding caller. Keep strict argument evaluation and ordinary `_if` identities. Verify the restricted result channel without tool access. Validate release dependencies on replay, reuse and edit preview. Test nested guards with both proofs inside and just the outer proof after the inner result is discarded. Compare reload and replay when a guard surrounds a whole group or sits in only one branch. Show authorized readers condition, last decision, deadline and remaining checks through `views.py`, projecting into L2 when present. Hide evidence bytes.
-- [ ] Refuse interactive input, delegation, ambient reads and unverifiable profiles before launch. Verify missing files exhaust the cap without a turn or final sleep. Repeat the selector with `tests/test_workflow_evaluated_{control,loops}.py`. Expect PASS, including unchanged dependencies on ordinary branches.
-- [ ] Commit with `git commit -m "feat(runtime): bind contingent dispatch to frozen wait decisions"`.
+- [x] Run `pytest -q tests/test_live_when_ready.py`. Expect missing dispatch or dependency evidence.
+- [x] Reserve each contiguous ordinal before capture. Recover reservations in place. Use the read root fixed on entry. Exercise an authorized publication from a sibling and refusal of its private files. Check path authorization, then use `orchestrator/_common/safe_tree.py::read_regular_file` with a proposed shared 16 KiB budget matching `E/observer.py::EVIDENCE_LIMIT`. Only an underlying `ENOENT` records a missing marker. Persist ordered paths, contracts, digests and immutable bytes before invoking the activation’s exclusive, initially fresh tool-free session. Pin its profile and restrict input to frozen instructions, snapshots and prior checks.
+- [x] Bind each outcome to its snapshot and validated turn receipt, omitting the turn for missing evidence. Anchor the next deadline at settlement. Extend the immutable machine context on guard success. Include the release in checked inputs at `_perform` even without operands, through `_call`, nested groups and nested guards. Preserve it on the result. Restore context on exit. Contrast a consuming caller with a discarding caller. Keep strict argument evaluation and ordinary `_if` identities. Verify the restricted result channel without tool access. Validate release dependencies on replay, reuse and edit preview. Test nested guards with both proofs inside and just the outer proof after the inner result is discarded. Compare reload and replay when a guard surrounds a whole group or sits in only one branch. Show authorized readers condition, last decision, deadline and remaining checks through `views.py`, projecting into L2 when present. Hide evidence bytes.
+- [x] Refuse interactive input, delegation, ambient reads and unverifiable profiles before launch. Verify missing files exhaust the cap without a turn or final sleep. Repeat the selector with `tests/test_workflow_evaluated_{control,loops}.py`. Expect PASS, including unchanged dependencies on ordinary branches.
+- [x] Commit with `git commit -m "feat(runtime): bind contingent dispatch to frozen wait decisions"`.
+
+**Evidence** — The first guarded execution had no dispatch. At `86606ebb2`
+and `9703f5c47` the writer bound a frozen snapshot to a checked Pi
+turn and the body to its release. The integrated selector passed
+566 tests. Independent review found a conditional that jumped past
+the guard, a missing session-continuity check and two corruption
+tests that moved journal offsets. The coordinator reproduced the
+compiler error in three nested forms. `8d53c31df` fixed the local
+returns, rejected divergent or non-advancing native history, and
+verified clean round trips before each targeted mutation. Re-review
+approved. Both modules collected 152 tests. 49 focused and 449 related
+tests passed. Six direct and nested probes then compiled successfully.
+The existing input and reuse paths in `runtime.py` and `agent_turns.py`
+carry the dependency and predicate operands.
+
+Against `7b13da4f4` the generated, scope, interaction and group corpora
+had no unexplained changes, and the four historical identities stayed
+fixed. All 204 timing cases kept their compiler outcomes, digests and
+sites. Exactly 108 guard cases gained a deadline, with 12 periodic
+cases still awaiting scheduling. No increase in Ruff F or C901 at 12.
+At `4ad947bac`, 242 merged guard, deadline, session, compiler and CLI
+smoke tests passed. The one-slot public trial held publication on
+false, captured changed bytes, published once on true and replayed
+without the file or a new turn. See the [separate installed check](2026-12-26-live-provider-compatibility.md#predicate-checks-under-the-public-writer).
 
 ### Task 4. Settle periodic visits
 
