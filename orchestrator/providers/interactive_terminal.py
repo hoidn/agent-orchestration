@@ -1772,6 +1772,17 @@ class InteractiveTerminalTurnQueueAdapter:
             server = lifecycle.record(self._reservation, files, "server.json")
         return None if server is None else server["server_pid"]
 
+    def emergency_process_identities(self):
+        """Read the reservation's checked process identities for emergency registration."""
+        reservation = self._ensure_reservation()
+        with lifecycle.opened(reservation) as files:
+            client = lifecycle.record(reservation, files, "client.json")
+            server = lifecycle.record(reservation, files, "server.json")
+        if client is not None:
+            yield client["leader_pid"], client["leader_start_ticks"], True
+        if server is not None:
+            yield server["server_pid"], server["server_start_ticks"], False
+
     def _client_record(self) -> dict | None:
         with lifecycle.opened(self._ensure_reservation()) as files:
             return lifecycle.record(self._reservation, files, "client.json")

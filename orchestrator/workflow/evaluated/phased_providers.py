@@ -479,8 +479,6 @@ class EvaluatedPhasedBindings:
         return preflight
 
     def create_ledger(self, allocation, composition):
-        if self._interrupted():
-            raise PhasedOperationFailure(_runtime_diagnostic("interrupted_nonterminal_visit"))
         writer = None
         try:
             header = encode_header(scope=allocation.scope, ordinal=allocation.attempt_ordinal,
@@ -495,16 +493,24 @@ class EvaluatedPhasedBindings:
             pass
         return _AuditLedger(writer)
 
-    def create_endpoint(self, composition):
+    def before_adapter_start(self):
+        if self._interrupted():
+            raise PhasedOperationFailure(_runtime_diagnostic("interrupted_nonterminal_visit"))
+
+    def after_adapter_start(self):
         if self.stopping is not None:
             from orchestrator.providers.control import live_invocation
+            from orchestrator.providers._interactive_terminal_lifecycle import pin_emergency_process
             from .interactive_turns import _Live
 
-            for pgid in (self.adapter.client_process_group(), self.adapter.server_pid()):
-                if pgid is not None:
-                    registration = _Live(pgid)
+            for pid, start_ticks, group in self.adapter.emergency_process_identities():
+                target = self.live_groups.enter_context(pin_emergency_process(pid, start_ticks, group=group))
+                if target is not None:
+                    registration = _Live(pid, emergency_kill=target.kill)
                     self.live_groups.enter_context(live_invocation(registration))
                     self.registrations.append(registration)
+
+    def create_endpoint(self, composition):
         return PhasedSubmitEndpoint(binding=composition.submit_binding,
             locator=composition.endpoint_locator, configured_total=composition.materialization_attempts,
             reservation=self.reservation)

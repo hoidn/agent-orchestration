@@ -872,6 +872,17 @@ class PhasedProviderAttemptCoordinator:
                 session.lifecycle,
             ) from exc
 
+    def _adapter_start_hook(self, name):
+        hook = getattr(self._bindings, name, None)
+        if hook is None:
+            return
+        try:
+            hook()
+        except PhasedOperationFailure:
+            raise
+        except Exception as exc:
+            raise PhasedOperationFailure(_runtime_diagnostic("adapter_start_failed")) from exc
+
     def _prepare_and_offer_initial(self) -> None:
         session = self._session
         allocation = session.allocation
@@ -900,6 +911,7 @@ class PhasedProviderAttemptCoordinator:
             {"turn": composition.task_turn.projection},
         )
         start_admission = self._admit_deadline("adapter_start")
+        self._adapter_start_hook("before_adapter_start")
         try:
             start = validated_start_outcome(
                 self._bindings.adapter.start(
@@ -945,6 +957,7 @@ class PhasedProviderAttemptCoordinator:
             natural_join_proven=False,
             abort_calls=0,
         )
+        self._adapter_start_hook("after_adapter_start")
         self._finish_deadline(start_admission)
         self._append(
             "task_started",
@@ -1689,9 +1702,6 @@ class PhasedProviderAttemptCoordinator:
         admission = self._admit_deadline("ledger_append")
         try:
             ledger = self._bindings.create_ledger(allocation, composition)
-        except PhasedOperationFailure:
-            self._finish_deadline(admission)
-            raise
         except (OSError, RuntimeError) as exc:
             self._finish_deadline(admission)
             raise PhasedOperationFailure(_runtime_diagnostic("evidence_append_failed")) from exc

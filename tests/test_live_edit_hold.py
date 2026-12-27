@@ -303,6 +303,8 @@ def test_idle_lead_is_frozen_at_the_proven_predecessor(tmp_path, monkeypatch):
     with launch(tmp_path, *ARGS, "--editable") as proc:
         run = run_dir(tmp_path)
         wait((tmp_path / "ready").is_file)
+        wait(lambda: any(row["record"] == "live_turn_bound" and row["turn"]["activation"].endswith(" / worker")
+                         for row in rows(run)))
         generation, selection = _selection(tmp_path, run)
         scope, = poll(tmp_path, run, lambda state: state["scopes"][0]["actions"])["scopes"]
         with live_control.edit_client(run, generation, uuid4().hex) as request:
