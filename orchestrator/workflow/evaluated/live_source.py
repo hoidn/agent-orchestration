@@ -250,13 +250,16 @@ def read_edit_index(run_files, bundle: SourceBundle, program) -> EditOriginIndex
 
 def read_edit_evidence(run_files, bundle: SourceBundle, program) -> tuple[EditOriginIndex | None, dict[EditOrigin, SourcePosition]]:
     """Validate the companion and retain the reader coordinates for the same occurrences."""
-    from orchestrator.workflow_lisp.source_sites import EditOriginIndex, _items
-
     revision = bundle.revision
     name = edit_index_name(revision, program.digest)
     try:
         payload = run_files.read(name)
     except FileNotFoundError:
+        return None, {}
+    try:
+        from orchestrator.workflow_lisp.source_sites import EditOriginIndex, _items
+    except ModuleNotFoundError:
+        # Recorded history needs only the closed program and journal.
         return None, {}
     data = _decode_header_json(payload)
     sources = {str(path): bundle.sources[path] for path in bundle.editable}

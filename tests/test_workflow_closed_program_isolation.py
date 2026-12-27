@@ -204,19 +204,22 @@ assert not any(name.startswith("orchestrator.workflow_lisp") for name in sys.mod
 
 
 def test_switched_history_reads_without_compiler(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_sessions import project
     from tests.test_live_edit_hold import _legacy_source_roundtrip
 
     run = _legacy_source_roundtrip(tmp_path, monkeypatch)
+    authored = next(node.key for node in project(run, workspace=tmp_path).nodes if node.edit_origin is not None)
     (tmp_path / "main.orc").unlink()
     _python(BLOCK_COMPILER + '''
 from pathlib import Path
 from orchestrator.workflow.evaluated.authority import load_run_authority
-from orchestrator.workflow.evaluated.live_sessions import _inspection
+from orchestrator.workflow.evaluated.live_sessions import SelectionError, project, resolve
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import read_memo
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 
-run, workspace = map(Path, sys.argv[1:])
+run, workspace = map(Path, sys.argv[1:3])
+authored = sys.argv[3]
 authority = load_run_authority(run)
 assert len(authority.source_lineage) == 2
 snapshot = read_memo(authority.memo_path, site_classes(authority.program))
@@ -224,11 +227,20 @@ assert snapshot.terminal.data["outcome"] == "completed"
 view = load_evaluated_view(run)
 assert len(view["programs"]) == 3 and view["status"] == "completed"
 assert view["programs"][0] == {**view["programs"][-1], "time": view["programs"][0]["time"]}
-with _inspection(run, workspace, edits=False) as (capture, projection):
-    assert capture.authority.source_lineage == authority.source_lineage
-    assert projection.status == "completed" and projection.revision == authority.program.digest
+projection = project(run, workspace=workspace)
+assert projection.status == "completed" and projection.revision == authority.program.digest
+attempts = [node for node in projection.nodes if node.kind == "attempt"]
+assert len(attempts) == 3
+assert all(resolve(run, node.key, "inspect", workspace=workspace) == node for node in attempts)
+assert not any(node.edit_origin for node in projection.nodes)
+try:
+    resolve(run, authored, "edit", workspace=workspace)
+except SelectionError:
+    pass
+else:
+    raise AssertionError("a missing frontend granted an authored edit selection")
 assert not any(name.startswith("orchestrator.workflow_lisp") for name in sys.modules)
-''', run, tmp_path)
+''', run, tmp_path, authored)
 
 
 def test_real_provider_transport_binding_and_freshness_without_compiler(tmp_path):
