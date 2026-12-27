@@ -20,7 +20,7 @@ def main():
     argv = sys.argv[1:]
     root = Path(sys.argv[0]).resolve().parents[1]
     log = root / "fork-log.jsonl"
-    record(log, {"type": "launch", "argv": argv, "cwd": str(Path.cwd())})
+    record(log, {"type": "launch", "argv": argv, "cwd": str(Path.cwd()), "pid": os.getpid()})
     assert {"--no-tools", "--no-extensions", "--no-mcp", "--no-themes", "--offline", "--no-context-files",
             "--no-skills", "--no-prompt-templates", "--no-approve"} <= set(argv)
     assert "--tools" not in argv and "-e" not in argv

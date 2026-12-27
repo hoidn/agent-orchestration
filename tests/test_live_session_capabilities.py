@@ -1,8 +1,13 @@
 """Evidence for optional native actions through closed-PATH managed sessions."""
 
 from hashlib import sha256
+from contextlib import suppress
 import json
+import os
 from pathlib import Path
+import signal
+import shutil
+import termios
 
 import pytest
 
@@ -239,6 +244,35 @@ def test_confirmation_and_unchanged_replay(completed, request):
 
 def clone_log(root):
     return list(map(json.loads, (root / "fork-log.jsonl").read_text().splitlines()))
+
+
+def test_sigterm_unwinds_idle_clone(completed):
+    run, path = completed
+    root = run.parents[2]
+    before = _tree_bytes(run)
+    with fork_pty(run, selected(run)) as client:
+        client.wait_for(b"> ")
+        client.write(b"fork\n")
+        client.wait_for(b"confirm> ")
+        client.write(b"confirm\n")
+        client.wait_for(b"fork> ")
+        launch = clone_log(root)[0]
+        group = launch["pid"]
+        private = Path(launch["cwd"]).parent
+        try:
+            assert not termios.tcgetattr(client.master)[3] & termios.ICANON
+            client.process.terminate()
+            assert client.process.wait(timeout=5) == 0
+            assert termios.tcgetattr(client.master)[3] & termios.ICANON
+            assert not private.exists()
+            with pytest.raises(ProcessLookupError):
+                os.killpg(group, 0)
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGKILL)
+            shutil.rmtree(private, ignore_errors=True)
+    assert not any(event["type"] == "prompt" for event in clone_log(root))
+    assert _tree_bytes(run) == before and path.is_file()
 
 
 @pytest.mark.parametrize("fault", ["same-id", "parent", "cwd", "bytes", "symlink", "busy", "pending", "ancestry",
