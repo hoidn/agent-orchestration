@@ -535,14 +535,26 @@ def _head_unchanged(resolved: ResolvedTurn, receipt: Receipt) -> bool:
     return head is not None and not head.open_turn and head.position == NativePosition.from_record(receipt.position_before)
 
 
-def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderPerformerError) -> bool:
+def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderPerformerError, *, attempt_files=None) -> bool:
     """No child was ever spawned, or the process group is proven empty (stopped first if needed) and only then the
     adapter proves the resumed conversation did not advance."""
     from .agent_turn_recovery import quiesce
     if exc.code == "provider_preparation_failed" and receipt.completion == "intent":
         return True
-    return (resolved.restricted_profile != RestrictedProfile.CODEX_MANAGED_V1 and receipt.mode == "resume"
-            and quiesce(receipt) == "quiescent" and _head_unchanged(resolved, receipt))
+    profile = resolved.restricted_profile
+    if receipt.mode != "resume" or profile == RestrictedProfile.CODEX_MANAGED_V1:
+        return False
+    if quiesce(receipt) != "quiescent" or not _head_unchanged(resolved, receipt):
+        return False
+    if profile is None:
+        return True
+    from orchestrator.providers.pi.transport import stdout_before_turn
+
+    try:
+        raw = attempt_files.read("stdout.txt") if attempt_files is not None else None
+    except (OSError, ValueError):
+        return False
+    return stdout_before_turn(raw, receipt.locator)
 
 
 def _live_failure_conflict(attempt, receipt):
@@ -570,7 +582,7 @@ def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
         conflict = _live_failure_conflict(attempt, receipt)
         if conflict is not None:
             return conflict
-    if receipt is not None and _proves_no_dispatch(attempt.resolved, receipt, exc):
+    if receipt is not None and _proves_no_dispatch(attempt.resolved, receipt, exc, attempt_files=attempt.attempt_files):
         try:
             _record_receipt(attempt, update_receipt, completion="not_dispatched")
             return exc

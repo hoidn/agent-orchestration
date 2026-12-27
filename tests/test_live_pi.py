@@ -326,3 +326,140 @@ def test_packaged_extension_reports_a_proposal_under_the_exact_allowlist(tmp_pat
     assert run.stdout == b""
     assert [json.loads(line) for line in run.stderr.splitlines()] == [{"type": "orc.pi_scoped_lead", "version": 1}]
     assert list(tmp_path.iterdir()) == []
+
+
+def delay_steer_until_anchor_ack(monkeypatch, anchor):
+    from threading import Event
+    from orchestrator.workflow.evaluated.live_interaction import ManagedChannel
+
+    finish_delivery = live_routing.Routes.finish_delivery
+    begin_delivery = ManagedChannel.begin_delivery
+    acknowledged = Event()
+
+    def after_reply(routes, channel, delivery, result, evidence):
+        decision = finish_delivery(routes, channel, delivery, result, evidence)
+        if delivery.target == anchor["request"][0] and delivery.action == "reply":
+            assert decision.disposition == "acknowledged"
+            acknowledged.set()
+        return decision
+
+    def after_anchor_ack(channel, delivery):
+        if delivery.action == "steer":
+            assert acknowledged.wait(timeout=6)
+        return begin_delivery(channel, delivery)
+
+    monkeypatch.setattr(live_routing.Routes, "finish_delivery", after_reply)
+    monkeypatch.setattr(ManagedChannel, "begin_delivery", after_anchor_ack)
+
+
+@pytest.mark.parametrize(("settlement", "disposition"),
+                         [("owner", "expired"), ("lead", "acknowledged"), ("deadline", "expired")])
+def test_queued_pi_steer_rechecks_the_responder_generation_at_offer(tmp_path, monkeypatch, settlement, disposition):
+    for branch in ("draft", "work"):
+        (tmp_path / branch).mkdir()
+        (tmp_path / branch / ".orc-live-codex.json").write_text('{"requests":["ask"]}')
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *a, **kw: run(*a, **kw, chat=True))
+    open_question = live_routing.Routes.open_question
+    start_response = live_routing.Routes._start_response
+    propose = live_routing.Routes.steer_from
+    route_offer = live_routing.Routes.begin_delivery
+    anchor, sibling = {}, {}
+    delay_steer_until_anchor_ack(monkeypatch, anchor)
+
+    def opened(routes, worker, question):
+        decision = open_question(routes, worker, question)
+        if decision.disposition == "open":
+            key = question.target, question.id
+            if "branch:draft" in worker.key.activation:
+                sibling["request"] = key
+                routes._handoff(key, routes.writer.snapshot().live.requests[key], "unavailable")
+            else:
+                anchor["request"] = key
+        return decision
+
+    def start_when_sibling_is_waiting(routes, key, request):
+        if sibling:
+            start_response(routes, key, request)
+
+    def after_enqueue(routes, channel, selection, steer):
+        decision = propose(routes, channel, selection, steer)
+        assert decision.disposition == "proposed"
+        if settlement == "owner":
+            answer = Answer((("pick", "no"),))
+            assert routes.respond(*anchor["request"], 0, "owner", answer).disposition == "won"
+        return decision
+
+    def release_sibling(routes, channel, delivery):
+        if delivery.action != "steer":
+            return route_offer(routes, channel, delivery)
+        with monkeypatch.context() as clock:
+            if settlement == "deadline":
+                expires_at = routes.slices[anchor["request"]]
+                assert expires_at < channel.deadline
+                clock.setattr(routes, "_now", lambda: expires_at)
+            offered = route_offer(routes, channel, delivery)
+        assert routes.respond(*sibling["request"], 1, "sibling-answer",
+                              Answer((("pick", "yes"),))).disposition == "won"
+        return offered
+
+    monkeypatch.setattr(live_routing.Routes, "open_question", opened)
+    monkeypatch.setattr(live_routing.Routes, "_start_response", start_when_sibling_is_waiting)
+    monkeypatch.setattr(live_routing.Routes, "steer_from", after_enqueue)
+    monkeypatch.setattr(live_routing.Routes, "begin_delivery", release_sibling)
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch,
+        options={"exposed": False, "sibling": True}, target_branch="branch:draft")
+    assert result == (0, "done") and errors == []
+    steer, = [action for action in snapshot.live.actions.values() if action.proposed.data["action"] == "steer"]
+    assert steer.disposition == disposition
+    native_offers = [row for row in requests(tmp_path / "draft") if row["method"] == "turn/steer"]
+    expected = [sibling["request"][0].native_turn] if settlement == "lead" else []
+    assert [row["expectedTurnId"] for row in native_offers] == expected
+
+
+def continued_pi_program(root):
+    return build(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule pi-continuation) (export run)
+      (defprompt job (:fills) -> String "Run the job.")
+      (defworkflow run () -> String
+        (let* ((lead (agent responder :model "gpt-6-luna" :effort "low"))
+               (first (with-lead lead (lead (job)))))
+          (lead (job)))))''', providers={"responder": "pi"})
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_restricted_pi_never_retries_stdout_in_conflict_with_the_prior_head(tmp_path, monkeypatch, scoped, exit_code):
+    from orchestrator.workflow.evaluated.live_profiles import PiRestricted
+
+    install_live_pi(tmp_path, monkeypatch)
+    plan = tmp_path / ".orc-live-pi.json"
+    plan.write_text(json.dumps({"wire_only_exit": exit_code, "program_tool": scoped}))
+    adapter = IntegratedManagedAdapter() if scoped else PiRestricted()
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, continued_pi_program(tmp_path), adapter)
+    assert result[0] != 0
+    first_attempts = captures(tmp_path)
+    assert len(first_attempts) == 2
+    plan.write_text("{}")
+    resumed, resume_errors = _resume_completed(tmp_path)
+    assert resumed[0] != 0 and resume_errors[0].code == "agent_turn_unresolved"
+    assert errors[0].code == "agent_turn_unresolved" and len(snapshot.pending_starts) == 1
+    assert captures(tmp_path) == first_attempts
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_restricted_pi_recovers_from_a_proven_failure_before_its_turn(tmp_path, monkeypatch, scoped):
+    from orchestrator.workflow.evaluated.live_profiles import PiRestricted
+
+    install_live_pi(tmp_path, monkeypatch)
+    plan = tmp_path / ".orc-live-pi.json"
+    plan.write_text('{"stop_after_header": true}')
+    adapter = IntegratedManagedAdapter() if scoped else PiRestricted()
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, continued_pi_program(tmp_path), adapter)
+    assert result[0] != 0 and errors[0].code == "provider_exit_nonzero"
+    assert not snapshot.pending_starts
+    calls = captures(tmp_path)
+    assert len(calls) == 2
+    plan.write_text("{}")
+    assert _resume_completed(tmp_path) == ((0, "lead result"), [])
+    assert len(captures(tmp_path)) == 3
