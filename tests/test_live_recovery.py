@@ -183,6 +183,121 @@ def test_failed_lead_body_resumes_inside_scope_with_committed_sibling(tmp_path, 
     assert captures(tmp_path) == launches
 
 
+def test_leave_failure_uses_standard_exception_precedence(monkeypatch):
+    from threading import get_ident
+    from types import SimpleNamespace
+    from orchestrator.workflow.evaluated import parallel
+
+    body_error = RuntimeError("body failed first")
+    fatal = RuntimeError("fatal leave failed later")
+
+    class Machine:
+        lead_route = ()
+
+        @staticmethod
+        def _lead_binding(*_):
+            return "scope", object()
+
+    class Local:
+        @staticmethod
+        def _body(*_):
+            raise body_error
+
+    coordinator = object.__new__(parallel.ParallelCoordinator)
+    coordinator.thread = get_ident()
+    coordinator.fatal = None
+    coordinator.live = SimpleNamespace(closing=set(), services={})
+    coordinator.services = {}
+
+    def request(kind, *_):
+        if kind == "leave_scope":
+            raise fatal
+
+    coordinator.request = request
+    with monkeypatch.context() as patch:
+        patch.setattr(parallel, "replace", lambda *_args, **_kwargs: Local())
+        with pytest.raises(RuntimeError) as raised:
+            coordinator.lead_scope(Machine(), {"body": object()}, {}, None, None, None)
+    assert raised.value is fatal
+
+
+def _live_scope_writer(monkeypatch, *, closed=False):
+    from threading import get_ident
+    from types import SimpleNamespace
+    scope = "workflow:closed::run / lead-scope:lead"
+    scope_row = SimpleNamespace(data={"record": "live_scope_entered", "scope": scope, "agent": "agent"})
+    turn_identity = "workflow:closed::run / lead-scope:lead / body / first"
+    turn = SimpleNamespace(data={"anchor": None})
+    commit = SimpleNamespace(data={"effect_class": "agent_turn", "proof": {"agent": "agent"},
+                                  "identity": turn_identity, "attempt": 1}, offset=1)
+    snapshot = SimpleNamespace(live=SimpleNamespace(
+        scopes={scope: scope_row}, scope_closes={scope: object()} if closed else {}, actions={},
+        turns={(turn_identity, 1): turn}),
+        active_commits={turn_identity: commit}, settlements={(turn_identity, 1)})
+    coordinator = SimpleNamespace(
+        thread=get_ident(), _snapshot=lambda: snapshot,
+        checked_sites=SimpleNamespace(get=lambda _: {"class": "lead_scope"}),
+        authority=SimpleNamespace(header={"run_id": "run-1"}), context={"chat": True})
+    writer = live_interaction.LiveWriter(coordinator)
+    monkeypatch.setattr("orchestrator.workflow.evaluated.agent_sessions.resolve_agent_reference",
+        lambda *_args, **_kwargs: SimpleNamespace(identity="agent"))
+    monkeypatch.setattr(writer, "_check_profile", lambda *_args, **_kwargs: None)
+    return coordinator, writer, scope, turn_identity
+
+
+@pytest.mark.parametrize("failure", ["drain", "shutdown"])
+def test_coordinator_close_expires_queued_conversation_after_initial_fatal(monkeypatch, failure):
+    from collections import deque
+    from threading import Event
+    from types import SimpleNamespace
+    from orchestrator.workflow.evaluated import parallel
+
+    coordinator, writer, scope, turn = _live_scope_writer(monkeypatch)
+    reference = SimpleNamespace(json_value=lambda: {"identity": "agent"})
+    writer.enter_scope(scope, reference, ())
+    assert writer.converse(scope, turn, "queued", "Continue").disposition == "queued"
+    fatal = RuntimeError("original publication failure")
+
+    active = object.__new__(parallel.ParallelCoordinator)
+    active.managed, active.live = True, writer
+    active.thread, active.fatal = coordinator.thread, fatal
+    active.stopping, active.controls, active.deferred = Event(), {}, deque()
+    def shutdown(**_):
+        if failure == "shutdown":
+            raise fatal
+
+    active.service_pool = SimpleNamespace(shutdown=shutdown)
+    active.services = {object(): scope}
+    active._snapshot = coordinator._snapshot
+    active._stop = parallel.ParallelCoordinator._stop.__get__(active)
+    def drain(_):
+        if failure == "drain":
+            raise fatal
+
+    active._drain = drain
+    writer.coordinator = active
+    appended = []
+    writer.append = lambda row: appended.append(row)
+
+    with pytest.raises(RuntimeError) as raised:
+        active.close()
+    assert raised.value is fatal
+    assert scope not in writer.scopes and not writer.closing
+    assert not writer.routes.operators
+    assert writer.routes.operator_nonces["queued"][1] == "expired"
+    assert appended == []
+
+
+def test_replayed_closed_scope_rejects_new_operator_conversation(monkeypatch):
+    from types import SimpleNamespace
+
+    _, writer, scope, turn = _live_scope_writer(monkeypatch, closed=True)
+    writer.enter_scope(scope, SimpleNamespace(json_value=lambda: {"identity": "agent"}), ())
+    assert scope in writer.scopes and scope in writer.closing
+    assert writer.converse(scope, turn, "fresh-nonce", "Continue").disposition == "stale"
+    assert not writer.routes.operators
+
+
 def test_completed_restricted_turns_replay_from_the_pinned_profile(tmp_path, monkeypatch):
     _install_restricted_pi(tmp_path, monkeypatch)
     program = _pi_program(tmp_path)
