@@ -64,7 +64,7 @@ Paths below use `E` for `orchestrator/workflow/evaluated/` (writer and replay), 
 
 **Interfaces** — Extend L1’s `ParallelCoordinator`. Provide `clock() -> tuple[str, int]` (boot ID and elapsed milliseconds), `resume_clock(boot: str, last_ms: int) -> int`, `future_slot(anchor: int, interval: int, now: int) -> int` and `memo_reducer_timing.accept(reducer: _Reducer, entry: JournalEntry) -> None`.
 
-- [ ] Write these tests with a virtual clock. Also round-trip a pending schedule through the reducer before resuming.
+- [x] Write these tests with a virtual clock. Also round-trip a pending schedule through the reducer before resuming.
 
 ```python
 def test_fixed_slots():
@@ -78,12 +78,29 @@ def test_epoch_change(monkeypatch):
         timing.resume_clock("B", 101)
 ```
 
-- [ ] Run `pytest -q tests/test_live_deadlines.py`. Expect missing timing support.
-- [ ] Persist run, revision, site, activation, epoch, anchor, interval and predecessor. Validate transitions, cuts and terminal reachability. Reject discontinuities only for pending schedules. Compute the first strictly future slot with integer division.
-- [ ] Park by returning control and releasing worker and provider capacity. Service requests until the nearest deadline. Re-enter by checked prefix replay. Reconstruct a missing wake registration from settlement, waking an overdue wait once. Advance periodic slots past downtime.
-- [ ] For the [combined case](2026-12-26-live-workflows-roadmap.md#combined-acceptance), allow an explicit `--provider-slots 4` on run and resume. Default to three managed slots and preserve lower limits. Keep one shared pool, including nested work. A running responder already occupies its reserved slot. Test both service-first and worker-first admission, invalid limits and the default. Keep invocation policy out of program identity.
-- [ ] Repeat the selector and expect PASS.
-- [ ] Commit with `git commit -m "feat(runtime): recover elapsed deadlines in the single writer"`.
+- [x] Run `pytest -q tests/test_live_deadlines.py`. Expect missing timing support.
+- [x] Persist run, revision, site, activation, epoch, anchor, interval and predecessor. Validate transitions, cuts and terminal reachability. Reject discontinuities only for pending schedules. Compute the first strictly future slot with integer division.
+- [x] Park by returning control and releasing worker and provider capacity. Service requests until the nearest deadline. Re-enter by checked prefix replay. Reconstruct a missing wake registration from settlement, waking an overdue wait once. Advance periodic slots past downtime.
+- [x] For the [combined case](2026-12-26-live-workflows-roadmap.md#combined-acceptance), allow an explicit `--provider-slots 4` on run and resume. Default to three managed slots and preserve lower limits. Keep one shared pool, including nested work. A running responder already occupies its reserved slot. Test both service-first and worker-first admission, invalid limits and the default. Keep invocation policy out of program identity.
+- [x] Repeat the selector and expect PASS.
+- [x] Commit with `git commit -m "feat(runtime): recover elapsed deadlines in the single writer"`.
+
+**Evidence** — At `384491273`, virtual-time tests exercised occupied workers, fixed
+slots, loss of clock continuity, missing registrations, service admission,
+nested waits, cancellation, CLI bounds and replay. The first run lacked
+timing support. The initial regression batch passed 371 tests. The
+reviewer found a false terminal before first settlement, unbounded pool
+retention and failure to drain on a rejected worker submission. Six
+regressions reproduced those cases, including a failure after enqueue.
+`53733164e` fixed them. The peak in the nested test fell from nine pools
+to three, with none retained after completion. All 144 integration tests
+passed. Two further failures on interrupts during admission led to
+`57863373e`. The re-review approved. The final deadline module collected
+and passed 24 tests. The focused scheduler, parallel failure and resume
+selector passed 97. `commands/run.py` already forwards the namespace.
+These tests supplied a checked schedule projection to the existing loop
+engine. Task 2 connects source syntax, and Tasks 3–4 supply durable
+conditions and visits.
 
 ### Task 2. Compile both timing forms and check their authority
 
