@@ -218,12 +218,27 @@ class _Worker:
         if lifecycle is None:
             return effect_execution.perform_external(attempt)
         if attempt.managed is not None:
-            return self.coordinator.adapter.perform(attempt, lifecycle)
+            return self._perform_managed(attempt, lifecycle)
         request, allocation, started = lifecycle
         from orchestrator.workflow.run_ref.runtime import drive_run_ref_lifecycle
         prepared = drive_run_ref_lifecycle(request, allocation=allocation, started_monotonic_ns=started,
             acknowledge=lambda event: self.coordinator.request('event', self.token, request, event))
         return effect_execution.ExternalOutcome(run_ref=prepared)
+
+    def _perform_managed(self, attempt, channel):
+        try:
+            outcome = self.coordinator.adapter.perform(attempt, channel)
+        except Exception as exc:
+            channel.native_closed.set()
+            error = self.coordinator.request('live_completed', channel, exc)
+            if error is exc:
+                raise
+            raise error from exc
+        channel.native_closed.set()
+        error = self.coordinator.request('live_completed', channel, None)
+        if error is not None:
+            raise error
+        return outcome
 
     def parallel_map(self, *args):
         return self.coordinator.parallel_map(*args, parent=self.token)
@@ -293,7 +308,7 @@ class ParallelCoordinator:
             self.live = LiveWriter(self)
 
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
-        if self.managed and kwargs.get('lead_route') and node['class'] in {'provider', 'agent_turn'}:
+        if self.managed and self._must_manage(node, identity, operands, kwargs):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(_Worker(self, self.root_token), node, operands, identity, owner, reader, **kwargs)
                 return self._wait_for([future])[0]
@@ -381,6 +396,22 @@ class ParallelCoordinator:
             raise MemoError('memo_inconsistent', 'native binding has no active checked channel')
         self.live.register(key)
 
+    def _live_route(self, channel, operation, args):
+        if channel not in self.live.channels.values() or channel.closed:
+            from .live_interaction import Decision
+            if operation == 'begin_delivery':
+                return False
+            if operation == 'selections':
+                return {}
+            return Decision('', 'stale')
+        if operation not in {'open_question', 'selections', 'steer_from', 'begin_delivery', 'finish_delivery'}:
+            raise ValueError('unknown managed channel operation')
+        return getattr(self.live.routes, operation)(channel, *args)
+
+    def _live_completed(self, channel, error):
+        self._require_live_channel(channel)
+        return self.live.routes.complete(channel, error)
+
     def _live_call(self, channel, callback, args):
         self._require_live_channel(channel)
         attempt = channel._attempt
@@ -402,17 +433,21 @@ class ParallelCoordinator:
         if channel not in self.live.channels.values():
             raise MemoError('memo_inconsistent', 'command has no active checked channel')
 
-    def _schedule_service(self, scope, kind, anchor, prompt, result, done, contract, timeout_sec):
+    def _schedule_service(self, scope, kind, anchor, prompt, result, done, contract, timeout_sec, service_input):
         from .live_interaction import service_turn
         agent = self.live.scopes[scope]
         if len(self.provider_slots) >= self.capacity or self._agent_busy(self._snapshot(), agent.json_value()):
             return False
         node, operands, identity = service_turn(self, scope, kind, prompt, result, contract, timeout_sec)
+        if service_input is not None:
+            service_input = dict(version=1, payload=service_input, prompt=prompt,
+                                 result=node['result'], contract=node['contract'], timeout_sec=timeout_sec)
         token = object()
         self.services[token] = scope
         try:
             attempt = self._prepare(token, node, operands, identity, '', None, dict(
-                launch_workspace=self.live.agent_workspaces[agent.json_value()['identity']], live_anchor=anchor))
+                launch_workspace=self.live.agent_workspaces[agent.json_value()['identity']], live_anchor=anchor,
+                live_service_input=service_input))
         except BaseException:
             self.services.pop(token)
             raise
@@ -575,6 +610,7 @@ class ParallelCoordinator:
             self._service(self.queue.get_nowait())
 
     def _pump(self):
+        self._grant_deferred()
         timeout = self.live.poll_deadlines() if self.managed and self.fatal is None else None
         try:
             self._service(self.queue.get(timeout=timeout))
@@ -683,6 +719,8 @@ class ParallelCoordinator:
                 if self.fatal is not None:
                     break
                 self._service(self.deferred.popleft())
+            if self.managed and self.fatal is None:
+                self.live.routes.poll()
         finally:
             self.granting_deferred = False
 
@@ -774,7 +812,8 @@ class ParallelCoordinator:
         item = self._owned_identity(token, node, identity)
         if identity in self.active:
             raise MemoError('memo_inconsistent', 'parallel identity is already active')
-        context = self._effect_context(node, identity, owner, reader, item, kwargs)
+        context = self._effect_context(node, identity, owner, reader, item, kwargs,
+                                       self.managed and self._must_manage(node, identity, operands, kwargs))
         context['provider_executor'] = (ProviderExecutor(context['workspace'], ProviderRegistry(),
             provider_observation_enabled=False, host_provider_warnings=self.host_provider_warnings)
             if node['class'] in {'provider', 'agent_turn'} else None)
@@ -834,23 +873,37 @@ class ParallelCoordinator:
             return self._finish(token, attempt, None, exc)
         return attempt, lifecycle
 
-    def _effect_context(self, node, identity, owner, reader, item, kwargs):
+    def _must_manage(self, node, identity, operands, kwargs):
+        return self._uses_slot(node['class']) and (
+            bool(kwargs.get('lead_route')) or kwargs.get('live_anchor') is not None
+            or checked_site(identity) in self.context['site_classes'].authority.managed
+            or (node['class'] == 'agent_turn' and self._restricted_agent(operands[0].json_value()['identity'])))
+
+    def _restricted_agent(self, identity):
+        if identity in self.live.profiles:
+            return True
+        if not hasattr(self.adapter, 'checked_profile'):
+            return False
+        static = checked_site(identity)
+        return any(static in candidates for candidates in self.context['site_classes'].authority.scope_allocations.values())
+
+    def _effect_context(self, node, identity, owner, reader, item, kwargs, managed):
         from functools import partial
-        route = kwargs.get('lead_route', ())
-        anchor = kwargs.get('live_anchor')
         context = dict(self.context, owner=owner, reader=reader, **{
-            key: value for key, value in kwargs.items() if key not in {'lead_route', 'live_anchor'}})
+            key: value for key, value in kwargs.items() if key not in {'lead_route', 'live_anchor', 'live_service_input'}})
         context.pop('provider_capacity', None)
         if item is not None and item.directory is not None:
             effect_inputs.require_parallel_cwd(context['workspace'], context.get('launch_workspace'), item.directory)
-        if self.managed and self._uses_slot(node['class']) and (
-                route or anchor is not None or checked_site(identity) in context['site_classes'].authority.managed):
+        if managed:
             if context['interactive']:
                 raise effect_inputs._PreflightRefusal('live_transport_unsupported',
                     'managed calls require their qualified headless transport')
             context.update(chat=False, interactive=False)
-            context['reserve_live'] = partial(self.live.reserve, anchor=anchor)
+            context['reserve_live'] = partial(self.live.reserve, anchor=kwargs.get('live_anchor'),
+                service_input=kwargs.get('live_service_input'))
             context['close_live_reservation'] = self.live.close_reserved
+            context['profile_live'] = self.live.agent_profile
+            context['live_service_input'] = kwargs.get('live_service_input')
         return context
 
     def _event(self, token, request, event):

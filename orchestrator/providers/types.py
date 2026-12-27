@@ -5,10 +5,13 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from orchestrator._common.safe_tree import SafeTreePathError, validate_relative_path
 from orchestrator._common.validation import is_finite_positive_number
+
+if TYPE_CHECKING:
+    from orchestrator.workflow.evaluated.live_interaction import TurnKey
 
 # Pinned OMP trust lanes (X3): ambient lanes run unconfined, profile lanes
 # require the closed ABI-at-least-3 confinement attestation.
@@ -153,6 +156,10 @@ class ProviderSessionMetadataMode(str, Enum):
     CLAUDE_STREAM_JSON_STDOUT = "claude_stream_json_stdout"
     AGY_STREAM_JSON_STDOUT = "agy_stream_json_stdout"
     PI_JSON_STDOUT = "pi_json_stdout"
+
+
+class RestrictedProfile(str, Enum):
+    PI_JSON_V1 = "pi-restricted-json.v1"
 
 
 @dataclass(frozen=True)
@@ -939,3 +946,36 @@ class ProviderInvocation:
     on_progress: Optional[Callable[[str, str], None]] = None
     slash_command: Optional[str] = None
     require_final_text: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionItem:
+    """One delegable choice, with stable option IDs and optional free text."""
+
+    id: str
+    prompt: str
+    options: tuple[str, ...] = ()
+    free_text: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Question:
+    """Adapter-verified question on an authenticated turn, using monotonic time."""
+
+    target: "TurnKey"
+    id: str
+    questions: tuple[QuestionItem, ...]
+    evidence: Mapping[str, Any]
+    deadline: float
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """All question IDs, exactly once, with a choice ID or allowed free text."""
+
+    answers: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Pass:
+    """Decline to answer this question."""

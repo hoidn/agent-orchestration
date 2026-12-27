@@ -62,8 +62,8 @@ def observation_backend():
     return None
 
 
-def managed_adapter(authority):
-    """Resolve a code-owned transport for this run. Public bindings await qualification."""
+def managed_adapter(program_or_authority):
+    """Resolve a code-owned transport for launch preflight or a bound run."""
     return None
 
 
@@ -233,11 +233,15 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
         return handle
     frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     managed = has_managed(authority.program)
+    adapter = managed_adapter(authority) if managed else None
+    if managed:
+        from .live_interaction import preflight_managed
+        preflight_managed(authority.program, checked_classes=site_classes, adapter=adapter, interactive=interactive)
     return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive), frontiers=frontiers,
         host_provider_warnings=host_provider_warnings, managed=managed,
-        adapter=managed_adapter(authority) if managed else None)
+        adapter=adapter)
 
 
 def _can_append_failure_terminal(exc):
@@ -412,6 +416,8 @@ def prepare_effect(
     observer_timeout=None,
     reserve_live=None,
     close_live_reservation=None,
+    profile_live=None,
+    live_service_input=None,
 ) -> PreparedAttempt | EvaluatedValue:
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
     commit = snapshot.active_commits.get(identity)
@@ -457,7 +463,8 @@ def prepare_effect(
             implementation_files=implementation_files, dependencies=dependencies, context=dict(run_files=run_files,
             workspace=workspace, workspace_files=workspace_files, site_classes=site_classes, reader=reader,
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views,
-            observer_input=observer_input, reserve_live=reserve_live, close_live_reservation=close_live_reservation))
+            observer_input=observer_input, reserve_live=reserve_live, close_live_reservation=close_live_reservation,
+            profile_live=profile_live, live_service_input=live_service_input))
     _check_provider_delivery(provider_executor, node, identity)     # before the cap: name the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
     snapshot_before(authority, snapshot, node, identity, workspace)

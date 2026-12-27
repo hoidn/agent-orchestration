@@ -56,6 +56,7 @@ class ExternalOutcome:
     agent_turn: Any = None
     phased: Any = None
     slash_text: str | None = None
+    terminal_json: bytes | None = None
 
 
 def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:

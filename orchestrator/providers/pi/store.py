@@ -179,10 +179,31 @@ class PiNativeStore:
         return NativeHead(locator, path, next((p for p in reversed(completed) if p is not None), None), opened)
 
     def completed_turn(self, path: Path, *, after: NativePosition | None, prompt_marker: str) -> NativeTurn | None:
+        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
+        return None if facts is None else facts[0]
+
+    def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str):
+        """Return the exact final text of one tool-free, closed successor."""
+        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
+        if facts is None:
+            return None
+        turn, messages = facts
+        if len(messages) != 1 or messages[0].get("role") != "assistant":
+            return None
+        content = messages[0]["content"]
+        if any(block.get("type") not in {"text", "thinking"} for block in content):
+            return None
+        parts = [block.get("text") for block in content if block.get("type") == "text"]
+        if not parts or not all(isinstance(part, str) for part in parts):
+            return None
+        return turn, "".join(parts)
+
+    def _completed_successor(self, path, *, after, prompt_marker):
         _locator, records, active = _lineage(path)
         completed, users, opened = _turns(active)
         target = None if opened else _successor(completed, after)
         matches = [line for line, row in records if _has_marker(_submitted_text(row), prompt_marker)]
         if target is None or len(matches) != 1 or matches[0] != users[-1]:
             return None
-        return NativeTurn(target, matches[0])
+        messages = [_message(row) for line, row in active if line > matches[0] and row["type"] == "message"]
+        return NativeTurn(target, matches[0]), messages

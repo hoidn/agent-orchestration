@@ -185,3 +185,9 @@ def render_answer_contract_block(descriptor):
     """Show the same typed JSON shape for host answers without file delivery."""
     schema = transport_schema_for_descriptor(descriptor, allow_nested_structures=True)
     return "\n".join(["## Answer Contract", *_shape(schema)]) + "\n"
+
+
+def render_terminal_contract_block(contract, descriptor):
+    """Render a checked result carried in a native terminal reply."""
+    schema = _project_json_shape(contract, descriptor)
+    return "\n".join(["## Result Contract", *_shape(schema)]) + "\n"

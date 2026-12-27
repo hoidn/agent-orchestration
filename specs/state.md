@@ -2333,16 +2333,32 @@ keys and adapter evidence belong to the journal.
 
 | Record | Fields beyond `record` | Admission |
 | --- | --- | --- |
-| `live_scope_entered` | `scope`, `agent` | Open one concrete checked lead activation with its lexical Agent allocation, following aliases and checked helper arguments. The raw reducer requires exactly one active concrete allocation reachable from that operand. Enclosing lead scopes must already be open. |
-| `live_turn_reserved` | `activation`, `attempt`, `run`, `revision`, `site`, `agent`, `predecessor`, `anchor` | Reserve the next attempt before `started`. Ordinary turns carry a null anchor. Provider turns also carry null agent and predecessor. A responder anchor is `{scope, turn, request_id, generation}` of the current request route. An operator anchor is `{scope}` after the lead's first settled program turn. Service ordinals start at zero per concrete scope and kind. |
+| `live_scope_entered` | `scope`, `agent`, optional `profile` | Open one concrete checked lead activation with its lexical Agent allocation, following aliases and checked helper arguments. The raw reducer requires exactly one active concrete allocation reachable from that operand. Enclosing lead scopes must already be open. |
+| `live_turn_reserved` | `activation`, `attempt`, `run`, `revision`, `site`, `agent`, `predecessor`, `anchor`, optional `profile`, optional `service_input` | Reserve the next attempt before `started`. Ordinary turns carry a null anchor. Provider turns also carry null agent and predecessor. A responder anchor is `{scope, turn, request_id, generation}` of the current request route. An operator anchor is `{scope}` after the lead's first settled program turn. Service ordinals start at zero per concrete scope and kind. |
 | `live_turn_bound` | `turn` | Bind the native turn once, after its ordinary start. Managed agent starts bind the allocation and latest predecessor in their ordinary input parts. The agent commit proof must agree with the reserved allocation and predecessor and the bound native turn. |
-| `live_request_opened` | `turn`, `request_id`, `questions`, `evidence`, `route`, `deadline` | Freeze the request once for that bound turn and ID. The route lists concrete scopes in nearest-first order, omitting the caller's allocation and repeated allocations. A responder turn inherits only the remainder of the question's route. A finite positive deadline and initial route generation zero apply. |
+| `live_request_opened` | `turn`, `request_id`, `questions`, `evidence`, `route`, `deadline`, optional `version` | Freeze the request once for that bound turn and ID. The route lists concrete scopes in nearest-first order, omitting the caller's allocation and repeated allocations. A responder turn inherits only the remainder of the question's route. A finite positive deadline and initial route generation zero apply. |
 | `live_handoff` | `turn`, `request_id`, `generation`, `reason` | Advance the current generation by one and revoke the previous responder. Reasons are `pass`, `invalid`, `busy`, `timeout`, `unavailable` and `cycle`. Pass and invalid answer require a settled service turn at that generation. The operator is available throughout the request and is the final fallback. |
 | `live_request_cancelled` | `turn`, `request_id`, `reason` | Record cancellation of a request with no winning delivery, or after the winner was rejected or expired. Cancellation precludes a successful parent commit. |
-| `live_proposed` | `turn`, `nonce`, `action`, `scope`, `request_id`, `generation`, `payload` | Consume one run-local nonce. `reply` binds the current request generation and a checked object payload. A lead reply requires its current settled service. `steer` carries text, a null request ID and null generation. Lead steering requires exposure to the nearest scope. Null scope identifies an operator submission. |
+| `live_proposed` | `turn`, `nonce`, `action`, `scope`, `request_id`, `generation`, `payload`, optional `version` | Consume one run-local nonce. `reply` binds the current request generation and a checked object payload. A lead reply requires its current settled service. `steer` carries text, a null request ID and null generation. Lead steering requires exposure to the nearest scope. Null scope identifies an operator submission. |
 | `live_decision` | `turn`, `nonce`, `disposition`, `evidence` | Append the next disposition for the same proposed action and native turn. A reply records its single `won` decision before `offered`. An offer can become `acknowledged`, `rejected` or `uncertain`. Acknowledgement and rejection after offer require adapter evidence. Uncertain delivery remains open until evidence proves acknowledgement or rejection. Unoffered actions can expire or be rejected. |
 | `live_turn_closed` | `activation`, `attempt`, `history_digest` | Close the interactions of a pending attempt after all actions have terminal dispositions, each request was acknowledged or cancelled, and all owned service starts have finished and their commits settled. Its history digest folds the managed records in journal order, including owned service closes and outcomes. |
 | `live_scope_closed` | `scope` | Close one entered scope after its nested scopes and managed turns have finished, including coordinator settlement. |
+
+A restricted allocation carries its code-owned profile on every managed
+reservation. Its start binds the profile as `input_parts.live_profile`.
+Version 1 service inputs include the exact rendered service task, frozen
+request evidence or operator submission, result descriptor, contract and
+dispatched timeout. The start binds that object as `input_parts.live_service`.
+An operator submission includes its expected predecessor. The reducer
+checks the allocation's profile even after the scope closes.
+
+A version 1 question supplies ordered unique question IDs, display text,
+option IDs and each question's free-text permission. Its reply names every
+question exactly once. An adapter's receipt for an acknowledgement or proven
+rejection of a version 1 proposal carries a `native_key` derived from the
+action type, nonce and exact turn. The writer verifies the binding and preserves the native receipt
+with the disposition. A managed attempt with acknowledged owner input
+counts as attended for [automatic retry](../docs/design/run_retry.md#rt6-an-attempt-a-person-took-part-in-is-never-retried).
 
 The writer consults the recorded action disposition for duplicate nonces and
 refuses reuse with changed input. Authentication, question payload validation

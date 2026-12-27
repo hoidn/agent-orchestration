@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from types import MappingProxyType
+from threading import Event
+from time import monotonic, time
+from queue import Queue
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -32,6 +35,13 @@ class Steer:
 class Decision:
     nonce: str
     disposition: str
+
+
+class LiveRouteError(RuntimeError):
+    def __init__(self, code, message, *, keep_pending=False):
+        super().__init__(message)
+        self.code = code
+        self.keep_pending = keep_pending
 
 
 Attempt = tuple[str, int]
@@ -64,6 +74,7 @@ class LiveMemo:
     journal_run: str | None = None
     scopes: dict[str, JournalEntry] = field(default_factory=dict)
     scope_closes: dict[str, JournalEntry] = field(default_factory=dict)
+    profiles: dict[str, str] = field(default_factory=dict)
     turns: dict[Attempt, JournalEntry] = field(default_factory=dict)
     bindings: dict[Attempt, TurnKey] = field(default_factory=dict)
     routes: dict[Attempt, tuple[str, ...]] = field(default_factory=dict)
@@ -114,6 +125,16 @@ class ManagedChannel:
         self._coordinator = coordinator
         self._attempt = attempt
         self.stopping = coordinator.stopping
+        self.cancelled = Event()
+        self.deliveries = Queue()
+        self.closed = False
+        self.native_closed = Event()
+        self.key = None
+        policy = getattr(attempt.resolved, 'provider', attempt.resolved).policy
+        self.deadline = monotonic() + policy.get('timeout_sec', float('inf'))
+        self.capabilities = frozenset(getattr(coordinator.adapter, 'capabilities', lambda attempt: ())(attempt))
+        reservation = coordinator._snapshot().live.turns[(attempt.identity, attempt.ordinal)]
+        self.profile = reservation.data.get('profile')
 
     def register(self, session_generation: int, native_turn: str) -> TurnKey:
         attempt = self._attempt
@@ -121,6 +142,29 @@ class ManagedChannel:
             checked_site(attempt.identity), attempt.identity, attempt.ordinal, session_generation, native_turn)
         self._coordinator.request('live_register', self, key)
         return key
+
+    def open_question(self, question):
+        return self._route("open_question", question)
+
+    def selections(self):
+        return self._route("selections")
+
+    def steer(self, selection, payload):
+        return self._route("steer_from", selection, payload)
+
+    def next_delivery(self, *, timeout=None):
+        return self.deliveries.get(timeout=timeout)
+
+    def begin_delivery(self, delivery):
+        if self.native_closed.is_set():
+            return False
+        return self._route("begin_delivery", delivery)
+
+    def finish_delivery(self, delivery, disposition, evidence=None):
+        return self._route("finish_delivery", delivery, disposition, evidence)
+
+    def _route(self, operation, *args):
+        return self._coordinator.request('live_route', self, operation, args)
 
     def call(self, callback, *args):
         return self._coordinator.request('live_call', self, callback, args)
@@ -149,6 +193,9 @@ class LiveWriter:
         self.controls = {}
         self.deadlines = []
         self.deadline_sequence = 0
+        self.profiles = {}
+        from .live_routing import Routes
+        self.routes = Routes(self)
 
     def _require_owner(self):
         from threading import get_ident
@@ -172,8 +219,11 @@ class LiveWriter:
         if static is None or static['class'] != 'lead_scope' or any(parent not in self.scopes for parent in enclosing):
             raise MemoError('memo_inconsistent', 'scope is outside the current checked lead route')
         binding = resolve_agent_reference(self.snapshot(), reference.json_value(), run_id=self.coordinator.authority.header['run_id'])
-        self.require_adapter().preflight(node=static, resolved=binding)
-        self.append(dict(record='live_scope_entered', scope=scope, agent=binding.identity))
+        profile = self._check_profile(static, binding, binding.identity, restricted=True)
+        row = dict(record='live_scope_entered', scope=scope, agent=binding.identity)
+        if profile is not None:
+            row['profile'] = profile
+        self.append(row)
         self.scopes[scope] = reference
 
     def leave_scope(self, scope):
@@ -188,21 +238,73 @@ class LiveWriter:
             raise _PreflightRefusal('live_runtime_unavailable', 'no qualified managed transport is available')
         return adapter
 
-    def reserve(self, node, identity, ordinal, resolved, anchor=None):
-        self.require_adapter().preflight(node=node, resolved=resolved)
+    def _check_profile(self, node, resolved, agent, *, restricted):
+        from .effect_inputs import _PreflightRefusal
+        adapter = self.require_adapter()
+        adapter.preflight(node=node, resolved=resolved)
+        select = getattr(adapter, 'checked_profile', None)
+        if select is None:
+            return None  # legacy in-process adapter fixtures
+        pinned = self.profiles.get(agent)
+        profile = select(node, resolved, restricted=restricted or pinned is not None)
+        if (restricted and profile is None) or (pinned is not None and pinned != profile):
+            raise _PreflightRefusal('live_profile_unsupported', 'lead allocation requires its checked restricted profile')
+        if profile is not None:
+            self._pin_profile(agent, profile)
+        return profile
+
+    def _pin_profile(self, agent, profile):
+        from .effect_inputs import _PreflightRefusal
+        live = self.snapshot()
+        prior = [item for item in live.active_commits.values() if item.data['effect_class'] == 'agent_turn'
+                 and item.data['proof']['agent'] == agent]
+        if any((row := live.live.turns.get((item.data['identity'], item.data['attempt']))) is None
+               or row.data.get('profile') != profile for item in prior):
+            raise _PreflightRefusal('live_profile_unsupported', 'lead allocation has prior turns outside the profile')
+        self.profiles[agent] = profile
+
+    def agent_profile(self, node, resolved):
+        agent = resolved.agent.identity
+        return self._check_profile(node, resolved, agent, restricted=agent in self.profiles)
+
+    def reserve(self, node, identity, ordinal, resolved, anchor=None, service_input=None):
         agent = predecessor = None
         if node['class'] == 'agent_turn':
             agent = resolved.agent.identity
             if resolved.predecessor is not None:
                 predecessor = resolved.predecessor.data['identity']
+        if agent is None:
+            self.require_adapter().preflight(node=node, resolved=resolved)
+        profile = getattr(resolved, 'restricted_profile', None)
         authority = self.coordinator.authority
-        self.append(dict(record='live_turn_reserved', activation=identity, attempt=ordinal,
+        row = dict(record='live_turn_reserved', activation=identity, attempt=ordinal,
             run=authority.header['run_id'], revision=authority.program.digest, site=checked_site(identity),
-            agent=agent, predecessor=predecessor, anchor=anchor))
+            agent=agent, predecessor=predecessor, anchor=anchor)
+        if service_input is not None:
+            row['service_input'] = service_input
+        if profile is not None:
+            row['profile'] = profile
+        self.append(row)
 
     def register(self, target: TurnKey) -> None:
         self._require_owner()
         self.append(dict(record='live_turn_bound', turn=asdict(target)))
+        channel = self.channels[(target.activation, target.attempt)]
+        channel.key = target
+        self.routes.grant_selection(target)
+
+    def respond(self, target, request_id, generation, nonce, reply):
+        """Submit an owner's answer after the command ingress authenticates its peer."""
+        self._require_owner()
+        return self.routes.respond(target, request_id, generation, nonce, reply)
+
+    def offer_steer(self, target: TurnKey, payload: Steer) -> Decision:
+        self._require_owner()
+        return self.routes.offer_steer(target, payload)
+
+    def converse(self, scope, expected_predecessor, nonce, prompt):
+        self._require_owner()
+        return self.routes.converse(scope, expected_predecessor, nonce, prompt)
 
     def ready(self, attempt):
         """An early worker outcome waits for its own exchanges and service evidence."""
@@ -236,12 +338,18 @@ class LiveWriter:
         self.append(dict(record='live_turn_closed', activation=identity,
             attempt=ordinal, history_digest=snapshot.live.history_digest(identity, ordinal)))
 
-    def schedule_service(self, scope, kind, anchor, prompt, result, done, *, contract=None, timeout_sec=None):
+    def schedule_service(self, scope, kind, anchor, prompt, result, done, *, contract=None, timeout_sec=None,
+                         service_input=None):
         """Start one checked service turn if capacity and allocation allow it; call done on the writer."""
         self._require_owner()
         if scope not in self.scopes or scope in self.closing:
             return False
-        return self.coordinator._schedule_service(scope, kind, anchor, prompt, result, done, contract, timeout_sec)
+        return self.coordinator._schedule_service(scope, kind, anchor, prompt, result, done, contract, timeout_sec,
+                                                  service_input)
+
+    @staticmethod
+    def wall_time():
+        return time()
 
     def call_at(self, deadline, callback, *args):
         """Schedule a writer callback at an absolute monotonic deadline."""
@@ -252,7 +360,6 @@ class LiveWriter:
 
     def poll_deadlines(self):
         from heapq import heappop
-        from time import monotonic
         while self.deadlines and self.deadlines[0][0] <= monotonic():
             _, _, callback, args = heappop(self.deadlines)
             callback(self, *args)
@@ -283,3 +390,19 @@ def service_turn(coordinator, scope, kind, prompt, result, contract, timeout_sec
         'inputs': [], 'dependencies': None, 'prompt': {'template': text, 'fills': []}, 'repeat': 'never'}
     ordinal = coordinator._snapshot().live.ordinals.get((scope, kind), 0)
     return node, operands, f'{scope} / {kind}[{ordinal}]'
+
+
+def preflight_managed(program, *, checked_classes, adapter, interactive):
+    """Refuse unavailable managed modes before any effect can launch."""
+    from .effect_inputs import _PreflightRefusal
+    managed = checked_classes.authority.managed
+    roles = checked_classes.authority.scope_origins
+    if not roles and not any(checked_classes[site] in {'provider', 'agent_turn'} for site in managed):
+        return
+    if adapter is None:
+        raise _PreflightRefusal('live_runtime_unavailable', 'no qualified managed transport is available')
+    if interactive:
+        raise _PreflightRefusal('live_transport_unsupported', 'managed calls require a qualified headless transport')
+    check = getattr(adapter, 'preflight_program', None)
+    if check is not None:
+        check(program, checked_classes)

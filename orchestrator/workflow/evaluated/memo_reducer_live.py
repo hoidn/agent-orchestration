@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -113,7 +114,7 @@ def _open_scope(live: LiveMemo, scope: Any) -> JournalEntry:
 
 def _enter_scope(reducer: _Reducer, entry: JournalEntry) -> None:
     row = entry.data
-    _shape(row, {"record", "scope", "agent"})
+    _shape(row, {"record", "scope", "agent"}, {"profile"})
     scope = _text(row["scope"], "scope activation")
     site = _checked(scope)
     if reducer.site_classes.get(site) != SCOPE_CLASS or scope in reducer.live.scopes:
@@ -123,6 +124,7 @@ def _enter_scope(reducer: _Reducer, entry: JournalEntry) -> None:
     allocation = _allocation(reducer, row["agent"])
     _allocation_activation(scope, row["agent"])
     _check_scope_agent(reducer, scope, site, allocation)
+    _enforce_profile(reducer, row["agent"], row.get("profile"))
     reducer.live.scopes[scope] = entry
 
 
@@ -188,15 +190,90 @@ def _check_agent(reducer: _Reducer, row: dict, key: Attempt) -> None:
 
 def _reserve(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
-    _shape(row, {"record", "agent", "predecessor", "anchor"} | _KEY)
+    _shape(row, {"record", "agent", "predecessor", "anchor"} | _KEY, {"profile", "service_input"})
     key = _reservation_key(reducer, row)
     _check_agent(reducer, row, key)
     service = _SERVICE.fullmatch(key[0])
+    _check_reservation_metadata(reducer, row, service)
     scopes = _normal_scopes(reducer, row) if service is None else _reserve_service(reducer, row, service)
     reducer.live.journal_run = row["run"]
     reducer.live.turns[key] = entry
     reducer.live.routes[key] = scopes
     return key
+
+
+def _profile(value):
+    from orchestrator.providers.types import RestrictedProfile
+
+    if value not in tuple(profile.value for profile in RestrictedProfile):
+        raise _inconsistent("unknown managed restricted profile")
+
+
+def _enforce_profile(reducer, agent, profile):
+    pinned = reducer.live.profiles.get(agent)
+    if pinned is not None and profile != pinned:
+        raise _inconsistent("managed allocation changed restricted profile")
+    if profile is None or profile == pinned:
+        return
+    _profile(profile)
+    _check_profile_history(reducer, agent, profile)
+    reducer.live.profiles[agent] = profile
+
+
+def _check_profile_history(reducer, agent, profile):
+    for row in reducer.live.scopes.values():
+        if row.data["agent"] == agent and row.data.get("profile") != profile:
+            raise _inconsistent("managed allocation changed restricted profile")
+    for row in reducer.active.values():
+        data = row.data
+        if data["effect_class"] == "agent_turn" and data["proof"]["agent"] == agent:
+            attempt = reducer.live.turns.get((data["identity"], data["attempt"]))
+            if attempt is None or attempt.data.get("profile") != profile:
+                raise _inconsistent("managed allocation has a turn outside its restricted profile")
+
+
+def _check_reservation_metadata(reducer, row, service):
+    if row.get("profile") is not None and row["agent"] is None:
+        raise _inconsistent("restricted profile requires a checked allocation")
+    _enforce_profile(reducer, row["agent"], row.get("profile"))
+    if "service_input" in row:
+        if service is None:
+            raise _inconsistent("ordinary turn carries service inputs")
+        _check_service_input(row, service.group("kind"), reducer.live)
+
+
+def _check_service_input(row, kind, live):
+    from .live_protocol import REPLY_CONTRACT, REPLY_RESULT, STRING, bounded_json, responder_prompt, text
+
+    service = _object(row["service_input"], "service inputs")
+    _shape(service, {"version", "payload", "prompt", "result", "contract", "timeout_sec"})
+    if (type(service["version"]) is not int or service["version"] != 1
+            or type(service["timeout_sec"]) is not int or not 1 <= service["timeout_sec"] <= 300
+            or not text(service["prompt"], 140_000) or bounded_json(service["payload"]) is None):
+        raise _inconsistent("invalid checked service input")
+    if kind == "responder":
+        anchor = _object(row["anchor"], "responder anchor")
+        request_id = _text(anchor.get("request_id"), "request ID")
+        request = _request(live, (_turn(anchor.get("turn")), request_id)).opened.data
+        if (service["result"] != REPLY_RESULT or service["contract"] != REPLY_CONTRACT
+                or service["payload"] != {key: request[key] for key in ("questions", "evidence")}
+                or service["prompt"] != responder_prompt(service["payload"])):
+            raise _inconsistent("responder inputs differ from the frozen request")
+    else:
+        _check_operator_input(service, row["predecessor"], STRING)
+
+
+def _check_operator_input(service, predecessor, result):
+    from .live_protocol import text
+
+    payload = _object(service["payload"], "operator service payload")
+    _shape(payload, {"prompt", "nonce", "expected_predecessor"})
+    contract = {"kind": "output_bundle", "payload": {
+        "fields": [{"json_pointer": "", "name": "__result__", "type": "string"}]}}
+    if (not text(payload["nonce"], 128) or not text(payload["prompt"])
+            or payload["prompt"] != service["prompt"] or service["result"] != result or service["contract"] != contract
+            or payload["expected_predecessor"] != predecessor):
+        raise _inconsistent("operator inputs differ from the checked conversation")
 
 
 def _normal_scopes(reducer: _Reducer, row: dict) -> tuple[str, ...]:
@@ -306,17 +383,28 @@ def _generation(request: RequestState, generation: Any) -> None:
 
 def _open_request(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
-    _shape(row, {"record", "turn", "request_id", "questions", "evidence", "route", "deadline"})
+    _shape(row, {"record", "turn", "request_id", "questions", "evidence", "route", "deadline"}, {"version"})
     live = reducer.live
     key = _request_key(reducer, row)
     attempt = _attempt(key[0])
     if key in live.requests or not isinstance(row["questions"], list) or not row["questions"]:
         raise _inconsistent("request repeats its ID or lacks ordered questions")
+    if "version" in row:
+        _check_question_payload(row)
     _finite_time(row["deadline"])
     if row["deadline"] <= 0 or row["route"] != list(live.routes[attempt]):
         raise _inconsistent("request deadline or frozen route differs from the checked activation")
     live.requests[key] = RequestState(entry)
     return attempt
+
+
+def _check_question_payload(row):
+    from .live_protocol import bounded_json, frozen_questions, text
+
+    if (type(row["version"]) is not int or row["version"] != 1 or not text(row["request_id"], 128)
+            or not frozen_questions(row["questions"]) or type(row["evidence"]) is not dict
+            or bounded_json([row["questions"], row["evidence"]]) is None):
+        raise _inconsistent("request does not have a bounded checked question payload")
 
 
 def _handoff(reducer: _Reducer, entry: JournalEntry) -> Attempt:
@@ -355,6 +443,10 @@ def _check_reply(reducer: _Reducer, row: dict) -> RequestKey:
     _request_open(request)
     _generation(request, row["generation"])
     _object(row["payload"], "reply payload")
+    if request.opened.data.get("version") == 1:
+        from .live_protocol import checked_reply
+        if row.get("version") != 1 or not checked_reply(request.opened.data["questions"], row["payload"]):
+            raise _inconsistent("reply does not answer the frozen questions")
     if row["scope"] is not None:
         service = live.services.get((*key, request.generation))
         if row["scope"] != request.responder or service not in reducer.settlements:
@@ -377,7 +469,9 @@ def _check_steer(reducer: _Reducer, turn: TurnKey, row: dict) -> None:
 
 def _propose(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
-    _shape(row, {"record", "turn", "request_id", "generation", "scope", "nonce", "action", "payload"})
+    _shape(row, {"record", "turn", "request_id", "generation", "scope", "nonce", "action", "payload"}, {"version"})
+    if "version" in row:
+        _check_proposal_payload(row)
     turn = _active_turn(reducer, row["turn"])
     nonce = _text(row["nonce"], "action nonce")
     if nonce in reducer.live.actions:
@@ -390,6 +484,17 @@ def _propose(reducer: _Reducer, entry: JournalEntry) -> Attempt:
         raise _inconsistent("unknown interaction action")
     reducer.live.actions[nonce] = ActionState(entry)
     return _attempt(turn)
+
+
+def _check_proposal_payload(row):
+    from .live_protocol import bounded_json, text
+
+    if type(row["version"]) is not int or row["version"] != 1 or not text(row["nonce"], 128):
+        raise _inconsistent("invalid live proposal version or nonce")
+    if row["action"] == "steer" and not text(row["payload"]):
+        raise _inconsistent("steering text exceeds its limit")
+    if row["action"] == "reply" and bounded_json(row["payload"]) is None:
+        raise _inconsistent("reply exceeds its limit")
 
 
 def _decide(reducer: _Reducer, entry: JournalEntry) -> Attempt:
@@ -422,8 +527,21 @@ def _check_delivery(reducer: _Reducer, action: ActionState, row: dict, nonce: st
     if disposition == "offered" and is_reply and action.disposition != "won":
         raise _inconsistent("reply offer does not have a recorded winner")
     if disposition == "acknowledged" or (disposition == "rejected" and action.disposition in {"offered", "uncertain"}):
-        if not _object(row["evidence"], "adapter evidence"):
-            raise _inconsistent("delivery disposition requires adapter evidence")
+        _check_delivery_evidence(row, proposal)
+
+
+def _check_delivery_evidence(row, proposal):
+    from .live_protocol import bounded_json, native_delivery_key
+
+    proof = _object(row["evidence"], "adapter evidence")
+    if not proof or (proposal.get("version") == 1 and "native_key" not in proof):
+        raise _inconsistent("delivery disposition requires bound adapter evidence")
+    if "native_key" in proof:
+        expected = native_delivery_key(_turn(row["turn"]), row["nonce"], proposal["action"])
+        if proof["native_key"] != expected or not _object(proof.get("receipt"), "bound native receipt"):
+            raise _inconsistent("delivery evidence differs from its native action key")
+        if bounded_json(proof["receipt"]) is None:
+            raise _inconsistent("native delivery receipt exceeds its limit")
 
 
 def _turn_obligations(reducer: _Reducer, key: Attempt) -> bool:
@@ -503,8 +621,8 @@ def check_start(reducer: _Reducer, row: dict, kind: str) -> None:
     if reservation is None:
         if _needs_reservation(reducer, identity):
             raise _inconsistent("managed start lacks its checked turn reservation")
-        if kind == "agent_turn" and _overlaps_managed_agent(reducer, row["input_parts"].get("agent")):
-            raise _inconsistent("ordinary turn overlaps a managed agent attempt")
+        if kind == "agent_turn":
+            _check_unreserved_agent(reducer, row["input_parts"].get("agent"))
     elif kind == "agent_turn":
         _check_agent_input(reducer, row, reservation.data)
 
@@ -513,6 +631,14 @@ def _needs_reservation(reducer: _Reducer, identity: str) -> bool:
     authority = getattr(reducer.site_classes, "authority", None)
     return bool(_SERVICE.fullmatch(identity) or _scope_paths(reducer, identity)
                 or (authority is not None and _checked(identity) in authority.managed))
+
+
+def _check_unreserved_agent(reducer, agent_digest):
+    if any(canonical_sha256(_allocation(reducer, identity).data["value"]) == agent_digest
+           for identity in reducer.live.profiles if identity in reducer.active):
+        raise _inconsistent("ordinary turn lacks the allocation's restricted profile")
+    if _overlaps_managed_agent(reducer, agent_digest):
+        raise _inconsistent("ordinary turn overlaps a managed agent attempt")
 
 
 def _overlaps_managed_agent(reducer: _Reducer, agent_digest: str | None) -> bool:
@@ -529,6 +655,12 @@ def _check_agent_input(reducer: _Reducer, row: dict, reserved: dict) -> None:
     prior = reducer.active.get(predecessor)
     expected = None if prior is None else {"turn": predecessor, "proof": prior.data["proof"]}
     parts = row["input_parts"]
+    service_input = reserved.get("service_input")
+    if service_input is not None and parts.get("live_service") != canonical_sha256(service_input):
+        raise _inconsistent("managed start does not bind its checked service input")
+    profile = reserved.get("profile")
+    if profile is not None and parts.get("live_profile") != "sha256:" + sha256(profile.encode()).hexdigest():
+        raise _inconsistent("managed start does not bind its restricted profile")
     if (parts.get("agent") != canonical_sha256(allocation.data["value"])
             or parts.get("predecessor") != canonical_sha256(expected)
             or predecessor != latest_turn(reducer, reserved["agent"])):

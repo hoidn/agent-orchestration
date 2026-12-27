@@ -62,6 +62,7 @@ class ResolvedTurn:
     input_parts: dict
     delivery_name: str
     pending: Any = None         # PendingTurn | None (Task 11), set with dataclasses.replace
+    restricted_profile: str | None = None
 
 
 def update_receipt(attempt_files, **changes) -> Receipt:
@@ -244,6 +245,7 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
     """
     from .effect_execution import PreparedAttempt
 
+    resolved, parts = _managed_turn_input(authority, node, result_path, resolved, parts, context)
     from .agent_turn_recovery import prepare_pending, restart_failed_turn
     if identity in snapshot.pending_starts:
         recovered = prepare_pending(authority, node, operands, identity, snapshot, resolved=resolved,
@@ -271,6 +273,19 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
                            turn_dependencies(resolved, dependencies), resolved, context["workspace"], context["workspace_files"],
                            context["site_classes"], context["provider_executor"], attempt_files, context.get("launch_cwd"),
                            context.get("stream_output", False), views=context.get("views"))
+
+
+def _managed_turn_input(authority, node, result_path, resolved, parts, context):
+    if context.get("profile_live") is not None:
+        profile = context["profile_live"](node, resolved)
+        if profile is not None:
+            from .live_profiles import terminal_input
+            marker = workspace_relative_path(context["workspace"], authority.run_root / result_path)
+            resolved = terminal_input(resolved, profile, marker)
+            parts = {**parts, **resolved.input_parts}
+    if context.get("live_service_input") is not None:
+        parts = {**parts, "live_service": canonical_sha256(context["live_service_input"])}
+    return resolved, parts
 
 
 def _check_output_slots(authority, resolved: ResolvedTurn, result_path, context) -> None:
@@ -309,7 +324,8 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
             logical_workspace_root=attempt.workspace if attempt.launch_cwd is not None else None,
             session_request=request, observation_handle=handle, control=control,
             usage_baseline=_predecessor_stdout(attempt, resolved),
-            on_progress=attempt.on_progress, reviewer=attempt.observer_reviewer)
+            on_progress=attempt.on_progress, reviewer=attempt.observer_reviewer,
+            **({"restricted_profile": resolved.restricted_profile} if resolved.restricted_profile is not None else {}))
         control.attach_execution_future(future)
         return future.result()
 
@@ -341,10 +357,8 @@ def perform_turn(attempt, *, views=None):
     try:
         execution = _launch(attempt, resolved, request, handle)
         session = execution.provider_session or {}
-        live = {} if intent.request_key is None else {
-            "live_text": verified_final_text(execution), "live_turn_id": session.get("native_turn_id"),
-        }
-        turn = _verify_completion(attempt, resolved, session.get("session_id") or locator, before, **live)
+        turn, terminal_json = _native_outcome(attempt, resolved, intent, execution,
+                                              session.get("session_id") or locator, before)
         if session.get("is_error"):     # Claude `is_error: true` finalizes as metadata, never as a valid result
             raise _result_invalid(resolved)
     except ProviderPerformerError as exc:
@@ -356,7 +370,38 @@ def perform_turn(attempt, *, views=None):
     finally:
         if views is not None:
             views.idle(resolved.agent.identity)
-    return ExternalOutcome(result_path=_result_path(attempt), agent_turn=turn)
+    return ExternalOutcome(result_path=_result_path(attempt), agent_turn=turn, terminal_json=terminal_json)
+
+
+def _native_outcome(attempt, resolved, intent, execution, session_id, before):
+    if resolved.restricted_profile is not None:
+        return _verify_restricted_completion(attempt, resolved, session_id, before, execution.provider_session or {})
+    if intent.request_key is not None:
+        live_text = verified_final_text(execution)
+        live_turn_id = (execution.provider_session or {}).get("native_turn_id")
+        return _verify_completion(attempt, resolved, session_id, before,
+                                  live_text=live_text, live_turn_id=live_turn_id), None
+    return _verify_completion(attempt, resolved, session_id, before), None
+
+
+def _verify_restricted_completion(attempt, resolved, session_id, before, session):
+    from .live_protocol import MAX_BYTES
+
+    located = resolved.adapter.locate(session_id) if session_id else None
+    if located is None or located.path is None:
+        raise _unresolved(attempt, session_id, "restricted turn has no unique native store")
+    facts = resolved.adapter.completed_reply(located.path, after=before, prompt_marker=_result_path(attempt))
+    text = session.get("last_assistant_text")
+    if facts is None or session.get("turns_completed") != 1 or not isinstance(text, str):
+        raise _unresolved(attempt, session_id, "restricted turn has no single terminal reply")
+    turn, native_text = facts
+    if text != native_text or session_id != session.get("session_id"):
+        raise _unresolved(attempt, session_id, "restricted terminal reply differs from its native successor")
+    raw = text.encode("utf-8")
+    if len(raw) > MAX_BYTES:
+        raise _unresolved(attempt, session_id, "restricted terminal reply exceeds its size limit")
+    _record_receipt(attempt, update_receipt, locator=session_id, position_after=turn.position.record(), completion="completed")
+    return turn, raw
 
 
 def _after_launch(attempt, exc: Exception) -> Exception:
@@ -531,9 +576,13 @@ def project_turn(attempt, outcome):
     try:
         if resolved.provider_node.get("result_mode") == "text":
             return _project_text_turn(attempt, outcome)
+        terminal = resolved.restricted_profile is not None
+        if terminal and outcome.terminal_json is None:
+            raise unresolved_after_projection(attempt, ValueError("missing verified terminal JSON"))
         result, digest = provider_result(resolved.provider_node, resolved.provider, attempt.attempt_files,
                                          attempt.workspace_files, outcome.result_path,
-                                         transport=resolved.adapter.metadata_mode)
+                                         transport=resolved.adapter.metadata_mode,
+                                         terminal_json=outcome.terminal_json if terminal else None)
         receipt = update_receipt(attempt.attempt_files, result_digest=digest)   # the prepared proof is durable here
     except ProviderPerformerError:
         raise _result_invalid(resolved) from None

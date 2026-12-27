@@ -1253,6 +1253,39 @@ class ProviderExecutor:
             )
         return value
 
+    def prepare_restricted_invocation(self, profile, *, provider_name, session_request, **options):
+        from .live_confinement import socket_scoped_command
+
+        try:
+            self.restricted_preflight(self.registry, provider_name, profile)
+            if session_request is None or any(options.get(key) for key in (
+                    "reviewer", "slash_command", "open_input", "fork_session", "provider_session_dir",
+                    "provider_session_identity", "on_progress")):
+                raise ProviderSessionRefusal("live_profile_unsupported", "restricted turn requires closed session input")
+        except ProviderSessionRefusal as exc:
+            return None, {"type": exc.code, "message": str(exc)}
+        invocation, error = self.prepare_invocation(provider_name=provider_name, session_request=session_request, **options)
+        if error is not None or invocation is None:
+            return invocation, error
+        try:
+            command = socket_scoped_command([*invocation.command, "--no-tools", "--no-mcp", "--no-themes", "--offline"])
+        except ValueError as exc:
+            return None, {"type": "live_profile_unsupported", "message": str(exc)}
+        drop = ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", "OPENAI_API_KEY", "CODEX_API_KEY")
+        return replace(invocation, command=command, env_unset=(*invocation.env_unset, *drop)), None
+
+    @staticmethod
+    def restricted_preflight(registry, name, profile):
+        from .live_confinement import socket_scope_available
+        from .pi.adapter import make_templates
+        from .types import RestrictedProfile
+
+        if (profile != RestrictedProfile.PI_JSON_V1 or name not in {"pi", "pi_metered"}
+                or not registry.is_builtin(name) or registry.get(name) != make_templates()[name]
+                or not socket_scope_available()):
+            raise ProviderSessionRefusal("live_profile_unsupported",
+                "restricted Pi JSON requires the built-in session template and Linux Landlock ABI 6")
+
     def reviewer_preflight(self, provider_name: str) -> None:
         """Reject unsupported reviewers before the coordinator starts its source branch."""
         if not self.registry.supports_observer_reviewer(provider_name):

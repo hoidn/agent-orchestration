@@ -614,3 +614,21 @@ backend, credential protection or session segregation is provided. The writer
 can access host files, including reviewer state, and shared assistant prose may
 contain sensitive material. Files can change while inspected. Recheck cited
 text before applying a finding.
+
+
+### Restricted managed provider processes
+
+A managed provider adapter must establish its access profile before binding. Restriction is an adapter and runtime
+property. Selecting a working directory or declaring a role in source does not establish it. The Pi restricted
+profile disables tools, MCP and context loading at launch, and consumes only the explicitly prepared prompt and
+checked native history. ORC uses a standalone trusted launcher with Python isolated mode and standard library only.
+The launcher requires Linux Landlock ABI 6 and creates an abstract Unix socket scope before executing the provider.
+The child and its descendants cannot connect directly to the writer's listener outside that scope. The launch
+passes no socket descriptors. Unsupported hosts refuse the profile before launch. This boundary covers direct
+access to the abstract writer socket under the trusted-host threat model.
+
+Provider adapter callbacks use the writer's bound turn channel. External question text carries no authority to
+choose a sender, bind another turn or access the owner's command ingress. Scoped selection keys identify one
+attempt granted to the nearest lead scope. Owner submissions use the invocation's input policy and independent
+authority. Reply delivery and steering require exact native evidence for their target and action nonce. Unknown
+delivery leaves the attempt pending. See the [live journal](state.md#live-interaction-journal-target-240).

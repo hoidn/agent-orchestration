@@ -62,7 +62,18 @@ def _must_stand(attempt) -> bool:
     be alive (RT7), or the spend cap would refuse the next attempt (RT9)."""
     directory = Path(attempt.result_path).parent
     return attended(attempt.attempt_files, attempt.authority.run_root, directory) \
-        or _process_may_live(attempt.authority.run_root.name, directory.as_posix()) or _capped_out(attempt)
+        or _managed_attended(attempt) or _process_may_live(attempt.authority.run_root.name, directory.as_posix()) or _capped_out(attempt)
+
+
+def _managed_attended(attempt) -> bool:
+    from dataclasses import asdict
+
+    if attempt.managed is None or attempt.managed.key is None:
+        return False
+    target = asdict(attempt.managed.key)
+    snapshot = read_memo(attempt.authority.memo_path, attempt.site_classes, run_files=attempt.authority.run_files)
+    return any(action.disposition == "acknowledged" and action.proposed.data["scope"] is None
+               and action.proposed.data["turn"] == target for action in snapshot.live.actions.values())
 
 
 def attended(attempt_files, run_root: Path, directory: Path) -> bool:

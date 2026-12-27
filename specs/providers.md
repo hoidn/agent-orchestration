@@ -2335,3 +2335,26 @@ hostile host processes. The writer retains its usual host authority, including
 access to reviewer state: use trusted writers. Stand-in adapter checks cover the
 launch flags, live evidence, host-owned result and continuation on Linux; they do
 not independently qualify Codex's sandbox enforcement or real-provider behavior.
+
+
+### Managed restricted turns (target 2.40)
+
+The checked run writer binds access to an Agent allocation before it enters a lead scope. A restricted profile fixes
+the command family, session transport, result channel and access ceiling for that allocation, including ordinary
+program turns and continuation. A workflow provider declaration cannot register a restricted profile. If the runtime
+has no qualified managed adapter or the adapter lacks the required result channel, launch and dry-run refuse before
+dispatch. See the [managed interaction design](../docs/design/live_workflow_interaction.md) for rollout status.
+
+The code-owned `pi-restricted-json.v1` profile uses the built-in metered Pi JSON session template, in closed-input
+fresh and resume modes. It adds `--no-tools --no-mcp --no-themes --offline` to the built-in context exclusions and
+runs under the [managed socket restriction](security.md#restricted-managed-provider-processes). A checked result
+arrives as one JSON value in the final reply. The writer compares the live reply with the unique tool-free native
+successor, bound to the attempt marker and previous native position. It validates the bytes against the checked
+result and publishes them to the private attempt directory. A restricted profile supplies no file-write result
+tool. Pi implements this checked result channel independently of question intake, reply delivery and steering.
+Public managed provider dispatch depends on a qualified runtime adapter.
+
+A response with a valid checked result and an unknown choice advances native history and leaves the question open
+for the next responder. An unproven terminal reply or continuation leaves the native turn pending. Service turns
+use the allocation's model, metering and cap. The writer bounds each responder's timeout by its assigned share of the
+interaction deadline, with native timeouts dispatched in whole seconds.
