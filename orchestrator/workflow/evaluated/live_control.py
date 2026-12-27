@@ -20,6 +20,10 @@ from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
 from .live_sessions import _inspection, _project_history, _redact_display, _select
 
+_QUEUE_TIMEOUT = .8
+_COMMAND_TIMEOUT = 3
+_FRAME_TIMEOUT = 1
+
 
 @dataclass(frozen=True, slots=True)
 class Control:
@@ -84,8 +88,8 @@ def decode(body):
     return json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
 
 
-def _receive(connection):
-    deadline = monotonic() + 1
+def _receive(connection, timeout=_FRAME_TIMEOUT):
+    deadline = monotonic() + timeout
     size, = struct.unpack("!I", _read_exact(connection, 4, deadline))
     if not 0 < size <= MAX_BYTES:
         raise ValueError("invalid live control frame size")
@@ -108,7 +112,10 @@ def _exchange(files, **message):
         if not _owns_lock(files, pid):
             raise PermissionError("live peer does not own the run")
         _send(connection, dict(run=_run(files), challenge=challenge, **message))
-        result = _receive(connection)
+        timeout = _FRAME_TIMEOUT
+        if "frontier" not in message:
+            timeout += _QUEUE_TIMEOUT + _COMMAND_TIMEOUT
+        result = _receive(connection, timeout)
         if type(result) is not dict or result.pop("challenge", None) != challenge or not _owns_lock(files, pid):
             raise PermissionError("live control authority changed")
         return result
@@ -201,13 +208,20 @@ class Listener:
         else:
             raise ValueError("invalid live control envelope")
         done = Future()
-        deadline = monotonic() + .8
-        self.coordinator.queue.put_nowait(("operator", (value, deadline), done))
-        return done.result(timeout=.8)
+        ready = Event()
+        done.add_done_callback(lambda _: ready.set())
+        deadline = monotonic() + _QUEUE_TIMEOUT
+        self.coordinator.queue.put_nowait(("operator", (value, deadline, ready), done))
+        if not ready.wait(_QUEUE_TIMEOUT):
+            raise TimeoutError("live control queue timed out")
+        return done.result(timeout=_COMMAND_TIMEOUT)
 
-    def handle(self, value, deadline):
-        if self.closing.is_set() or monotonic() >= deadline or not _owns_lock(self.files, os.getpid()):
+    def handle(self, value, deadline, ready):
+        if self.closing.is_set() or not _owns_lock(self.files, os.getpid()) or monotonic() >= deadline:
             return {}
+        # Only an admitted command can wait for durable publication beyond the queue deadline.
+        if type(value) is not int:
+            ready.set()
         writer = self.coordinator.live
         snapshot = writer.snapshot()
         if type(value) is int:
