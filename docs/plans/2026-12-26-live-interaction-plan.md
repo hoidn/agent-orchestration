@@ -399,7 +399,7 @@ new launches. Public control still requires Task 7.
 
 **Interfaces** — Export `submit(run_root: Path, command: Control) -> Decision` for headless answers and L2. Tag commands as answer, steer or lead conversation, carrying writer generation, nonce, exact target and appropriate request or predecessor.
 
-- [ ] In `test_first_slice`, reuse `command`, `environment` and `cli` from `tests/test_workflow_evaluated_observer_cli.py`. Launch `python -m orchestrator run live.orc --source-root .` against Task 6's shim. Use two nested leads, an independent responder adapter stand-in and the design's two workspace roots. Give both workers the same provider-local request ID. Inject a human-only permission request with identical options. Hold both workers at questions. Let the inner lead answer one and pass the other. Race the outer lead with `orchestrator live answer RUN REQUEST --stdin` using a JSON answer. First let the inner lead steer the open exposed call and record its acknowledgement. Close that call before releasing a second delayed steer.
+- [x] In `test_first_slice`, reuse `command`, `environment` and `cli` from `tests/test_workflow_evaluated_observer_cli.py`. Launch `python -m orchestrator run live.orc --source-root .` against Task 6's shim. Use two nested leads, an independent responder adapter stand-in and the design's two workspace roots. Give both workers the same provider-local request ID. Inject a human-only permission request with identical options. Hold both workers at questions. Let the inner lead answer one and pass the other. Race the outer lead with `orchestrator live answer RUN REQUEST --stdin` using a JSON answer. First let the inner lead steer the open exposed call and record its acknowledgement. Close that call before releasing a second delayed steer.
 
 ```python
 assert peak_open == 2 and deliveries_per_request == [1, 1]
@@ -412,11 +412,55 @@ assert prior_calls and shim_requests(root) == prior_calls
 assert prior_outputs == replayed_outputs
 ```
 
-- [ ] Run `pytest -q tests/test_live_cli.py`. Expect missing ingress.
-- [ ] Bind an owner-only Unix socket for the writer lifetime. Bound length-prefixed UTF-8 JSON frames before reading the body. In `test_frame_limit` require `accepted_bytes == 65536 and oversized_writes == 0`. Validate peer credentials, run root, generation, nonce and action rights at the writer. Refuse human submissions under `--no-chat`, including direct socket requests. Deny restricted roles access, disabling controls if unenforceable. Document same-user trust. Reject stale clients, forged mailbox events and legacy managed input. Try the actual socket from a child running with the proposed restricted profile. Verify `assert not child_controls_accepted` and refuse unsupported restrictions. Keep durable `input answer` separate. In `test_writer_replacement` assert `new_generation != old_generation and stale_writes == []`. In `test_control_replay` submit identical and conflicting commands. Require `first == repeated and conflict.disposition == "rejected"`.
-- [ ] Project routes, opaque request keys, allowed responses, deadlines, delivery and recovery guidance in `report --run-id RUN --format json`. Exclude credentials and native locators. On writer loss inspect, resume and refresh authority. Refuse unresolved continuation and offer a fresh run. Dry-run checks profiles without launching.
-- [ ] Kill the writer between send and acknowledgement separately for replies and steers. On restart check `assert unsent_recovered and unknown_resends == 0 and sibling_saved`. An unknown action must still block its join.
-- [ ] Repeat with a nested helper, reused lead, repeated map activations, retry, interruption and no operator. Compare workflow outputs from fresh reports before and after resume. In `test_map_activation` assert `draft_keys[0] != draft_keys[1] and misdirected_writes == []`. Run `pytest -q tests/test_live_cli.py tests/test_workflow_evaluated_{observer_cli,chat_launch,host_input_recovery}.py tests/test_operator_messages.py`. Require PASS and shared verification before recording the supported subset.
-- [ ] Commit `feat: expose headless live answers and recovery through the CLI`.
+- [x] Run `pytest -q tests/test_live_cli.py`. Expect missing ingress.
+- [x] Bind an owner-only Unix socket for the writer lifetime. Bound length-prefixed UTF-8 JSON frames before reading the body. In `test_frame_limit` require `accepted_bytes == 65536 and oversized_writes == 0`. Validate peer credentials, run root, generation, nonce and action rights at the writer. Refuse human submissions under `--no-chat`, including direct socket requests. Deny restricted roles access, disabling controls if unenforceable. Document same-user trust. Reject stale clients, forged mailbox events and legacy managed input. Try the actual socket from a child running with the proposed restricted profile. Verify `assert not child_controls_accepted` and refuse unsupported restrictions. Keep durable `input answer` separate. In `test_writer_replacement` assert `new_generation != old_generation and stale_writes == []`. In `test_control_replay` submit identical and conflicting commands. Require `first == repeated and conflict.disposition == "rejected"`.
+- [x] Project routes, opaque request keys, allowed responses, deadlines, delivery and recovery guidance in `report --run-id RUN --format json`. Exclude credentials and native locators. On writer loss inspect, resume and refresh authority. Refuse unresolved continuation and offer a fresh run. Dry-run checks profiles without launching.
+- [x] Kill the writer between send and acknowledgement separately for replies and steers. On restart check `assert unsent_recovered and unknown_resends == 0 and sibling_saved`. An unknown action must still block its join.
+- [x] Repeat with a nested helper, reused lead, repeated map activations, retry, interruption and no operator. Compare workflow outputs from fresh reports before and after resume. In `test_map_activation` assert `draft_keys[0] != draft_keys[1] and misdirected_writes == []`. Run `pytest -q tests/test_live_cli.py tests/test_workflow_evaluated_{observer_cli,chat_launch,host_input_recovery}.py tests/test_operator_messages.py`. Require PASS and shared verification before recording the supported subset.
+- [x] Commit `feat: expose headless live answers and recovery through the CLI`.
+
+**Evidence** — At `6cbb2556e`, both CLI winner orders passed after the missing
+ingress was reproduced. Review exposed a wrong root for external state,
+lossy answer options and private responder output in the full report.
+`5d800e07b` and `4b50d82e8` corrected these, including sibling workspaces
+sharing a runs directory. All 432 selected tests passed and the reviewer
+approved. From the public CLI, the coordinator demonstrated a separate
+operator reply and then a Pi lead reply with a Codex worker. Both replayed
+without dispatch. See [installed checks](2026-12-26-live-provider-compatibility.md#public-cli-compatibility-outcomes).
+
+Whole-plan review of `c56c90104` and the sample found six regressions.
+A writer could wait on its own unstarted reservation or block operator
+input while a serial command ran. A repeated nonce could lose its first
+decision. Sequential leads could ignore split delivery. Valid Pi leads
+passed through procedures or conditionals could fail preflight. Sixteen
+archived views changed field order. The reviewer accepted `f52516d8a`
+after 594 integration tests and 18 focused regressions passed. The
+coordinator reproduced the failures and verified recovery, unchanged
+historical bytes, correct helper routing and a live lead conversation
+during a waiting command. The original result survived the second turn
+and replay started no new calls.
+
+The release checks first exposed stale command help, an extra form-registry
+argument and races during journal publication, pseudoterminal cleanup and
+interrupted CLI shutdown. The correction series ended at `6eea21ca3`.
+A command still has 800 ms for writer admission. An admitted command can
+wait up to three seconds for the durable decision. Uncertain delivery
+does not trigger a retry. Independent review covered the corrections.
+A separate late-interrupt exercise preserved the report and exit 130.
+The 10% sample at `0e241b8e5` (seed 916214) passed 3,089 with 97 skips.
+The accepted compiler comparison against `7b13da4f4` found no changes
+to base outcomes. The later corrections left compiler sources unchanged.
+
+At `6eea21ca3`, `python -m scripts.ci.checks release` under Python
+3.11.18 passed all six clean distribution installations and ten frozen
+recovery checks. The unsampled suite passed 30,487 with 1,024 skips,
+including 914 historical opt-ins, 89 infrastructure or live opt-ins, nine
+blocked provider tests, three sealed stand-in environments, one host
+prerequisite and eight other exclusions or expected failures.
+`python -m scripts.ci.checks commit --base 7b13da4f4` under 3.15.3
+passed 517 release contract checks, 2,265 changed-module tests and the
+38-page link check. Tests used stand-ins. Only the combinations in the
+[compatibility ledger](2026-12-26-live-provider-compatibility.md)
+have installed evidence. No publication or remote gate was attempted.
 
 **Exit** — Require all seven selectors, the CLI race under both winner orders, unchanged replay, and independent review of scheduling, adapter evidence and authority. Hold adoption for any deadlock, uncertain delivery treated as success, leaked grant or changed legacy effect identity.
