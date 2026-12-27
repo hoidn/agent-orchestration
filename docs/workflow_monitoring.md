@@ -245,6 +245,8 @@ two private log files. Save the printed rejoin command and log paths.
 Treat them as sensitive. Use the default chat setting. Check a
 workflow with `--dry-run` in a separate command. Neither an explicit
 chat flag nor a dry run can be combined with `--join`.
+If you press Ctrl-C during startup, wait for the rejoin command and log
+paths or the launch error. The launcher detaches after publication.
 
 If the entry has exactly one outer lead, the navigator follows that
 lead when its first program turn starts. A lead that only answers
@@ -268,6 +270,11 @@ a stale action, use `refresh` and inspect the target again. If delivery
 is unknown, check the report before taking further action. The
 [dashboard](#watch-a-running-run) shows a read-only view and a
 command for opening the selected occurrence.
+
+After `converse`, keep the lead selected to see the operator turn and
+its recorded exchange or failure. Treat the reply as sensitive. If
+the scope closes or the predecessor advances before dispatch, the
+current writer can report that the queued conversation expired.
 
 To return, paste the printed command into a terminal or substitute
 your run ID and runs directory here.

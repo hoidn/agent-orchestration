@@ -378,7 +378,7 @@ def _project_history(authority, snapshot, workspace, *, active, status) -> Proje
 
 
 @contextmanager
-def _inspection(run: Path, workspace: Path | None, *, controls=False):
+def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=None):
     try:
         with closing(WorkspaceFiles(run)) as files:
             root = files.workspace
@@ -389,7 +389,7 @@ def _inspection(run: Path, workspace: Path | None, *, controls=False):
                                               active=capture.active, status=capture.status)
                 if controls:
                     from .live_control import report_live
-                    live = report_live(capture, files, workspace=workspace, history=projection)
+                    live = report_live(capture, files, workspace=workspace, history=projection, operator=operator)
                     if live is not None:
                         projection = _with_controls(projection, live)
                     projection = _with_forks(capture, projection, workspace)
