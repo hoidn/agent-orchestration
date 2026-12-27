@@ -318,6 +318,47 @@ def test_final_text_capability_allows_codex_plain_fresh_and_continuation(tmp_pat
     assert plain.require_final_text and fresh.require_final_text and continued.require_final_text
 
 
+def test_keyed_codex_fresh_request_is_prepared_without_launch(tmp_path: Path) -> None:
+    request_key = "e20f67b5-90b6-483d-9c52-18290603d5a7"
+    invocation, error = ProviderExecutor(tmp_path, ProviderRegistry()).prepare_invocation(
+        "codex",
+        ProviderParams(),
+        {},
+        prompt_content="review this change",
+        session_request=ProviderSessionRequest(mode=ProviderSessionMode.FRESH, request_key=request_key),
+        provider_call_policy={"model": "keyed-test-model", "effort": "low"},
+    )
+
+    assert error is None
+    assert invocation is not None
+    assert invocation.command_variant == "fresh_command"
+    assert invocation.require_final_text
+    assert invocation.prepared_provider_policy is not None
+    assert invocation.prepared_provider_policy.model == "keyed-test-model"
+    assert invocation.prepared_provider_policy.effort == "low"
+    assert request_key in invocation.command
+    assert {
+        "ORCHESTRATOR_OUTPUT_BUNDLE_PATH",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+    } <= set(invocation.env_unset)
+
+
+def test_keyed_codex_fresh_request_refuses_an_invalid_key_without_launch(tmp_path: Path) -> None:
+    invocation, error = ProviderExecutor(tmp_path, ProviderRegistry()).prepare_invocation(
+        "codex",
+        ProviderParams(),
+        {},
+        prompt_content="review this change",
+        session_request=ProviderSessionRequest(mode=ProviderSessionMode.FRESH, request_key="invalid-key"),
+        provider_call_policy={"model": "keyed-test-model", "effort": "low"},
+    )
+
+    assert invocation is None
+    assert error is not None and error["type"] == "provider_keyed_turn_unsupported"
+    assert error["context"] == {"provider": "codex", "mode": "fresh_command"}
+
+
 @pytest.mark.parametrize(
     "provider, kwargs, expected_adapter, expected_mode, missing_fragment",
     (
