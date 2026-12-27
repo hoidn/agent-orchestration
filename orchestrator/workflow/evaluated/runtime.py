@@ -90,7 +90,8 @@ class _SerialEffects:
         self.views = AgentViews(None)
         self.warnings = HostProviderWarnings()
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, releases=frozenset()):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, releases=frozenset(),
+                 edit_coordinator=None):
         effect = node['class']
         if effect not in {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}:
             raise RuntimeError("unsupported evaluated effect class")
@@ -104,7 +105,7 @@ class _SerialEffects:
         request = {"expire_host_input": self.expire_host_input} if effect == "request_input" else {}
         return _execute_effect(self.authority, node, operands, identity, owner=owner, reader=reader,
             provider_executor=self.executor, launch_workspace=launch_workspace, views=self.views, releases=releases,
-            **self.context, **request)
+            edit_coordinator=edit_coordinator, **self.context, **request)
 
     def _needs_provider(self, effect, identity):
         return effect in {"provider", "agent_turn"} or (
@@ -238,35 +239,45 @@ def _execution_failed(authority, checked_sites, exc, on_error, confined):
     return 1, None
 
 
+def _live_adapter(authority, site_classes, workspace, *, managed, public_live, interactive):
+    if not managed:
+        return None, False
+    adapter = managed_adapter(authority)
+    if public_live:
+        from .live_profiles import IntegratedManagedAdapter
+        adapter = IntegratedManagedAdapter()
+    from .live_interaction import preflight_managed
+    return adapter, preflight_managed(authority.program, checked_classes=site_classes,
+                                      adapter=adapter, interactive=interactive, workspace=workspace)
+
+
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
                        confined=None, chat=False, interactive=False, public_live=False, provider_slots=3):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
-    if not has_parallel(authority.program) and not site_classes.authority.timing_sites:
+    parallel = has_parallel(authority.program) or bool(site_classes.authority.timing_sites)
+    editable = public_live and chat and confined is None and authority.source_bundle is not None
+    if not parallel and not editable:
         return handle
-    prefix = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
+    prefix = (_prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io,
+                                        site_classes, confined=confined) if parallel else None)
     managed = has_managed(authority.program)
-    adapter = managed_adapter(authority) if managed else None
-    if managed and public_live:
-        from .live_profiles import IntegratedManagedAdapter
-        adapter = IntegratedManagedAdapter()
-    if managed:
-        from .live_interaction import preflight_managed
-        has_transport = preflight_managed(authority.program, checked_classes=site_classes,
-                                          adapter=adapter, interactive=interactive, workspace=workspace)
+    adapter, has_transport = _live_adapter(authority, site_classes, workspace, managed=managed,
+                                         public_live=public_live, interactive=interactive)
     coordinator = ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive, provider_capacity=provider_slots),
-        frontiers=(reached.identity for reached in prefix.frontiers), host_provider_warnings=host_provider_warnings,
+        frontiers=(() if prefix is None else (reached.identity for reached in prefix.frontiers)),
+        host_provider_warnings=host_provider_warnings,
         managed=managed, adapter=adapter)
     if managed:
         from .live_recovery import recover_prefix
         recover_prefix(coordinator.live, prefix)
-        if public_live and has_transport:
-            from .live_control import Listener
-            coordinator.listener = Listener(coordinator)
+    if editable or (public_live and has_transport):
+        from .live_control import Listener
+        coordinator.listener = Listener(coordinator, editable=editable)
     return coordinator
 
 
@@ -401,7 +412,7 @@ def _append_failed_terminal_if_clear(
     )
 
 
-def _execute_effect(authority, node, operands, identity, **kwargs):
+def _execute_effect(authority, node, operands, identity, *, edit_coordinator=None, **kwargs):
     """Prepare and perform the effect's attempt; after a failure that `retry.decide` admitted, wait and prepare the
     next attempt by the rule `resume` uses (design run_retry RT1). `used` is bounded by `authority.max_retries`."""
     if node['class'] == 'request_input':
@@ -412,11 +423,14 @@ def _execute_effect(authority, node, operands, identity, **kwargs):
         if isinstance(attempt, EvaluatedValue):
             return attempt
         try:
-            return _start_and_perform_effect(attempt, used)
+            return _start_and_perform_effect(attempt, used, edit_coordinator=edit_coordinator)
         except Exception as exc:
             if getattr(exc, "retry_at", None) is None:
                 raise
-            retry.wait_until(exc.retry_at)
+            if edit_coordinator is None:
+                retry.wait_until(exc.retry_at)
+            else:
+                edit_coordinator.serial_retry(exc.retry_at)
             used += 1
 
 
@@ -610,10 +624,11 @@ def _reuse_reached_commit(authority, node, identity, parts, input_digest, depend
     return result
 
 
-def _start_and_perform_effect(attempt, used=0):
+def _start_and_perform_effect(attempt, used=0, *, edit_coordinator=None):
     try:
         _require_retained_root(attempt.authority.run_files)
-        outcome = perform_external(attempt)
+        outcome = (perform_external(attempt) if edit_coordinator is None
+                   else edit_coordinator.serial_perform(perform_external, attempt))
     except Exception as exc:
         return finish_effect(attempt, error=exc, retry_at=retry.decide(attempt, exc, used))
     except BaseException:

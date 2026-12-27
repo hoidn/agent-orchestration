@@ -195,6 +195,7 @@ class LiveWriter:
         self.coordinator = coordinator
         self.scopes = {}
         self.closing = set()
+        self.edit_frozen = False
         self.agent_workspaces = {}
         self.channels = {}
         self.controls = {}

@@ -5,7 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Queue, Empty
-from time import monotonic
+from time import monotonic, time
 import re
 from threading import Event, get_ident
 
@@ -324,6 +324,7 @@ class ParallelCoordinator:
         self.sources = {}
         self.timers = {}
         self.active = {}
+        self.serial_active = None
         self.frontiers = set(frontiers)
         self.e1_owner = None
         self.e1_lifecycle = None
@@ -357,16 +358,50 @@ class ParallelCoordinator:
             self.live = LiveWriter(self)
 
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
+        self._edit_boundary()
+        self.serial_active = identity
+        try:
+            return self._outer_effect(node, operands, identity, owner, reader, kwargs)
+        finally:
+            self.serial_active = None
+
+    def _outer_effect(self, node, operands, identity, owner, reader, kwargs):
         if self.managed and (node['class'] == 'command' and self.live.scopes
                              or self._must_manage(node, identity, operands, kwargs)):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(_Worker(self, self.root_token), node, operands, identity, owner, reader, **kwargs)
                 return self._wait_for([future])[0]
         kwargs.pop('lead_route', None)
+        if self.listener is not None and self.listener.hold is not None:
+            kwargs["edit_coordinator"] = self
         result = self.serial(node, operands, identity, owner, reader, **kwargs)
         if self.managed and node['class'] == 'agent':
             self.live.agent_workspaces[identity] = kwargs.get('launch_workspace')
         return result
+
+    def serial_perform(self, perform, attempt):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return self._wait_for([pool.submit(perform, attempt)])[0]
+
+    def serial_retry(self, when):
+        due = monotonic() + max(0, when - time())
+        while monotonic() < due and self.fatal is None:
+            self._pump(lambda: monotonic() >= due, limit=max(0, due - monotonic()))
+        if self.fatal is not None:
+            raise self.fatal
+
+    def edit_pending(self):
+        return self.listener is not None and self.listener.hold is not None and self.listener.hold.pending()
+
+    def _edit_boundary(self):
+        if self.listener is None or self.listener.hold is None or get_ident() != self.thread:
+            return
+        # Admit messages already queued before the next outer unit, with a finite batch.
+        for _ in range(self.queue.qsize()):
+            self._service(self.queue.get_nowait())
+        if self.fatal is not None:
+            raise self.fatal
+        self.listener.hold.boundary()
 
     def request(self, kind, *args):
         reply = Future()
@@ -378,6 +413,8 @@ class ParallelCoordinator:
         return reply.result()
 
     def parallel_map(self, machine, node, environment, owner, activation, loops, *, parent=None):
+        if parent is None:
+            self._edit_boundary()
         source, items = _items(machine, node, environment, owner, activation, loops,
             self.context['workspace'], parent, self.managed)
         if not items:
@@ -386,6 +423,8 @@ class ParallelCoordinator:
         return _map_result(node, source, results)
 
     def parallel_group(self, machine, node, environment, owner, activation, loops, *, parent=None):
+        if parent is None:
+            self._edit_boundary()
         if node['version'] == 2:
             items = named_items(machine, node, environment, owner, activation, loops, self.context['workspace'], parent)
             results = self._evaluate_items(items, len(items), (parent, id(node), activation, loops))
@@ -649,6 +688,7 @@ class ParallelCoordinator:
         return self._results(futures)
 
     def lead_scope(self, machine, node, environment, owner, activation, loops):
+        self._edit_boundary()
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
         self.request('enter_scope', scope, reference, machine.lead_route, getattr(machine, 'releases', frozenset()))
         local = replace(machine, lead_route=(scope, *machine.lead_route))
@@ -944,7 +984,7 @@ class ParallelCoordinator:
         while not self.queue.empty():
             self._service(self.queue.get_nowait())
 
-    def _pump(self, done):
+    def _pump(self, done, *, limit=None):
         self._grant_deferred()
         if self.elapsed:
             # Service closures already queued before a due start. Bound the batch under continuous traffic.
@@ -956,6 +996,10 @@ class ParallelCoordinator:
             if delay is None:
                 return
             timeout = min(delay, timeout) if timeout is not None else delay
+        if self.edit_pending():
+            timeout = .1 if timeout is None else min(.1, timeout)
+        if limit is not None:
+            timeout = limit if timeout is None else min(limit, timeout)
         if done():
             return
         try:

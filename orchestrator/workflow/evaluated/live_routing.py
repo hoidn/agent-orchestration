@@ -125,6 +125,8 @@ class Routes:
             if agent not in waiting:
                 waiting.add(agent)
                 self._offer_response(key, request, agent)
+        if self.writer.edit_frozen:
+            return
         for agent, pending in tuple(self.operators.items()):
             if agent not in waiting:
                 self._offer_operator(agent, *pending)
@@ -463,7 +465,7 @@ class Routes:
                    for action in live.actions.values())
 
     def converse(self, scope, expected_predecessor, nonce, prompt):
-        if not self.writer.coordinator.context["chat"]:
+        if not self.writer.coordinator.context["chat"] or self.writer.edit_frozen:
             return Decision(nonce, "denied")
         if not all(text(value, limit) for value, limit in ((scope, 8192), (expected_predecessor, 8192),
                 (nonce, 128), (prompt, 8192))):
