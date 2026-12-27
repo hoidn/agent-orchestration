@@ -2483,8 +2483,9 @@ At the held boundary the writer rebuilds the checked replacement and proves
 reuse of the retained prefix. The final preview shows the replacement,
 bindings and uses, retained attempts and costs, checked permissions, and the
 next dispatch. Enter `confirm TOKEN` with the token shown in that preview
-within 60 seconds. The writer recomputes the proof and checks the token before
-accepting confirmation. A conflicting or stale proposal releases the hold
+within 60 seconds. The writer acknowledges the request and recomputes the proof.
+Use `refresh` to read its disposition or `cancel` while it is checking.
+A conflicting or stale proposal releases the hold
 with a diagnostic. The preview phase currently reports installation
 unavailable after successful confirmation and resumes the existing program.
 A source change becomes durable only through the separate installation path.

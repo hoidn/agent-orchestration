@@ -27,6 +27,7 @@ from orchestrator.workflow.references import (
     ReferenceResolver,
 )
 
+from .blocking import run_blocking
 from .config import (
     ArrayBinding,
     BundleProgram,
@@ -581,7 +582,7 @@ def _default_child_launcher(launch: RunRefChildLaunch) -> RunRefChildProcessResu
         "run_name='__main__')"
     )
     private_args, descriptor_options = _child_descriptor_transport(launch)
-    completed = subprocess.run(
+    completed = run_blocking(
         (
             sys.executable,
             "-I",

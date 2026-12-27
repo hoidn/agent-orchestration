@@ -1,9 +1,11 @@
 """Volatile edit proposals across the real terminal, writer and scheduler."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 import json
+import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -19,8 +21,10 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 from tests.test_live_cli import ARGS, LEAD, WORK, answer, finished, launch, poll, rows, run_dir, send, setup, wait, worker
 from tests.test_live_editor import _editor
 from tests.test_live_join import joined
+from tests.test_workflow_evaluated_run_ref import _public_fixture
 from tests.test_workflow_evaluated_observer_cli import environment
 from tests.test_workflow_evaluated_prompt_edit_continue import _fixture
+from tests.workflow_evaluated_run_ref_helpers import _kill_own_group
 
 
 def _arm_editor(root, monkeypatch):
@@ -141,6 +145,26 @@ def _await_preview(request):
     return wait(ready)
 
 
+@contextmanager
+def _launch_hook(root, args, hook):
+    code = hook + "\nfrom orchestrator.cli.main import entry\nentry()\n"
+    with subprocess.Popen([sys.executable, "-c", code, *args], cwd=root, env=environment(root),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def _confirmation_result(request):
+    def ready():
+        reply = request("status")
+        return reply if reply["state"] != "confirming" else None
+
+    return wait(ready)
+
+
 @pytest.mark.parametrize("tamper", ["config", "journal"])
 def test_confirmation_rechecks_external_configuration_and_prefix(tmp_path, monkeypatch, tamper):
     args = _serial(tmp_path, monkeypatch)
@@ -161,7 +185,8 @@ def test_confirmation_rechecks_external_configuration_and_prefix(tmp_path, monke
                 updated = re.sub(rb'"time":([0-9]+)\.[0-9]+', rb'"time":\1.0', raw, count=1)
                 assert updated != raw
                 memo.write_bytes(updated)
-            reply = request("confirm", payload=final["token"])
+            assert request("confirm", payload=final["token"])["state"] == "confirming"
+            reply = _confirmation_result(request)
             assert reply["state"] == "refused", reply
             if tamper == "journal":
                 assert reply["code"] == "live_edit_stale"
@@ -353,3 +378,172 @@ def test_owner_receives_the_first_retained_conflict(tmp_path, monkeypatch):
         finished(proc)
     assert len((tmp_path / "calls.log").read_text().splitlines()) == 2
     assert not any(row["record"] == "rebased" for row in rows(run))
+
+
+def test_fatal_control_while_held_prevents_the_next_start(tmp_path, monkeypatch):
+    args = _serial(tmp_path, monkeypatch)
+    hook = '''
+from pathlib import Path
+from orchestrator.workflow.evaluated import live_control
+handle = live_control.Listener.handle
+def lose_writer(listener, value, deadline, ready):
+    if Path("fail-control").exists():
+        raise OSError("forced writer failure")
+    return handle(listener, value, deadline, ready)
+live_control.Listener.handle = lose_writer
+'''
+    with _launch_hook(tmp_path, args, hook) as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "calls.log").is_file)
+        generation, selection = _selection(tmp_path, run)
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release").touch()
+            _await_preview(request)
+            (tmp_path / "fail-control").touch()
+            with pytest.raises((OSError, ValueError)):
+                request("status")
+            _, diagnostic = proc.communicate(timeout=7)
+            assert proc.returncode != 0 and "forced writer failure" in diagnostic
+    assert len((tmp_path / "calls.log").read_text().splitlines()) == 1
+    assert sum(row["record"] == "started" for row in rows(run)) == 1
+
+
+def test_expired_socket_does_not_block_another_hold(tmp_path, monkeypatch):
+    args = _serial(tmp_path, monkeypatch)
+    source = tmp_path / "main.orc"
+    source.write_text(source.read_text().replace('((first (providers.review "first")))',
+        '((first (providers.review "first")) (middle (providers.review "middle")))'))
+    shim = tmp_path / "bin/codex"
+    shim.write_text(shim.read_text().replace('if calls == 1:', 'if calls < 3:').replace(
+        'Path("release").exists()', 'Path("release" if calls == 1 else "release-middle").exists()'))
+    clock = tmp_path / "clock"
+    clock.write_text("1")
+    hook = '''
+from pathlib import Path
+from orchestrator.workflow.evaluated import live_edit
+live_edit.monotonic = lambda: float(Path("clock").read_text())
+'''
+    with _launch_hook(tmp_path, args, hook) as proc:
+        run = run_dir(tmp_path)
+        calls = tmp_path / "calls.log"
+        wait(calls.is_file)
+        generation, selection = _selection(tmp_path, run)
+        with live_control.edit_client(run, generation, uuid4().hex) as old_request:
+            assert old_request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release").touch()
+            _await_preview(old_request)
+            next_clock = clock.with_suffix(".next")
+            next_clock.write_text("61")
+            next_clock.replace(clock)
+            wait(lambda: len(calls.read_text().splitlines()) == 2)
+
+            def new_client_can_hold():
+                with live_control.edit_client(run, generation, uuid4().hex) as request:
+                    reply = request("hold", selection, '"revised again"')
+                    if reply["state"] == "busy":
+                        return False
+                    assert reply["state"] == "draining", reply
+                    assert request("cancel")["state"] == "cancelled"
+                    return True
+
+            wait(new_client_can_hold)
+        (tmp_path / "release-middle").touch()
+        finished(proc)
+    assert len(calls.read_text().splitlines()) == 3
+
+
+@pytest.mark.parametrize("action", ["finish", "cancel"])
+def test_slow_confirmation_keeps_poll_and_cancel_available(tmp_path, monkeypatch, action):
+    args = _serial(tmp_path, monkeypatch)
+    if action == "cancel":
+        (tmp_path / "record-install").touch()
+    hook = '''
+from pathlib import Path
+from time import monotonic, sleep
+from orchestrator.workflow.evaluated import live_control, live_edit
+build = live_edit.Hold._build
+def gate(hold, proposal):
+    if proposal.proof is not None:
+        Path("confirmation-started").touch()
+        deadline = monotonic() + 2
+        while not Path("finish-confirmation").exists() and monotonic() < deadline:
+            sleep(.01)
+    return build(hold, proposal)
+live_edit.Hold._build = gate
+if Path("record-install").exists():
+    init = live_control.Listener.__init__
+    def listener_with_installer(listener, coordinator, **kwargs):
+        init(listener, coordinator, **kwargs, install_edit=lambda *_: Path("installed").touch())
+    live_control.Listener.__init__ = listener_with_installer
+'''
+    with _launch_hook(tmp_path, args, hook) as proc:
+        run = run_dir(tmp_path)
+        calls = tmp_path / "calls.log"
+        wait(calls.is_file)
+        generation, selection = _selection(tmp_path, run)
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release").touch()
+            final = _await_preview(request)
+            assert request("confirm", payload=final["token"])["state"] == "confirming"
+            wait((tmp_path / "confirmation-started").is_file)
+            assert request("status")["state"] == "confirming"
+            if action == "cancel":
+                assert request("cancel")["state"] == "cancelled"
+                wait(lambda: len(calls.read_text().splitlines()) == 2)
+            (tmp_path / "finish-confirmation").touch()
+            if action == "finish":
+                assert _confirmation_result(request)["state"] == "unavailable"
+        finished(proc)
+    assert not (tmp_path / "installed").exists()
+    assert not any(row["record"] == "rebased" for row in rows(run))
+
+
+@pytest.mark.parametrize("barrier", ["child", "setup"])
+def test_editable_serial_run_ref_handles_parent_only_interrupt(tmp_path, barrier):
+    parent, source, refs = _public_fixture(tmp_path,
+        body=lambda call: f"(let* ((attempt {call})) (if attempt.value true false))")
+    child_marker = tmp_path / "child-info"
+    unexpected = tmp_path / "forwarded-term"
+    shim = tmp_path / "child-launcher"
+    shim.write_text(f"#!{sys.executable}\n" + f'''
+import os, signal, sys
+from pathlib import Path
+signal.signal(signal.SIGTERM, lambda *_: Path({str(unexpected)!r}).touch())
+Path({str(child_marker)!r}).write_text(f"{{os.getpid()}} {{os.getpgrp()}}")
+signal.pause()
+''')
+    shim.chmod(0o700)
+    hook = ""
+    if barrier == "child":
+        hook = f'''
+from types import SimpleNamespace
+from orchestrator.workflow.run_ref import runtime
+runtime.sys = SimpleNamespace(executable={str(shim)!r})
+'''
+    else:
+        source.write_text(source.read_text().replace(":setup ()", f':setup ((:argv ("{shim}")))'))
+    hook += '''
+from orchestrator.cli.main import entry
+entry()
+'''
+    argv = [sys.executable, "-c", hook, "run", str(source), "--source-root", ".", "--editable",
+            "--run-ref-root", str(refs)]
+    proc = subprocess.Popen(argv, cwd=parent, env=environment(parent),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        run = run_dir(parent)
+        info = wait(lambda: child_marker.read_text().split() if child_marker.exists() else None)
+        pid, pgid = map(int, info)
+        assert pgid == proc.pid
+        generation, selection = _selection(parent, run, b"true")
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, "false")["state"] == "draining"
+            os.kill(proc.pid, signal.SIGTERM)
+            assert proc.wait(timeout=3) == 128 + signal.SIGTERM
+        assert not unexpected.exists()
+        assert not os.path.exists(f"/proc/{pid}")
+        assert [row["record"] for row in rows(run)] == ["started"]
+    finally:
+        _kill_own_group(proc, proc.pid)

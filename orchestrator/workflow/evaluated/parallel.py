@@ -380,8 +380,18 @@ class ParallelCoordinator:
         return result
 
     def serial_perform(self, perform, attempt):
+        if attempt.node["class"] == "run_ref":
+            from orchestrator.workflow.run_ref.blocking import service_waits
+
+            with service_waits(self._service_serial_wait):
+                return perform(attempt)
         with ThreadPoolExecutor(max_workers=1) as pool:
             return self._wait_for([pool.submit(perform, attempt)])[0]
+
+    def _service_serial_wait(self, delay):
+        self._pump(lambda: False, limit=delay)
+        if self.fatal is not None:
+            raise self.fatal
 
     def serial_retry(self, when):
         due = monotonic() + max(0, when - time())
@@ -402,6 +412,8 @@ class ParallelCoordinator:
         if self.fatal is not None:
             raise self.fatal
         self.listener.hold.boundary()
+        if self.fatal is not None:
+            raise self.fatal
 
     def request(self, kind, *args):
         reply = Future()

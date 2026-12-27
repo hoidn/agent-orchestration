@@ -97,7 +97,6 @@ class _Proposal:
     reply: dict
     deadline: float | None = None
     proof: _Proof | None = None
-    outcome: Future | None = None
 
 
 @dataclass(frozen=True)
@@ -143,21 +142,20 @@ class Hold:
             if self.writer is not None:
                 self.writer.edit_frozen = False
             self.finished = proposal.peer, dict(nonce=proposal.nonce, state=state, **details)
-            if proposal.outcome is not None:
-                proposal.outcome.set_result(self.finished[1])
+            proposal.peer.retired.set()
         if self.job is not None:
             self.job.cancel()
             if self.job.done():
                 self.job = None
 
-    def submit(self, command, peer, outcome, snapshot):
+    def submit(self, command, peer, snapshot):
         reply = dict(nonce=command.nonce)
         self.pending()
         if command.generation != self.listener.generation:
             return dict(reply, state="stale")
         if command.action == "hold":
             return self._begin(command, peer, snapshot)
-        if self.finished is not None and self.finished[0] is peer:
+        if self.finished is not None and self.finished[0] is peer and self.finished[1]["nonce"] == command.nonce:
             return self.finished[1]
         proposal = self.proposal
         if proposal is None or proposal.peer is not peer or proposal.nonce != command.nonce:
@@ -166,7 +164,7 @@ class Hold:
             self._finish("cancelled")
             return self.finished[1]
         if command.action == "confirm":
-            return self._confirm(command.payload, outcome)
+            return self._confirm(command.payload)
         if proposal.reply["state"] == "draining":
             return dict(proposal.reply, blockers=self._blockers(snapshot))
         return proposal.reply
@@ -196,14 +194,13 @@ class Hold:
                                 active=True, status="running", edit_files=self.listener.files)
         return _select(view, target, "edit").edit_origin
 
-    def _confirm(self, token, outcome):
+    def _confirm(self, token):
         proposal = self.proposal
         if (proposal.reply["state"] != "preview" or proposal.proof is None
                 or not compare_digest(proposal.proof.token, token)):
             self._finish("stale", code="live_edit_stale")
             return self.finished[1]
         proposal.reply = dict(nonce=proposal.nonce, state="confirming")
-        proposal.outcome = outcome
         self._start_proof(proposal)
         return proposal.reply
 
