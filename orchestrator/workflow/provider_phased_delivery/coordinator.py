@@ -1513,7 +1513,8 @@ class PhasedProviderAttemptCoordinator:
             )
         except (InteractiveTerminalError, TypeError, ValueError) as exc:
             self._finish_deadline(join_admission)
-            failure = _runtime_diagnostic("natural_join_failed")
+            interrupted = isinstance(exc, InteractiveTerminalError) and exc.code == "natural_join_interrupted"
+            failure = _runtime_diagnostic("interrupted_nonterminal_visit" if interrupted else "natural_join_failed")
             self._safe_append(
                 "join_failed",
                 {
@@ -1684,6 +1685,20 @@ class PhasedProviderAttemptCoordinator:
             self._session.lifecycle,
         ) from failure
 
+    def _create_attempt_ledger(self, allocation, composition):
+        admission = self._admit_deadline("ledger_append")
+        try:
+            ledger = self._bindings.create_ledger(allocation, composition)
+        except PhasedOperationFailure:
+            self._finish_deadline(admission)
+            raise
+        except (OSError, RuntimeError) as exc:
+            self._finish_deadline(admission)
+            raise PhasedOperationFailure(_runtime_diagnostic("evidence_append_failed")) from exc
+        self._session.ledger = ledger
+        self._session.ledger_channel = "WRITABLE"
+        self._finish_deadline(admission)
+
     def prepare(
         self,
     ) -> PhasedProviderAttemptPrepared | PhasedProviderAttemptFailure:
@@ -1730,20 +1745,7 @@ class PhasedProviderAttemptCoordinator:
                 raise
             self._finish_deadline(preparation_admission)
             self._session.preflight = preflight
-            ledger_admission = self._admit_deadline("ledger_append")
-            try:
-                ledger = self._bindings.create_ledger(
-                    allocation,
-                    composition,
-                )
-            except (OSError, RuntimeError) as exc:
-                self._finish_deadline(ledger_admission)
-                raise PhasedOperationFailure(
-                    _runtime_diagnostic("evidence_append_failed")
-                ) from exc
-            self._session.ledger = ledger
-            self._session.ledger_channel = "WRITABLE"
-            self._finish_deadline(ledger_admission)
+            self._create_attempt_ledger(allocation, composition)
             self._prepare_and_offer_initial()
             event = self._validate_submission()
             self._close_and_join(event)

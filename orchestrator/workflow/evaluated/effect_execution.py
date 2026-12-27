@@ -61,7 +61,7 @@ class ExternalOutcome:
     steering_proposals: tuple = ()
 
 
-def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
+def perform_external(attempt: PreparedAttempt, *, phased_stop=None) -> ExternalOutcome:
     """Perform one external operation without publishing the parent memo.
 
     Serial E1 uses its synchronous wrapper. Parallel workers use that driver
@@ -85,7 +85,7 @@ def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
         return agent_turns.perform_turn(attempt, views=attempt.views)
     if node['class'] == 'provider_phased':
         return ExternalOutcome(phased=phased_providers.prepare_phased_provider_attempt(
-            attempt, deadline=attempt.phased_deadline, transport_root=Path('/tmp')))
+            attempt, deadline=attempt.phased_deadline, transport_root=Path('/tmp'), stopping=phased_stop))
     if node['class'] == 'run_ref':
         result = perform_evaluated_run_ref(attempt.authority, attempt.resolved,
             attempt.identity, attempt.ordinal, attempt.workspace)

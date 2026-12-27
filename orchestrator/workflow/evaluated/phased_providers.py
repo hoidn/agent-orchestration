@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 import math
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -24,7 +24,7 @@ from orchestrator.workflow.provider_phased_delivery.bindings import (
     ValidatedArtifact, ValidatedStructuredResult,
 )
 from orchestrator.providers.interactive_terminal import (
-    InteractiveTerminalTurnQueueAdapter, InteractiveTerminalReservation,
+    InteractiveTerminalError, InteractiveTerminalTurnQueueAdapter, InteractiveTerminalReservation,
 )
 from orchestrator.providers.types import InteractiveSessionSupport, validate_interactive_session_support_capability
 from orchestrator.workflow.provider_attempts import ProviderAttemptScope, EnclosingStep
@@ -355,10 +355,13 @@ def _candidate_operation(reason, method, *args):
 class EvaluatedPhasedBindings:
     """Project one evaluator allocation into the retained concrete protocol."""
 
-    def __init__(self, attempt, *, deadline, transport_root):
+    def __init__(self, attempt, *, deadline, transport_root, stopping=None):
         if type(deadline) is not float or not math.isfinite(deadline):
             raise ValueError("original phased deadline required")
         self.attempt, self.deadline, self.transport_root = attempt, deadline, Path(transport_root)
+        self.stopping = stopping
+        self.live_groups = ExitStack()
+        self.registrations = []
         _relative(attempt.result_path)
         self.allocation = AttemptAllocation(ProviderAttemptScope(
             run_id=attempt.authority.header["run_id"],
@@ -374,6 +377,14 @@ class EvaluatedPhasedBindings:
             result_path=result.relative_to(attempt.workspace_files.workspace).as_posix(),
             runtime_owned_roots=(attempt.authority.run_root,))
         self.reservation = self.adapter = self.composition = self.receipt = None
+
+    def _interrupted(self):
+        return self.stopping is not None and (
+            self.stopping.is_set() or any(group.cancellation_requested for group in self.registrations))
+
+    def _wait_for_natural_join(self, delay):
+        if self._interrupted() or self.stopping.wait(delay):
+            raise InteractiveTerminalError("natural_join_interrupted")
 
     def observed_at(self):
         return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -415,7 +426,8 @@ class EvaluatedPhasedBindings:
         self.reservation = InteractiveTerminalTurnQueueAdapter.reserve_recoverable(self.transport_root)
         self.adapter = InteractiveTerminalTurnQueueAdapter(attempt.attempt_files.workspace,
             socket_root=self.transport_root, reservation=self.reservation,
-            host_provider_warnings=attempt.provider_executor.host_provider_warnings)
+            host_provider_warnings=attempt.provider_executor.host_provider_warnings,
+            natural_join_wait=None if self.stopping is None else self._wait_for_natural_join)
         binding, locator = derive_submit_binding_and_locator(
             attempt_scope_sha256=allocation.scope.key, socket_root=self.reservation.path,
             nonce=self.reservation.adapter_token, deadline=deadline)
@@ -467,6 +479,8 @@ class EvaluatedPhasedBindings:
         return preflight
 
     def create_ledger(self, allocation, composition):
+        if self._interrupted():
+            raise PhasedOperationFailure(_runtime_diagnostic("interrupted_nonterminal_visit"))
         writer = None
         try:
             header = encode_header(scope=allocation.scope, ordinal=allocation.attempt_ordinal,
@@ -482,11 +496,22 @@ class EvaluatedPhasedBindings:
         return _AuditLedger(writer)
 
     def create_endpoint(self, composition):
+        if self.stopping is not None:
+            from orchestrator.providers.control import live_invocation
+            from .interactive_turns import _Live
+
+            for pgid in (self.adapter.client_process_group(), self.adapter.server_pid()):
+                if pgid is not None:
+                    registration = _Live(pgid)
+                    self.live_groups.enter_context(live_invocation(registration))
+                    self.registrations.append(registration)
         return PhasedSubmitEndpoint(binding=composition.submit_binding,
             locator=composition.endpoint_locator, configured_total=composition.materialization_attempts,
             reservation=self.reservation)
 
     def receive_attempt_event(self, *, boundary, endpoint, deadline):
+        if self._interrupted():
+            return SerializedAttemptEvent("interrupted")
         if boundary != "AWAITING_SUBMIT":
             return None
         while time.monotonic() < deadline:
@@ -494,7 +519,8 @@ class EvaluatedPhasedBindings:
                 event = endpoint.receive_event(deadline=min(deadline, time.monotonic() + 0.05))
                 return SerializedAttemptEvent("submit", event)
             except TimeoutError:
-                pass
+                if self._interrupted():
+                    return SerializedAttemptEvent("interrupted")
             # This only detects an early exit. Natural success still requires adapter.join.
             files = WorkspaceFiles(self.reservation.path)
             try:
@@ -754,11 +780,12 @@ class EvaluatedPhasedPrepared:
         return self.prepared.deadline
 
 
-def prepare_phased_provider_attempt(attempt, *, deadline, transport_root):
+def prepare_phased_provider_attempt(attempt, *, deadline, transport_root, stopping=None):
     """Return prepared value and proof, durably recording K2 before projection."""
-    bindings = EvaluatedPhasedBindings(attempt, deadline=deadline, transport_root=transport_root)
+    bindings = EvaluatedPhasedBindings(attempt, deadline=deadline, transport_root=transport_root, stopping=stopping)
     coordinator = PhasedProviderAttemptCoordinator(bindings)
-    outcome = coordinator.prepare()
+    with bindings.live_groups:
+        outcome = coordinator.prepare()
     if type(outcome) is PhasedProviderAttemptFailure:
         cleanup_error = None
         try:

@@ -74,6 +74,178 @@ def test_candidate_snapshot_validates_both_contracts_from_captured_bytes(tmp_pat
         candidates.freeze(snapshot)
 
 
+@pytest.mark.parametrize("boundary", ["submit", "join"])
+def test_editable_phased_interrupt_cleans_resources_while_holding(tmp_path, boundary):
+    import json
+    import os
+    import signal
+    import subprocess
+    import sys
+    from pathlib import Path
+    from uuid import uuid4
+    from orchestrator.workflow.evaluated import live_control
+    from orchestrator.workflow.evaluated.live_sessions import _inspection
+    from orchestrator.providers.interactive_terminal import InteractiveTerminalReservation
+    from tests.test_live_cli import wait, run_dir
+    from tests.workflow_evaluated_phased_helpers import (
+        assert_public_completed, public_case, public_cli, public_events, public_snapshot,
+    )
+
+    case = public_case(tmp_path)
+    args, env, root = case
+    hold = "ORC_FAKE_HOLD_BEFORE_SUBMIT" if boundary == "submit" else "ORC_FAKE_HOLD_AFTER_CLOSE"
+    expected_event = "candidates" if boundary == "submit" else "close_wait"
+    with subprocess.Popen([sys.executable, "-m", "orchestrator", *args, "--editable"], cwd=root,
+                          env={**env, hold: "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as process:
+        try:
+            run = run_dir(root)
+            provider = wait(lambda: next((row for row in public_events(root) if row["event"] == expected_event), None))
+            with _inspection(run, root, edits=True) as (capture, view):
+                rights = live_control._exchange(capture.files, frontier=capture.snapshot.complete_bytes)
+                node, = [n for n in view.nodes if n.selected_bytes == b'"Review {subject}; write {report}."']
+            with live_control.edit_client(run, rights["generation"], uuid4().hex) as request:
+                reply = request("hold", node.key, '"Check {subject}; write {report}."')
+                assert reply["state"] == "draining", reply
+                os.kill(process.pid, signal.SIGTERM)
+                assert process.wait(timeout=8) == 128 + signal.SIGTERM
+                out, err = process.communicate(timeout=3)
+                assert "Traceback" not in out + err
+                assert sum(line.startswith("resume ") for line in (out + err).splitlines()) == 1
+        finally:
+            if process.poll() is None:
+                process.kill()
+    snapshot = public_snapshot(run)
+    assert [entry.data["record"] for entry in snapshot.entries] == ["started"]
+    start, = snapshot.pending_starts.values()
+    attempt = (run / start.data["result_path"]).parent
+    receipt = json.loads((attempt / "phased-attempt.json").read_bytes())
+    assert receipt["state"] == "abandoned"
+    reservation = InteractiveTerminalReservation.from_dict(Path("/tmp"), receipt["transport"])
+    assert not (reservation.path / "tmux.sock").exists()
+    assert not list(reservation.path.glob("phased-*.sock"))
+    assert not Path(f"/proc/{provider['pid']}").exists()
+    assert not (root / "outputs/report.md").exists()
+    assert not (attempt / "result.json").exists()
+    assert not (root / "continuations.jsonl").exists()
+    audit = [json.loads(line) for line in (attempt / "phases.jsonl").read_text().splitlines()]
+    failure, = [row["payload"] for row in audit if row.get("event") == "terminal_failed"]
+    assert failure["diagnostic"]["reason"] == "interrupted_nonterminal_visit"
+    assert failure["cleanup_status"] == "complete"
+    assert failure["endpoint_shutdown_status"] == "complete"
+    resumed = public_cli(case, ["resume", run.name])
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert_public_completed(case, run, ordinal=2, processes=2, turns=1 if boundary == "submit" else 2)
+
+
+def test_editable_phased_third_signal_stops_owned_groups(tmp_path):
+    import json
+    import os
+    import signal
+    import subprocess
+    import sys
+    from pathlib import Path
+    from orchestrator.providers.interactive_terminal import InteractiveTerminalReservation
+    from tests.test_live_cli import run_dir, wait
+    from tests.workflow_evaluated_phased_helpers import public_case, public_events, public_snapshot
+
+    args, env, root = public_case(tmp_path)
+    hook = '''
+from pathlib import Path
+from runpy import run_module
+from threading import Event
+from orchestrator.providers import control
+from orchestrator.providers.interactive_terminal import InteractiveTerminalTurnQueueAdapter
+end = control._end_run
+def seen(signum, frame):
+    with Path("signals").open("a") as stream:
+        stream.write(str(signum) + "\\n")
+    end(signum, frame)
+control._end_run = seen
+def wait_in_abort(*args, **kwargs):
+    Path("aborting").touch()
+    Event().wait()
+InteractiveTerminalTurnQueueAdapter.abort = wait_in_abort
+run_module("orchestrator", run_name="__main__")
+'''
+    cmd = [sys.executable, "-c", hook, *args, "--editable"]
+    with subprocess.Popen(cmd, cwd=root, env={**env, "ORC_FAKE_HOLD_BEFORE_SUBMIT": "1"},
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as process:
+        try:
+            run = run_dir(root)
+            provider = wait(lambda: next((row for row in public_events(root) if row["event"] == "candidates"), None))
+            receipt, = run.glob("effects/*/attempt-*/phased-attempt.json")
+            transport = json.loads(receipt.read_bytes())["transport"]
+            reservation = InteractiveTerminalReservation.from_dict(Path("/tmp"), transport)
+            server = json.loads((reservation.path / "server.json").read_bytes())["server_pid"]
+            os.kill(process.pid, signal.SIGTERM)
+            wait((root / "aborting").exists)
+            os.kill(process.pid, signal.SIGINT)
+            wait(lambda: len((root / "signals").read_text().splitlines()) == 2)
+            os.kill(process.pid, signal.SIGHUP)
+            assert process.wait(timeout=5) == 128 + signal.SIGTERM
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+    def stopped(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+        except FileNotFoundError:
+            return True
+
+    wait(lambda: stopped(provider["pid"]) and stopped(server))
+    assert [entry.data["record"] for entry in public_snapshot(run).entries] == ["started"]
+
+
+def test_editable_phased_interrupt_at_prepared_outcome_does_not_publish(tmp_path):
+    import json
+    import os
+    import signal
+    import subprocess
+    import sys
+    from pathlib import Path
+    from tests.test_live_cli import run_dir, wait
+    from tests.workflow_evaluated_phased_helpers import public_case, public_snapshot
+
+    args, env, root = public_case(tmp_path)
+    hook = '''
+from pathlib import Path
+from runpy import run_module
+from orchestrator.workflow.evaluated import phased_providers
+prepare = phased_providers.prepare_phased_provider_attempt
+def pause_until_interrupted(*args, **kwargs):
+    prepared = prepare(*args, **kwargs)
+    close = prepared.bindings.candidates.close
+    def close_unpublished_handles():
+        close()
+        Path("released-local-handles").touch()
+    prepared.bindings.candidates.close = close_unpublished_handles
+    Path("prepared-outcome").touch()
+    assert kwargs["stopping"].wait(10)
+    return prepared
+phased_providers.prepare_phased_provider_attempt = pause_until_interrupted
+run_module("orchestrator", run_name="__main__")
+'''
+    argv = [sys.executable, "-c", hook, *args, "--editable"]
+    with subprocess.Popen(argv, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as process:
+        try:
+            run = run_dir(root)
+            wait((root / "prepared-outcome").exists)
+            os.kill(process.pid, signal.SIGTERM)
+            assert process.wait(timeout=5) == 128 + signal.SIGTERM
+        finally:
+            if process.poll() is None:
+                process.kill()
+    assert (root / "released-local-handles").exists()
+    assert [entry.data["record"] for entry in public_snapshot(run).entries] == ["started"]
+    receipt, = run.glob("effects/*/attempt-*/phased-attempt.json")
+    prepared = json.loads(receipt.read_bytes())
+    assert prepared["state"] == "prepared" and prepared["proof"]["natural_shutdown"]["proof_complete"]
+    assert not Path(root / "continuations.jsonl").exists()
+
+
 @pytest.mark.parametrize("kind", ["preexisting", "symlink", "traversal", "alias", "runtime", "noncanonical"])
 def test_candidate_preflight_refuses_unsafe_or_owned_destinations(tmp_path, kind):
     candidates = _candidates(tmp_path)
