@@ -63,6 +63,10 @@ def _translate_agent_turn(builder: Any, perform: WccPerform, d: Any, env: Mappin
         "origins": origins,
         **core,
     }
+    if "timing_role" in perform.operation_payload:
+        node["timing_role"] = perform.operation_payload["timing_role"]
+        if "show" in perform.operation_payload:
+            node["show"] = [builder.value(value, d, env) for value in perform.operation_payload["show"]]
     if perform.operation_payload.get("observation_source") is not None:
         node["observation"] = {"source": perform.operation_payload["observation_source"]}
     provenance = builder.provenance(perform.metadata)

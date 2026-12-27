@@ -50,6 +50,7 @@ class Prefix:
     halted: bool = False
     fault: PureExprEvaluationError | None = None
     fault_in_parallel: bool = False
+    deadlines: set[str] = field(default_factory=set)
 
 
 class _Discovery:
@@ -101,6 +102,19 @@ class _Discovery:
         self.prefix.commits.append(reached)
         self.order.predecessors = (commit,)
         return committed_value(self.authority, node, commit, identity, started=self.starts[(identity, commit.data["attempt"])], operands=operands)
+
+    def deadline(self, identity):
+        from .timing import deadline
+
+        checked = self.snapshot.lineage.tables[-1].authority
+        deadline(checked, identity)
+        if identity in self.prefix.deadlines:
+            raise MemoError('memo_inconsistent', 'deadline is reached more than once')
+        self.prefix.deadlines.add(identity)
+        wake = self.snapshot.deadlines.woken.get(identity)
+        if wake is None:
+            raise MissingCommit(identity)
+        self.order.map_barrier = max(self.order.map_barrier, wake.offset)
 
     def _service_effect(self, reservation):
         row = reservation.data
@@ -326,6 +340,8 @@ class _Discovery:
         return reviews
 
     def finish(self):
+        if self.snapshot.deadlines.settled.keys() - self.prefix.deadlines:
+            raise MemoError('memo_inconsistent', 'deadline is unreachable from the checked program')
         groups = set(self.snapshot.observer_opens)
         if groups - self.observer_groups:
             raise MemoError('memo_inconsistent', 'observer evidence is unreachable from the checked program')

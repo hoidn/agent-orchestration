@@ -14,7 +14,7 @@ from orchestrator.contracts.closed_program.check_live import LiveReach, is_live_
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
 
-from . import effect_execution, effect_inputs, retry, run_ref
+from . import effect_execution, effect_inputs, retry, run_ref, timing
 from .attempts import attempt_paths
 from .live_interaction import checked_site
 from .machine import site_nodes
@@ -101,7 +101,8 @@ def _items(machine, node, environment, owner, activation, loops, root, parent=No
 
 
 def _writes(sites):
-    return any(node['class'] in {'provider', 'agent_turn', 'command'} for _, node in sites)
+    return any(node['class'] in {'provider', 'agent_turn', 'command'} and 'timing_role' not in node
+               for _, node in sites)
 
 
 def named_items(machine, node, environment, owner, activation, loops, root, parent=None):
@@ -124,6 +125,20 @@ def _require_disjoint(directory, directories, ancestors):
         if token not in ancestors and (other.is_relative_to(directory) or directory.is_relative_to(other)):
             raise effect_inputs._PreflightRefusal('parallel_workspace_shared',
                 f'concurrent branches resolve to overlapping directories {directory} and {other}')
+
+
+class _Parked(BaseException):
+    """An evaluation step yielded its worker, keeping the logical item registered."""
+
+    def __init__(self, deadline=None, children=()):
+        self.deadline, self.children = deadline, children
+
+
+@dataclass
+class _Step:
+    pool: ThreadPoolExecutor
+    result: Future
+    running: bool = False
 
 
 class _WorkspaceFrontier(Exception):
@@ -241,6 +256,11 @@ class _Worker:
             raise error
         return outcome
 
+    def deadline(self, activation):
+        pending = self.coordinator.request('deadline', self.token, activation)
+        if pending is not None:
+            raise _Parked(deadline=pending)
+
     def parallel_map(self, *args):
         return self.coordinator.parallel_map(*args, parent=self.token)
 
@@ -300,7 +320,14 @@ class ParallelCoordinator:
         self.adapter = adapter
         self.managed = managed
         self.root_token = object()
-        self.capacity = min(3, getattr(adapter, 'capacity', 3), context.get('provider_capacity', 3))
+        limit = context.get('provider_capacity', 3)
+        if type(limit) is not int or not 1 <= limit <= 4:
+            raise ValueError('provider capacity must be an integer from 1 to 4')
+        self.capacity = min(limit, getattr(adapter, 'capacity', limit))
+        self.timed = bool(getattr(getattr(context.get('site_classes'), 'authority', None), 'timing_sites', None))
+        self.steps = {}
+        self.groups = {}
+        self.elapsed = {}
         self.provider_slots = set()
         self.services = {}
         self.service_pool = None
@@ -336,20 +363,23 @@ class ParallelCoordinator:
             self.context['workspace'], parent, self.managed)
         if not items:
             return coerce_evaluated_value([], node['result'], dependencies=source.dependencies)
-        results = self._evaluate_items(items, node['parallel'])
+        results = self._evaluate_items(items, node['parallel'], (parent, id(node), activation, loops))
         return _map_result(node, source, results)
 
     def parallel_group(self, machine, node, environment, owner, activation, loops, *, parent=None):
         if node['version'] == 2:
             items = named_items(machine, node, environment, owner, activation, loops, self.context['workspace'], parent)
-            return machine._named_join(node, environment, owner, activation, loops, self._evaluate_items(items, len(items)))
+            results = self._evaluate_items(items, len(items), (parent, id(node), activation, loops))
+            return machine._named_join(node, environment, owner, activation, loops, results)
         from .observer import run_group
         if parent is not None or machine.lead_route:
             raise effect_inputs._PreflightRefusal('observer_source_unsupported',
                 'version 1 observation requires a separate sequential scope')
         return run_group(self, machine, node, environment, owner, activation, loops)
 
-    def _evaluate_items(self, items, limit):
+    def _evaluate_items(self, items, limit, key):
+        if self.timed:
+            return self._timed_items(items, limit, key)
         tokens = self.request('register', items)
         try:
             with ThreadPoolExecutor(max_workers=limit) as pool:
@@ -357,6 +387,168 @@ class ParallelCoordinator:
                 return self._wait_for(futures)
         finally:
             self.request('unregister', tokens)
+
+    def _timed_items(self, items, limit, key):
+        futures = self.request('group', items, limit, key)
+        if key[0] is not None:
+            if not all(future.done() for future in futures):
+                raise _Parked(children=futures)
+            return self._results(futures)
+        try:
+            return self._wait_for(futures)
+        finally:
+            self._release_groups()
+
+    def _group(self, items, limit, key):
+        if key in self.groups:
+            return self.groups[key]
+        tokens = self._register(items)
+        pool = ThreadPoolExecutor(max_workers=limit)
+        for token in tokens:
+            self.steps[token] = _Step(pool, Future())
+        futures = self.groups[key] = tuple(self.steps[token].result for token in tokens)
+        for future in futures:
+            future.add_done_callback(lambda _: self._group_done(tokens, futures))
+        for token in tokens:
+            self._submit_step(token)
+        return futures
+
+    def _group_done(self, tokens, futures):
+        if all(future.done() for future in futures):
+            pool = self.steps[tokens[0]].pool
+            self._unregister(tokens)
+            for token in tokens:
+                del self.steps[token]
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    def _submit_step(self, token):
+        if self.fatal is not None:
+            return
+        step = self.steps[token]
+        if step.running or step.result.done():
+            return
+        # An executor can enqueue work before raising on thread creation. Only acknowledged submissions may run.
+        admitted = Event()
+
+        def evaluate():
+            admitted.wait()
+            if step.running:
+                return _evaluate_item(self, token, self.items[token])
+
+        def completed(done):
+            if step.running:
+                self.queue.put(('step_done', (token, done), None))
+
+        try:
+            future = step.pool.submit(evaluate)
+            future.add_done_callback(completed)
+            step.running = True
+            admitted.set()
+        except BaseException as exc:
+            # A released worker still owes its completion. Otherwise discard the step before waking it.
+            if not admitted.is_set():
+                step.running = False
+            admitted.set()
+            self._stop(exc)
+
+    def _step_done(self, token, future):
+        step = self.steps[token]
+        step.running = False
+        if self.fatal is not None:
+            step.result.set_exception(self.fatal)
+            return
+        try:
+            step.result.set_result(future.result())
+        except _Parked as parked:
+            if parked.deadline is not None:
+                self._register_wake(parked.deadline, token)
+            else:
+                for child in parked.children:
+                    child.add_done_callback(lambda _, group=parked.children: self._children_done(token, group))
+        except BaseException as exc:
+            step.result.set_exception(exc)
+
+    def _children_done(self, token, futures):
+        if all(child.done() for child in futures):
+            self._submit_step(token)
+
+    def _release_groups(self):
+        for pool in {step.pool for step in self.steps.values()}:
+            pool.shutdown(wait=True)
+        self._unregister(self.steps)
+        self.steps.clear()
+        self.groups.clear()
+
+    def deadline(self, activation):
+        pending = self._deadline(self.root_token, activation)
+        if pending is not None:
+            self._register_wake(pending, None)
+            while activation in self.elapsed and self.fatal is None:
+                self._pump(lambda: activation not in self.elapsed)
+            if self.fatal is not None:
+                raise self.fatal
+
+    def _deadline(self, token, activation):
+        checked = self.context['site_classes'].authority
+        site, descriptor = timing.deadline(checked, activation)
+        predecessor, _ = descriptor.bind(activation)
+        if token is not self.root_token and not any(pattern.fullmatch(predecessor)
+                                                      for pattern, _ in self.items[token].sites):
+            raise MemoError('memo_inconsistent', 'deadline is outside its registered item')
+        snapshot = self._snapshot()
+        if activation in snapshot.deadlines.woken:
+            return None
+        if activation in snapshot.deadlines.pending:
+            return snapshot.deadlines.pending[activation]
+        commit = snapshot.active_commits.get(predecessor)
+        if commit is None:
+            raise MemoError('memo_inconsistent', 'deadline lacks its committed predecessor')
+        boot, now = timing.clock()
+        return self._append_timing(dict(record='timing_settled', run=self.authority.header['run_id'],
+            revision=checked.revision, site=site, activation=activation, boot=boot, anchor_ms=now,
+            interval_ms=descriptor.interval_ms, predecessor=commit.offset))
+
+    def _append_timing(self, row):
+        from .runtime import append_record
+        return append_record(self.authority.memo_path, row, run_files=self.authority.run_files,
+                             checked_authority=self.authority)
+
+    def _register_wake(self, pending, token):
+        activation = pending.data['activation']
+        row = pending.data
+        self.schedule_elapsed(activation, timing.ElapsedWake(row['boot'], row['anchor_ms'], timing.due_ms(row),
+            lambda now: self._wake(pending, token, now)))
+
+    def schedule_elapsed(self, activation, wake):
+        if get_ident() != self.thread or self.fatal is not None or activation in self.elapsed:
+            raise MemoError('memo_inconsistent', 'elapsed deadline requires a free writer-owned activation')
+        self.elapsed[activation] = wake
+
+    def _cancel_elapsed(self, activation):
+        if get_ident() != self.thread:
+            raise MemoError('memo_inconsistent', 'only the writer can cancel an elapsed deadline')
+        self.elapsed.pop(activation, None)
+
+    def _wake(self, pending, token, now):
+        row = pending.data
+        self._append_timing(dict(record='timing_woken', run=row['run'], revision=row['revision'],
+            site=row['site'], activation=row['activation'], at_ms=now, settlement=pending.offset))
+        if token is not None:
+            self._submit_step(token)
+
+    def _poll_elapsed(self):
+        delay = None
+        for activation, wake in tuple(self.elapsed.items()):
+            if self.elapsed.get(activation) is not wake:
+                continue
+            remaining = wake.remaining()
+            if remaining > 0:
+                delay = min(1 if delay is None else delay, remaining / 1000)
+                continue
+            del self.elapsed[activation]
+            wake.fire()
+            delay = 0
+        return delay
 
     def _wait_for(self, futures):
         for future in futures:
@@ -373,17 +565,24 @@ class ParallelCoordinator:
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
         self.request('enter_scope', scope, reference, machine.lead_route)
         local = replace(machine, lead_route=(scope, *machine.lead_route))
-        completed = False
+        completed = parked = False
         try:
             result = local._body(node['body'], environment, owner, activation, loops)
             completed = True
             return result
+        except _Parked:
+            parked = True
+            raise
         finally:
-            if get_ident() == self.thread and self.fatal is None:
-                self.live.closing.add(scope)
-                while scope in self.services.values():
-                    self._pump()
-            self.request('leave_scope', scope, completed)
+            if not parked:
+                self._finish_scope(scope, completed)
+
+    def _finish_scope(self, scope, completed):
+        if get_ident() == self.thread and self.fatal is None:
+            self.live.closing.add(scope)
+            while scope in self.services.values():
+                self._pump(lambda: scope not in self.services.values())
+        self.request('leave_scope', scope, completed)
 
     def _enter_scope(self, scope, reference, enclosing):
         self.live.enter_scope(scope, reference, enclosing)
@@ -637,14 +836,29 @@ class ParallelCoordinator:
         return results
 
     def _drain(self, futures):
-        while self.services or not all(future.done() for future in futures):
-            self._pump()
+        def done():
+            return (not self.services and not self.elapsed and not any(step.running for step in self.steps.values())
+                    and all(future.done() for future in futures))
+
+        while not done():
+            self._pump(done)
         while not self.queue.empty():
             self._service(self.queue.get_nowait())
 
-    def _pump(self):
+    def _pump(self, done):
         self._grant_deferred()
+        if self.elapsed:
+            # Service closures already queued before a due start. Bound the batch under continuous traffic.
+            for _ in range(self.queue.qsize()):
+                self._service(self.queue.get_nowait())
         timeout = self.live.poll_deadlines() if self.managed and self.fatal is None else None
+        if self.elapsed:
+            delay = self._poll_elapsed()
+            if delay is None:
+                return
+            timeout = min(delay, timeout) if timeout is not None else delay
+        if done():
+            return
         try:
             self._service(self.queue.get(timeout=timeout))
         except Empty:
@@ -657,6 +871,9 @@ class ParallelCoordinator:
         if kind == 'progress':
             if self.fatal is None:
                 self._progress(*args)
+            return
+        if kind == 'step_done':
+            self._step_done(*args)
             return
         if kind == 'service_done':
             self._service_done(*args)
@@ -704,7 +921,8 @@ class ParallelCoordinator:
         if identity in snapshot.active_commits:
             return False
         limit = self.capacity - int(self.capacity > 1 and bool(self.live.scopes))
-        return len(self.provider_slots) >= limit or (
+        workers = sum(self.active.get(slot) not in self.services for slot in self.provider_slots)
+        return len(self.provider_slots) >= self.capacity or workers >= limit or (
             node['class'] == 'agent_turn' and self._agent_busy(snapshot, operands[0].json_value(), recovering=identity))
 
     @staticmethod
@@ -740,6 +958,10 @@ class ParallelCoordinator:
         kept = not isinstance(exc, Exception) or isinstance(exc, ParallelPublicationError)
         self.fatal = exc if kept else ParallelPublicationError(exc)
         self.stopping.set()
+        self.elapsed.clear()
+        for step in tuple(self.steps.values()):
+            if not step.running and not step.result.done():
+                step.result.set_exception(self.fatal)
         if self.managed:
             for control in self.live.controls.values():
                 control.request_cancel(reason='managed_writer_stopped')

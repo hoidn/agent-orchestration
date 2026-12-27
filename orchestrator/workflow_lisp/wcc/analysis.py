@@ -317,6 +317,26 @@ def _scope_children(node: WccBody, *, proofs: bool = False):
             yield node.exhaustion
 
 
+def check_guard_placement(loop: WccRecJoin) -> None:
+    """The predicate and decision are adjacent, with the entire result inside the local join."""
+    if loop.guard_interval_ms is None:
+        return
+    iteration = loop.body
+    if not isinstance(iteration, WccLet) or not isinstance(iteration.bound_value, WccPerform):
+        raise ValueError("guard lost its predicate binding")
+    turn, decision = iteration.bound_value, iteration.body
+    if (turn.operation_payload.get("timing_role") != "predicate" or not isinstance(decision, WccIf)
+            or not isinstance(decision.condition, WccNameAtom) or decision.condition.name != iteration.bound_name):
+        raise ValueError("guard lost its immediate decision")
+    success = decision.then_body
+    if (not isinstance(success, WccJoin) or not isinstance(success.continuation, WccLoopDone)
+            or not isinstance(decision.else_body, WccLoopContinue)):
+        raise ValueError("guarded body escaped its success join")
+    if any(not isinstance(value, WccNameAtom) for value in (
+            *turn.positional_args, *perform_payload_values(turn.perform_kind, turn.operation_payload))):
+        raise ValueError("predicate must read prebound inputs")
+
+
 def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
     """Collect branch-local arm scopes and explicit join live-outs."""
 
@@ -338,6 +358,7 @@ def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
         elif isinstance(node, WccJump):
             jump_args_by_join[node.join_name].append(tuple(node.args))
         elif isinstance(node, WccRecJoin):
+            check_guard_placement(node)
             loop_sites.append(
                 WccLoopSite(
                     loop_name=node.loop_name,

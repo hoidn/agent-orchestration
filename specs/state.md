@@ -2444,3 +2444,29 @@ retry or service fallback. A successful terminal requires every managed turn
 finished and scope closed. Invalidation and rebase reject active interaction
 cuts or retirement of evidence needed by a recorded close. Torn tails are
 ignored by readers and repaired under the ordinary writer preflight rules.
+
+## Elapsed deadline records
+
+The [timing design](../docs/design/live_workflow_timing.md) describes
+the proposed source forms. The writer accepts these records only for
+a deadline projected from checked control metadata. Both records carry
+`run`, `revision`, static `site` and concrete `activation` including all
+call and loop indices. The last index identifies the one-based check.
+
+| Record | Additional fields | Rule |
+| --- | --- | --- |
+| `timing_settled` | `boot`, `anchor_ms`, `interval_ms`, `predecessor` | One nonfinal check has settled. The predecessor names its exact committed byte offset. Coordinator commits require settlement first. |
+| `timing_woken` | `settlement`, `at_ms` | Consume that pending settlement by byte offset once, at or after its elapsed deadline. |
+
+The interval must equal the checked positive duration. The sum with the
+nonnegative anchor must fit a signed 64-bit millisecond count. A later
+check requires the preceding wake. Recovery reconstructs a pending
+deadline from the settlement alone. The writer requires the same Linux
+boot identity and a `CLOCK_BOOTTIME` reading at least as large as the
+anchor. An overdue wait wakes once. Completed deadlines replay from
+history without a clock check. Readers and reduction use saved evidence.
+
+A pending deadline blocks terminal publication and rebase. Invalidation
+and rebase may only cut after retained deadline evidence. Rebase must
+preserve each recorded deadline's checked descriptor. Checked replay
+must reach all retained records and reproduce the completed result.

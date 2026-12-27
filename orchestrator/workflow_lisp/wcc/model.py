@@ -24,7 +24,7 @@ from ..type_env import TypeRef
 
 if TYPE_CHECKING:
     from orchestrator.workflow.run_ref.config import RunRefProgram
-    from ..expressions import RunRefConfinedPolicy
+    from ..expressions import RunRefConfinedPolicy, TimerSpec
     from ..typecheck_proofs import BindingIdentity
     from orchestrator.workflow.run_ref.source import SourceRequest
 
@@ -849,6 +849,7 @@ class WccRecJoin:
     exhaustion_diagnostic_code: str | None = None
     single_iteration_effect_kinds: tuple[str, ...] | None = None
     effect_cardinality_diagnostic_code: str | None = None
+    guard_interval_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -880,6 +881,7 @@ class WccNamedBranch:
     body: "WccBody"
     type_ref: TypeRef
     binding_identity: BindingIdentity
+    timer: TimerSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -960,6 +962,11 @@ def map_group_bodies(node: WccGroup, transform: Callable[[WccBody], WccBody], *,
     return replace(node, branches=branches, join_body=transform(node.join_body) if include_pure else node.join_body)
 
 
+def _map_shown_paths(payload, transform):
+    if "show" in payload:
+        payload["show"] = tuple(transform(value) for value in payload["show"])
+
+
 def map_perform_payload_values(perform_kind, payload, transform, *, include_transport=True):
     """Transform admitted payload operands; declarations and child capsules are static."""
     if not isinstance(payload, Mapping):
@@ -987,8 +994,9 @@ def map_perform_payload_values(perform_kind, payload, transform, *, include_tran
                 {**row, "value": transform(row["value"])} for row in application["fills"])}
         if payload.get("timeout_sec") is not None:
             result["timeout_sec"] = transform(payload["timeout_sec"])
-        result["show"] = tuple(transform(value) for value in payload["show"])
+        _map_shown_paths(result, transform)
         return result
+    _map_shown_paths(result, transform)
     for name in ("model", "effort", "timeout_sec", "fork_session", "continue_session", "delivery",
                  "materialization_attempts"):
         if payload.get(name) is not None:

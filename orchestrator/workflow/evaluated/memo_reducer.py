@@ -20,7 +20,8 @@ if TYPE_CHECKING:
     from orchestrator.workflow.evaluated.memo_reducer_lineage import Lineage
 
 _RECORDS = {"started", "committed", "failed", "suspended", "settled", "invalidated", "terminal", "rebased",
-            "observer_open", "observer_frozen", "observer_input", "observer_closed"}
+            "observer_open", "observer_frozen", "observer_input", "observer_closed",
+            "timing_settled", "timing_woken"}
 
 _CLASSES = {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}
 
@@ -49,6 +50,16 @@ class JournalEntry:
     data: dict[str, Any]
 
 
+@dataclass(slots=True)
+class Deadlines:
+    settled: dict[str, JournalEntry] = field(default_factory=dict)
+    pending: dict[str, JournalEntry] = field(default_factory=dict)
+    woken: dict[str, JournalEntry] = field(default_factory=dict)
+
+    def copy(self):
+        return Deadlines(self.settled.copy(), self.pending.copy(), self.woken.copy())
+
+
 @dataclass(frozen=True, slots=True)
 class MemoSnapshot:
     raw: bytes
@@ -67,6 +78,7 @@ class MemoSnapshot:
     observer_visits: dict[str, JournalEntry] = field(default_factory=dict)
     observer_closes: dict[str, JournalEntry] = field(default_factory=dict)
     live: LiveMemo = field(default_factory=LiveMemo)
+    deadlines: Deadlines = field(default_factory=Deadlines)
 
 
 def is_coordinator_class(name: str) -> bool:
@@ -187,8 +199,9 @@ class _Reducer:
     def __init__(self, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None, authority=None) -> None:
         from .memo_reducer_lineage import checked_tables
         self.tables = checked_tables(site_classes, earlier)     # lineage order; the caller's table is the last
-        self.authority = authority if any(getattr(getattr(table, "authority", None), "scope_origins", None)
-                                          for table in self.tables) else None
+        self.authority = authority if any(
+            getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites)
+            for table in self.tables) else None
         self.checked_header = None if self.authority is None else canonical_sha256(dict(self.authority.header))
         self.record_offsets: list[int] = []                    # offsets of the `rebased` records folded so far
         self.site_classes = self.tables[0]                     # the table in force at the fold's position
@@ -202,6 +215,7 @@ class _Reducer:
         self.terminal: JournalEntry | None = None
         self.next_ordinal: dict[str, int] = {}
         self.live = LiveMemo(run=run)
+        self.deadlines = Deadlines()
         self.observer_opens, self.observer_visits, self.observer_inputs, self.observer_closes = {}, {}, {}, {}
 
     def reduce(self, raw: bytes, start: int = 0) -> MemoSnapshot:
@@ -216,18 +230,27 @@ class _Reducer:
             self.accept(entry)
             self.entries.append(entry)
             offset = entry.end
-            if self.authority is not None and data["record"] == "live_scope_entered":
-                self._prove_scope(raw, entry)
+            if self.authority is not None and self._requires_reachability(data):
+                self._prove_reachability(raw, entry)
         return self._snapshot(raw, complete_bytes, tail)
 
-    def _prove_scope(self, raw, entry):
+    def _requires_reachability(self, row):
+        if row["record"] in {"live_scope_entered", "timing_settled", "timing_woken"}:
+            return True
+        checked = getattr(self.site_classes, "authority", None)
+        return bool(checked and checked.timing_sites and row["record"] == "terminal" and row["outcome"] == "completed")
+
+    def _prove_reachability(self, raw, entry):
         from dataclasses import replace
         from .replay import discover_prefix
 
         program = self.authority.program_at(entry.offset)
         if program.digest != self.site_classes.authority.revision:
-            raise _inconsistent("scope program differs from the verified journal revision")
-        discover_prefix(replace(self.authority, program=program), self._snapshot(raw[:entry.end], entry.end, b""))
+            raise _inconsistent("control program differs from the verified journal revision")
+        prefix = discover_prefix(replace(self.authority, program=program), self._snapshot(raw[:entry.end], entry.end, b""))
+        if entry.data["record"] == "terminal" and (not prefix.halted or canonical_sha256(prefix.value) !=
+                                                    canonical_sha256(entry.data["value"])):
+            raise _inconsistent("terminal differs from checked timing replay")
 
     def _snapshot(self, raw, complete_bytes, tail):
         from .memo_reducer_lineage import Lineage
@@ -249,6 +272,7 @@ class _Reducer:
             dict(self.observer_visits),
             dict(self.observer_closes),
             self.live.copy(),
+            self.deadlines.copy(),
         )
 
     def accept(self, entry: JournalEntry) -> None:
@@ -257,6 +281,10 @@ class _Reducer:
         if not known_record(kind):
             raise _inconsistent("record kind is missing or unknown")
         self._terminal_boundary(kind)
+        if kind.startswith("timing_"):
+            from .memo_reducer_timing import accept
+            accept(self, entry)
+            return
         if kind.startswith("observer_"):
             from .memo_reducer_observer import accept
             accept(self, entry)
@@ -330,6 +358,8 @@ class _Reducer:
         _finite_time(row["time"])
         from .memo_reducer_live import check_start as check_live_start
         from .memo_reducer_observer import check_start
+        from .memo_reducer_timing import check_start as check_deadline_start
+        check_deadline_start(self, identity)
         check_live_start(self, row, kind)
         check_start(self, row)
         self.next_ordinal[identity] = attempt + 1
@@ -549,6 +579,8 @@ class _Reducer:
             raise _inconsistent("invalidation range contains a committed coordinator")
         from .memo_reducer_live import check_cut
         check_cut(self.live, self.active, anchor, self.unsettled)
+        from .memo_reducer_timing import check_cut as check_deadline_cut
+        check_deadline_cut(self.deadlines, anchor)
         agents.check_invalidation_cut(self, anchor)
         from .memo_reducer_observer import check_cut
         check_cut(self, anchor)
@@ -561,7 +593,10 @@ class _Reducer:
         from .memo_reducer_lineage import apply_rebased
         from .memo_reducer_live import check_cut
         check_cut(self.live, self.active, entry.data.get("from_offset"), self.unsettled)
+        from .memo_reducer_timing import check_rebase
+        old = self.site_classes
         apply_rebased(self, entry)
+        check_rebase(self.deadlines, old, self.site_classes, entry.data["from_offset"])
 
     def finish(self, entry: JournalEntry) -> None:
         row = entry.data
@@ -580,7 +615,7 @@ class _Reducer:
             _text(row["message"], "terminal message")
         else:
             raise _inconsistent("terminal outcome must be completed or failed")
-        if self.pending or self.unsettled:
+        if self.pending or self.unsettled or self.deadlines.pending:
             raise _inconsistent("terminal leaves an attempt or coordinator unsettled")
         if self.terminal is not None:
             raise _inconsistent("adjacent terminal records are inconsistent")
@@ -609,7 +644,7 @@ def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=(), *, run:
 # mutated again; snapshots share its JournalEntry rows, which consumers only read.
 _LAST: tuple[_Reducer, bytes] | None = None
 _STATE = ("entries", "active", "latest", "pending", "suspensions", "settlements", "unsettled", "next_ordinal",
-          "record_offsets", "observer_opens", "observer_visits", "observer_inputs", "observer_closes", "live")
+          "record_offsets", "observer_opens", "observer_visits", "observer_inputs", "observer_closes", "live", "deadlines")
 
 
 def _resume_cached_prefix(reducer: _Reducer, raw: bytes) -> int:

@@ -14,7 +14,7 @@ from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import _ast_nodes, _effect_value_children
 
 from .calls import call_environment, call_result
-from .live_interaction import LiveSiteClasses, SiteAuthority
+from .live_interaction import LiveSiteClasses, SiteAuthority, checked_site
 from .values import (
     BindingEvaluator,
     EvaluatedValue,
@@ -32,6 +32,11 @@ EffectHandler = Callable[
 _LoopActivation = tuple[str, int]
 
 
+def has_timing(program):
+    return any("guard" in node or is_named_group(node) and any("timer" in row for row in node["branches"])
+        for body in LiveReach(program.tree).all_bodies() for node in _ast_nodes(body))
+
+
 def site_nodes(program: ClosedProgram) -> dict[str, Mapping[str, Any]]:
     """Map checked effect nodes through their statically checked call frames."""
     return _checked_sites(program)[0]
@@ -42,12 +47,14 @@ def _checked_sites(program: ClosedProgram):
     definitions = tree["definitions"]
     sites: dict[str, Mapping[str, Any]] = {}
     branches: set[str] = set()
+    timing = {}
 
     def visit(body: Mapping[str, Any], activation: tuple[str, ...]) -> None:
         nodes = tuple(_ast_nodes(body))
         for node in nodes:
             if is_named_group(node):
                 branches.update(" / ".join((*activation, branch["site"])) for branch in node["branches"])
+            _project_timing(node, activation, timing)
             for site in _projected_nodes(node):
                 identity = " / ".join((*activation, site["site"]))
                 previous = sites.setdefault(identity, site)
@@ -66,7 +73,17 @@ def _checked_sites(program: ClosedProgram):
 
     entry = tree["entry"]
     visit(tree["body"], (entry,))
-    return sites, branches
+    return sites, branches, timing
+
+
+def _project_timing(node, activation, timing):
+    if "guard" in node:
+        guard = node["guard"]
+        timing[" / ".join((*activation, guard["snapshot_site"]))] = (node, activation)
+    if is_named_group(node):
+        for branch in node["branches"]:
+            if "timer" in branch:
+                timing[" / ".join((*activation, branch["site"]))] = (branch, activation)
 
 
 def _projected_nodes(node: Mapping[str, Any]):
@@ -115,7 +132,7 @@ class _ScopeAllocations(_AgentOwnership):
 
 def site_classes(program: ClosedProgram) -> dict[str, str]:
     """Project classes from the same checked effect and scope identity traversal."""
-    nodes, branches = _checked_sites(program)
+    nodes, branches, _ = _checked_sites(program)
     scopes = {identity: tuple(node["origins"]) for identity, node in nodes.items() if node["k"] == "lead-scope"}
     managed = frozenset(identity for identity, node in nodes.items()
                         if node["class"] in {"provider", "agent_turn"}
@@ -168,6 +185,8 @@ class _Machine:
     lead_route: tuple[str, ...] = ()
 
     def evaluate(self, inputs: Mapping[str, Any]) -> EvaluatedValue:
+        if has_timing(self.program):
+            raise EvaluatedValueError("timing_runtime_unavailable", "timing requires a qualified writer")
         entry = self.program.tree
         environment = self._input_environment(entry, inputs)
         result = self._body(
@@ -398,6 +417,14 @@ class _Machine:
         local = environment.extend(node["param"], state)
         result = self._body(exhausted, local, owner, activation, loops)
         return self._coerce_result(result, node["result"], exhausted)
+
+    def _deadline(self, site, activation, loops):
+        """Instantiate the checked negative edge under the current call and loop frames."""
+        prefix = self._identity(activation) + " / "
+        frame = checked_site(prefix)
+        if not site.startswith(frame):
+            raise ValueError("deadline belongs to another call frame")
+        self.effect_handler.deadline(prefix + self._instantiate(site[len(frame):], loops))
 
     def _continue(self, node, environment, owner, activation, loops):
         state = self._value(node["args"][0], environment, owner, activation, loops)

@@ -56,6 +56,7 @@ from ..expressions import (
     ProviderSlashCommand,
     ObserverExpr,
     LeadScopeExpr,
+    WhenReadyExpr,
     NamedParallelExpr,
     RequestInputExpr,
     RecordUpdateExpr,
@@ -1943,7 +1944,7 @@ def _elaborate_expr_to_body(
             compile_time_bindings=compile_time_bindings,
             active_phase_scope=active_phase_scope,
         )
-    if isinstance(expr, (ObserverExpr, LeadScopeExpr, NamedParallelExpr)):
+    if isinstance(expr, (ObserverExpr, LeadScopeExpr, NamedParallelExpr, WhenReadyExpr)):
         from ..live import elaborate_live_body
         return elaborate_live_body(expr, scope=scope, type_env=type_env, value_env=value_env,
             workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
@@ -3666,7 +3667,8 @@ def _elaborate_control_binding_to_body(
         ),
         join_name=join_name,
         params=(WccJoinParam(name=binding_name, type_ref=binding_type),),
-        body=_replace_halts_with_jump(
+        # Guard input joins halt locally. Rewriting their halts would jump past the check.
+        body=binding_body if isinstance(binding_expr, WhenReadyExpr) else _replace_halts_with_jump(
             binding_body,
             join_name=join_name,
             result_type=binding_type,
@@ -6345,6 +6347,8 @@ def _elaborate_command_perform(
 
 def _provider_result_payload(expr: ProviderResultExpr) -> dict:
     payload = {"return_spec": expr.return_spec}
+    if expr.timing_role is not None:
+        payload["timing_role"] = expr.timing_role
     if expr.observation_source is not None:
         payload["observation_source"] = expr.observation_source
     if expr.expose:
@@ -7433,7 +7437,7 @@ def _infer_expr_type(
             workflow_return_types=workflow_return_types,
             procedure_return_types=procedure_return_types,
         )
-    if isinstance(expr, (ObserverExpr, LeadScopeExpr, NamedParallelExpr)):
+    if isinstance(expr, (ObserverExpr, LeadScopeExpr, NamedParallelExpr, WhenReadyExpr)):
         return expr.result_type_ref
     if isinstance(expr, RunRefExpr):
         return resolve_unique_run_ref_site_metadata(

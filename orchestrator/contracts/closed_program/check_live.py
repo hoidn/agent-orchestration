@@ -22,7 +22,7 @@ def is_named_group(node):
 
 
 def is_live_control(node):
-    return node.get("k") == "lead-scope" or is_named_group(node)
+    return "guard" in node or node.get("k") == "lead-scope" or is_named_group(node)
 
 
 def _require_target(checker, node):
@@ -46,7 +46,7 @@ def check_named_group_shape(checker, node):
         checker.fail("live_group_shape", "invalid versioned named group", node)
     names, labels = set(), set()
     for branch in branches:
-        if not isinstance(branch, Mapping) or set(branch) != _BRANCH_KEYS:
+        if not isinstance(branch, Mapping) or set(branch) - {"timer"} != _BRANCH_KEYS:
             checker.fail("live_group_shape", "invalid named branch", node)
         name = checker._binding_name(branch["name"], node)
         label = checker._binding_name(branch["label"], node)
@@ -88,16 +88,26 @@ def _check_local_result(checker, body, result, env, context):
 
 
 def _check_named_group(checker, node, env, context):
+    from .check_timing import check_timer
+
     if checker._body_has_effect(node["join"]):
         checker.fail("live_group_join", "parallel join must be pure", node)
     joined = dict(env)
+    siblings = {branch["name"]: branch for branch in node["branches"]}
     for branch in node["branches"]:
         name, result = branch["name"], branch["result"]
         if name in joined:
             checker.fail("live_group_binder", "branch binder collides with an enclosing binding", node)
         _check_data_result(checker, result, node)
         _check_workspace(checker, branch["workspace"], env, context)
-        _check_local_result(checker, branch["body"], result, env, context)
+        if "timer" in branch:
+            try:
+                check_timer(branch, siblings)
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
+                checker.fail("timing_timer", str(exc), node)
+            vars(checker).setdefault("_timing_turns", set()).update(
+                id(turn) for turn in _ast_nodes(branch["body"]) if turn.get("timing_role") == "monitor")
+        _check_local_result(checker, branch["body"], _STRING if "timer" in branch else result, env, context)
         joined[name] = result
     _check_local_result(checker, node["join"], node["result"], joined, context)
 
@@ -143,7 +153,7 @@ def _check_concurrent(reach, body, fail):
         effect = check_agents.parallel_effect_class(node)
         if effect in _CONCURRENT_REFUSED or _legacy_transport(node):
             fail("live_concurrent_effect", "concurrent live work reaches an unsupported effect or delivery", node)
-        writes |= effect in _WRITERS
+        writes |= effect in _WRITERS and "timing_role" not in node
     return writes
 
 
@@ -219,6 +229,14 @@ class _AgentOwnership:
         self.reach = reach
         self.relevant = {}
         self.allocation = 0
+        self.exclusive = {}
+        self.ordinary = set()
+        self.repeated = set()
+        self.aliases = set()
+        from .check_timing import guard_bindings
+        self.guard_aliases = {id(bindings[0]) for body in reach.all_bodies()
+            for _, bindings in guard_bindings(body)}
+        self.timer = None
 
     def _call(self, node, env, uses):
         name = node["callee"]
@@ -231,6 +249,12 @@ class _AgentOwnership:
             return set()
         args = {param[0]: self.value(arg, env, uses)
             for param, arg in zip(definition["params"], node["args"], strict=True)}
+        # Distinct formals can refer to one allocation, even without a lexical alias.
+        seen = set()
+        for bindings in args.values():
+            tokens = {token for _, token in bindings}
+            self.aliases.update(seen & tokens)
+            seen.update(tokens)
         return self._callee(node, definition, args, uses)
 
     def _callee(self, node, definition, args, uses):
@@ -241,14 +265,40 @@ class _AgentOwnership:
         return self.allocation
 
     def _lead(self, node, bindings, uses):
-        uses.update(token for _, token in bindings)
+        tokens = {token for _, token in bindings}
+        self._ordinary_use(tokens, node)
+        uses.update(tokens)
+
+    def _ordinary_use(self, tokens, node):
+        if self.exclusive.keys() & tokens:
+            self.fail("timing_ownership", "timed agents cannot be used for ordinary work", node)
+        self.ordinary.update(tokens)
+
+    def _timing_use(self, tokens, node):
+        if len(tokens) != 1 or tokens & (self.ordinary | self.repeated | self.aliases):
+            self.fail("timing_ownership", "timed work requires an exclusive fresh agent", node)
+        token, = tokens
+        # A definition may run at multiple call sites. Only turns in one visit share an owner.
+        owner = self.timer if self.timer is not None else object()
+        if self.exclusive.setdefault(token, owner) != owner:
+            self.fail("timing_ownership", "timed agents cannot cross activations", node)
 
     def _perform(self, node, env, uses):
         if node["class"] == "agent":
             return {((), self._allocate(node))}
         if node["class"] == "agent_turn":
-            uses.update(token for _, token in self.value(node["agent"], env, uses))
+            tokens = {token for _, token in self.value(node["agent"], env, uses)}
+            if "timing_role" in node:
+                self._timing_use(tokens, node)
+            else:
+                self._ordinary_use(tokens, node)
+            uses.update(tokens)
         return set()
+
+    def _record_aliases(self, node, bindings, env):
+        if bindings and id(node) not in self.guard_aliases:
+            visible = {token for entry in env.values() for _, token in entry}
+            self.aliases.update(token for _, token in bindings if token in visible)
 
     def _projection(self, node, env, uses):
         if node["k"] == "field":
@@ -290,7 +340,12 @@ class _AgentOwnership:
         results = {}
         for branch in group_branches(node):
             branch_uses = set()
-            results[branch["name"]] = self.body(branch["body"], env, branch_uses)
+            previous = self.timer
+            self.timer = object() if "timer" in branch else None
+            try:
+                results[branch["name"]] = self.body(branch["body"], env, branch_uses)
+            finally:
+                self.timer = previous
             if is_named_group(node) and owned_by_siblings & branch_uses:
                 self.fail("live_agent_ownership", "concurrent branches share an Agent allocation", node)
             owned_by_siblings.update(branch_uses)
@@ -301,7 +356,13 @@ class _AgentOwnership:
         item = node.get("param", node.get("binder"))
         value = self.value(node["init"] if node["k"] == "loop" else node["source"], env, uses)
         local = {**env, item: value}
-        result = self.body(node["body"], local, uses)
+        previous = self.repeated
+        if "guard" not in node:
+            self.repeated = previous | {token for bindings in env.values() for _, token in bindings}
+        try:
+            result = self.body(node["body"], local, uses)
+        finally:
+            self.repeated = previous
         if node.get("exhausted") is not None:
             result |= self.body(node["exhausted"], local, uses)
         return result
@@ -310,7 +371,9 @@ class _AgentOwnership:
         if node["k"] == "let":
             env = dict(env)
             while node["k"] == "let":
-                env[node["name"]] = self.value(node["value"], env, uses)
+                bindings = self.value(node["value"], env, uses)
+                self._record_aliases(node, bindings, env)
+                env[node["name"]] = bindings
                 node = node["body"]
         kind = node["k"]
         if kind in {"halt", "done"}:
@@ -325,6 +388,7 @@ class _AgentOwnership:
                 for arm in node["arms"]))
         if kind == "join":
             result = self.body(node["body"], env, uses)
+            self._record_aliases(node, result, env)
             return self.body(node["cont"], {**env, node["params"][0][0]: result}, uses)
         if kind == "par-group":
             return self._group(node, env, uses)
@@ -346,7 +410,7 @@ def check_live_boundaries(tree, fail):
             _check_concurrent(reach, node["body"], fail)
     if any("expose" in node for node in local_nodes):
         _check_exposure(reach, local_nodes, fail)
-    if any(is_named_group(node) for node in local_nodes):
+    if any(is_named_group(node) or "guard" in node for node in local_nodes):
         _AgentOwnership(reach, fail).body(tree["body"], {}, set())
 
 

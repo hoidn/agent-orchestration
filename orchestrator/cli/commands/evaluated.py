@@ -25,7 +25,7 @@ from orchestrator.workflow.evaluated.commands import workspace_relative_path
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow.evaluated.machine import site_classes, site_nodes
+from orchestrator.workflow.evaluated.machine import _checked_sites, has_timing, site_classes
 from orchestrator.workflow.evaluated.memo import current_digest, read_memo, remember_tables
 from orchestrator.workflow.evaluated.runtime import execute_pure_resume, execute_pure_run
 from orchestrator.workflow.evaluated.spend_cap import pending_attempts
@@ -308,7 +308,7 @@ def chat_flags(flag) -> tuple[bool, bool]:
     return flag is not False, flag is True
 
 
-def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = DEFAULT_DELAY_MS, snapshots: Path | None = None) -> int:
+def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = DEFAULT_DELAY_MS, snapshots: Path | None = None, provider_slots: int = 3) -> int:
     """Rebuild and compare before loading the stored program, pins or memo.
 
     `terminal_lines` (the command line sets it) prints progress, recovery lines and the result;
@@ -337,7 +337,7 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
             plan_for=lambda exc: _divergence_plan(exc, planned, inputs, workspace, provider_io),
             spend_cap_usd=max_cost_usd, retry_policy=(max_retries, retry_delay_ms), snapshot_root=snapshots,
             run_id=run_root.name, workspace=workspace, provider_io=provider_io, stream_output=stream_output,
-            chat=chat, interactive=interactive)
+            chat=chat, interactive=interactive, provider_slots=provider_slots)
         return exit_code
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
@@ -430,7 +430,11 @@ def run_evaluated_workflow(
     try:
         interactive = getattr(args, 'chat', False) is True
         require_enabled(built.program, interactive=interactive)
-        _preflight_managed_launch(built.program, interactive)
+        if has_timing(built.program):
+            if not getattr(args, "dry_run", False):
+                raise _PreflightRefusal("timing_runtime_unavailable", "timing requires a qualified writer")
+        else:
+            _preflight_managed_launch(built.program, interactive)
     except (ValueError, _PreflightRefusal) as exc:
         logger.error("[%s] %s", getattr(exc, 'code', 'observer_preflight_failed'), exc)
         return 2, None, None, {}
@@ -480,6 +484,7 @@ def run_evaluated_workflow(
                     spend_cap_usd=getattr(args, "max_cost_usd", None),
                     retry_policy=retry_policy(getattr(args, "max_retries", None), getattr(args, "retry_delay", None)),
                     snapshot_root=getattr(args, "snapshots", None),
+                    provider_slots=getattr(args, "provider_slots", 3),
                     run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
@@ -491,7 +496,28 @@ def run_evaluated_workflow(
 
 
 def _describe_dry_run_access(program) -> None:
-    sites = site_nodes(program).values()
+    nodes, _, timing = _checked_sites(program)
+    sites = nodes.values()
+    for site, (node, activation) in timing.items():
+        prefix = " / ".join(activation)
+        if "guard" in node:
+            guard = node["guard"]
+            cap = node["budget"]["v"]
+            predicate = node["body"]["value"]["site"]
+            say(f"[timing] {site} | {prefix} / {predicate} | {prefix} / {guard['deadline_site']} | "
+                f"per activation {cap} checks, {cap - 1} deadlines, 1 body entry at most, "
+                f"{guard['interval_ms']} ms between checks")
+        else:
+            timer = node["timer"]
+            targets = [f"{prefix} / {timer['source_site']}"]
+            if "source_turn" in timer:
+                targets.append(f"{prefix} / {timer['source_turn']}")
+            targets += [key for key in nodes if key.startswith(f"{prefix} / {timer['visit_site']} / ")]
+            say(f"[timing] {site} | {' | '.join(targets)} | {prefix} / {timer['visit_site']} | "
+                f"{prefix} / {timer['action_site']} | at most {timer['max_visits']} visits per activation, "
+                f"every {timer['interval_ms']} ms")
+    if timing:
+        say("[timing] Compilation only. Execution requires a qualified writer. Physical retries are separate.")
     providers = {node['provider'] for node in sites if node['class'] in {'provider', 'provider_phased'}}
     providers.update(name for node in sites if node['class'] == 'agent_turn' for name in node['origins'])
     if providers:

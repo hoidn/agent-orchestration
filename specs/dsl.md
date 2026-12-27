@@ -1345,3 +1345,40 @@ version 1. Lexically available callables take precedence over these forms.
 Entering a named group infers the subject-free effect `(live-parallel)`.
 Procedures that declare their effects can list it alongside the effects of
 their branch bodies.
+
+## Checked timing forms (target 2.40)
+
+The compiler and artifact reader check the forms below. The execution
+writer currently refuses programs containing them before dispatch.
+Dry runs show sites and per-activation limits. Plan cards refuse both
+forms, including through helpers. See [timing design](../docs/design/live_workflow_timing.md)
+and [compiler expansion rules](../docs/design/workflow_lisp_frontend_specification.md#target-239-source-admission).
+
+Import `when-ready` from `std/timing`. In
+`(when-ready (REVIEWER PROMPT :show (PATH ...) :every DURATION :max N) BODY)`,
+REVIEWER names an exclusive Agent. A string literal supplies a text fill
+to the library's Boolean prompt. A named prompt must declare `-> Bool`.
+Evidence operands are typed relative paths. The compiler binds the reviewer,
+fills and paths once in order. The checked loop has a single predicate and
+a conditional. Only the positive arm evaluates BODY, returning its ordinary
+loop-projectable type even when its value is false. The negative arm continues
+with constant state. Exhaustion fails. The reader checks the success body
+digest, lexical inputs, result and transfers, including inside helpers.
+
+A version 2 `parallel` branch can contain
+`(every (CTX SOURCE) :interval DURATION :max N VISIT)`. SOURCE is a distinct
+non-timer sibling. A visit can sequence direct Agent calls with
+`:context CTX` and end in a String checker turn or `(steer SOURCE TEXT)`.
+The text is a literal or the last checked String result. Steering requires
+a direct provider or Agent source and binds its exact site. Compound
+sources permit observation. The visit returns String locally. The pure join
+sees `List[std/timing/VisitOutcome]`, carrying ordinal, slot and the checked
+outcome union. The reader verifies sibling identity, monitor ownership and
+the visit and action sites. The context is confined to the visit's monitor
+arguments. Slash commands require separate admission.
+
+Both forms require positive literal integer caps and positive literal
+durations in `ms`, `s`, `m` or `h` within signed 64-bit milliseconds.
+Timing roles require dedicated Agents and inline checked prompts without
+document reads or output slots. Snapshot, deadline, visit and action sites
+are control metadata. The effect table continues to list actual performs.

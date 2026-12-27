@@ -341,6 +341,8 @@ class _Bound:
 
 
 def _loop_bound(b: _Bound, node: dict) -> int:
+    if "guard" in node:
+        return _live_bound(b, node)
     budget = _literal_count(node["budget"], node)
     exhausted = b.ast(node["exhausted"]) if node.get("exhausted") is not None else 0
     return b.value(node["init"]) + budget * b.ast(node["body"]) + exhausted
@@ -488,7 +490,7 @@ def is_command_step(node: Mapping[str, Any]) -> int:
 
 def _unsupported(node: Mapping[str, Any]) -> str | None:
     """Why the card cannot describe this node, or None."""
-    if node.get("k") == "lead-scope" or node.get("k") == "par-group" and node.get("version") == 2:
+    if "guard" in node or node.get("k") == "lead-scope" or node.get("k") == "par-group" and node.get("version") == 2:
         return "scoped live interaction is unavailable in plan cards"
     if node.get("k") == "par-map":
         return "a parallel `list/map-effect` is not allowed in a plan; drop `:parallel` and `:workspace`"

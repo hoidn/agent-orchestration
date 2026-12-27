@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .memo_reducer import JournalEntry
+    from .timing import DeadlineSite
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +103,10 @@ class SiteAuthority:
     managed: frozenset[str] = frozenset()
     scope_allocations: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
+    timing_sites: Mapping[str, DeadlineSite] = field(default_factory=dict)
+
     def __post_init__(self) -> None:
+        object.__setattr__(self, "timing_sites", MappingProxyType(dict(self.timing_sites)))
         object.__setattr__(self, "scope_origins", MappingProxyType(dict(self.scope_origins)))
         object.__setattr__(self, "scope_allocations", MappingProxyType(dict(self.scope_allocations)))
 

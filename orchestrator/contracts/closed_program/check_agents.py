@@ -25,8 +25,8 @@ AGENT_DESCRIPTOR = {"kind": "primitive", "name": "Agent"}
 _STRING = {"kind": "primitive", "name": "String"}
 _AGENT_KEYS = {"k", "class", "result", "repeat", "site", "@", "provider", "policy"}
 _TURN_KEYS = {"k", "class", "result", "repeat", "site", "@", "agent", "origins",
-              "prompt", "inputs", "dependencies", "policy", "contract", "observation", "expose"}
-_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "observation", "expose"}
+              "prompt", "inputs", "dependencies", "policy", "contract", "observation", "expose", "show", "timing_role", "timer_site"}
+_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "observation", "expose", "show", "timing_role", "timer_site"}
 
 
 def check_agent_target(checker, descriptor, node=None) -> None:
@@ -214,6 +214,9 @@ def check_agent_origins(checker, node) -> list[str]:
 def _check_agent_turn(checker, node, env, walk) -> None:
     if set(node) - _TURN_KEYS or not _TURN_REQUIRED <= set(node):
         checker.fail("effect_shape", "agent turn has missing or class-inappropriate fields", node)
+    if {"timing_role", "show", "timer_site"} & node.keys():
+        if id(node) not in vars(checker).get("_timing_turns", ()):
+            checker.fail("timing_role", "turn lacks a checked timing owner", node)
     active = vars(checker).get("_observation_turn")
     if "observation" in node and (active is not node or node["observation"] != vars(checker).get("_observation_reference")):
         checker.fail("observer_context", "observation is not owned by this direct reviewer turn", node)
@@ -223,7 +226,7 @@ def _check_agent_turn(checker, node, env, walk) -> None:
     if isinstance(node["prompt"], Mapping) and "slash_command" in node["prompt"]:
         checker.fail("effect_shape", "agent turns cannot use a provider slash command", node)
     check_agent_operand(checker, node, env, origins, walk)
-    provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins", "observation"}}
+    provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins", "observation", "show", "timing_role", "timer_site"}}
     checker._check_effect_node({**provider_view, "class": "provider", "provider": origins[0]}, env, **walk)
 
 

@@ -215,6 +215,8 @@ def _normalize_body(body: WccBody) -> WccBody:
         return _wrap_pending_lets(prefix, replace(body, source=source,
             workspace_body=_normalize_body(body.workspace_body), body=_normalize_body(body.body)))
     if isinstance(body, WccRecJoin):
+        from .analysis import check_guard_placement
+        check_guard_placement(body)
         pending: list[_PendingLet] = []
         budget_prefix, budget = _normalize_value(body.budget)
         pending.extend(budget_prefix)
@@ -238,6 +240,7 @@ def _normalize_body(body: WccBody) -> WccBody:
             body=_normalize_body(body.body),
             exhaustion=_normalize_body(body.exhaustion) if body.exhaustion is not None else None,
         )
+        check_guard_placement(rec_join)
         return _wrap_pending_lets(tuple(pending), rec_join)
     if isinstance(body, WccLoopContinue):
         pending: list[_PendingLet] = []

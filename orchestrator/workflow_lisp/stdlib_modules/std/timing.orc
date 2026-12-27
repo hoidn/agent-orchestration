@@ -1,0 +1,15 @@
+(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule std/timing)
+  (export when-ready ready-condition VisitOutcome VisitResult)
+  (defprompt ready-condition (:fills (text :text)) -> Bool "{text}")
+  (defmacro when-ready (condition body)
+    (__when-ready__ condition body))
+  (defunion VisitResult
+    (COMPLETED (text String))
+    (ACKNOWLEDGED)
+    (EXPIRED)
+    (FAILED (code String))
+    (CANCELLED))
+  (defrecord VisitOutcome (ordinal Int) (slot Int) (outcome VisitResult)))

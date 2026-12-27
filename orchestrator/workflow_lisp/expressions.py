@@ -74,6 +74,7 @@ if TYPE_CHECKING:
 
 
 _PRIVATE_EXPANSION_FORM_OWNERS = {
+    "__when-ready__": ("std/timing.orc",),
     "__with-phase__": ("std/phase.orc",),
     "__generated-relpath-seed__": ("std/phase.orc",),
 }
@@ -935,12 +936,36 @@ class LeadScopeExpr:
 
 
 @dataclass(frozen=True)
+class WhenReadyExpr:
+    predicate: "ExprNode"
+    show: tuple["ExprNode", ...]
+    body: "ExprNode"
+    every_ms: int
+    max_checks: int
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+    result_type_ref: "TypeRef | None" = None
+
+
+@dataclass(frozen=True)
+class TimerSpec:
+    source: str
+    context: str
+    interval_ms: int
+    max_visits: int
+    action: str
+
+
+@dataclass(frozen=True)
 class NamedBranch:
     name: str
     workspace: "ExprNode | None"
     body: "ExprNode"
     result_type_ref: "TypeRef | None" = None
     binding_identity: "BindingIdentity | None" = None
+    timer: TimerSpec | None = field(
+        default=None, metadata={"json_omit_if_none": True, "semantic_identity_omit_if_none": True})
 
 
 @dataclass(frozen=True)
@@ -1032,6 +1057,8 @@ class ProviderResultExpr:
         default=None,
         metadata={"json_omit_if_none": True},
     )
+    timing_role: str | None = field(
+        default=None, metadata={"json_omit_if_none": True, "semantic_identity_omit_if_none": True})
     observation_source: str | None = field(default=None, metadata={"json_omit_if_none": True})
     expose: bool | None = field(default=None, metadata={"json_omit_if_none": True})
     agent_origins: tuple[str, ...] | None = field(default=None, metadata={"json_omit_if_none": True})
@@ -1221,6 +1248,7 @@ class LoopRecurExpr:
 
 ExprNode = (
     ObserverExpr
+    | WhenReadyExpr
     | LeadScopeExpr
     | NamedParallelExpr
     | ExposeExpr
@@ -1957,6 +1985,7 @@ def _elaboration_route_handlers() -> dict[str, _ElaborationRouteHandler]:
 
     return {
         "live": elaborate_live,
+        "when_ready": elaborate_live,
         "observer": elaborate_live,
         "record": _elaborate_record,
         "pure_op": _elaborate_pure_op,

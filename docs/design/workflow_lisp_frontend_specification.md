@@ -802,6 +802,7 @@ entry here or in a heading.
 | `review-revise-loop` | The library review and revise loop (`std/phase`) | [§27](#27-review-revise-loop) |
 | `with-phase` | The phase scope; only through `(import std/phase)` | [§21](#21-phase-context) |
 | `phase-target` | A phase-owned output path; only inside `with-phase` | [§6](#target-239-source-admission) |
+| `__when-ready__` | Private expansion form of `std/timing` for guarded work | [Timing](../../specs/dsl.md#checked-timing-forms-target-240) |
 | `__with-phase__` | Private expansion form of `std/phase`; refused when written by hand | [§6](#target-239-source-admission) |
 | `__generated-relpath-seed__` | Private expansion form of the library; refused when written by hand | [§6](#target-239-source-admission) |
 
@@ -977,10 +978,11 @@ a residual bare compatibility head is refused instead of entering the old
 literal-name elaborator. The registry/editor projection must not advertise
 that compatibility fallback as a public form.
 
-`__with-phase__` and `__generated-relpath-seed__` are private expansion forms.
+`__with-phase__`, `__generated-relpath-seed__` and `__when-ready__` are private expansion forms.
 After macro expansion, their head must carry an `introduced_by_expansion_id`
 matching the actual template `ExpansionFrame` from the packaged builtin owner:
-`std/phase.orc` for either form, or `std/drain.orc` for the seed. Validate the
+`std/phase.orc` for phase forms, `std/drain.orc` for the seed or `std/timing.orc`
+for `when-ready`. Validate the
 resolved builtin definition file under the compiler's builtin stdlib root,
 not merely a module name, macro name or nonempty expansion stack. User macros
 that synthesize a private head and caller-supplied private syntax spliced into
