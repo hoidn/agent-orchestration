@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from base64 import b64decode
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -12,7 +13,7 @@ from orchestrator.workflow.evaluated.memo import MemoError, reduce_memo, _encode
 from orchestrator.workflow_lisp.command_boundaries import ExternalToolBinding
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.test_live_pi import captures, install_live_pi
-from tests.test_workflow_evaluated_command_lifecycle import _publish
+from tests.test_workflow_evaluated_command_lifecycle import _publish as _publish_lifecycle
 from tests.workflow_lisp_closed_program_helpers import build
 
 
@@ -87,10 +88,15 @@ def install(root, monkeypatch, decisions):
     return boundaries
 
 
+def _publish(root, program, *, inputs, run_id=None):
+    # Resume checks unfinished attempts across workspaces by run ID and effect identity.
+    return _publish_lifecycle(root, program, inputs=inputs, run_id=run_id or f"timing-{uuid4().hex}")
+
+
 def call(root, authority, inputs, resume=False, provider_slots=1, **options):
     errors = []
     execute = runtime.execute_pure_resume if resume else runtime.execute_pure_run
-    result = execute(authority, inputs, run_id="run-1", workspace=root, on_error=errors.append,
+    result = execute(authority, inputs, run_id=authority.header["run_id"], workspace=root, on_error=errors.append,
                      provider_slots=provider_slots, public_live=True, **options)
     return result, errors
 
@@ -233,7 +239,7 @@ def _records(rows, kind):
 
 def _replay(authority, rows):
     data = b"".join(_encode_record(row) for row in rows)
-    return reduce_memo(data, machine.site_classes(authority.program), run="run-1", authority=authority)
+    return reduce_memo(data, machine.site_classes(authority.program), run=authority.header["run_id"], authority=authority)
 
 
 def _forged(root, authority, rows, scenario):

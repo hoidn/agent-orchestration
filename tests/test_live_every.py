@@ -2,14 +2,14 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from orchestrator.workflow.evaluated import timing
 from tests.test_live_codex import install_live_codex, requests
 from tests.test_live_pi import captures, install_live_pi
-from tests.test_workflow_evaluated_command_lifecycle import _publish
-from tests.workflow_evaluated_timing_helpers import call, exercise
+from tests.workflow_evaluated_timing_helpers import _publish, call, exercise
 from tests.workflow_lisp_closed_program_helpers import build
 
 
@@ -136,7 +136,7 @@ def skill_modes(root, patch):
 
     action = f'(steer work {SKILL} "focus")'
     with _publish(steer, program(steer, action=action, cap=1), inputs={}) as authority:
-        result = runtime.execute_pure_run(replace(authority, observer=advance), {}, run_id="run-1",
+        result = runtime.execute_pure_run(replace(authority, observer=advance), {}, run_id=authority.header["run_id"],
                                           workspace=steer, provider_slots=2)
         assert result[0] == 0
         rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
@@ -160,7 +160,7 @@ def skill_modes(root, patch):
     wrong_start.mkdir()
     skill_file(wrong_start)
     with _publish(wrong_start, program(wrong_start, action=CHECKER, monitor="author", cap=1), inputs={}) as authority:
-        result_wrong = runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=wrong_start, provider_slots=2)
+        result_wrong = runtime.execute_pure_run(authority, {}, run_id=authority.header["run_id"], workspace=wrong_start, provider_slots=2)
         assert result_wrong[0]
     injection = root / "injection"
     injection.mkdir()
@@ -533,7 +533,8 @@ def test_forged_visit(tmp_path, monkeypatch):
     first = _records(rows, "timing_visit_started")[0]
     first["target"]["attempt"] += 1
     first["digest"] = canonical_sha256([opened, {k: v for k, v in first.items() if k != "digest"}])
-    with _publish(tmp_path / "copy", program(tmp_path / "copy", action='(steer work "focus")'), inputs={}) as authority:
+    copy = tmp_path / "copy"
+    with _publish(copy, program(copy, action='(steer work "focus")'), inputs={}, run_id=opened["run"]) as authority:
         with pytest.raises(MemoError, match="exact open target"):
             _replay(authority, rows)
 
@@ -545,7 +546,9 @@ def test_forged_outcome_and_origin(tmp_path, monkeypatch):
 
     action = '(steer work "plain")'
     _, rows = run(tmp_path, monkeypatch, action=action, plan={"steers": 2})
-    with _publish(tmp_path / "copy", program(tmp_path / "copy", action=action), inputs={}) as authority:
+    copy = tmp_path / "copy"
+    opened, = _records(rows, "timing_timer_opened")
+    with _publish(copy, program(copy, action=action), inputs={}, run_id=opened["run"]) as authority:
         altered = deepcopy(rows)
         _records(altered, "timing_visit_settled")[0]["outcome"] = {"variant": "EXPIRED"}
         with pytest.raises(MemoError, match="outcome lacks matching action"):
@@ -582,7 +585,9 @@ def test_monitor_commit_evidence(tmp_path, monkeypatch, changed):
         _records(rows, "timing_visit_ready")[0]["text"] = commit["value"]
         _records(rows, "timing_visit_settled")[0]["outcome"]["text"] = commit["value"]
         _records(rows, "terminal")[0]["value"][0]["outcome"]["text"] = commit["value"]
-    with _publish(tmp_path / "copy", program(tmp_path / "copy"), inputs={}) as authority:
+    copy = tmp_path / "copy"
+    opened, = _records(rows, "timing_timer_opened")
+    with _publish(copy, program(copy), inputs={}, run_id=opened["run"]) as authority:
         with pytest.raises(MemoError, match="timing terminal"):
             _replay(authority, rows)
 
@@ -691,6 +696,118 @@ def test_recovery_after_commit(tmp_path, monkeypatch):
         assert len(_records(rows, "timing_timer_opened")) == len(_records(rows, "timing_timer_closed")) == 1
         assert len(_records(rows, "timing_visit_started")) == 1
         assert result[1][0]["outcome"]["variant"] == "COMPLETED"
+
+
+
+
+@pytest.mark.parametrize("source", [
+    None,
+    "(actor (job))",
+    '(let* ((actor (agent author :model "gpt-6-luna" :effort "low")) (value (actor (job)))) value)',
+], ids=["provider-result", "agent", "compound-agent"])
+def test_slot_freezes_bounded_public_codex_progress(tmp_path, monkeypatch, source):
+    from orchestrator.workflow.evaluated.parallel import ParallelCoordinator
+    from tests.workflow_evaluated_timing_helpers import _records
+
+    install(tmp_path, monkeypatch, pause=True, progress=True)
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+    original = ParallelCoordinator._progress
+
+    def progress(writer, token, identity, attempt, kind, text):
+        nonlocal now
+        original(writer, token, identity, attempt, kind, text)
+        if kind == "progress" and text == "public progress marker":
+            now = 1100
+
+    def release(row):
+        if row["record"] == "timing_visit_settled":
+            (tmp_path / "release").touch()
+
+    monkeypatch.setattr(ParallelCoordinator, "_progress", progress)
+    if source == "(actor (job))":
+        authored = script(source=source, cap=1).replace(
+            "(let* ((reviewer", '(let* ((actor (agent author :model "gpt-6-luna" :effort "low")) (reviewer')
+        checked = build(tmp_path, authored, providers={"author": "codex", "pi": "pi"})
+    else:
+        checked = program(tmp_path, source=source, cap=1)
+    with _publish(tmp_path, checked, inputs={}) as authority:
+        result, errors = call(tmp_path, replace(authority, observer=release), {}, provider_slots=2)
+        assert errors == [] and result == (0, [{"ordinal": 1, "slot": 1, "outcome": {
+            "variant": "COMPLETED", "text": "check"}}]), (result, errors)
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        visit, = _records(rows, "timing_visit_started")
+        frozen = json.loads(visit["observation"])
+        evidence = [(event["kind"], event["text"]) for event in frozen["events"] if event["text"]]
+        assert evidence == [("tool", "command_execution"), ("progress", "public progress marker")]
+        assert frozen["omitted"] == 1 and frozen["final"] is False
+        capture, = captures(tmp_path)
+        native = [json.loads(line) for line in Path(capture["path"]).read_text().splitlines()]
+        user, = [row["message"] for row in native if row.get("message", {}).get("role") == "user"]
+        assert visit["observation"] in user["content"][0]["text"]
+        assert call(tmp_path, authority, {}, resume=True, provider_slots=2) == (result, [])
+
+
+def test_closure_before_second_monitor_preparation_is_local(tmp_path, monkeypatch):
+    from threading import Event
+    from orchestrator.workflow.evaluated.parallel import _Worker
+    from tests.workflow_evaluated_timing_helpers import _records
+
+    install(tmp_path, monkeypatch, pause=True)
+    for folder in ("work", "other"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / ".orc-live-codex.json").rename(tmp_path / "work/.orc-live-codex.json")
+    (tmp_path / "other/.orc-live-codex.json").write_text('{"wait_for": "go", "result": "saved"}')
+    now = 1000
+    monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
+    closed = Event()
+    perform = _Worker.__call__
+    monitors = []
+
+    def prepare(worker, node, operands, identity, *args, **kwargs):
+        if node.get("timing_role") == "monitor":
+            monitors.append(identity)
+            if len(monitors) == 2:
+                (tmp_path / "work/release").touch()
+                assert closed.wait(5)
+        return perform(worker, node, operands, identity, *args, **kwargs)
+
+    def advance(row):
+        nonlocal now
+        if row["record"] == "live_turn_bound" and "branch:work" in row["turn"]["activation"]:
+            now += 100
+        if row["record"] == "timing_timer_closed":
+            closed.set()
+        if row["record"] == "timing_visit_settled":
+            (tmp_path / "other/go").touch()
+
+    monkeypatch.setattr(_Worker, "__call__", prepare)
+    action = '(let* ((value (reviewer (focus) :context ctx))) (reviewer (focus) :context ctx))'
+    source = script(action=action, cap=1).replace(
+        '(work (provider-result', '(work :workspace "work" (provider-result').replace(
+        '12))) passes', '12)) (other :workspace "other" (expose (provider-result author :prompt (job) '
+        ':model "gpt-6-luna" :effort "low" :timeout-sec 12)))) passes')
+    checked = build(tmp_path, source, providers={"author": "codex", "pi": "pi"})
+    with _publish(tmp_path, checked, inputs={}) as authority:
+        result, errors = call(tmp_path, replace(authority, observer=advance), {}, provider_slots=3)
+        assert errors == [] and result == (0, [{"ordinal": 1, "slot": 1, "outcome": {"variant": "CANCELLED"}}])
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        commits = _records(rows, "committed")
+        assert any("branch:other" in row["identity"] and row["value"] == "saved" for row in commits)
+        assert len(captures(tmp_path)) == 1
+        assert call(tmp_path, authority, {}, resume=True, provider_slots=3) == (result, [])
+
+
+def test_checker_only_dry_run_reports_codex_without_pi(tmp_path, monkeypatch):
+    from orchestrator.cli.commands import evaluated
+
+    checked = program(tmp_path, action=CHECKER, monitor="author")
+    lines = []
+    monkeypatch.setattr(evaluated, "say", lines.append)
+    evaluated._describe_dry_run_access(checked)
+    timing_access = " ".join(line.lower() for line in lines if line.startswith("[timing]"))
+    assert "codex" in timing_access and "checker" in timing_access
+    assert " pi" not in timing_access and "steering" not in timing_access
 
 
 def test_closure_during_review(tmp_path, monkeypatch):

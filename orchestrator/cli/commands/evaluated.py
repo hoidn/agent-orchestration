@@ -519,7 +519,8 @@ def _describe_dry_run_access(program) -> None:
                 f"{prefix} / {timer['action_site']} | at most {timer['max_visits']} visits per activation, "
                 f"every {timer['interval_ms']} ms")
     if timing:
-        say("[timing] Guards and monitor turns require restricted Pi. Steering requires managed Codex. Physical retries are separate.")
+        _describe_timing_profiles(sites, timing)
+        say("[timing] Physical retries are separate.")
     providers = {node['provider'] for node in sites if node['class'] in {'provider', 'provider_phased'}}
     providers.update(name for node in sites if node['class'] == 'agent_turn' for name in node['origins'])
     if providers:
@@ -527,6 +528,16 @@ def _describe_dry_run_access(program) -> None:
             ", ".join(repr(name) for name in sorted(providers)))
     if any(node['class'] == 'command' for node in sites):
         say("[command_dry_run_access] Ordinary commands retain host access.")
+
+
+def _describe_timing_profiles(sites, timing) -> None:
+    turns = [node for node in sites if node.get("timing_role") in {"predicate", "monitor"}]
+    if any("slash_command" not in node["prompt"] for node in turns):
+        say("[timing] Guard predicates and prompt monitors require restricted Pi.")
+    if any("slash_command" in node["prompt"] for node in turns):
+        say("[timing] Native checker turns require restricted Codex.")
+    if any(node.get("timer", {}).get("action") == "steer" for node, _ in timing.values()):
+        say("[timing] Steering requires managed Codex.")
 
 
 def _notice_earlier_run(reporter, args, state_manager, workflow_file, resume_request, program_digest) -> None:

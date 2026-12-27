@@ -61,12 +61,12 @@ def _program(
 
 
 @contextmanager
-def _publish(root: Path, program, *, inputs=None, run_ref_root=None, run_root=None):
-    run_root = run_root or root / ".state" / "runs" / "run-1"
+def _publish(root: Path, program, *, inputs=None, run_ref_root=None, run_root=None, run_id="run-1"):
+    run_root = run_root or root / ".state" / "runs" / run_id
     with publish_run_authority(
         run_root,
         program,
-        run_id="run-1",
+        run_id=run_id,
         workflow_file="lifecycle.orc",
         workflow_checksum="sha256:" + hashlib.sha256(b"lifecycle source").hexdigest(),
         resume_request={"source_roots": [], "entry_workflow": None,

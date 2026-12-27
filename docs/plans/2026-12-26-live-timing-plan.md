@@ -263,7 +263,7 @@ def test_retry_during_review(tmp_path):
 
 **Interfaces** — Tasks 1–4 ship plain actions independently. Extend `Steer` and checker turns with the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands), keeping the static token separate from the optional `String` argument.
 
-- [ ] Exercise stand-ins supporting just one live action and an unsafe multiline transport.
+- [x] Exercise stand-ins supporting just one live action and an unsafe multiline transport.
 
 ```python
 def test_skill_modes(tmp_path):
@@ -273,8 +273,12 @@ def test_skill_modes(tmp_path):
     assert t["wrong_mode_sends"] == t["injection_sends"] == 0
 ```
 
-- [ ] Run `pytest -q tests/test_live_every.py -k skill`. Expect missing skill support.
-- [ ] Keep token and data separate. Enforce read-only monitor and checker profiles. Check native start and steer independently at preflight and dispatch. Require the [L5 Tasks 1–2](2026-12-26-live-results-plan.md#task-2-recover-one-native-append) correlation and terminal proofs for starts and exact-turn acknowledgement for steering. Reject injection, ambiguous transports, headless-only support and simulated keystrokes.
-- [ ] Follow the [installed protocol results](2026-12-26-live-provider-compatibility.md#installed-codex-01800-result). For a read-only checker, exercise a Codex skill start using a unique enabled skill with no tool dependencies, registered explicitly in a confined directory. Keep the static skill and the argument separate up to the adapter. Test a substituted skill, unsafe argument, missing receipt, new key after restart and offline replay. A native mention alone may arrive without the skill body. Require positive evidence before enabling that mode. Codex 0.180.0 failed both steer variants. Keep that action closed on Codex, including when native skill start is available. Demonstrate separate capability gates with stand-ins. Leave installed checks to the coordinator and the compatibility ledger.
-- [ ] Repeat the complete module and expect PASS.
-- [ ] Commit with `git commit -m "feat(providers): gate live skill starts and steers independently"`.
+- [x] Run `pytest -q tests/test_live_every.py -k skill`. Expect missing skill support.
+- [x] Keep token and data separate. Enforce read-only monitor and checker profiles. Check native start and steer independently at preflight and dispatch. Require the [L5 Tasks 1–2](2026-12-26-live-results-plan.md#task-2-recover-one-native-append) correlation and terminal proofs for starts and exact-turn acknowledgement for steering. Reject injection, ambiguous transports, headless-only support and simulated keystrokes.
+- [x] Follow the [installed protocol results](2026-12-26-live-provider-compatibility.md#installed-codex-01800-result). For a read-only checker, exercise a Codex skill start using a unique enabled skill with no tool dependencies, registered explicitly in a confined directory. Keep the static skill and the argument separate up to the adapter. Test a substituted skill, unsafe argument, missing receipt, new key after restart and offline replay. A native mention alone may arrive without the skill body. Require positive evidence before enabling that mode. Codex 0.180.0 failed both steer variants. Keep that action closed on Codex, including when native skill start is available. Demonstrate separate capability gates with stand-ins. Leave installed checks to the coordinator and the compatibility ledger.
+- [x] Repeat the complete module and expect PASS.
+- [x] Commit with `git commit -m "feat(providers): gate live skill starts and steers independently"`.
+
+**Evidence** — `2e61c98d1` added separate native start and steer checks through the managed executor and bridge. The ordinary provider adapter remains on the headless path. 52 periodic tests passed. Two 764-case integration runs each failed once. The pending-turn case refused the writer lock and the other failure involved a live answer. Both passed on serial rerun. The coordinator reproduced a global lock-list omission independently and tracks its correction with the writer.
+
+Independent review found the checker-only profile could label a lead or ordinary turn and a lost receipt and prompt could turn an actual completion into a preparation failure. `b6dce4c96` fixes both. Nine direct regressions and 343 integration tests passed. Coordinator checks confirmed that recovery retained the pending journal and sent nothing, and that direct and helper lead substitutions both refused. A crash after directory creation and before receipt publication now needs investigation. The reviewer approved. The [guide](../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument) passed with a quick draft, two focus choices from a Pi reviewer, a fixed argument and no argument on stand-ins. Replay added no calls. At `2a03e37dc` two [installed Codex checker turns](2026-12-26-live-provider-compatibility.md#periodic-checker-through-the-public-cli) produced the body-only result and preserved native and journal bytes across replay. Native skill steering remains unavailable. All three CI differential sets matched `7b13da4f4`, as did the 204 timing cases.

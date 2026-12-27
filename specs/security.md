@@ -681,6 +681,10 @@ device and inode. No socket file or token is published. Each side verifies
 the other's effective UID with `SO_PEERCRED`. The client additionally
 checks the server PID against the exclusive flock on that run's
 `run.lock` in `/proc/locks` and verifies a fresh echoed challenge.
+If a concurrent lock-table read omits the held row, it scans a bounded set of
+the peer's `/proc/PID/fdinfo` records for that exact exclusive flock, then
+revalidates the lock-file and run-directory bindings. It fails closed when
+neither source proves the exact owner.
 The writer rechecks its own lock and directory binding at dequeue.
 Loss of those checks disables the action. A process under the same UID
 can impersonate an operator. The trusted host, including its local

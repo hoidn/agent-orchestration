@@ -217,7 +217,7 @@ cannot replace an adapter receipt.
 | Memo committed; settlement incomplete | Reconcile/settle from committed proof, with no native append and no comparison of an old turn to the current head |
 | Committed and settled | Reuse result, even if the native session is unavailable |
 | Before a new turn, session missing/advanced elsewhere/configuration incompatible | Refuse `agent_session_unavailable`, `agent_session_diverged` or `agent_policy_mismatch`; never silently create/import another conversation |
-| Operator deletes an attempt directory after launch | Tampering, outside supported crash recovery: missing directory is classified as never created; a first turn may redispatch without an abandonment record, while later turns are backstopped by the native-head check |
+| Operator deletes an attempt directory after launch | Deletion is outside supported crash recovery. A recorded live binding blocks redispatch. Without one, the missing directory looks like an interruption before creation. A first turn may redispatch without an abandonment record. A later turn still requires an unchanged native head. |
 
 A failed/timed-out transport may have advanced. Quiesce it through existing cleanup before
 reconciliation or append; inability to prove it stopped is `agent_turn_unresolved`. Receipt

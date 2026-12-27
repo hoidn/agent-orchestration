@@ -218,7 +218,11 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
             input_parts={**provider.input_parts, "prompt": "sha256:" + sha256(digested.encode("utf-8")).hexdigest(),
                          "observation": "sha256:" + sha256(observation).hexdigest(),
                          "observation_prompt": "sha256:" + sha256(prompt.encode("utf-8")).hexdigest()})
-    provider = replace(provider, policy=turn_policy(agent.policy, provider.policy))
+    policy = turn_policy(agent.policy, provider.policy)
+    if node.get("timing_role") in {"predicate", "monitor"}:
+        from .observer import DEFAULT_TIMEOUT_SEC
+        policy["timeout_sec"] = min(policy.get("timeout_sec", DEFAULT_TIMEOUT_SEC), DEFAULT_TIMEOUT_SEC)
+    provider = replace(provider, policy=policy)
     predecessor = predecessor_commit(snapshot, agent.identity, before_offset=committed_offset)
     if predecessor is not None and "live_skill" in provider.input_parts:
         if provider.input_parts["live_skill"] != predecessor.data["input_parts"].get("live_skill"):

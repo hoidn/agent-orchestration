@@ -13,6 +13,7 @@ from orchestrator.contracts.closed_program.sites import _ast_nodes
 from orchestrator.contracts.closed_program.check_live import LiveReach, is_live_control
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers.types import RestrictedProfile
 
 from . import effect_execution, effect_inputs, periodic, retry, run_ref, timing
 from .attempts import attempt_paths
@@ -539,7 +540,7 @@ class ParallelCoordinator:
         from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
         self._owned_identity(token, node, identity)
-        if type(self.adapter) is not IntegratedManagedAdapter or kwargs.get('lead_route'):
+        if type(self.adapter) is not IntegratedManagedAdapter:
             raise effect_inputs._PreflightRefusal('live_profile_unsupported', 'guard needs its exclusive Pi adapter')
         snapshot = self._snapshot()
         checked = self.context['site_classes'].authority
@@ -1178,7 +1179,7 @@ class ParallelCoordinator:
             raise MemoError('parallel_provider_boundary', 'phased provider cannot execute inside a parallel item')
         item = self._owned_identity(token, node, identity)
         if token in self.timers and self.timers[token].closing:
-            raise _Parked()
+            raise periodic.SourceClosed()
         if identity in self.active:
             raise MemoError('memo_inconsistent', 'parallel identity is already active')
         context = self._effect_context(node, identity, owner, reader, item, kwargs,
@@ -1218,14 +1219,20 @@ class ParallelCoordinator:
                     ('progress', (token, identity, attempt.ordinal, kind, text), None)))
         self.active[identity] = token
         self.observer_started(token, attempt)
-        for timer in self._observing(identity):
-            timer.state.started(identity, attempt.ordinal)
-            attempt = replace(attempt, on_progress=lambda kind, text: self.queue.put(
-                ('progress', (token, identity, attempt.ordinal, kind, text), None)))
+        attempt = self._observe_periodic_source(token, attempt)
         attempt, lifecycle = self._dispatch_context(token, attempt, context)
         if self.managed and self._uses_slot(node['class']) and token not in self.timers:
             self.provider_slots.add(identity)
         return attempt, lifecycle
+
+    def _observe_periodic_source(self, token, attempt):
+        timers = tuple(self._observing(attempt.identity))
+        for timer in timers:
+            timer.state.started(attempt.identity, attempt.ordinal)
+        if timers and getattr(attempt.resolved, 'restricted_profile', None) in (None, RestrictedProfile.CODEX_MANAGED_V1):
+            return replace(attempt, on_progress=lambda kind, text: self.queue.put(
+                ('progress', (token, attempt.identity, attempt.ordinal, kind, text), None)))
+        return attempt
 
     def _dispatch_context(self, token, attempt, context):
         if 'reserve_live' in context:

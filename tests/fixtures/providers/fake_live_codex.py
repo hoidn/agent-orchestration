@@ -157,6 +157,15 @@ class AppServer:
         for index, method in enumerate(self.plan.get("requests", []), start=1):
             self.ask(index, method)
 
+    def progress(self):
+        self.notice("item/completed", item={"type": "reasoning", "id": str(uuid4()),
+                                             "summary": ["private reasoning marker"]})
+        self.notice("item/started", item={"type": "commandExecution", "id": str(uuid4()),
+                                           "command": "private command marker", "status": "inProgress"})
+        for text in ("x" * 9000, "public progress marker"):
+            self.notice("item/completed", item={"type": "agentMessage", "id": str(uuid4()),
+                                                 "text": text, "phase": "commentary"})
+
     def ask(self, request_id, method):
         call = f"call-{request_id}" if not self.resumed else f"{self.turn}:call-{request_id}"
         args = self.plan.get("arguments", QUESTION)
@@ -296,6 +305,8 @@ def main():
         server.open()
         server.start()
         if not server.checker:
+            if plan.get("progress"):
+                server.progress()
             pause(plan)
         while server.pending or server.steers < plan.get("steers", 0):
             message = read()
