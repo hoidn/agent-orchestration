@@ -722,7 +722,10 @@ def _pending_at_start(authority) -> frozenset[str] | None:
 def _memo_or_none(authority):
     """A read-only memo snapshot for recovery text, after the outcome is decided; None when it cannot be read."""
     try:
-        return read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
+        if authority.source_bundle is not None:
+            authority = load_run_authority(authority.run_root, run_files=authority.run_files)
+        return read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files,
+                         authority=authority)
     except Exception:
         return None
 

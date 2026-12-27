@@ -1255,8 +1255,9 @@ authority, memo, attempts or views, in this order:
 7. A fresh in-memory build from the recipe (source, ordered roots, entry and
    manifests resolved under the effective workspace; no build cache read or
    published): compile errors refuse. The run's current program is the header's, or the one named by the journal's last `rebased` record, the only records read here. `resume_program_changed` when the fresh digest differs and no plan token is given; the plan is then computed read-only and printed with the refusal, or the reason no plan can be shown. With `--accept-changes=TOKEN` the fresh program is the candidate of step 10; `resume_program_changed` when its entry, target, representation or bare interpreters do not fit the run; otherwise the plan is computed and its token compared at step 10.
-   For an editable run, verify the named source bundle and rebuild against
-   its exact bytes and recorded import choices. The source locators are
+   For an editable run, verify the source chain starting at the header and
+   following every complete `rebased` record. Rebuild the current bundle
+   from its exact bytes and recorded import choices. The source locators are
    logical, so removing or replacing the checkout files does not redirect
    the build or its prompt asset bases. The absolute workspace and build
    recipe must match the launch. Reopen the manifests and check their
@@ -2522,10 +2523,20 @@ bindings and uses, retained attempts and costs, checked permissions, and the
 next dispatch. Enter `confirm TOKEN` with the token shown in that preview
 within 60 seconds. The writer acknowledges the request and recomputes the proof.
 Use `refresh` to read its disposition or `cancel` while it is checking.
-A conflicting or stale proposal releases the hold
-with a diagnostic. The preview phase currently reports installation
-unavailable after successful confirmation and resumes the existing program.
-A source change becomes durable only through the separate installation path.
+A conflicting or stale proposal releases the hold with a diagnostic.
+
+Successful confirmation publishes an immutable source bundle and checked
+program, then appends one synchronized `rebased` record and publishes the
+derived view. `Edit applied` shows the source and program digests and the
+number of retained commits. The checkout stays as written. The writer
+replays the checked prefix from the root before dispatching future work.
+An idle lead retains its native session and predecessor. Refresh and select
+again to converse after a switch. Earlier turns remain inspectable.
+
+If the connection drops after publication, use `report` to see the program
+in force. An uncertain journal sync or a failure after the switch stops the
+writer with the existing change-in-force diagnostic before the next
+dispatch. `resume` uses the last complete switch and verifies its artifacts.
 
 These controls use the run writer's bounded owner socket. The trusted host
 operator and unrestricted host commands have the same OS-user access

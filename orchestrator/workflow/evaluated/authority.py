@@ -97,6 +97,7 @@ class RunAuthority:
     # current one. () for a run that never switched program.
     earlier: tuple[tuple[ClosedProgram, int], ...] = field(default=(), repr=False)
     source_bundle: SourceBundle | None = field(default=None, compare=False, repr=False)
+    source_lineage: tuple[tuple[int, str, str], ...] = field(default=(), repr=False)
 
     def program_at(self, offset: int) -> ClosedProgram:
         """The program in force when the journal row at `offset` was written."""
@@ -311,19 +312,18 @@ def verified_program(read_artifact: Callable[[str], bytes], digest: str, name: s
     return program
 
 
-def _lineage(header, first: ClosedProgram, memo_bytes, read_artifact):
+def _lineage(header, first: ClosedProgram, records, read_artifact):
     """(earlier programs with the offset of the record that ended each, current program) (C10).
 
     Each later program is the artifact its `rebased` record names, verified to that name, with command transport,
     only pinned bare interpreters, and parameters that bind the header's inputs in checked form. Without journal bytes (a child's captured authority) the first program is
     the current one, and a record there fails closed in the child's reductions.
     """
-    from .memo_reducer_lineage import lineage_digests, rebased_records
+    from .memo_reducer_lineage import lineage_digests
 
-    records = [] if memo_bytes is None else rebased_records(memo_bytes)
     if not records:
         return (), first
-    digests = lineage_digests(header["program_digest"], [digest for _offset, digest in records])
+    digests = lineage_digests(header["program_digest"], [entry.data["program_digest"] for entry in records])
     programs = [first, *(verified_program(read_artifact, digest) for digest in digests[1:])]
     for program in programs[1:]:
         if not _has_command_transport(program):
@@ -333,10 +333,12 @@ def _lineage(header, first: ClosedProgram, memo_bytes, read_artifact):
             _validated_bound_inputs(program, header["bound_inputs"])
         except (TypeError, ValueError) as exc:
             raise RunAuthorityError(f"a later program of the run cannot bind the run's inputs: {exc}") from exc
-    return tuple(zip(programs, (offset for offset, _digest in records))), programs[-1]
+    return tuple(zip(programs, (entry.offset for entry in records))), programs[-1]
 
 
 def _checked_authority_bytes(run_root, header, program_bytes, run_files=None, *, memo_bytes=None, read_artifact=None):
+    from .memo_reducer_lineage import rebased_entries
+
     try:
         program = ClosedProgram.from_artifact(
             program_bytes.decode("utf-8")
@@ -349,26 +351,43 @@ def _checked_authority_bytes(run_root, header, program_bytes, run_files=None, *,
         if canonical_sha256(bound_inputs) != header["input_digest"]:
             raise ValueError("input digest differs from the run header")
         _validate_header_metadata(run_root, header)
-        earlier, program = _lineage(header, program, memo_bytes, read_artifact)
-        source_bundle = _checked_source(header, read_artifact)
+        records = [] if memo_bytes is None else rebased_entries(memo_bytes)
+        source_bundle, source_lineage = _checked_source(header, records, read_artifact)
+        earlier, program = _lineage(header, program, records, read_artifact)
     except (OSError, UnicodeError, TypeError, ValueError) as exc:
         if isinstance(exc, RunAuthorityError) or getattr(exc, "code", None) == "memo_inconsistent":
             raise       # its own code and message (a lineage record or artifact), not wrapped again
         raise RunAuthorityError(f"invalid evaluated authority: {exc}") from exc
-    return RunAuthority(run_root, header, program, run_files, earlier=earlier, source_bundle=source_bundle)
+    return RunAuthority(run_root, header, program, run_files, earlier=earlier, source_bundle=source_bundle,
+                        source_lineage=source_lineage)
 
 
-def _checked_source(header, read_artifact):
+def _checked_source(header, records, read_artifact):
     if "source_revision" not in header:
-        return None
-    from .live_source import verified_source
+        if any("source_revision" in entry.data for entry in records):
+            raise RunAuthorityError("source switch requires an editable run")
+        return None, ()
+    from .live_source import check_source_transition, verified_source
 
     if read_artifact is None:
         raise RunAuthorityError("editable run requires its source bundle")
-    bundle = verified_source(read_artifact, header["source_revision"])
+    revision = header["source_revision"]
+    bundle = verified_source(read_artifact, revision)
+    bundle.check_program(header["program_digest"], legacy=True)
     if "sha256:" + hashlib.sha256(bundle.sources[bundle.entry]).hexdigest() != header["workflow_checksum"]:
         raise RunAuthorityError("pinned entry differs from the run header")
-    return bundle
+    lineage = []
+    for entry in records:
+        parent, current = entry.data.get("parent_source_revision"), entry.data.get("source_revision")
+        if parent != revision:
+            raise RunAuthorityError("source switch breaks the pinned source ancestry")
+        candidate = verified_source(read_artifact, current)
+        digest = entry.data["program_digest"]
+        candidate.check_program(digest, legacy=(current, digest) == (header["source_revision"], header["program_digest"]))
+        check_source_transition(bundle, candidate)
+        lineage.append((entry.offset, parent, current))
+        bundle, revision = candidate, current
+    return bundle, tuple(lineage)
 
 
 def load_run_authority_from_bytes(run_root: Path, *, header_bytes: bytes, program_bytes: bytes,
@@ -572,6 +591,8 @@ def publish_run_authority(
     run_root = Path(run_root)
     if ClosedProgram.from_artifact(program.artifact()).digest != program.digest:
         raise RunAuthorityError("program is not a stable checked artifact")
+    if source_bundle is not None:
+        source_bundle.check_program(program.digest)
     bound_inputs = _validated_bound_inputs(program, dict(bound_inputs))
     if not _has_command_transport(program):
         raise CommandTransportRequiredError(

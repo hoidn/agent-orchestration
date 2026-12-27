@@ -132,8 +132,8 @@ def proposal_lines(reply):
         return _final_lines(reply["preview"], reply["token"])
     if state == "draining":
         return ["Edit proposal · draining · " + (", ".join(reply["blockers"]) or "next outer admission")]
-    if state == "unavailable":
-        return ["Edit confirmation verified · installation unavailable"]
+    if state == "applied":
+        return [f"Edit applied · {reply['retained']} retained", f"Source {reply['revision']} · program {reply['program']}"]
     lines = ["Edit proposal · " + state]
     if "code" in reply:
         lines.append("Diagnostic " + reply["code"])
@@ -142,7 +142,11 @@ def proposal_lines(reply):
     if reply.get("detail"):
         lines.append(reply["detail"])
     lines.extend("Affected use " + key for key in reply.get("uses", ()))
-    if state in {"refused", "stale"}:
+    in_force = reply.get("change_in_force")
+    if in_force:
+        state = "may be" if in_force == "may" else "is"
+        lines.append(f"The accepted change {state} in force. Use report or resume to check the run.")
+    elif state in {"refused", "stale"}:
         lines.append("For a fresh execution, edit the workflow separately and launch a new run.")
     return lines
 

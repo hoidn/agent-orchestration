@@ -1,21 +1,23 @@
-"""Read-only full-prefix checks for editing an active run."""
+"""Full-prefix checks and writer-owned installation of an active run's source edit."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from hmac import compare_digest
 from itertools import zip_longest
 import os
+from queue import Empty
 from time import monotonic
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from orchestrator.contracts.closed_program.program import strip_node_provenance, strip_provenance
-from orchestrator.workflow_lisp.source_sites import EditOrigin
+from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from . import live_source
 from .agent_sessions import resolve_agent_reference
@@ -28,6 +30,7 @@ from .replay import MissingCommit, ReachedEffect, discover_prefix
 from .values import EvaluatedValue
 
 if TYPE_CHECKING:
+    from orchestrator.workflow_lisp.source_sites import EditOrigin
     from .live_control import _EditPeer
 
 
@@ -52,6 +55,21 @@ class Reuse:
     costs: tuple[tuple[str, float | None, str], ...]
     policy: bytes
     boundary: str | None
+
+
+@dataclass(frozen=True)
+class ReplayBoundary:
+    admission: tuple | None
+    open_scopes: tuple[str, ...]
+    bindings: Mapping[str, LeadBinding]
+    retained: frozenset[str]
+
+
+def replay_boundary(authority, snapshot):
+    trace = Trace(authority, snapshot)
+    discover_prefix(authority, snapshot, trace=trace)
+    retained = snapshot.active_commits.keys() | snapshot.deadlines.reserved.keys()
+    return ReplayBoundary(trace.admission, trace.open_scopes, trace.bindings, frozenset(retained))
 
 
 def require_reuse(plan: Plan) -> None:
@@ -110,14 +128,14 @@ class _Proof:
 class Hold:
     """One attached client's volatile proposal, advanced only by the run writer."""
 
-    def __init__(self, listener, *, install=None):
+    def __init__(self, listener):
         from .live_control import _run
 
         self.listener = listener
         self.coordinator = listener.coordinator
         self.writer = getattr(self.coordinator, "live", None)
         self.run_key = _run(listener.files)
-        self.install = install
+        self.retiring = False
         self.proposal = None
         self.finished = None
         self.job: Future | None = None
@@ -139,7 +157,7 @@ class Hold:
     def _finish(self, state, **details):
         proposal, self.proposal = self.proposal, None
         if proposal is not None:
-            if self.writer is not None:
+            if self.writer is not None and not self.retiring:
                 self.writer.edit_frozen = False
             self.finished = proposal.peer, dict(nonce=proposal.nonce, state=state, **details)
             proposal.peer.retired.set()
@@ -243,8 +261,12 @@ class Hold:
             self.coordinator._pump(lambda: released() or (self.job is not None and self.job.done()))
 
     def _start_proof(self, proposal):
-        self.job = self.pool.submit(self._build, proposal)
-        self.job.add_done_callback(lambda _job: self.coordinator.queue.put_nowait(("wake", (), None)))
+        self._schedule(self._build, proposal)
+
+    def _schedule(self, work, *args):
+        job = self.job = self.pool.submit(work, *args)
+        job.add_done_callback(lambda _job: self.coordinator.queue.put_nowait(("wake", (), None)))
+        return job
 
     def _build(self, proposal):
         from .live_control import _digest as wire_digest, _run
@@ -257,6 +279,8 @@ class Hold:
         with _inspection(authority.run_root, workspace, edits=True) as (capture, view):
             base = capture.authority.source_bundle
             if (not capture.active or capture.prefix.halted or _run(capture.files) != self.run_key
+                    or capture.authority.header != authority.header
+                    or capture.authority.source_lineage != authority.source_lineage
                     or base is None or base.revision != authority.source_bundle.revision
                     or view.revision != authority.program.digest):
                 raise PlanRefusal("live_edit_stale", "the checked writer or program changed")
@@ -285,9 +309,7 @@ class Hold:
             if proposal.proof is not None and proof.token != proposal.proof.token:
                 raise PlanRefusal("live_edit_stale", "the confirmation proof changed")
         except Exception as exc:
-            self._finish("refused", code=getattr(exc, "code", "live_edit_conflict"),
-                         detail=str(exc)[:4000], identity=(getattr(exc, "identity", None) or "")[:3000],
-                         uses=list(getattr(exc, "uses", ()))[:64])
+            self._refuse(exc)
             self._deliver_result(proposal)
             return
         if not self.pending():
@@ -317,16 +339,108 @@ class Hold:
         # Give the attached client one bounded exchange to read a definitive result before a terminal can win.
         deadline = wire_time() + _FRAME_TIMEOUT
         while not proposal.peer.disconnected() and wire_time() < deadline and self.coordinator.fatal is None:
-            self.coordinator._pump(proposal.peer.disconnected, limit=max(0, deadline - wire_time()))
+            timeout = max(0, deadline - wire_time())
+            if self.retiring:
+                # No scheduler or journal reads through the superseded authority.
+                try:
+                    kind, args, reply = self.coordinator.queue.get(timeout=timeout)
+                except Empty:
+                    break
+                if kind == "operator":
+                    reply.set_result(self.listener.handle(*args))
+            else:
+                self.coordinator._pump(proposal.peer.disconnected, limit=timeout)
 
     def _install(self, proposal, proof):
-        if self.install is None:
-            self._finish("unavailable", code="live_edit_installation_unavailable")
-            self._deliver_result(proposal)
+        from .rebase import accept_plan
+        from .runtime import RevisionChanged
+
+        coordinator, candidate = self.coordinator, proof.candidate
+        try:
+            authority = accept_plan(coordinator.authority, candidate.program, candidate.inputs, proof.plan.token,
+                workspace=coordinator.context["workspace"], provider_io=candidate.provider_io,
+                adapter=coordinator.adapter, interactive=coordinator.context["interactive"],
+                source_bundle=candidate.bundle, read_proof=lambda check: self._read_acceptance(proposal, proof, check),
+                before_write=lambda plan: self._before_write(proposal, proof, plan))
+        except CancelledError:
             return
-        # The publication path must unwind to the evaluator's checked re-entry.
-        self.install(proof.candidate, proof.plan)
-        raise AssertionError("live edit installation returned to the old evaluator frames")
+        except Exception as exc:
+            self.retiring = bool(getattr(exc, "change_in_force", None))
+            self._refuse(exc)
+            self._deliver_result(proposal)
+            if self.retiring:
+                raise RevisionChanged(error=exc) from exc
+            return
+        self.retiring = True
+        self._finish("applied", revision=candidate.bundle.revision, program=authority.program.digest,
+                     retained=len(proof.plan.kept))
+        self._deliver_result(proposal)
+        nonces = None if self.writer is None else self.writer.routes.operator_nonces
+        raise RevisionChanged(authority, prefix_digest=proof.plan.reuse.journal_digest,
+                              decisions=self.listener.decisions, operator_nonces=nonces)
+
+    def _refuse(self, exc):
+        self._finish("refused", code=getattr(exc, "code", "live_edit_conflict"), detail=str(exc)[:4000],
+                     identity=(getattr(exc, "identity", None) or "")[:3000],
+                     uses=list(getattr(exc, "uses", ()))[:64], change_in_force=getattr(exc, "change_in_force", None))
+
+    def _read_acceptance(self, proposal, proof, compute):
+        from .live_control import _run
+
+        def check():
+            with closing(WorkspaceFiles(self.coordinator.authority.run_root)) as files:
+                if _run(files) != self.run_key:
+                    raise PlanRefusal("live_edit_stale", "the retained run directory changed")
+                plan = compute(files)
+                if self.proposal is not proposal:
+                    raise CancelledError()
+                self._check_build(proof, files)
+                return plan
+
+        job = self._schedule(check)
+
+        def released():
+            return self.proposal is not proposal or not self.pending()
+
+        while not released() and not job.done():
+            self.coordinator._pump(lambda: released() or job.done())
+        if released():
+            raise CancelledError()
+        self.job = None
+        return job.result()
+
+    def _check_build(self, proof, files):
+        from orchestrator.cli.commands.evaluated import _checked_inputs, _resume_build_request
+        from .authority import frozen_closure_baseline, load_run_authority
+        from .interpreters import check_command_interpreter
+
+        authority = self.coordinator.authority
+        workspace = self.coordinator.context["workspace"]
+        current = load_run_authority(authority.run_root, run_files=files)
+        if current != authority or current.source_bundle != authority.source_bundle:
+            raise PlanRefusal("live_edit_stale", "the checked authority changed before publication")
+        candidate = proof.candidate
+        request = _resume_build_request(authority.header, workspace, files)
+        built = live_source.rebuild(request, candidate.bundle)
+        _checked_inputs(built.program, authority.header, workspace, files)
+        if (built.program.digest != candidate.program.digest or built.provider_io.bind(built.program) != candidate.provider_io
+                or frozen_closure_baseline(built.program, workspace) != authority.header.get("frozen_closures")
+                or any(check_command_interpreter(pin) for pin in authority.header["interpreters"].values())):
+            raise PlanRefusal("live_edit_stale", "the checked build or its external inputs changed")
+
+    def _before_write(self, proposal, proof, plan):
+        for _ in range(self.coordinator.queue.qsize()):
+            self.coordinator._service(self.coordinator.queue.get_nowait())
+        if self.proposal is not proposal or not self.pending():
+            raise CancelledError()
+        self._verify_boundary(replace(proof, plan=plan))
+        expected = proof.plan.reuse
+        if ((plan.reuse.journal_digest, plan.reuse.bindings, plan.reuse.policy, plan.runs_first)
+                != (expected.journal_digest, expected.bindings, expected.policy, proof.plan.runs_first)):
+            raise PlanRefusal("live_edit_stale", "the checked preview or owner changed before publication")
+        if not self.pending():
+            raise CancelledError()
+        live_source.store_edit_index(self.listener.files, proof.candidate.index)
 
 
 def _verify_idle(coordinator, snapshot, reuse):
@@ -392,6 +506,7 @@ class Trace:
         self.bindings = {}
         self.boundary = None
         self.boundary_route = None
+        self.admission = None
         self.current = None
         self.attempts = retained_attempts(snapshot)
         self.failures = {}
@@ -420,9 +535,8 @@ class Trace:
                                       reached.operands, reached.lead_route, qualified=True)
         exposed = site in self.checked.exposed
         self.record("effect", identity, tuple(attempts), reached.commit.data["attempt"], reached.owner,
-                    reached.lead_route, managed, exposed, reached.releases, reached.launch_workspace)
-        if len(attempts) > 1:
-            self.record("retry", identity, strip_node_provenance(reached.node), reached.operands)
+                    reached.lead_route, managed, exposed, reached.releases, reached.launch_workspace,
+                    strip_node_provenance(reached.node), reached.operands)
         if managed != ((identity, reached.commit.data["attempt"]) in self.snapshot.live.turns):
             self.refuse(identity, "managed admission differs from the recorded attempt")
 
@@ -486,6 +600,7 @@ class Trace:
         except MissingCommit:
             if len(self.events) != before:
                 self.refuse(identity, "a group containing retained work has not drained")
+            self.admission = ("group", identity, loops)
             raise
         if len(self.events) != before:
             self.events.insert(before, ("group", identity, (owner, loops, node["k"])))
@@ -588,6 +703,26 @@ def compare_traces(old, fresh):
             Trace.refuse(identity, "retained position, declaration or binding changed")
     if old.open_scopes != fresh.open_scopes:
         Trace.refuse((old.open_scopes or fresh.open_scopes)[0], "idle lead stack changed")
+
+
+def prove_source_switch(authority, entry, before, after):
+    """Check each complete switch on the retained prefix, using its two adjacent programs."""
+    from .memo_reducer import _inconsistent
+
+    previous, end = authority.earlier[len(before.lineage.record_offsets)]
+    program = authority.program_at(entry.offset)
+    if authority.confined or end != entry.offset or program.digest != entry.data["program_digest"]:
+        raise _inconsistent("source switch differs from the verified program ancestry")
+    original = replace(authority, program=previous)
+    current = replace(authority, program=program)
+    try:
+        live_source.check_program_transition(previous, program)
+        old, fresh = Trace(original, before), Trace(current, after)
+        discover_prefix(original, before, trace=old)
+        discover_prefix(current, after, trace=fresh)
+        compare_traces(old, fresh)
+    except (ValueError, RuntimeError) as exc:
+        raise _inconsistent(f"invalid source switch: {exc}") from exc
 
 
 def prove_reuse(authority, snapshot, planning, after, prefix, trace, costs):

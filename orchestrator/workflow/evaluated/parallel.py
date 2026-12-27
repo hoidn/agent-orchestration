@@ -326,6 +326,7 @@ class ParallelCoordinator:
         self.timers = {}
         self.active = {}
         self.serial_active = None
+        self.replay_edit = None
         self.frontiers = set(frontiers)
         self.e1_owner = None
         self.e1_lifecycle = None
@@ -359,7 +360,8 @@ class ParallelCoordinator:
             self.live = LiveWriter(self)
 
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
-        self._edit_boundary()
+        self._edit_boundary(('site', identity, ()))
+        self._require_replayed_admission(identity)
         self.serial_active = identity
         try:
             return self._outer_effect(node, operands, identity, owner, reader, kwargs)
@@ -422,7 +424,18 @@ class ParallelCoordinator:
     def edit_pending(self):
         return self.listener is not None and self.listener.hold is not None and self.listener.hold.pending()
 
-    def _edit_boundary(self):
+    def _edit_boundary(self, admission):
+        replay = self.replay_edit
+        if replay is not None:
+            if get_ident() != self.thread or admission != replay.admission:
+                return
+            from .live_edit import _verify_idle
+            from .rebase import _in_force
+            try:
+                _verify_idle(self, self._snapshot(), replay)
+            except (ValueError, OSError) as exc:
+                raise _in_force(exc, "is") from exc
+            self.replay_edit = None
         if self.listener is None or self.listener.hold is None or get_ident() != self.thread:
             return
         # Admit messages already queued before the next outer unit, with a finite batch.
@@ -433,6 +446,11 @@ class ParallelCoordinator:
         self.listener.hold.boundary()
         if self.fatal is not None:
             raise self.fatal
+
+    def _require_replayed_admission(self, identity):
+        if self.replay_edit is not None and identity not in self.replay_edit.retained:
+            from .rebase import _in_force
+            raise _in_force(MemoError('memo_inconsistent', 'edit replay has not reached its checked admission'), 'is')
 
     def request(self, kind, *args):
         reply = Future()
@@ -445,7 +463,7 @@ class ParallelCoordinator:
 
     def parallel_map(self, machine, node, environment, owner, activation, loops, *, parent=None):
         if parent is None:
-            self._edit_boundary()
+            self._edit_boundary(('group', machine._identity((*activation, node['label'])), loops))
         source, items = _items(machine, node, environment, owner, activation, loops,
             self.context['workspace'], parent, self.managed)
         if not items:
@@ -455,7 +473,7 @@ class ParallelCoordinator:
 
     def parallel_group(self, machine, node, environment, owner, activation, loops, *, parent=None):
         if parent is None:
-            self._edit_boundary()
+            self._edit_boundary(('group', machine._identity((*activation, node['label'])), loops))
         if node['version'] == 2:
             items = named_items(machine, node, environment, owner, activation, loops, self.context['workspace'], parent)
             results = self._evaluate_items(items, len(items), (parent, id(node), activation, loops))
@@ -593,6 +611,8 @@ class ParallelCoordinator:
         self.timers.clear()
 
     def deadline(self, activation):
+        if self.replay_edit is not None:
+            self._edit_boundary(('site', activation, ()))
         pending = self._deadline(self.root_token, activation)
         if pending is not None:
             self._register_wake(pending, None)
@@ -667,6 +687,7 @@ class ParallelCoordinator:
 
     def _append_timing(self, row):
         from .runtime import append_record
+        self._require_replayed_admission(None)
         return append_record(self.authority.memo_path, row, run_files=self.authority.run_files,
                              checked_authority=self.authority)
 
@@ -719,8 +740,8 @@ class ParallelCoordinator:
         return self._results(futures)
 
     def lead_scope(self, machine, node, environment, owner, activation, loops):
-        self._edit_boundary()
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
+        self._edit_boundary(('site', scope, ()))
         self.request('enter_scope', scope, reference, machine.lead_route, getattr(machine, 'releases', frozenset()))
         local = replace(machine, lead_route=(scope, *machine.lead_route))
         completed = parked = False
@@ -736,6 +757,8 @@ class ParallelCoordinator:
                 self._finish_scope(scope, completed)
 
     def _finish_scope(self, scope, completed):
+        if completed and self.replay_edit is not None:
+            self._edit_boundary(('close', scope, ()))
         if get_ident() == self.thread and self.fatal is None:
             self.live.closing.add(scope)
             while scope in self.services.values():
@@ -743,10 +766,14 @@ class ParallelCoordinator:
         self.request('leave_scope', scope, completed)
 
     def _enter_scope(self, scope, reference, enclosing, releases=frozenset()):
+        if self.replay_edit is not None and scope not in self._snapshot().live.scopes:
+            self._require_replayed_admission(None)
         self.live.enter_scope(scope, reference, enclosing)
         self.scope_releases[scope] = releases
 
     def _leave_scope(self, scope, completed):
+        if completed and self.replay_edit is not None and scope not in self._snapshot().live.scope_closes:
+            self._require_replayed_admission(None)
         self.live.leave_scope(scope, completed)
         self.scope_releases.pop(scope, None)
 
@@ -1160,7 +1187,8 @@ class ParallelCoordinator:
                     self.deferred.append(request)
                 else:
                     self._service(request)
-            if self.managed and self.fatal is None:
+            retiring = self.listener is not None and self.listener.hold is not None and self.listener.hold.retiring
+            if self.managed and self.fatal is None and self.replay_edit is None and not retiring:
                 self.live.routes.poll()
         finally:
             self.granting_deferred = False
@@ -1250,6 +1278,7 @@ class ParallelCoordinator:
 
     def _prepare(self, token, node, operands, identity, owner, reader, kwargs):
         from . import runtime
+        self._require_replayed_admission(identity)
         if node.get("class") == "provider_phased":
             raise MemoError('parallel_provider_boundary', 'phased provider cannot execute inside a parallel item')
         item = self._owned_identity(token, node, identity)

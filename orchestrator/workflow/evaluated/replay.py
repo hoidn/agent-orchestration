@@ -365,6 +365,7 @@ class _Discovery:
         if entry is not None and close is None:
             if self.trace is not None:
                 self.trace.boundary_route = local.lead_route
+                self.trace.admission = ('close', scope, ())
                 self.trace.record('close_due', scope)
             raise MissingCommit(scope)
         if close is not None:
@@ -576,6 +577,8 @@ def discover_prefix(authority, snapshot, *, inputs=None, run_id=None, provider_i
     except MissingCommit as exc:
         if trace is not None:
             trace.boundary = exc.identity
+            if trace.admission is None:
+                trace.admission = ('site', exc.identity, ())
     except PureExprEvaluationError as exc:
         discovery.prefix.fault = exc
         discovery.prefix.fault_in_parallel = exc in discovery.item_faults

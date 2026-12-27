@@ -11,6 +11,12 @@ class SiteAssignmentError(ValueError):
         self.rule = rule
 
 
+def _closed_nodes(program) -> list[tuple[str, dict]]:
+    tree = program.tree
+    owners = [(tree["entry"], tree["body"]), *((name, row["body"]) for name, row in tree["definitions"].items())]
+    return [(owner, node) for owner, body in owners for node in _ast_nodes(body)]
+
+
 def _ast_nodes(body: dict[str, Any]):
     yield body
     kind = body.get("k")

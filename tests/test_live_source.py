@@ -359,12 +359,42 @@ def test_captured_authority_and_publication_require_exact_source_bytes(tmp_path)
         load_run_authority_from_bytes(run, **captured)
     authority = load_run_authority_from_bytes(run, **captured, read_artifact=lambda name: (run / name).read_bytes())
     bundle = authority.source_bundle
+    assert bundle.program_digest == authority.program.digest
     with closing(WorkspaceFiles(run)) as files:
         assert publish_source(files, bundle) == authority.header["source_revision"]
         artifact.write_bytes(b"{}")
         with pytest.raises(RunAuthorityError):
             publish_source(files, bundle)
         assert artifact.read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize("binding", ["missing", "null", "mismatch"])
+def test_header_source_program_binding(tmp_path, binding):
+    from orchestrator.workflow.evaluated.authority import RunAuthorityError, load_run_authority, load_run_authority_from_bytes
+    from orchestrator.workflow.evaluated.live_source import source_artifact_name
+    from orchestrator.workflow.run_ref.contracts import canonical_json_bytes
+
+    _sources(tmp_path)
+    run = _launch(tmp_path, "--editable")
+    authority = load_run_authority(run)
+    source = json.loads(authority.source_bundle.artifact())
+    if binding == "missing":
+        source.pop("program_digest")
+    else:
+        source["program_digest"] = None if binding == "null" else "sha256:" + "0" * 64
+    payload = canonical_json_bytes(source)
+    revision = "sha256:" + hashlib.sha256(payload).hexdigest()
+    (run / source_artifact_name(revision)).write_bytes(payload)
+    (run / "run.json").write_bytes(canonical_json_bytes(dict(authority.header, source_revision=revision)))
+    captured = {"header_bytes": (run / "run.json").read_bytes(), "program_bytes": (run / "closed_program.json").read_bytes(),
+                "read_artifact": lambda name: (run / name).read_bytes()}
+    if binding == "missing":
+        loaded = load_run_authority_from_bytes(run, **captured)
+        assert loaded.source_bundle.program_digest is None
+        assert loaded.program.digest == authority.program.digest
+    else:
+        with pytest.raises(RunAuthorityError):
+            load_run_authority_from_bytes(run, **captured)
 
 
 def test_dry_run_has_no_published_source(tmp_path):

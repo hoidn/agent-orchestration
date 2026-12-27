@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from orchestrator._common.safe_tree import SafeTreeError
-from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+from orchestrator.contracts.closed_program.node_walk import _ast_nodes, _closed_nodes
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import SEPARATOR
 from orchestrator.providers.native_store import PI_CHECKPOINT_MAX_BYTES, NativePosition
@@ -255,8 +255,6 @@ class _Revision:
 
     def edit_sources(self, index, positions, attempts):
         """Match owner-local performs to checked frames, including repeated calls and dynamic indices."""
-        from orchestrator.workflow_lisp.source_sites import _closed_nodes
-
         owners = {id(node): (owner, node["site"]) for owner, node in _closed_nodes(self.program)
                   if node.get("k") == "perform"}
         sites, uses = defaultdict(list), defaultdict(list)
@@ -429,6 +427,8 @@ def _project_history(authority, snapshot, workspace, *, active, status, edit_fil
                 reservation = snapshot.live.turns.get((entry.data["identity"], entry.data["attempt"]))
                 history.start(revision.start(entry), reservation)
             else:
+                if authority.source_lineage and entry.data["scope"] not in snapshot.live.scope_closes:
+                    revision = revisions[-1]
                 leads.append(revision.lead(entry, snapshot, history))
         else:
             history.apply(entry)
