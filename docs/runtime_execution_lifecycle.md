@@ -157,6 +157,12 @@ a run with the release tagged `v0.2.1`, or start a new run from
 [migrated source](lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
 `report`, the dashboard and the monitor still read it.
 
+For a run launched with `--editable`, step 3 below rebuilds from the
+[source revision stored with the run](../specs/state.md#run-header-runjson).
+Removing or editing a source file in the checkout leaves that revision
+unchanged. ORC still checks configuration, inputs and external dependencies.
+Both forms of `--accept-changes` refuse with `resume_editable_acceptance`.
+
 ```text
 1) Load and validate the header (profile, schema, run id, shapes of the recipe and roots)
    without reading the program or the memo; a header without a recipe refuses
@@ -292,10 +298,11 @@ to a file in the prompt manifest, `prompts.json`:
  "prompts.three": {"asset_file": "three.md"}}
 ```
 
-and refer to it from the step with `:prompt prompts.two`. A prompt written
-inline in the source, as a `defprompt` string, is part of the program:
-editing it is an edit of the workflow, which `resume` plans and you accept,
-as in [Edit the workflow and continue](#edit-the-workflow-and-continue).
+and refer to it from the step with `:prompt prompts.two`. Inline
+`defprompt` strings belong to the workflow program. On a run launched with
+`--editable`, [select a future expression](workflow_monitoring.md#edit-a-future-expression)
+while the writer is active. On an ordinary run,
+[edit the workflow and continue](#edit-the-workflow-and-continue).
 
 The examples below are copied from runs of
 [`tests/test_workflow_evaluated_prompt_edit_continue.py`](../tests/test_workflow_evaluated_prompt_edit_continue.py)'s
@@ -429,6 +436,9 @@ cases above; the `invalidate_coordinator_committed` limit is pinned for agent tu
 
 ### Edit the workflow and continue
 
+This section covers ordinary launches. For a run started with `--editable`,
+use the [navigator](workflow_monitoring.md#edit-a-future-expression).
+
 An edit of the workflow source (a step added, removed or changed, an inline
 prompt, a manifest entry) changes the program. `resume` refuses with
 `resume_program_changed`, exit 2, writes nothing, and prints which effect
@@ -533,7 +543,7 @@ that run is running.
 
 ### Plan an edit without changing the run
 
-Plain `resume` is the planning command: under an edit it prints the plan and
+For an ordinary run with edited source, plain `resume` prints the plan and
 writes nothing. The same plan is a library call, for scripts that compare
 edits: `orchestrator.workflow.evaluated.rebase.plan_resume(run_root,
 workspace)` returns the plan, or raises the refusal (`PlanRefusal`, or the

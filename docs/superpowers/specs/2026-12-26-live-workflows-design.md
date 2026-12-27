@@ -298,8 +298,9 @@ shared session at its latest turn while presenting it as an earlier step.
 Use [source inspection](../../design/workflow_lisp_source_site_inspection.md)
 and [edit and continue](../../design/workflow_lisp_edit_and_continue.md).
 Steering affects one current attempt. Editing changes future evaluation.
-The [editor design](../../design/live_workflow_editing.md) proposes
-`run --editable` to retain exact source bytes, independently of joining.
+The [editor design](../../design/live_workflow_editing.md) uses
+[`run --editable`](../../workflow_monitoring.md#edit-a-future-expression)
+to retain exact source bytes, independently of joining.
 The [compiler's origin index](../../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
 connects each source expression to its uses through macro expansion,
 inlining, specialization and normalization. Edit the source once and

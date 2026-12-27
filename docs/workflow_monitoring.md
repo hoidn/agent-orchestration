@@ -262,6 +262,7 @@ You can also join an ordinary batch run later.
 | Steer the selected worker | Wait for `steer TEXT` on that turn. For example, `steer Check the rollback example`. A retry has a new selection. |
 | Ask the lead | Wait for the idle lead to show a predecessor and `converse TEXT`. For example, `converse Which checks remain?` adds a metered turn. Earlier results stay fixed. |
 | Explore a completed Pi turn | If the selected attempt offers `fork`, [check the context and cost](#ask-a-separate-question-after-completion) before confirming. |
+| Preview an edit | On a run launched with `--editable`, [open the expression list](#edit-a-future-expression). |
 | Leave | Use `quit`, Ctrl-D or Ctrl-C. Closing the terminal also leaves the executor running. |
 
 Help lists possible commands. Check the current selection for what
@@ -304,6 +305,45 @@ shows the verified reply and separate usage. The copy is discarded.
 The original result, session and run totals stay fixed. If the terminal
 reports an incomplete fork, check the provider's usage before trying
 again. See the [provider limits](../specs/providers.md#exploratory-pi-forks).
+
+## Edit a future expression
+
+Start with the Pi lead and Codex worker in
+[Open the lead’s conversation at launch](lisp_workflow_drafting_guide.md#176-open-the-leads-conversation-at-launch).
+Use that example’s `joined.orc` and `providers.json`. On a trusted host,
+choose your editor and check the run first. The last command opens the
+navigator and uses your provider accounts.
+
+```bash
+export VISUAL='nvim -u NONE -i NONE -n'
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --editable --dry-run
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --editable --join
+```
+
+`--editable` saves the workflow sources with the run. It works independently
+of `--join`, so you can also [join later](#launch-and-rejoin-a-workflow).
+Keep the run directory private. It contains the source text, including
+comments. The navigator needs an active writer with operator input enabled.
+`--no-chat` disables edits.
+
+1. While the lead is still choosing a topic, enter `expressions` and
+   locate the quoted template in `draft`. Enter `select N` with its displayed
+   number. Check the file, enclosing definition and every use. Selecting a
+   shared definition changes it for all callers.
+2. Enter `edit`. ORC opens a temporary copy of just the selected expression
+   in `$VISUAL`, then `$EDITOR` if unset, with `vi` as the fallback. Use a
+   temporary directory outside the workspace and the run. Replace the
+   whole token with `"Write two sentences about {brief}."`, keeping the
+   quotes and the fill. Save and exit.
+3. Inspect the private preview. ORC recompiles the pinned sources with
+   that single replacement. The workflow keeps running. If the edit
+   leaves the checked program unchanged, `export` displays a source diff.
+   No provider runs to prepare a preview.
+
+The worker may start before you finish. Once it has started, use
+[steering](#answer-a-live-question) when offered. A completed call keeps
+its original result. For a different result start a separate run.
+Use `list` to return to the execution history.
 
 ## Inspect a readiness check
 

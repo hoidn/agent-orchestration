@@ -3906,7 +3906,9 @@ The worker still has the original `brief`. To change its instructions
 during this attempt, select the worker and use `steer` when offered.
 The workflow can finish while you type. See
 [launch and rejoin](workflow_monitoring.md#launch-and-rejoin-a-workflow)
-for selection, detaching and reading the committed exchanges.
+for selection, detaching and reading the committed exchanges. To change
+the next call while the lead works, launch with `--editable` and
+[edit the template in `draft`](workflow_monitoring.md#edit-a-future-expression).
 
 ### 17.7 Wait for evidence before starting work
 
