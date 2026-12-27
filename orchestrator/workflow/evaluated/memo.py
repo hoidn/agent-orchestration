@@ -305,11 +305,9 @@ def _refuse_never_repeat_suffix(authority, chosen: JournalEntry, suffix: list[Jo
         raise error
 
 
-def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
-                      checked_authority=None) -> dict[str, Any]:
-    """Append one C8 range after validating its active commit suffix; caller owns the lock."""
-    path = Path(path)
-    snapshot = read_memo(path, site_classes, run_files=run_files)
+def validate_invalidation_snapshot(snapshot, identity: str, *, run_files: WorkspaceFiles | None = None,
+                                   checked_authority=None, check_live_processes: bool = False) -> JournalEntry:
+    """Read-only C8 checks for one active commit suffix; the caller may use the result as advice only."""
     chosen = snapshot.active_commits.get(identity)
     if chosen is None:
         error = MemoError("invalidate_not_committed", identity)
@@ -334,6 +332,21 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
     check_snapshot_cut(snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix
     check_invalidation_suffix(snapshot, chosen, run_files)     # receipt-aware agent history, before any write
+    if check_live_processes and checked_authority is not None:
+        from .resume_prefix import refuse_live_attempts
+        refuse_live_attempts(checked_authority.run_root.name, snapshot, exempt=frozenset({"agent_turn"}),
+                             since=chosen.offset, then=("invalidate", checked_authority.run_root.name, identity),
+                             run_root=checked_authority.run_root)
+    return chosen
+
+
+def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
+                      checked_authority=None) -> dict[str, Any]:
+    """Append one C8 range after validating its active commit suffix; caller owns the lock."""
+    path = Path(path)
+    snapshot = read_memo(path, site_classes, run_files=run_files)
+    chosen = validate_invalidation_snapshot(snapshot, identity, run_files=run_files,
+                                            checked_authority=checked_authority)
     from .resume_prefix import refuse_live_attempts
     run_id = path.parent.name           # design P2: the pending attempts the range retires, before any write
     refuse_live_attempts(run_id, snapshot, exempt=frozenset({"agent_turn"}), since=chosen.offset,

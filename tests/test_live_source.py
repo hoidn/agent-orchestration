@@ -164,10 +164,107 @@ def test_pinned_import(tmp_path, monkeypatch):
         resumed = _cli(tmp_path, "resume", run.name)
         assert resumed.returncode == 0, resumed.stderr
         assert _cli(tmp_path, "resume", ordinary.name).returncode == 2
-    bare_accept = _cli(tmp_path, "resume", run.name, "--accept-changes")
-    token_accept = _cli(tmp_path, "resume", run.name, "--accept-changes=plan-00000000-00000000-00000000-00000000")
-    assert bare_accept.returncode == token_accept.returncode == 2
-    assert all("[resume_editable_acceptance]" in result.stderr for result in (bare_accept, token_accept))
+    memo = run / "memo.jsonl"
+    for flag in ("--accept-changes", "--accept-changes=plan-00000000-00000000-00000000-00000000"):
+        before = memo.read_bytes()
+        refused = _cli(tmp_path, "resume", run.name, flag)
+        assert refused.returncode == 2
+        assert "[resume_editable_acceptance]" in refused.stderr
+        assert memo.read_bytes() == before
+
+
+def test_manifest_drift_refusal_offers_exercisable_restore_and_fresh_run(tmp_path):
+    from tests.test_cli_recovery_messages import commands
+    from tests.test_cli_run_output import shell
+
+    files = _sources(tmp_path)
+    run = _launch(tmp_path, "--editable")
+    manifest = files["imports"]
+    original = manifest.read_bytes()
+    before = (run / "memo.jsonl").read_bytes()
+    manifest.write_bytes(original + b" ")
+
+    refusal = _cli(tmp_path, "resume", run.name)
+
+    assert refusal.returncode == 2 and "[memo_inconsistent]" in refusal.stderr, refusal.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+    advice = commands(refusal.stderr)
+    resume = next(line for line in advice if " resume " in line)
+    fresh = next(line for line in advice if " run src/consumer/entry.orc " in line)
+    rerun = shell(tmp_path, fresh)
+    assert rerun.returncode == 0, rerun.stderr
+    manifest.write_bytes(original)
+    continued = shell(tmp_path, resume)
+    assert continued.returncode == 0, continued.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed", "invalid_utf8", "unreadable"])
+def test_incomplete_manifest_refusal_offers_exercisable_restoration(tmp_path, damage):
+    from tests.test_cli_recovery_messages import commands
+    from tests.test_cli_run_output import shell
+
+    files = _sources(tmp_path)
+    run = _launch(tmp_path, "--editable")
+    manifest = files["imports"]
+    original = manifest.read_bytes()
+    before = (run / "memo.jsonl").read_bytes()
+    if damage == "missing":
+        manifest.unlink()
+        error_code = "workflow_lisp_manifest_missing"
+    else:
+        if damage == "malformed":
+            manifest.write_bytes(b"{")
+            error_code = "workflow_lisp_manifest_invalid_json"
+        elif damage == "invalid_utf8":
+            manifest.write_bytes(b"\xff")
+            error_code = "resume_preflight_failed"
+        else:
+            manifest.unlink()
+            manifest.mkdir()
+            error_code = "resume_preflight_failed"
+
+    refusal = _cli(tmp_path, "resume", run.name)
+
+    assert refusal.returncode == 2 and f"[{error_code}]" in refusal.stderr, refusal.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+    actions = commands(refusal.stderr)
+    resume = next(line for line in actions if " resume " in line)
+    fresh = next(line for line in actions if " run src/consumer/entry.orc " in line)
+    if damage == "unreadable":
+        manifest.rmdir()
+    manifest.write_bytes(original)
+    assert shell(tmp_path, fresh).returncode == 0
+    assert shell(tmp_path, resume).returncode == 0
+    assert (run / "memo.jsonl").read_bytes() == before
+
+
+def test_valid_manifest_drift_that_breaks_compilation_offers_restoration(tmp_path):
+    from tests.test_cli_recovery_messages import commands
+    from tests.test_cli_run_output import cli, shell
+    from tests.test_workflow_evaluated_script_fix_retry import write_four_steps
+
+    write_four_steps(tmp_path)
+    launched = cli(tmp_path, "run", "main.orc", "--command-boundaries-file", "commands.json", "--input", "n=1",
+                   "--editable")
+    assert launched.returncode == 0, launched.stderr
+    (run,) = (tmp_path / ".orchestrate/runs").iterdir()
+    manifest = tmp_path / "commands.json"
+    original = manifest.read_bytes()
+    before = (run / "memo.jsonl").read_bytes()
+    manifest.write_text("{}", encoding="utf-8")
+
+    refusal = cli(tmp_path, "resume", run.name)
+
+    assert refusal.returncode == 2 and "[command_adapter_missing_contract]" in refusal.stderr, refusal.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+    actions = commands(refusal.stderr)
+    resume = next(line for line in actions if " resume " in line)
+    fresh = next(line for line in actions if " run main.orc " in line)
+    manifest.write_bytes(original)
+    assert shell(tmp_path, fresh).returncode == 0
+    assert shell(tmp_path, resume).returncode == 0
+    assert (run / "memo.jsonl").read_bytes() == before
 
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt"])

@@ -11,8 +11,13 @@ from pathlib import Path
 from orchestrator._common.io_atomic import atomic_write_text
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes
 
-from ..build import FrontendBuildRequest, FrontendConfigurationTraceSnapshot, FrontendSourceReadTraceSnapshot
-from ..build import _load_imported_workflow_bundle_manifest
+from ..build import (
+    FrontendBuildRequest,
+    FrontendConfigurationTraceSnapshot,
+    FrontendSourceReadTraceSnapshot,
+    _load_imported_workflow_bundle_manifest,
+    _attach_build_configuration_evidence,
+)
 from ..build_manifest_io import (
     ConfigurationReadTrace,
     _cli_request_diagnostic,
@@ -224,26 +229,48 @@ def _prepare_closed_program_bundle(
     *,
     source_read_trace: SourceReadTrace | None = None,
 ) -> ClosedProgramBuildResult:
+    trace = source_read_trace or SourceReadTrace()
+    configuration_trace = ConfigurationReadTrace()
+    try:
+        return _prepare_closed_program_bundle_checked(
+            request,
+            source_read_trace=trace,
+            configuration_read_trace=configuration_trace,
+        )
+    except (LispFrontendCompileError, OSError, UnicodeError) as exc:
+        _attach_build_configuration_evidence(
+            exc,
+            configuration_trace.revision_vector,
+            configuration_trace.revision_conflict_paths,
+        )
+        raise
+
+
+def _prepare_closed_program_bundle_checked(
+    request: FrontendBuildRequest,
+    *,
+    source_read_trace: SourceReadTrace,
+    configuration_read_trace: ConfigurationReadTrace,
+) -> ClosedProgramBuildResult:
     """Prepare a checked program and carrier in memory, without cache writes."""
 
     from .target import refuse_retired_entry_target
 
     resolved = request
-    trace = source_read_trace or SourceReadTrace()
+    trace = source_read_trace
     refuse_retired_entry_target(resolved.source_path, source_read_trace=trace)
-    configuration_trace = ConfigurationReadTrace()
     provider_externs = _load_string_mapping(
         resolved.provider_externs_path,
         label="provider externs manifest",
-        configuration_read_trace=configuration_trace,
+        configuration_read_trace=configuration_read_trace,
     )
     prompt_externs = _load_prompt_extern_mapping(
         resolved.prompt_externs_path,
-        configuration_read_trace=configuration_trace,
+        configuration_read_trace=configuration_read_trace,
     )
     command_boundary_manifest = _load_command_boundaries_manifest_payload(
         resolved.command_boundaries_path,
-        configuration_read_trace=configuration_trace,
+        configuration_read_trace=configuration_read_trace,
     )
     command_boundaries = _parse_command_boundaries_manifest(
         command_boundary_manifest,
@@ -255,7 +282,7 @@ def _prepare_closed_program_bundle(
     )
     programs_by_binding = _load_closed_imports(
         resolved,
-        configuration_trace=configuration_trace,
+        configuration_trace=configuration_read_trace,
         source_read_trace=active_source_trace(),
     )
     try:
@@ -344,7 +371,10 @@ def _prepare_closed_program_bundle(
         stage3=stage3,
         builder=builder,
         source_read_trace=FrontendSourceReadTraceSnapshot(trace.records, trace.revision_vector, trace.raw_bytes_by_path),
-        configuration_trace=FrontendConfigurationTraceSnapshot(configuration_trace.records, configuration_trace.revision_vector),
+        configuration_trace=FrontendConfigurationTraceSnapshot(
+            configuration_read_trace.records,
+            configuration_read_trace.revision_vector,
+        ),
     )
 
 
