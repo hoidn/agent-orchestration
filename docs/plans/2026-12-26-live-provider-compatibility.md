@@ -608,3 +608,21 @@ the response to the second turn, the earlier verified exchange, the
 original workflow output and byte-stable replay. Use private temporary
 files and keep all source and output synthetic. Do not invoke a test
 runner with a real provider. No quality comparison.
+
+At `0074d33bb` on Linux the coordinator launched with a real
+pseudoterminal and the installed profile above. The navigator
+followed the lead, printed recovery instructions and exited zero on
+loss of its controlling terminal. The writer survived with a single
+session. A new `join RUN --select KEY` reached the idle predecessor.
+The operator's turn recalled the synthetic word from the program
+turn. After detach and release, the earlier exchange contained only
+the original turn and the workflow output remained `archive`.
+Replaying the completed run preserved the memo and native history
+byte for byte. This demonstrates the ORC navigator and two scoped
+turns. It grants no direct terminal access or historical fork.
+
+Two dispatches used 752 input and 7 output tokens, then 863 input
+and 9 output, no cache. Priced total USD 0.00016950. There were no
+retries or quota cutoffs. The cumulative compatibility total is 29
+dispatches, 28 metered for USD 0.01131695 plus one prior interruption
+of unknown cost.
