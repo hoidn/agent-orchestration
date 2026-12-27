@@ -95,15 +95,14 @@ def _codex_user_text(payload: dict[str, Any]) -> str | None:
     return _texts(content)
 
 
-def _codex_turn_event_key(kind: str, payload: dict[str, Any]) -> Any:
-    """`task_started`, `task_complete`, `UserMessage`, `final_answer` or another (ignored) key."""
+def _codex_turn_event_key(kind: str, payload: dict[str, Any]) -> str | None:
+    """Classify the four native lifecycle records used to prove completion."""
     if kind != "item_completed":
-        return kind
+        return kind if kind in {"task_started", "task_complete"} else None
     item = payload["item"]
     if item.get("type") == "AgentMessage" and item.get("phase") == "final_answer":
         return "final_answer"
-    kind = item.get("type")
-    return kind if isinstance(kind, str) else None
+    return "UserMessage" if item.get("type") == "UserMessage" else None
 
 
 def _codex_turn_complete(events: Events, turn_id: str, user_line: int) -> bool:

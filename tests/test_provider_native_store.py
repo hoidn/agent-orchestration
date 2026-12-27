@@ -370,7 +370,7 @@ def test_claude_prompt_after_an_unsupported_pre_prompt_row_is_not_a_position(tmp
 
 
 @pytest.mark.parametrize("case", ["exact", "empty", "wrong-generation", "prior-key", "wrong-position", "repeated-key",
-                                  "wrong-content", "another-final", "truncated-close", "trailing-item", "aborted"])
+                                  "wrong-content", "another-final", "truncated-close", "trailing-item", "aborted", "pretend-final"])
 def test_correlated_codex_successor_uses_native_user_key(tmp_path, case) -> None:
     from orchestrator.providers.native_store import NativePosition, NativeStoreError
 
@@ -382,6 +382,8 @@ def test_correlated_codex_successor_uses_native_user_key(tmp_path, case) -> None
     rows[6]["payload"]["item"]["client_id"] = request_key
     rows[7]["payload"]["item"]["content"] = [{"type": "Text", "text": exact_text}]
     rows[8]["payload"]["last_agent_message"] = exact_text
+    if case == "pretend-final":
+        rows[7]["payload"]["item"]["type"] = "final_answer"
     if case == "wrong-content":
         rows[7]["payload"]["item"]["content"] = [{"type": "Text"}]
     if case in {"another-final", "trailing-item"}:
