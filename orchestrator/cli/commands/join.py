@@ -317,6 +317,8 @@ class Navigator:
         try:
             decision = submit(self.run, control, fresh=True)
         except (OSError, ValueError, TypeError, RecursionError):
+            if action == "converse":
+                self.conversation = self.focus, control.nonce
             _print("Delivery unknown. Inspect the report before any further action.")
             return
         if action == "converse" and decision.disposition == "queued":

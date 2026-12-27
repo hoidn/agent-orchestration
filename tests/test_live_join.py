@@ -60,6 +60,7 @@ def joined(root, run, selection=None, *, pause_refresh=False, pause_output=False
         # Pause the actual CLI at the requested capture or output boundary.
         argv = [sys.executable, "-c", """
 from pathlib import Path
+import json
 from tests.test_live_cli import wait
 from orchestrator.cli.commands import join
 from orchestrator.cli.main import entry
@@ -67,7 +68,18 @@ from orchestrator.workflow.evaluated import live_control
 
 exchange = live_control._exchange
 def checked_exchange(files, **message):
-    if message.get("command", {}).get("request") == Path("drop-response").read_text():
+    command = message.get("command", {})
+    marker = Path("drop-response")
+    mode = marker.read_text() if marker.exists() else None
+    if command.get("action") == "converse" and mode in {"before", "after"}:
+        Path("dropped-command.json").write_text(json.dumps(command))
+        if mode == "before":
+            Path("response-lost-before-writer").touch()
+            raise ValueError("incomplete live control frame")
+        exchange(files, **message)
+        Path("response-lost-after-writer").touch()
+        raise ValueError("incomplete live control frame")
+    if command.get("request") == mode:
         Path("stale-sent").touch()
         raise ValueError("incomplete live control frame")
     return exchange(files, **message)
@@ -850,6 +862,80 @@ Routes._offer_operator = expire
                 assert b"failed" in operator.output.rsplit(service.key.encode(), 1)[-1]
             (tmp_path / "release").touch()
             assert operator.finish() == int(not isinstance(reply, str))
+        finally:
+            (tmp_path / "release").touch()
+
+
+@pytest.mark.parametrize("drop_phase", ["before", "after"])
+def test_uncertain_conversation_follows_only_its_exact_nonce(tmp_path, monkeypatch, drop_phase):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief))) (result {WORK})) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    (tmp_path / "drop-response").write_text(drop_phase)
+    with launching(tmp_path, *ARGS) as executor:
+        try:
+            executor.wait_for(b"converse TEXT\r\n> ")
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            live = poll(tmp_path, run, lambda state: state["generation"] and state["scopes"])
+            scope, = live["scopes"]
+            with joined(tmp_path, run, scope["selection"], drop_response=drop_phase) as operator:
+                operator.wait_for(scope["selection"].encode())
+                operator.write(b"converse exact follow-up\n")
+                operator.wait_for(b"Delivery unknown. Inspect the report before any further action.", timeout=5)
+                dropped = wait(lambda: json.loads((tmp_path / "dropped-command.json").read_text())
+                                if (tmp_path / "dropped-command.json").is_file() else None)
+                nonce = dropped["nonce"]
+                assert dropped["action"] == "converse" and dropped["target"] == scope["key"]
+                assert dropped["predecessor"] == scope["predecessor"]
+                if drop_phase == "after":
+                    wait(lambda: len(captures(tmp_path)) == 2)
+                    service_row = wait(lambda: next((row for row in rows(run)
+                        if row["record"] == "live_turn_reserved"
+                        and (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce), None))
+                    service = next(node for node in project(run).nodes
+                                   if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
+                    operator.wait_for(f"Operator turn {service.key}".encode(), timeout=5)
+                    assert len([row for row in rows(run)
+                                if (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce]) == 1
+                    previous = operator.output.count(f"Operator turn {service.key}".encode())
+                    operator.write(b"refresh\n")
+                    wait(lambda: operator.output.count(f"Operator turn {service.key}".encode()) > previous)
+                    assert len(captures(tmp_path)) == 2
+                else:
+                    operator.wait_for(f"Conversation {nonce} · unknown".encode(), timeout=5)
+                    assert len(captures(tmp_path)) == 1
+                    other = send(tmp_path, run, "converse", scope["key"], "different exact follow-up")
+                    assert other["disposition"] == "queued" and other["nonce"] != nonce
+                    wait(lambda: len(captures(tmp_path)) == 2)
+                    service_row = wait(lambda: next((row for row in rows(run)
+                        if row["record"] == "live_turn_reserved"
+                        and (row.get("service_input") or {}).get("payload", {}).get("nonce") == other["nonce"]), None))
+                    service = next(node for node in project(run).nodes
+                                   if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
+                    assert not any((row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce
+                                   for row in rows(run))
+                    needle = f"Conversation {nonce} · unknown".encode()
+                    previous = operator.output.count(needle)
+                    operator.write(b"refresh\n")
+                    wait(lambda: operator.output.count(needle) > previous)
+                    assert f"Operator turn {service.key}".encode() not in operator.output
+                    assert len(captures(tmp_path)) == 2
+                    (tmp_path / "release").touch()
+                    assert executor.finish() == 0
+                    resumed = cli(tmp_path, "resume", run.name)
+                    assert resumed.returncode == 0, resumed.stderr
+                    previous = operator.output.count(needle)
+                    operator.write(b"refresh\n")
+                    wait(lambda: operator.output.count(needle) > previous)
+                    assert f"Operator turn {service.key}".encode() not in operator.output
+                    assert len(captures(tmp_path)) == 2
+                operator.write(b"quit\n")
+                assert operator.finish() == 0
+            if drop_phase == "after":
+                (tmp_path / "release").touch()
+                assert executor.finish() == 0
         finally:
             (tmp_path / "release").touch()
 
