@@ -11,6 +11,15 @@ from orchestrator.providers.types import RestrictedProfile
 from .effect_inputs import _PreflightRefusal
 
 
+def _lead_providers(sites, authority):
+    for scope, origins in authority.scope_origins.items():
+        candidates = authority.scope_allocations.get(scope)
+        if candidates:
+            yield from sorted({sites[identity]["provider"] for identity in candidates})
+        else:
+            yield from origins
+
+
 class PiRestricted:
     """Closed-input Pi profile. Question and steer capabilities belong to other transports."""
 
@@ -18,9 +27,8 @@ class PiRestricted:
         from .machine import site_nodes
 
         sites = site_nodes(program)
-        for origins in classes.authority.scope_origins.values():
-            for provider in origins:
-                self._require_provider(provider)
+        for provider in _lead_providers(sites, classes.authority):
+            self._require_provider(provider)
         candidates = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
         for identity, node in sites.items():
             managed = identity in classes.authority.managed or any(
@@ -112,9 +120,8 @@ class IntegratedManagedAdapter:
         sites = site_nodes(program)
         scopes = classes.authority.scope_origins
         allocations = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
-        for origins in scopes.values():
-            for provider in origins:
-                self.pi._require_provider(provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
+        for provider in _lead_providers(sites, classes.authority):
+            self.pi._require_provider(provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
         turns = _ScopeAllocations(program).turns
         managed_agents = allocations.copy()
         for identity, node in sites.items():

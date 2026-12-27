@@ -2339,7 +2339,9 @@ not independently qualify Codex's sandbox enforcement or real-provider behavior.
 
 ### Managed restricted turns (target 2.40)
 
-The checked run writer binds access to an Agent allocation before it enters a lead scope. A restricted profile fixes
+The checked run writer binds access to an Agent allocation before it enters a lead scope. Preflight checks
+every reachable allocation for that scope, including helper arguments and alternate bindings. The writer checks
+the selected allocation again at entry. A restricted profile fixes
 the command family, session transport, result channel and access ceiling for that allocation, including ordinary
 program turns and continuation. A workflow provider declaration cannot register a restricted profile. If the runtime
 has no qualified managed adapter or the adapter lacks the required result channel, launch and dry-run refuse before

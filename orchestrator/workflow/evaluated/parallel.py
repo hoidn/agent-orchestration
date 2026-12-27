@@ -15,6 +15,7 @@ from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
 
 from . import effect_execution, effect_inputs, retry, run_ref
+from .attempts import attempt_paths
 from .live_interaction import checked_site
 from .machine import site_nodes
 from .memo import MemoError, read_memo
@@ -310,7 +311,8 @@ class ParallelCoordinator:
             self.live = LiveWriter(self)
 
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
-        if self.managed and self._must_manage(node, identity, operands, kwargs):
+        if self.managed and (node['class'] == 'command' and self.live.scopes
+                             or self._must_manage(node, identity, operands, kwargs)):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(_Worker(self, self.root_token), node, operands, identity, owner, reader, **kwargs)
                 return self._wait_for([future])[0]
@@ -484,10 +486,15 @@ class ParallelCoordinator:
     def _agent_busy(snapshot, agent, *, recovering=None):
         from orchestrator.workflow.run_ref.contracts import canonical_sha256
         agent_digest = canonical_sha256(agent)
+        # The next ordinary start can reuse its own durable reservation after a cut.
+        unstarted = None
+        if recovering is not None and recovering not in snapshot.pending_starts:
+            unstarted = recovering, attempt_paths(snapshot, recovering)[0]
         return any(identity != recovering and start.data['input_parts'].get('agent') == agent_digest
             for identity, start in snapshot.pending_starts.items()) or any(
             reservation.data['agent'] == agent['identity'] and (
-                key not in snapshot.live.outcomes or key in snapshot.unsettled_coordinators)
+                key in snapshot.unsettled_coordinators or (
+                    key not in snapshot.live.outcomes and (key != unstarted or reservation.data['anchor'] is not None)))
             for key, reservation in snapshot.live.turns.items())
 
     def _service_done(self, token, callback, future):

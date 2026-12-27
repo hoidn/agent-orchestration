@@ -660,6 +660,36 @@ with _publish(root, _pi_program(root)) as authority:
 '''
 
 
+def test_resume_between_ordinary_reservation_and_start(tmp_path, monkeypatch):
+    _install_restricted_pi(tmp_path, monkeypatch)
+    cut = _CUT_PI[:_CUT_PI.index("write_receipt =")] + """
+agent_turns.allocate_attempt = lambda *args, **kwargs: os._exit(75)
+""" + _CUT_PI[_CUT_PI.index("with _publish"):]
+    _stop_run(tmp_path, cut, "reservation")
+    memo = tmp_path / ".state/runs/run-1/memo.jsonl"
+    before = memo.read_bytes()
+    reservation = json.loads(before.splitlines()[-1])
+    assert reservation["record"] == "live_turn_reserved" and reservation["anchor"] is None
+    assert not (tmp_path / "pi-launches.jsonl").exists()
+    # Bound the resume itself so a self-wait fails the test instead of hanging the suite.
+    resume = subprocess.run([sys.executable, "-c", """
+from pathlib import Path
+from tests.test_live_recovery import _resume_completed, runtime, PiRestricted
+runtime.managed_adapter = lambda _: PiRestricted()
+assert _resume_completed(Path.cwd()) == ((0, "checked"), [])
+"""], cwd=tmp_path, capture_output=True, timeout=8,
+        env={**os.environ, "PATH": closed_path(tmp_path / "bin"), "PYTHONPATH": str(Path.cwd())})
+    assert resume.returncode == 0, resume.stderr.decode()
+    assert memo.read_bytes().startswith(before)
+    after = read_memo(memo, site_classes(_pi_program(tmp_path)))
+    assert len(after.live.turns) == len(after.live.bindings) == 2
+    assert len((tmp_path / "pi-launches.jsonl").read_text().splitlines()) == 2
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: PiRestricted())
+    assert _resume_completed(tmp_path) == ((0, "checked"), [])
+    assert memo.read_bytes() == after.raw
+    assert len((tmp_path / "pi-launches.jsonl").read_text().splitlines()) == 2
+
+
 @pytest.mark.parametrize("crossed", [False, True])
 def test_restricted_pending_requires_agreeing_terminal_and_native_reply(tmp_path, monkeypatch, crossed):
     _install_restricted_pi(tmp_path, monkeypatch)

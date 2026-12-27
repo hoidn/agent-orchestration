@@ -16,18 +16,12 @@ from .human_input import _run_root
 
 def _command(args, run, payload):
     nonce = args.nonce if args.nonce is not None else uuid4().hex
-    group = {"answer": "requests", "steer": "turns", "converse": "scopes"}[args.live_action]
     with _capture_evaluated_run(run) as capture:
         live = report_live(capture, capture.files, workspace=Path.cwd())
     if live is None or live["generation"] is None:
         return Decision(nonce, "stale")
-    matches = [row for row in live[group] if row["key"] == args.key]
-    if len(matches) != 1:
-        return Decision(nonce, "stale")
-    (row,) = matches
-    return submit(run, Control(live["generation"], nonce, args.live_action, row.get("target", args.key), payload,
-                               request=args.key if group == "requests" else None,
-                               predecessor=row.get("predecessor")))
+    # The writer can replay this exact selection even after the report key rotates.
+    return submit(run, Control(live["generation"], nonce, args.live_action, args.key, payload), selection=True)
 
 
 def live_command(args):
