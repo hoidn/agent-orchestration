@@ -175,6 +175,25 @@ def test_bad_result_modes(rejections, malformed_nodes):
 
 ### Task 5. Replace the sole target atomically
 
+**Compatibility evidence before the cut** — From `558925061` the six
+full, core and Pi wheel and source installs passed package validation,
+dependency checks, import isolation and ordinary CLI compilation. These
+were local checks on a development tree. In a fresh environment a separate
+wheel built from tag `v0.4.0` (`6bda32d19`) passed all ten prior-build
+tests on copies of the frozen runs. It could neither read nor continue a
+new 2.40 named parallel group. Its report rejected `par-group` and resume
+rejected `parallel` without changing the saved files. The newer build
+continued it with unchanged history. The old tag therefore cannot serve
+as the general 2.40 recovery release. Retain a reviewed final 2.40 build
+before releasing 2.41 and follow the [tag gate](../release_runbook.md#verify-one-release-candidate).
+
+The full pre-cut corpus comparison against `7b13da4f4` reloaded all 12
+admitted exports, including 36 direct calls and four agent turns. The other
+46 exports kept their retired-target refusals. The checked sites, delivery
+contracts, prompts, configuration, results and position-free program
+digests matched. The archived-file inventory protected 2,245 files,
+including all 98 release recovery files. Recheck both after the cut.
+
 **Files** — Inventory with `git grep -l '2\.40' -- orchestrator workflows experiments tests scripts docs specs`. Include `pyproject.toml`, `orchestrator/__init__.py`, `$C/targets.py`, `$E/authority.py` and the tests below.
 
 **Interfaces** — Replace the single retirement tag with `retired_release(target: str) -> str` for source and run diagnostics. Follow [targets and identity](../../specs/versioning.md#targets-and-identity).
