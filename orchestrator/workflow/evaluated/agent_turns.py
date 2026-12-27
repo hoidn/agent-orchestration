@@ -71,6 +71,12 @@ def update_receipt(attempt_files, **changes) -> Receipt:
     return updated
 
 
+def _record_receipt(attempt, write, *args, **kwargs):
+    if attempt.managed is not None:
+        return attempt.managed.receipt(write, *args, **kwargs)
+    return write(attempt.attempt_files, *args, **kwargs)
+
+
 def leader_start_time(pid: int) -> int | None:
     """Start time (clock ticks since boot) of `pid`: field 22 of `/proc/<pid>/stat`, split after the last `)` so a
     command name containing spaces or parentheses cannot shift the fields. None when the pid has no `/proc` entry."""
@@ -88,9 +94,9 @@ class AgentTurnControl(ProviderExecutionControl):
     Single use: one control per turn attempt.
     """
 
-    def __init__(self, attempt_files, request: ProviderSessionRequest) -> None:
+    def __init__(self, attempt, request: ProviderSessionRequest) -> None:
         super().__init__()
-        self._attempt_files = attempt_files
+        self._attempt = attempt
         self._keyed = request.request_key is not None
         self._locator = request.session_id
 
@@ -98,12 +104,13 @@ class AgentTurnControl(ProviderExecutionControl):
         if self._keyed and self._locator is None and snapshot.status == "unique":
             locator, = snapshot.session_ids
             # The app-server waits for prompt input until this native locator is durable.
-            update_receipt(self._attempt_files, locator=locator, completion="launching")
+            _record_receipt(self._attempt, update_receipt, locator=locator, completion="launching")
             self._locator = locator
         super().publish_session_snapshot(snapshot)
 
     def bind(self, process, pgid: int) -> None:
-        update_receipt(self._attempt_files, completion="launching", pgid=pgid, leader_start_time=leader_start_time(pgid))
+        _record_receipt(self._attempt, update_receipt, completion="launching",
+                        pgid=pgid, leader_start_time=leader_start_time(pgid))
         super().bind(process, pgid)
 
 
@@ -243,7 +250,12 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
     started = dict(record="started", identity=identity, attempt=ordinal, input_digest=canonical_sha256(parts), input_parts=parts,
                    implementation_files=implementation_files, result_path=result_path, time=time.time())
     _require_retained_root(context["run_files"])
-    attempt_files = allocate_attempt(context["run_files"], authority.memo_path, started, checked_authority=authority)
+    reserve = context.get("reserve_live")
+    if reserve is not None:
+        reserve(node, identity, ordinal, resolved)
+    close = context.get("close_live_reservation")
+    attempt_files = allocate_attempt(context["run_files"], authority.memo_path, started, checked_authority=authority,
+        before_failure=None if close is None else lambda _: close(identity, ordinal))
     return PreparedAttempt(authority, node, identity, ordinal, result_path, started["input_digest"], parts, implementation_files,
                            turn_dependencies(resolved, dependencies), resolved, context["workspace"], context["workspace_files"],
                            context["site_classes"], context["provider_executor"], attempt_files, context.get("launch_cwd"),
@@ -276,7 +288,9 @@ def _result_path(attempt) -> str:
 
 def _launch(attempt, resolved: ResolvedTurn, request, handle):
     """Dispatch at most once on a worker; the single-use control gets the execution Future before anything relies on it."""
-    control = AgentTurnControl(attempt.attempt_files, request)
+    control = AgentTurnControl(attempt, request)
+    if attempt.managed is not None:
+        attempt.managed.track_control(control)
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-turn") as pool:
         future = pool.submit(launch_provider, resolved.provider_node, resolved.provider, attempt.identity,
             executor=attempt.provider_executor, attempt_files=attempt.attempt_files, workspace_files=attempt.workspace_files,
@@ -309,7 +323,7 @@ def perform_turn(attempt, *, views=None):
     resolved: ResolvedTurn = attempt.resolved
     locator, before = _head_or_refuse(resolved)
     intent = _intent_receipt(attempt, resolved, locator, before)
-    write_receipt(attempt.attempt_files, intent)
+    _record_receipt(attempt, write_receipt, intent)
     mode = ProviderSessionMode.RESUME if locator else ProviderSessionMode.FRESH
     request = ProviderSessionRequest(mode=mode, session_id=locator, request_key=intent.request_key)
     handle = None if views is None else views.handle_for(resolved.agent.identity, attempt.identity, attempt.ordinal)
@@ -359,7 +373,7 @@ def _verify_completion(attempt, resolved, session_id, before, *, live_text: str 
         raise _unresolved(attempt, session_id, "native store is unreadable after dispatch") from exc
     if turn is None:        # an external turn landed after ours, or a later open turn exists: possible advancement
         raise _unresolved(attempt, session_id, "native store does not show exactly one completed turn for this attempt")
-    update_receipt(attempt.attempt_files, locator=session_id, position_after=turn.position.record(), completion="completed")
+    _record_receipt(attempt, update_receipt, locator=session_id, position_after=turn.position.record(), completion="completed")
     return turn
 
 
@@ -371,7 +385,7 @@ def _verify_keyed_completion(attempt, resolved, session_id, path, before, live_t
     turn, text = facts
     if (live_turn_id, live_text) != (turn.position.turn_id, text):
         raise _conflicted(attempt, "native and live replies differ")
-    update_receipt(attempt.attempt_files, position_after=turn.position.record(), completion="completed")
+    _record_receipt(attempt, update_receipt, position_after=turn.position.record(), completion="completed")
     return facts
 
 
@@ -398,7 +412,7 @@ def read_captured_reply(attempt_files, receipt):
 
 def _conflicted(attempt, detail):
     try:
-        update_receipt(attempt.attempt_files, completion="conflicted")
+        _record_receipt(attempt, update_receipt, completion="conflicted")
     except Exception as exc:
         detail = f"{detail}, recording the conflict failed ({type(exc).__name__})"
     return AgentTurnError("agent_turn_unresolved", f"{attempt.identity}: {detail}", keep_pending=True)
@@ -407,7 +421,7 @@ def _conflicted(attempt, detail):
 def _unresolved(attempt, locator, detail):
     """Always an unresolved, keep-pending error: failing to record `unknown` never turns uncertainty into `failed`."""
     try:
-        update_receipt(attempt.attempt_files, locator=locator, completion="unknown")
+        _record_receipt(attempt, update_receipt, locator=locator, completion="unknown")
     except Exception as err:
         detail = f"{detail}; recording `unknown` failed: {type(err).__name__}"
     return AgentTurnError("agent_turn_unresolved", f"{attempt.identity}: {detail}", keep_pending=True)
@@ -470,7 +484,7 @@ def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
             return conflict
     if receipt is not None and _proves_no_dispatch(attempt.resolved, receipt, exc):
         try:
-            update_receipt(attempt.attempt_files, completion="not_dispatched")
+            _record_receipt(attempt, update_receipt, completion="not_dispatched")
             return exc
         except Exception as err:
             return _unresolved(attempt, receipt.locator, f"{exc.code}; recording `not_dispatched` failed: {type(err).__name__}")

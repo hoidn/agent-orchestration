@@ -155,6 +155,7 @@ class _Machine:
     io_activation: ProviderIOActivation | None
     print_sink: Any = None
     launch_workspace: EvaluatedValue | None = None
+    lead_route: tuple[str, ...] = ()
 
     def evaluate(self, inputs: Mapping[str, Any]) -> EvaluatedValue:
         entry = self.program.tree
@@ -211,6 +212,7 @@ class _Machine:
             "done": self._done,
             "par-map": self._par_map,
             "par-group": self._par_group,
+            "lead-scope": self._lead_scope,
         }.get(node.get("k"))
         if evaluator is None:
             raise self._error("closed_body_kind", f"unsupported body kind {node.get('k')!r}", node)
@@ -221,6 +223,28 @@ class _Machine:
         if handler is None:
             raise self._error("closed_body_kind", "unsupported body kind 'par-group'", node)
         return handler(self, node, environment, owner, activation, loops)
+
+    def _lead_scope(self, node, environment, owner, activation, loops):
+        handler = getattr(self.effect_handler, "lead_scope", None)
+        if handler is None:
+            raise self._error("live_runtime_unavailable", "lead scope requires a managed writer", node)
+        return handler(self, node, environment, owner, activation, loops)
+
+    def _lead_binding(self, node, environment, owner, activation, loops):
+        site = self._instantiate(node["site"], loops)
+        scope = self._identity((*activation, *self._segments(site)))
+        return scope, self._value(node["agent"], environment, owner, activation, loops)
+
+    def _branch_workspace(self, branch, environment, owner, activation, loops):
+        value = branch["workspace"]
+        return self.launch_workspace if value is None else self._value(value, environment, owner, activation, loops)
+
+    def _named_join(self, node, environment, owner, activation, loops, results):
+        dependencies = frozenset(d for value in results for d in value.dependencies)
+        for branch, value in zip(node["branches"], results, strict=True):
+            environment = environment.extend(branch["name"], value)
+        result = self._body(node["join"], environment, owner, activation, loops)
+        return self._add_dependencies(result, dependencies)
 
     def _par_map(self, node, environment, owner, activation, loops):
         handler = getattr(self.effect_handler, "parallel_map", None)
@@ -440,15 +464,19 @@ class _Machine:
             if self.io_activation is None:
                 raise ValueError("workflow IO activation is unavailable for a checked effect")
             reader = self.provider_io.effect(owner, node["site"], self.io_activation)
-        if self.launch_workspace is not None:
-            operands = tuple(self._add_dependencies(value, self.launch_workspace.dependencies) for value in operands)
-            result = self.effect_handler(node, operands, identity, owner, reader,
-                launch_workspace=self.launch_workspace)
-        else:
-            result = self.effect_handler(node, operands, identity, owner, reader)
+        result = self._dispatch(node, operands, identity, owner, reader)
         if not isinstance(result, EvaluatedValue):
             raise TypeError("effect handler must return an EvaluatedValue")
         return self._coerce_result(result, node["result"], node)
+
+    def _dispatch(self, node, operands, identity, owner, reader):
+        context = {}
+        if self.launch_workspace is not None:
+            operands = tuple(self._add_dependencies(value, self.launch_workspace.dependencies) for value in operands)
+            context["launch_workspace"] = self.launch_workspace
+        if self.lead_route:
+            context["lead_route"] = self.lead_route
+        return self.effect_handler(node, operands, identity, owner, reader, **context)
 
     @staticmethod
     def _variant_descriptor(union: Mapping[str, Any], name: str) -> Mapping[str, Any]:

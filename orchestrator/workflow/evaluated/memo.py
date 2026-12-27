@@ -17,7 +17,7 @@ from .memo_reducer import (
     MemoError,
     JournalEntry,
     MemoSnapshot,
-    _DYNAMIC_INDEX,
+    _DYNAMIC_INDEX,  # noqa: F401 (compatibility re-export)
     known_record,
     _implementation_files,
     _inconsistent,
@@ -167,12 +167,15 @@ def _checked_writer_context(path, run_files, authority):
 
 
 def _preflight_live_append(authority, kind: str, encoded: bytes) -> None:
+    sites = _site_table(authority.run_root, authority.program.digest, lambda: authority.program)
+    earlier = earlier_tables(authority)
+    if not kind.startswith("live_") and not any(table.authority.managed or table.authority.scope_origins
+            for table in (sites, *earlier)):
+        return
     raw = _read_bytes(authority.memo_path, authority.run_files)
     if raw and not raw.endswith(b"\n"):
         raise MemoError("memo_torn_tail", "writer must repair the tail after preflight")
-    sites = _site_table(authority.run_root, authority.program.digest, lambda: authority.program)
-    if kind.startswith("live_") or b"live_" in raw or sites.authority.managed or sites.authority.scope_origins:
-        reduce_memo(raw + encoded, sites, earlier_tables(authority), run=authority.run_root.name)
+    reduce_memo(raw + encoded, sites, earlier, run=authority.run_root.name)
 
 
 def append_record(path: Path, record: Mapping[str, Any], *, run_files: WorkspaceFiles | None = None,

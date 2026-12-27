@@ -418,6 +418,15 @@ def resolve_launch_cwd(workspace, value, *, identity=None, previous=None, record
         raise
 
 
+def require_parallel_cwd(workspace, value, registered):
+    try:
+        directory = resolve_launch_cwd(workspace, value) or workspace
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _PreflightRefusal('parallel_workspace_changed', f'{registered}: {exc}') from exc
+    if directory != registered:
+        raise _PreflightRefusal('parallel_workspace_changed', f'{registered} now resolves to {directory}')
+
+
 def _cwd_digest(workspace, cwd):
     locator = cwd.relative_to(workspace).as_posix() if cwd.is_relative_to(workspace) else str(cwd)
     return canonical_sha256(locator)

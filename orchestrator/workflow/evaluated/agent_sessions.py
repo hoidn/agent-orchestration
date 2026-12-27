@@ -60,6 +60,15 @@ def effective_cwd(launch_cwd, workspace):
     return launch_cwd or workspace
 
 
+def require_agent_workspace(snapshot, identity, root, directory):
+    from .effect_inputs import _PreflightRefusal, _cwd_digest
+    allocation = snapshot.active_commits[identity]
+    pin = allocation.data['input_parts'].get('launch_cwd', _cwd_digest(root, root))
+    if pin != _cwd_digest(root, directory):
+        raise _PreflightRefusal('parallel_agent_workspace_mismatch',
+            f'{identity}: the allocation is pinned to a different launch workspace')
+
+
 def resolve_allocation_input(node: Mapping[str, Any], operands) -> tuple[dict[str, Any], dict[str, str]]:
     """Pin provider and policy once; both parts enter the ordinary input digest."""
     policy = dict(zip(node["policy"], (value.json_value() for value in operands), strict=True))

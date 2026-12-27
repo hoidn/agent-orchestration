@@ -53,6 +53,7 @@ def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
 
 def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, site_classes, confined=None):
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+    _runtime()._require_live_recovery(snapshot)
     refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
     snapshot, prefix = checked_resume_prefix(authority, inputs, run_id=run_id, workspace=workspace,
         provider_io=provider_io, site_classes=site_classes, confined=confined, snapshot=snapshot)
