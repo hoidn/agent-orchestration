@@ -10,10 +10,12 @@ import re
 from threading import Event, get_ident
 
 from orchestrator.contracts.closed_program.sites import _ast_nodes
+from orchestrator.contracts.closed_program.check_live import LiveReach, is_live_control
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
 
 from . import effect_execution, effect_inputs, retry, run_ref
+from .live_interaction import checked_site
 from .machine import site_nodes
 from .memo import MemoError, read_memo
 from .values import EvaluatedValue, coerce_evaluated_value
@@ -37,13 +39,21 @@ class _Item:
     owner: str
     activation: tuple
     loops: tuple
-    workspace: EvaluatedValue
+    workspace: EvaluatedValue | None
     sites: tuple
+    parent: object = None
+    directory: Path | None = None
+    named: bool = False
 
 
 def has_parallel(program):
     bodies = [program.tree['body'], *(row['body'] for row in program.tree['definitions'].values())]
-    return any(node.get('k') in {'par-map', 'par-group'} for body in bodies for node in _ast_nodes(body))
+    return any(node.get('k') == 'par-map' or node.get('k') == 'par-group' or is_live_control(node)
+               for body in bodies for node in _ast_nodes(body))
+
+
+def has_managed(program):
+    return LiveReach(program.tree).is_managed(program.tree['body'])
 
 
 def _partial_identity(machine, path, loops):
@@ -66,7 +76,7 @@ def _item_sites(machine, body, activation, loops):
     return tuple(sites)
 
 
-def _items(machine, node, environment, owner, activation, loops, root):
+def _items(machine, node, environment, owner, activation, loops, root, parent=None, managed=False):
     source = machine._parallel_source(node, environment, owner, activation, loops)
     items, directories = [], {}
     for index, item in enumerate(source.value):
@@ -83,9 +93,93 @@ def _items(machine, node, environment, owner, activation, loops, root):
                 f'parallel items {directories[directory]} and {index} resolve to {directory}', node)
         directories[directory] = index
         item_loops = (*loops, (node['label'], index))
-        items.append(_Item(machine, node, local, owner, activation, item_loops, workspace,
-            _item_sites(machine, node['body'], activation, item_loops)))
+        sites = _item_sites(machine, node['body'], activation, item_loops)
+        items.append(_Item(machine, node, local, owner, activation, item_loops, workspace, sites,
+            parent, directory if managed and _writes(sites) else None))
     return source, items
+
+
+def _writes(sites):
+    return any(node['class'] in {'provider', 'agent_turn', 'command'} for _, node in sites)
+
+
+def named_items(machine, node, environment, owner, activation, loops, root, parent=None):
+    items = []
+    for branch in node['branches']:
+        workspace = machine._branch_workspace(branch, environment, owner, activation, loops)
+        sites = _item_sites(machine, branch['body'], activation, loops)
+        try:
+            directory = effect_inputs.resolve_launch_cwd(root, workspace) or root
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise effect_inputs._PreflightRefusal('parallel_workspace_missing',
+                f"branch {branch['label']!r}: {exc}") from exc
+        items.append(_Item(machine, branch, environment, owner, activation, loops, workspace, sites,
+            parent, directory if _writes(sites) else None, True))
+    return items
+
+
+def _require_disjoint(directory, directories, ancestors):
+    for token, other in directories.items():
+        if token not in ancestors and (other.is_relative_to(directory) or directory.is_relative_to(other)):
+            raise effect_inputs._PreflightRefusal('parallel_workspace_shared',
+                f'concurrent branches resolve to overlapping directories {directory} and {other}')
+
+
+class _WorkspaceFrontier(Exception):
+    pass
+
+
+class _WorkspaceProbe:
+    """Check roots reached through pure control before the first effect in each branch."""
+
+    def __init__(self, root, directories, ancestors, verify):
+        self.root, self.directories, self.ancestors, self.verify = root, directories, ancestors, verify
+
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=()):
+        self.verify(node['class'], identity, operands, launch_workspace, lead_route)
+        raise _WorkspaceFrontier
+
+    def lead_scope(self, machine, node, environment, owner, activation, loops):
+        scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
+        route = (scope, *machine.lead_route)
+        self.verify('lead_scope', scope, (reference,), machine.launch_workspace, route)
+        return replace(machine, lead_route=route)._body(node['body'], environment, owner, activation, loops)
+
+    def parallel_map(self, machine, node, environment, owner, activation, loops):
+        source, items = _items(machine, node, environment, owner, activation, loops, self.root, managed=True)
+        return _map_result(node, source, self.scan(items))
+
+    def parallel_group(self, machine, node, environment, owner, activation, loops):
+        if node['version'] == 1:
+            raise _WorkspaceFrontier
+        items = named_items(machine, node, environment, owner, activation, loops, self.root)
+        return machine._named_join(node, environment, owner, activation, loops, self.scan(items))
+
+    def scan(self, items):
+        from .values import EvaluatedValueError
+        tokens = [object() for _ in items]
+        for item, token in zip(items, tokens, strict=True):
+            if item.directory is not None:
+                _require_disjoint(item.directory, self.directories, self.ancestors)
+                self.directories[token] = item.directory
+        results = []
+        for item, token in zip(items, tokens, strict=True):
+            try:
+                results.append(self._branch(item, token))
+            except (_WorkspaceFrontier, EvaluatedValueError):
+                pass
+        if len(results) != len(items):
+            raise _WorkspaceFrontier
+        return results
+
+    def _branch(self, item, token):
+        probe = _WorkspaceProbe(self.root, self.directories, self.ancestors | {token}, self.verify)
+        local = replace(item.machine, effect_handler=probe, launch_workspace=item.workspace, provider_io=None, print_sink=None)
+        environment = replace(item.environment, print_sink=None)
+        loops = item.loops
+        result = local._body(item.node['body'], environment, item.owner, item.activation, loops)
+        descriptor = item.node['result'] if item.named else item.node['result']['item']
+        return _item_result(local, item, result, descriptor)
 
 
 class _Worker:
@@ -121,6 +215,8 @@ class _Worker:
     def _perform(self, attempt, lifecycle):
         if lifecycle is None:
             return effect_execution.perform_external(attempt)
+        if attempt.managed is not None:
+            return self.coordinator.adapter.perform(attempt, lifecycle)
         request, allocation, started = lifecycle
         from orchestrator.workflow.run_ref.runtime import drive_run_ref_lifecycle
         prepared = drive_run_ref_lifecycle(request, allocation=allocation, started_monotonic_ns=started,
@@ -128,14 +224,30 @@ class _Worker:
         return effect_execution.ExternalOutcome(run_ref=prepared)
 
     def parallel_map(self, *args):
-        return self.coordinator.parallel_map(*args)
+        return self.coordinator.parallel_map(*args, parent=self.token)
+
+    def parallel_group(self, *args):
+        return self.coordinator.parallel_group(*args, parent=self.token)
+
+    def lead_scope(self, *args):
+        return self.coordinator.lead_scope(*args)
 
 
 def _evaluate_item(coordinator, token, item):
     machine = replace(item.machine, effect_handler=_Worker(coordinator, token), launch_workspace=item.workspace)
     result = machine._body(item.node['body'], item.environment, item.owner, item.activation, item.loops)
-    result = machine._coerce_result(result, item.node['result']['item'], item.node)
-    return machine._add_dependencies(result, item.workspace.dependencies)
+    descriptor = item.node['result'] if item.named else item.node['result']['item']
+    return _item_result(machine, item, result, descriptor)
+
+
+def _item_result(machine, item, result, descriptor):
+    result = machine._coerce_result(result, descriptor, item.node)
+    return result if item.workspace is None else machine._add_dependencies(result, item.workspace.dependencies)
+
+
+def _map_result(node, source, results):
+    dependencies = source.dependencies | frozenset(d for result in results for d in result.dependencies)
+    return coerce_evaluated_value([result.json_value() for result in results], node['result'], dependencies=dependencies)
 
 
 def _durably_failed(snapshot, attempt):
@@ -147,7 +259,7 @@ def _durably_failed(snapshot, attempt):
 
 
 class ParallelCoordinator:
-    def __init__(self, serial, authority, context, *, frontiers=(), host_provider_warnings=None):
+    def __init__(self, serial, authority, context, *, frontiers=(), host_provider_warnings=None, managed=False, adapter=None):
         self.serial, self.authority, self.context = serial, authority, context
         self.host_provider_warnings = host_provider_warnings
         self.thread = get_ident()
@@ -165,9 +277,29 @@ class ParallelCoordinator:
         self.fatal = None
         self.stopping = Event()     # set with `fatal`: a worker waiting to retry stops waiting
         self.checked_sites = site_nodes(authority.program)
+        self.adapter = adapter
+        self.managed = managed
+        self.root_token = object()
+        self.capacity = min(3, getattr(adapter, 'capacity', 3), context.get('provider_capacity', 3))
+        self.provider_slots = set()
+        self.services = {}
+        self.service_pool = None
+        if self.capacity < 1:
+            raise ValueError('provider capacity must be positive')
+        if managed:
+            from .live_interaction import LiveWriter
+            self.live = LiveWriter(self)
 
-    def __call__(self, *args, **kwargs):
-        return self.serial(*args, **kwargs)
+    def __call__(self, node, operands, identity, owner, reader, **kwargs):
+        if self.managed and kwargs.get('lead_route') and node['class'] in {'provider', 'agent_turn'}:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(_Worker(self, self.root_token), node, operands, identity, owner, reader, **kwargs)
+                return self._wait_for([future])[0]
+        kwargs.pop('lead_route', None)
+        result = self.serial(node, operands, identity, owner, reader, **kwargs)
+        if self.managed and node['class'] == 'agent':
+            self.live.agent_workspaces[identity] = kwargs.get('launch_workspace')
+        return result
 
     def request(self, kind, *args):
         reply = Future()
@@ -178,36 +310,137 @@ class ParallelCoordinator:
             self.queue.put(request)
         return reply.result()
 
-    def parallel_map(self, machine, node, environment, owner, activation, loops):
-        source, items = _items(machine, node, environment, owner, activation, loops, self.context['workspace'])
+    def parallel_map(self, machine, node, environment, owner, activation, loops, *, parent=None):
+        source, items = _items(machine, node, environment, owner, activation, loops,
+            self.context['workspace'], parent, self.managed)
         if not items:
             return coerce_evaluated_value([], node['result'], dependencies=source.dependencies)
-        tokens = self.request('register', items)
-        with ThreadPoolExecutor(max_workers=node['parallel']) as pool:
-            futures = [pool.submit(_evaluate_item, self, token, item) for token, item in zip(tokens, items)]
-            for future in futures:
-                future.add_done_callback(lambda done: self.queue.put(('wake', (), None)))
-            if get_ident() == self.thread:
-                try:
-                    self._drain(futures)
-                except BaseException as exc:
-                    self._stop(exc)
-                    self._drain(futures)
-            results = self._results(futures)
-        self.request('unregister', tokens)
-        dependencies = source.dependencies | frozenset(d for result in results for d in result.dependencies)
-        return coerce_evaluated_value([result.json_value() for result in results], node['result'], dependencies=dependencies)
+        results = self._evaluate_items(items, node['parallel'])
+        return _map_result(node, source, results)
 
-    def parallel_group(self, *args):
+    def parallel_group(self, machine, node, environment, owner, activation, loops, *, parent=None):
+        if node['version'] == 2:
+            items = named_items(machine, node, environment, owner, activation, loops, self.context['workspace'], parent)
+            return machine._named_join(node, environment, owner, activation, loops, self._evaluate_items(items, len(items)))
         from .observer import run_group
-        return run_group(self, *args)
+        if parent is not None or machine.lead_route:
+            raise effect_inputs._PreflightRefusal('observer_source_unsupported',
+                'version 1 observation requires a separate sequential scope')
+        return run_group(self, machine, node, environment, owner, activation, loops)
+
+    def _evaluate_items(self, items, limit):
+        tokens = self.request('register', items)
+        try:
+            with ThreadPoolExecutor(max_workers=limit) as pool:
+                futures = [pool.submit(_evaluate_item, self, token, item) for token, item in zip(tokens, items)]
+                return self._wait_for(futures)
+        finally:
+            self.request('unregister', tokens)
+
+    def _wait_for(self, futures):
+        for future in futures:
+            future.add_done_callback(lambda done: self.queue.put(('wake', (), None)))
+        if get_ident() == self.thread:
+            try:
+                self._drain(futures)
+            except BaseException as exc:
+                self._stop(exc)
+                self._drain(futures)
+        return self._results(futures)
+
+    def lead_scope(self, machine, node, environment, owner, activation, loops):
+        scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
+        self.request('enter_scope', scope, reference, machine.lead_route)
+        local = replace(machine, lead_route=(scope, *machine.lead_route))
+        try:
+            return local._body(node['body'], environment, owner, activation, loops)
+        finally:
+            if get_ident() == self.thread and self.fatal is None:
+                self.live.closing.add(scope)
+                while scope in self.services.values():
+                    self._pump()
+            self.request('leave_scope', scope)
+
+    def _enter_scope(self, scope, reference, enclosing):
+        self.live.enter_scope(scope, reference, enclosing)
+
+    def _leave_scope(self, scope):
+        self.live.leave_scope(scope)
+
+    def close(self):
+        if self.service_pool is not None:
+            if self.services:
+                self._stop(ParallelPublicationError(RuntimeError('managed writer is closing')))
+                self._drain(())
+            self.service_pool.shutdown(wait=True)
+
+    def _live_register(self, channel, key):
+        if self.live.channels.get((key.activation, key.attempt)) is not channel:
+            raise MemoError('memo_inconsistent', 'native binding has no active checked channel')
+        self.live.register(key)
+
+    def _live_call(self, channel, callback, args):
+        self._require_live_channel(channel)
+        attempt = channel._attempt
+        if (attempt.identity, attempt.ordinal) not in self._snapshot().live.bindings:
+            raise MemoError('memo_inconsistent', 'adapter callback precedes native turn registration')
+        return callback(self.live, *args)
+
+    def _live_receipt(self, channel, write, args, kwargs):
+        self._require_live_channel(channel)
+        return write(channel._attempt.attempt_files, *args, **kwargs)
+
+    def _live_control(self, channel, control):
+        self._require_live_channel(channel)
+        if channel in self.live.controls:
+            raise MemoError('memo_inconsistent', 'managed turn already has an execution control')
+        self.live.controls[channel] = control
+
+    def _require_live_channel(self, channel):
+        if channel not in self.live.channels.values():
+            raise MemoError('memo_inconsistent', 'command has no active checked channel')
+
+    def _schedule_service(self, scope, kind, anchor, prompt, result, done, contract, timeout_sec):
+        from .live_interaction import service_turn
+        agent = self.live.scopes[scope]
+        if len(self.provider_slots) >= self.capacity or self._agent_busy(self._snapshot(), agent.json_value()):
+            return False
+        node, operands, identity = service_turn(self, scope, kind, prompt, result, contract, timeout_sec)
+        token = object()
+        self.services[token] = scope
+        try:
+            attempt = self._prepare(token, node, operands, identity, '', None, dict(
+                launch_workspace=self.live.agent_workspaces[agent.json_value()['identity']], live_anchor=anchor))
+        except BaseException:
+            self.services.pop(token)
+            raise
+        if self.service_pool is None:
+            self.service_pool = ThreadPoolExecutor(max_workers=self.capacity)
+        future = self.service_pool.submit(_Worker(self, token)._attempt, attempt, 0)
+        future.add_done_callback(lambda finished: self.queue.put(('service_done', (token, done, finished), None)))
+        return True
+
+    @staticmethod
+    def _agent_busy(snapshot, agent):
+        from orchestrator.workflow.run_ref.contracts import canonical_sha256
+        agent_digest = canonical_sha256(agent)
+        return any(start.data['input_parts'].get('agent') == agent_digest for start in snapshot.pending_starts.values()) or any(
+            reservation.data['agent'] == agent['identity'] and (
+                key not in snapshot.live.outcomes or key in snapshot.unsettled_coordinators)
+            for key, reservation in snapshot.live.turns.items())
+
+    def _service_done(self, token, callback, future):
+        self.services.pop(token)
+        if self.fatal is None:
+            error = future.exception()
+            callback(future.result() if error is None else None, error)
 
     def observer_preflight(self, machine, node, environment, owner, activation, loops):
         from orchestrator.contracts.closed_program.sites import _effect_value_children
         from .agent_sessions import resolve_agent_reference
         from .effect_inputs import _PreflightRefusal
         from .observer import branch_effect
-        capacity = self.context.get('provider_capacity', 2)
+        capacity = min(self.context.get('provider_capacity', 2), self.capacity)
         if capacity < 1 or (capacity < 2 and node['watch']['max'] > 1):
             raise _PreflightRefusal('observer_capacity_insufficient', 'interim observation requires two provider slots')
         branch_effect(machine, node['source'], environment, owner, activation, loops)
@@ -333,10 +566,17 @@ class ParallelCoordinator:
         return results
 
     def _drain(self, futures):
-        while not all(future.done() for future in futures):
-            self._service(self.queue.get())
+        while self.services or not all(future.done() for future in futures):
+            self._pump()
         while not self.queue.empty():
             self._service(self.queue.get_nowait())
+
+    def _pump(self):
+        timeout = self.live.poll_deadlines() if self.managed and self.fatal is None else None
+        try:
+            self._service(self.queue.get(timeout=timeout))
+        except Empty:
+            self._grant_deferred()
 
     def _service(self, request):
         kind, args, reply = request
@@ -346,13 +586,17 @@ class ParallelCoordinator:
             if self.fatal is None:
                 self._progress(*args)
             return
-        if self.fatal is not None:
+        if kind == 'service_done':
+            self._service_done(*args)
+            self._grant_deferred()
+            return
+        if self.fatal is not None and kind != 'live_receipt':
             reply.set_exception(self.fatal)
             return
-        if kind == 'prepare' and args[1]['class'] == 'run_ref' and self.e1_owner is not None:
-            self.deferred.append(request)
-            return
         try:
+            if self._should_defer(kind, args):
+                self.deferred.append(request)
+                return
             result = getattr(self, '_' + kind)(*args)
         except BaseException as exc:
             try:
@@ -365,6 +609,32 @@ class ParallelCoordinator:
         else:
             reply.set_result(result)
         self._grant_deferred()
+
+    def _should_defer(self, kind, args):
+        if kind == 'prepare':
+            _, node, operands, identity, *_ = args
+            if node['class'] == 'run_ref':
+                return self.e1_owner is not None
+            if self.managed and self._uses_slot(node['class']):
+                return self._provider_should_wait(node, identity, operands)
+        if kind == 'finish' and args[1].managed is not None:
+            return not getattr(args[3], 'keep_pending', False) and not self.live.ready(args[1])
+        if kind == 'leave_scope':
+            self.live.closing.add(args[0])
+            return args[0] in self.services.values()
+        return False
+
+    def _provider_should_wait(self, node, identity, operands):
+        snapshot = self._snapshot()
+        if identity in snapshot.active_commits:
+            return False
+        limit = self.capacity - int(self.capacity > 1 and bool(self.live.scopes))
+        return len(self.provider_slots) >= limit or (
+            node['class'] == 'agent_turn' and self._agent_busy(snapshot, operands[0].json_value()))
+
+    @staticmethod
+    def _uses_slot(effect):
+        return effect in {'provider', 'agent_turn'}
 
     def _fatal_request(self, kind, args, exc):
         if not isinstance(exc, Exception):     # an interrupt or a run-ending signal: no new item may start
@@ -390,9 +660,14 @@ class ParallelCoordinator:
 
     def _stop(self, exc):
         """Fail every later request; an interrupt stays an interrupt, so the run ends as interrupted (design P3)."""
+        if self.fatal is not None:
+            return
         kept = not isinstance(exc, Exception) or isinstance(exc, ParallelPublicationError)
         self.fatal = exc if kept else ParallelPublicationError(exc)
         self.stopping.set()
+        if self.managed:
+            for control in self.live.controls.values():
+                control.request_cancel(reason='managed_writer_stopped')
         while self.deferred:
             self.deferred.popleft()[2].set_exception(self.fatal)
 
@@ -401,12 +676,16 @@ class ParallelCoordinator:
             return
         self.granting_deferred = True
         try:
-            while self.fatal is None and self.e1_owner is None and self.deferred:
+            for _ in range(len(self.deferred)):
+                if self.fatal is not None:
+                    break
                 self._service(self.deferred.popleft())
         finally:
             self.granting_deferred = False
 
     def _register(self, items):
+        if self.managed:
+            self._validate_items(items)
         tokens = []
         for item in items:
             if item.machine.program is not self.authority.program:
@@ -416,37 +695,82 @@ class ParallelCoordinator:
             tokens.append(token)
         return tokens
 
+    def _validate_items(self, items):
+        from .agent_sessions import require_agent_workspace, resolve_agent_reference
+        root = self.context['workspace']
+        snapshot = self._snapshot()
+        directories = {token: item.directory for token, item in self.items.items() if item.directory is not None}
+
+        def verify(effect, identity, operands, workspace, route):
+            if effect == 'agent_turn':
+                binding = resolve_agent_reference(snapshot, operands[0].json_value(), run_id=self.authority.header['run_id'])
+                require_agent_workspace(snapshot, binding.identity, root,
+                    effect_inputs.resolve_launch_cwd(root, workspace) or root)
+            managed_sites = self.context['site_classes'].authority.managed
+            if effect == 'lead_scope' or self._uses_slot(effect) and (route or checked_site(identity) in managed_sites):
+                self.live.require_adapter()
+
+        ancestors = self._ancestors(items[0].parent)
+        try:
+            _WorkspaceProbe(root, directories, ancestors, verify).scan(items)
+        except _WorkspaceFrontier:
+            pass
+
+    def _ancestors(self, parent):
+        ancestors = set()
+        while parent in self.items:
+            ancestors.add(parent)
+            parent = self.items[parent].parent
+        return ancestors
+
     def _unregister(self, tokens):
         for token in tokens:
             self.items.pop(token, None)
 
     def _owned_identity(self, token, node, identity):
         item = self.items.get(token)
-        if item is None or not any(pattern.fullmatch(identity) and checked is node for pattern, checked in item.sites):
+        if token in self.services:
+            return self._owned_service(token, node, identity)
+        if token is not self.root_token and (item is None or not any(
+                pattern.fullmatch(identity) and checked is node for pattern, checked in item.sites)):
             raise MemoError('memo_inconsistent', 'effect does not belong to its registered parallel item')
-        static = re.sub(r'\[\d+\]', '[*]', identity)
+        static = checked_site(identity)
         if self.checked_sites.get(static) is not node:
             raise MemoError('memo_inconsistent', 'parallel effect identity differs from checked site')
         return item
+
+    def _owned_service(self, token, node, identity):
+        projected = self.checked_sites.get(checked_site(identity), {})
+        scope, _, _ordinal = identity.rpartition(' / ')
+        if scope != self.services[token] or node.get('service') != projected.get('service') or not projected.get('service'):
+            raise MemoError('memo_inconsistent', 'effect does not belong to its checked service site')
 
     def _sibling_frontiers(self, token):
         state = self.observers.get(token)
         candidates = self.frontiers | self.active.keys()
         if state is None:
+            if self.managed:
+                return frozenset(self.active) | self._reached_siblings(token)
             return frozenset(candidates)
         siblings = (self.items[state.source_token], self.items[state.watch_token])
         return frozenset(identity for identity in candidates if any(
             pattern.fullmatch(identity) for sibling in siblings for pattern, _node in sibling.sites))
 
+    def _reached_siblings(self, token):
+        if token not in self.items or not self.frontiers:
+            return frozenset()
+        # Prefix discovery proved reachability. Registration proves these items are in the current parallel extent.
+        return frozenset(identity for identity in self.frontiers if any(
+            pattern.fullmatch(identity) for item in self.items.values() for pattern, _ in item.sites))
+
     def _prepare(self, token, node, operands, identity, owner, reader, kwargs):
         from . import runtime
         if node.get("class") == "provider_phased":
             raise MemoError('parallel_provider_boundary', 'phased provider cannot execute inside a parallel item')
-        self._owned_identity(token, node, identity)
+        item = self._owned_identity(token, node, identity)
         if identity in self.active:
             raise MemoError('memo_inconsistent', 'parallel identity is already active')
-        context = dict(self.context, owner=owner, reader=reader, **kwargs)
-        context.pop('provider_capacity', None)
+        context = self._effect_context(node, identity, owner, reader, item, kwargs)
         context['provider_executor'] = (ProviderExecutor(context['workspace'], ProviderRegistry(),
             provider_observation_enabled=False, host_provider_warnings=self.host_provider_warnings)
             if node['class'] in {'provider', 'agent_turn'} else None)
@@ -473,6 +797,8 @@ class ParallelCoordinator:
             parallel_frontiers=siblings,
             parallel_unsettled=owned_unsettled, **context)
         if isinstance(attempt, EvaluatedValue):
+            if self.managed and node['class'] == 'agent':
+                self.live.agent_workspaces[identity] = context.get('launch_workspace')
             return attempt
         if state is not None:
             attempt = replace(attempt, observer_reviewer=reviewer,
@@ -480,19 +806,48 @@ class ParallelCoordinator:
                     ('progress', (token, identity, attempt.ordinal, kind, text), None)))
         self.active[identity] = token
         self.observer_started(token, attempt)
-        if node['class'] == 'run_ref':
-            self.e1_owner = token
-            try:
-                lifecycle = run_ref.prepare_parallel_run_ref(attempt)
-                self.e1_lifecycle, self.e1_sequence, self.e1_ack = lifecycle, 1, None
-            except Exception as exc:
-                if not run_ref.parallel_run_ref_preparation_failure_is_ordinary(exc):
-                    attempt.attempt_files.close()
-                    raise ParallelPublicationError(exc) from exc
-                return self._finish(token, attempt, None, exc)
-        else:
-            lifecycle = None
+        attempt, lifecycle = self._dispatch_context(token, attempt, context)
+        if self.managed and self._uses_slot(node['class']):
+            self.provider_slots.add(identity)
         return attempt, lifecycle
+
+    def _dispatch_context(self, token, attempt, context):
+        if 'reserve_live' in context:
+            from .live_interaction import ManagedChannel
+            lifecycle = ManagedChannel(self, attempt)
+            self.live.channels[(attempt.identity, attempt.ordinal)] = lifecycle
+            return replace(attempt, managed=lifecycle), lifecycle
+        if attempt.node['class'] != 'run_ref':
+            return attempt, None
+        self.e1_owner = token
+        try:
+            lifecycle = run_ref.prepare_parallel_run_ref(attempt)
+            self.e1_lifecycle, self.e1_sequence, self.e1_ack = lifecycle, 1, None
+        except Exception as exc:
+            if not run_ref.parallel_run_ref_preparation_failure_is_ordinary(exc):
+                attempt.attempt_files.close()
+                raise ParallelPublicationError(exc) from exc
+            return self._finish(token, attempt, None, exc)
+        return attempt, lifecycle
+
+    def _effect_context(self, node, identity, owner, reader, item, kwargs):
+        from functools import partial
+        route = kwargs.get('lead_route', ())
+        anchor = kwargs.get('live_anchor')
+        context = dict(self.context, owner=owner, reader=reader, **{
+            key: value for key, value in kwargs.items() if key not in {'lead_route', 'live_anchor'}})
+        context.pop('provider_capacity', None)
+        if item is not None and item.directory is not None:
+            effect_inputs.require_parallel_cwd(context['workspace'], context.get('launch_workspace'), item.directory)
+        if self.managed and self._uses_slot(node['class']) and (
+                route or anchor is not None or checked_site(identity) in context['site_classes'].authority.managed):
+            if context['interactive']:
+                raise effect_inputs._PreflightRefusal('live_transport_unsupported',
+                    'managed calls require their qualified headless transport')
+            context.update(chat=False, interactive=False)
+            context['reserve_live'] = partial(self.live.reserve, anchor=anchor)
+            context['close_live_reservation'] = self.live.close_reserved
+        return context
 
     def _event(self, token, request, event):
         if token is not self.e1_owner or self.e1_lifecycle is None or request is not self.e1_lifecycle[0]:
@@ -514,10 +869,16 @@ class ParallelCoordinator:
             if error is not None and run_ref.parallel_run_ref_authority_failure(error):
                 raise ParallelPublicationError(error) from error
             when = None if error is None else retry.decide(attempt, error, used)
+            if attempt.managed is not None and not getattr(error, 'keep_pending', False):
+                self.live.close_turn(attempt, error)
             result = runtime.finish_effect(attempt, outcome, error=error, fatal_publication=True, retry_at=when)
+            if self.managed and attempt.node['class'] == 'agent':
+                item = self.items.get(token)
+                self.live.agent_workspaces[attempt.identity] = None if item is None else item.workspace
             successful = True
             return result
         finally:
+            self.provider_slots.discard(attempt.identity)
             snapshot = self._snapshot()
             self.observer_outcome(token, attempt, snapshot, successful, error)
             if (successful or _durably_failed(snapshot, attempt)) and attempt.identity not in snapshot.pending_starts and (attempt.identity, attempt.ordinal) not in snapshot.unsettled_coordinators:

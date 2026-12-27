@@ -31,6 +31,7 @@ class ReachedEffect:
     reader: WorkflowIOReader | None
     commit: JournalEntry | None = None
     launch_workspace: EvaluatedValue | None = None
+    lead_route: tuple[str, ...] = ()
 
 
 @dataclass
@@ -63,6 +64,9 @@ class _Discovery:
         self.settlements = {}
         self.agent_cursor = {}
         self.observer_groups = set()
+        self.lead_scopes = set()
+        self.service_turns = {identity: row.data['anchor']['scope']
+            for (identity, _), row in snapshot.live.turns.items() if row.data['anchor'] is not None}
         for entry in snapshot.entries:
             row = entry.data
             if row['record'] in {'started', 'settled'}:
@@ -70,15 +74,17 @@ class _Discovery:
                 target = self.starts if row['record'] == 'started' else self.settlements
                 target[key] = entry
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, lead_route=()):
         if identity in self.consumed or identity in self.frontiers:
             raise MemoError('memo_inconsistent', 'effect identity is reached more than once')
         commit = self.snapshot.active_commits.get(identity)
-        reached = ReachedEffect(node, operands, identity, owner, reader, commit, launch_workspace)
+        reached = ReachedEffect(node, operands, identity, owner, reader, commit, launch_workspace, lead_route)
         if commit is None:
             self._frontier(reached)
             raise MissingCommit(identity)
         self._check_order(commit)
+        if node['class'] == 'agent_turn':
+            self._advance_service_cursor(commit.offset, commit.data['proof']['agent'])
         dependencies = self._advance_agent_cursor(commit, effect_dependencies(operands, launch_workspace))
         if dependencies != commit.data['depends_on']:
             raise MemoError('memo_inconsistent', 'committed dependencies differ from reached operands')
@@ -86,6 +92,14 @@ class _Discovery:
         self.prefix.commits.append(reached)
         self.order.predecessors = (commit,)
         return committed_value(self.authority, node, commit, identity, started=self.starts[(identity, commit.data["attempt"])], operands=operands)
+
+    def _advance_service_cursor(self, before_offset=float('inf'), agent=None):
+        """Account for anchored turn order in views. Delivery recovery checks the full service input separately."""
+        rows = (self.snapshot.active_commits.get(identity) for identity in self.service_turns.keys() - self.consumed)
+        for row in sorted((row for row in rows if row is not None), key=lambda row: row.offset):
+            if row.offset < before_offset and (agent is None or row.data['proof']['agent'] == agent):
+                self._advance_agent_cursor(row, row.data['depends_on'])
+                self.consumed.add(row.data['identity'])
 
     def _advance_agent_cursor(self, commit, dependencies):
         """Logical cursor: an `agent_turn` commit names the agent's previous replayed turn as its predecessor (and
@@ -171,6 +185,52 @@ class _Discovery:
         return machine._add_dependencies(result, workspace.dependencies | source.dependencies)
 
     def parallel_group(self, machine, node, environment, owner, activation, loops):
+        if node['version'] == 2:
+            return self._named_group(machine, node, environment, owner, activation, loops)
+        return self._observed_group(machine, node, environment, owner, activation, loops)
+
+    def lead_scope(self, machine, node, environment, owner, activation, loops):
+        scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
+        self.lead_scopes.add(scope)
+        entry = self.snapshot.live.scopes.get(scope)
+        if entry is not None and entry.data['agent'] != reference.json_value()['identity']:
+            raise MemoError('memo_inconsistent', 'recorded lead differs from the reached lexical Agent')
+        local = replace(machine, lead_route=(scope, *machine.lead_route))
+        result = local._body(node['body'], environment, owner, activation, loops)
+        if entry is not None and scope not in self.snapshot.live.scope_closes:
+            raise MissingCommit(scope)
+        return result
+
+    def _named_group(self, machine, node, environment, owner, activation, loops):
+        outer, before = self.order, len(self.prefix.commits)
+        tails, results, faults = [], [], []
+        try:
+            for branch in node['branches']:
+                self.order = _Order(outer.predecessors, True, outer.map_barrier)
+                try:
+                    results.append(self._named_branch(machine, branch, environment, owner, activation, loops))
+                except (MissingCommit, PureExprEvaluationError) as exc:
+                    faults.append(exc)
+                tails.extend(self.order.predecessors)
+        finally:
+            self.order = outer
+        self._complete_map(outer, tails, before)
+        if faults:
+            raise faults[0]
+        return machine._named_join(node, environment, owner, activation, loops, results)
+
+    def _named_branch(self, machine, branch, environment, owner, activation, loops):
+        workspace = machine._branch_workspace(branch, environment, owner, activation, loops)
+        local = replace(machine, launch_workspace=workspace)
+        try:
+            result = local._body(branch['body'], environment, owner, activation, loops)
+        except PureExprEvaluationError as exc:
+            self.item_faults.add(exc)
+            raise
+        result = local._coerce_result(result, branch['result'], branch)
+        return result if workspace is None else local._add_dependencies(result, workspace.dependencies)
+
+    def _observed_group(self, machine, node, environment, owner, activation, loops):
         from .observer import binding, records
         description = binding(machine, node, activation, loops)
         group = description['group']
@@ -231,9 +291,14 @@ class _Discovery:
         groups = set(self.snapshot.observer_opens)
         if groups - self.observer_groups:
             raise MemoError('memo_inconsistent', 'observer evidence is unreachable from the checked program')
+        if set(self.snapshot.live.scopes) - self.lead_scopes:
+            raise MemoError('memo_inconsistent', 'lead evidence is unreachable from the checked program')
+        if set(self.service_turns.values()) - self.lead_scopes:
+            raise MemoError('memo_inconsistent', 'service evidence is outside a reached scope')
+        self._advance_service_cursor()
         if self.consumed != set(self.snapshot.active_commits):
             raise MemoError('memo_inconsistent', 'an active commit is unreachable from the evaluated program')
-        if set(self.snapshot.pending_starts) - self.frontiers:
+        if set(self.snapshot.pending_starts) - self.frontiers - self.service_turns.keys():
             raise MemoError('memo_inconsistent', 'a pending start is unreachable from the evaluated program')
 
 

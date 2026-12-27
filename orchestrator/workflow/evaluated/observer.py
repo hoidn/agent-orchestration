@@ -102,7 +102,8 @@ def next_visit(state: ObserverState, *, tick: bool) -> Literal['interim', 'final
 def groups(program):
     from orchestrator.contracts.closed_program.sites import _ast_nodes
     bodies = [program.tree['body'], *(row['body'] for row in program.tree['definitions'].values())]
-    return [node for body in bodies for node in _ast_nodes(body) if node.get('k') == 'par-group']
+    return [node for body in bodies for node in _ast_nodes(body)
+            if node.get('k') == 'par-group' and node['version'] == 1]
 
 
 def require_enabled(program, *, interactive=False):

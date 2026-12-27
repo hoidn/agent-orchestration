@@ -46,6 +46,7 @@ class PreparedAttempt:
     interactive: bool = False
     on_progress: Callable[[str, str], None] | None = None
     observer_reviewer: bool = False  # set only by the coordinator after checking watch ownership
+    managed: Any = None  # checked run-local channel; available only to a code-owned adapter
 
 
 @dataclass(frozen=True)

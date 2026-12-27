@@ -35,7 +35,7 @@ from .providers import (AGY_FORK_DELIVERY_NAME, ProviderPerformerError, provider
 from .spend_cap import check_spend_cap
 from .snapshots import snapshot_before
 from .agent_sessions import allocation_result
-from . import effect_execution
+from . import effect_execution  # noqa: F401 (dispatch hook)
 from .effect_execution import PreparedAttempt, ExternalOutcome, perform_external
 from .run_ref import (
     project_evaluated_run_ref,
@@ -46,7 +46,7 @@ from .authority import RunAuthority, _require_retained_root, workspace_result_lo
 from .machine import evaluate_closed_program, site_classes
 from .resume_prefix import (
     _prepare_parallel_recovery, _replay_resume_prefix, _replayed_halt_result, _resume_refusal,
-    _validate_discovered_prefix,
+    _validate_discovered_prefix,  # noqa: F401 (compatibility re-export)
 )
 from .views import ViewPublicationError
 from . import effect_inputs, retry
@@ -59,6 +59,11 @@ logger = logging.getLogger(__name__)
 
 def observation_backend():
     """`None` selects the tmux backend inside the manager; test drivers replace this attribute in-process."""
+    return None
+
+
+def managed_adapter(authority):
+    """Resolve a code-owned transport for this run. Public bindings await qualification."""
     return None
 
 
@@ -75,6 +80,36 @@ def provider_executor_for_run(workspace, run_root, *, agents_present: bool,
             logger.warning("[provider_observation] disabled: %s", type(exc).__name__)
     return ProviderExecutor(workspace, ProviderRegistry(), provider_observation_enabled=manager is not None,
                             observation_manager=manager, host_provider_warnings=host_provider_warnings), manager
+
+
+class _SerialEffects:
+    def __init__(self, authority, context, expire_host_input):
+        self.authority, self.context = authority, context
+        self.expire_host_input = expire_host_input
+        self.executor = None
+        self.views = AgentViews(None)
+        self.warnings = HostProviderWarnings()
+
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None):
+        effect = node['class']
+        if effect not in {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}:
+            raise RuntimeError("unsupported evaluated effect class")
+        if self.context['confined'] is not None:
+            require_confinable(node, self.authority.header["interpreters"])
+        if self.executor is None and self._needs_provider(effect, identity):
+            self.executor, manager = provider_executor_for_run(self.context['workspace'], self.authority.run_root,
+                agents_present=not {"agent", "agent_turn"}.isdisjoint(self.context['site_classes'].values()),
+                host_provider_warnings=self.warnings)
+            self.views = AgentViews(manager)
+        request = {"expire_host_input": self.expire_host_input} if effect == "request_input" else {}
+        return _execute_effect(self.authority, node, operands, identity, owner=owner, reader=reader,
+            provider_executor=self.executor, launch_workspace=launch_workspace, views=self.views,
+            **self.context, **request)
+
+    def _needs_provider(self, effect, identity):
+        return effect in {"provider", "agent_turn"} or (
+            effect == "provider_phased" and identity not in read_memo(self.authority.memo_path,
+                self.context['site_classes'], run_files=self.authority.run_files).active_commits)
 
 
 @signals_end_calls()
@@ -114,53 +149,18 @@ def execute_pure_run(
     owns_run_files = authority.run_files is None
     authority = replace(authority, run_files=run_files)
     workspace_files = WorkspaceFiles(workspace)
-    views = AgentViews(None)
+    serial = _SerialEffects(authority, dict(workspace=workspace, run_files=run_files, workspace_files=workspace_files,
+        site_classes=checked_site_classes, stream_output=stream_output, chat=chat, interactive=interactive,
+        confined=confined), expire_host_input)
     try:
         _require_retained_root(run_files)
         before = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files)
         if before.terminal is not None and before.terminal.data["outcome"] == "completed":
             return 0, before.terminal.data["value"]
+        _require_live_recovery(before)
 
-        provider_executor = None
-        host_provider_warnings = HostProviderWarnings()
-
-        def handle(node, operands, identity, owner, reader, *, launch_workspace=None):
-            nonlocal provider_executor, views
-            if node.get("class") not in {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}:
-                raise RuntimeError("unsupported evaluated effect class")
-            if confined is not None:
-                require_confinable(node, authority.header["interpreters"])
-            needs_provider = node["class"] in {"provider", "agent_turn"} or (
-                node["class"] == "provider_phased" and identity not in read_memo(
-                    authority.memo_path, checked_site_classes, run_files=authority.run_files).active_commits)
-            if needs_provider and provider_executor is None:
-                provider_executor, manager = provider_executor_for_run(workspace, authority.run_root,
-                    agents_present=not {"agent", "agent_turn"}.isdisjoint(checked_site_classes.values()),
-                    host_provider_warnings=host_provider_warnings)
-                views = AgentViews(manager)
-            return _execute_effect(
-                authority,
-                node,
-                operands,
-                identity,
-                owner=owner,
-                workspace=workspace,
-                run_files=run_files,
-                workspace_files=workspace_files,
-                site_classes=checked_site_classes,
-                reader=reader,
-                provider_executor=provider_executor,
-                stream_output=stream_output,
-                chat=chat,
-                interactive=interactive,
-                launch_workspace=launch_workspace,
-                confined=confined,
-                views=views,
-                **({"expire_host_input": expire_host_input} if node["class"] == "request_input" else {}),
-            )
-
-        handler = _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
-            checked_site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
+        handler = _execution_handler(serial, authority, inputs, run_id, workspace, provider_io,
+            checked_site_classes, run_files, workspace_files, stream_output, serial.warnings,
             confined, chat, interactive)
         try:
             value = evaluate_closed_program(
@@ -176,18 +176,11 @@ def execute_pure_run(
         except host_input.HostInputSuspended:
             return 0, None
         except Exception as exc:
-            code = getattr(exc, "code", "evaluated_execution_failed")
-            message = str(exc) or code
-            logger.error("[%s] %s", code, message)
-            if on_error is not None:
-                on_error(exc)
-            if _can_append_failure_terminal(exc):
-                if confined is not None:
-                    confined.record_failure(authority, exc)
-                _append_failed_terminal_if_clear(
-                    authority, checked_site_classes, code=code, message=message
-                )
-            return 1, None
+            return _execution_failed(authority, checked_site_classes, exc, on_error, confined)
+        finally:
+            close = getattr(handler, 'close', None)
+            if close is not None:
+                close()
 
         return _persist_completed_terminal(authority, checked_site_classes, value)
     except Exception as exc:
@@ -198,7 +191,7 @@ def execute_pure_run(
             on_error(exc)
         return 1, None
     finally:
-        views.close()
+        serial.views.close()
         workspace_files.close()
         if owns_run_files:
             run_files.close()
@@ -211,19 +204,40 @@ def _reported_refusal(exc, on_error):
     return result
 
 
+def _require_live_recovery(snapshot):
+    if snapshot.live.turns or snapshot.live.scopes:
+        raise effect_inputs._PreflightRefusal('live_recovery_unavailable',
+            'saved managed interaction requires checked recovery')
+
+
+def _execution_failed(authority, checked_sites, exc, on_error, confined):
+    code = getattr(exc, "code", "evaluated_execution_failed")
+    message = str(exc) or code
+    logger.error("[%s] %s", code, message)
+    if on_error is not None:
+        on_error(exc)
+    if _can_append_failure_terminal(exc):
+        if confined is not None:
+            confined.record_failure(authority, exc)
+        _append_failed_terminal_if_clear(authority, checked_sites, code=code, message=message)
+    return 1, None
+
+
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
                        confined=None, chat=False, interactive=False):
-    from .parallel import ParallelCoordinator, has_parallel
+    from .parallel import ParallelCoordinator, has_managed, has_parallel
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
     if not has_parallel(authority.program):
         return handle
     frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
+    managed = has_managed(authority.program)
     return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive), frontiers=frontiers,
-        host_provider_warnings=host_provider_warnings)
+        host_provider_warnings=host_provider_warnings, managed=managed,
+        adapter=managed_adapter(authority) if managed else None)
 
 
 def _can_append_failure_terminal(exc):
@@ -396,6 +410,8 @@ def prepare_effect(
     observation: bytes | None = None,
     observer_input=None,
     observer_timeout=None,
+    reserve_live=None,
+    close_live_reservation=None,
 ) -> PreparedAttempt | EvaluatedValue:
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
     commit = snapshot.active_commits.get(identity)
@@ -441,7 +457,7 @@ def prepare_effect(
             implementation_files=implementation_files, dependencies=dependencies, context=dict(run_files=run_files,
             workspace=workspace, workspace_files=workspace_files, site_classes=site_classes, reader=reader,
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views,
-            observer_input=observer_input))
+            observer_input=observer_input, reserve_live=reserve_live, close_live_reservation=close_live_reservation))
     _check_provider_delivery(provider_executor, node, identity)     # before the cap: name the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
     snapshot_before(authority, snapshot, node, identity, workspace)
@@ -459,10 +475,11 @@ def prepare_effect(
     if confined is not None:
         confined.check_evidence(extra_bytes=len(canonical_json_bytes(started)) + 1)
     _require_retained_root(run_files)
+    _reserve_if_managed(reserve_live, node, identity, ordinal, resolved)
     code = "provider_attempt_interrupted_rerun" if node['class'] == 'provider_phased' else "effect_rerun"
     # the evaluator reached this site and the preflight refused other pending work: no replay needed
     attempt_files = allocate_attempt(run_files, authority.memo_path, started, checked_authority=authority, start_reached=True,
-        before_failure=None if confined is None else lambda exc: confined.record_failure(authority, exc),
+        before_failure=_start_failure_handler(confined, authority, close_live_reservation, identity, ordinal),
         # logged once `started` is durable, so the terminal's `run` and `start` lines come before it
         after_started=None if baseline is None else lambda: logger.warning(
             "[%s] %s attempts=%s%s", code, identity, list(range(1, ordinal)),
@@ -471,6 +488,19 @@ def prepare_effect(
         parts, implementation_files, tuple(dependencies), resolved, workspace, workspace_files,
         site_classes, provider_executor, attempt_files, launch_cwd, stream_output, confined=leaf_context, views=views,
         phased_deadline=phased_deadline, chat=chat, interactive=interactive)
+
+
+def _start_failure_handler(confined, authority, close_live_reservation, identity, ordinal):
+    if close_live_reservation is not None:
+        return lambda _: close_live_reservation(identity, ordinal)
+    if confined is not None:
+        return lambda exc: confined.record_failure(authority, exc)
+    return None
+
+
+def _reserve_if_managed(reserve, node, identity, ordinal, resolved):
+    if reserve is not None:
+        reserve(node, identity, ordinal, resolved)
 
 
 def _fresh_delivery(executor, node) -> str | None:
