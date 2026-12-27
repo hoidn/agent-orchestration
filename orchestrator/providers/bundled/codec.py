@@ -497,9 +497,6 @@ class CodexExecJsonlAccumulator:
             return None, None
 
         event_type = event.get("type")
-        self._work_after_completion |= self._turns_completed > 0 and event_type in (
-            "turn.started", "turn.completed", "item.started", "item.updated", "item.completed",
-        )
         if event_type == _FAILED_TERMINAL_EVENT_TYPE:
             self._terminal_seen = True
             self._failed_turn_line = self._line_number      # invalid after this line's events are shown
@@ -510,15 +507,13 @@ class CodexExecJsonlAccumulator:
             and event_type in _TERMINAL_EVENT_TYPES
         ):
             self._terminal_seen = True
-            self._turns_completed += event_type == "turn.completed"
-            if event_type == "turn.completed":
-                self._last_assistant_text = self._latest_completed_reply
-                self._latest_completed_reply = None
             self._tool_items.clear()
-        elif event_type == _RESUME_BOUNDARY_EVENT_TYPE:
-            self._latest_completed_reply = None
-            if len(self._session_ids) == 1 and not self._terminal_seen:
-                self._resume_boundary_seen = True
+        elif (
+            event_type == _RESUME_BOUNDARY_EVENT_TYPE
+            and len(self._session_ids) == 1
+            and not self._terminal_seen
+        ):
+            self._resume_boundary_seen = True
 
         assistant_text = extract_codex_assistant_text(event)
         if assistant_text is not None:
@@ -531,14 +526,28 @@ class CodexExecJsonlAccumulator:
                 )
                 return None, None
             self._text_parts.append(assistant_text)
+        self._record_native_reply(event, assistant_text)
+        tool_activity = self._tool_activity(event)
+        self._collect_progress(event, tool_activity is not None)
+        return assistant_text, tool_activity
+
+    def _record_native_reply(self, event: Mapping[str, Any], assistant_text: str | None) -> None:
+        event_type = event.get("type")
+        self._work_after_completion |= self._turns_completed > 0 and event_type in (
+            "turn.started", "turn.completed", "item.started", "item.updated", "item.completed",
+        )
+        if event_type == "turn.completed":
+            self._turns_completed += 1
+            self._last_assistant_text = self._latest_completed_reply
+            self._latest_completed_reply = None
+        elif event_type == _RESUME_BOUNDARY_EVENT_TYPE:
+            self._latest_completed_reply = None
+        if assistant_text is not None:
             self._work_after_completion |= self._turns_completed > 0
             item = event.get("item")
             if (event_type == "item.completed" and isinstance(item, dict)
                     and item.get("type") == "agent_message" and isinstance(item.get("text"), str)):
                 self._latest_completed_reply = assistant_text if item.get("phase") in (None, "final_answer") else None
-        tool_activity = self._tool_activity(event)
-        self._collect_progress(event, tool_activity is not None)
-        return assistant_text, tool_activity
 
     def _collect_progress(self, event: Mapping[str, Any], tool_notice: bool) -> None:
         """Only public native messages and tool names enter an observer's evidence."""
