@@ -457,6 +457,25 @@ def test_expired_queued_control_has_no_effect(tmp_path):
             listener.close()
 
 
+def test_status_reply_completed_after_its_deadline_is_discarded(monkeypatch):
+    from types import SimpleNamespace
+
+    current_time = 0
+
+    def enqueue(request):
+        nonlocal current_time
+        _, (_, deadline, _), done = request
+        current_time = deadline + .01
+        done.set_result({"nonce": "late", "state": "draining"})
+
+    monkeypatch.setattr(live_control, "monotonic", lambda: current_time)
+    queue = SimpleNamespace(put_nowait=enqueue)
+    listener = SimpleNamespace(coordinator=SimpleNamespace(queue=queue))
+    status = live_control._EditMessage(Control("generation", "late", "status", "", ""), None)
+    with pytest.raises(TimeoutError):
+        live_control.Listener._dispatch(listener, status)
+
+
 def test_fdinfo_fallback_reads_only_run_lock_descriptors(tmp_path, monkeypatch):
     from io import StringIO
 

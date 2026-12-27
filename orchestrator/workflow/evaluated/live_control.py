@@ -421,7 +421,10 @@ class Listener:
         self.coordinator.queue.put_nowait(("operator", (value, deadline, ready), done))
         if status:
             # Status can wait behind publication and gets one deadline for the entire poll.
-            return done.result(timeout=max(0, deadline - monotonic()))
+            result = done.result(timeout=max(0, deadline - monotonic()))
+            if monotonic() >= deadline:
+                raise TimeoutError("live edit status timed out")
+            return result
         if not ready.wait(_QUEUE_TIMEOUT):
             raise TimeoutError("live control queue timed out")
         return done.result(timeout=_COMMAND_TIMEOUT)
