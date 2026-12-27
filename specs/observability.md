@@ -457,6 +457,14 @@ sites whose next activation is unknown. The first conflict names the affected
 occurrence when available. A refusal leaves the journal, source and program
 untouched. No preview grants dispatch or publication rights.
 
+After a confirmed switch the reader resolves prior attempts against the
+program in force when each was reserved. An enclosing lead can keep its
+session and predecessor while the writer issues new controls. Select
+again before steering or starting another turn. The same program digest
+can recur at a different journal offset. Each switch still has a distinct
+occurrence. See [recovery](../docs/runtime_execution_lifecycle.md#resume)
+if confirmation was interrupted.
+
 `resolve(run, selection, "inspect")` requires one exact match. Keys bind the
 checked header and scoped run location to a revision occurrence and node
 identity. Other effects' progress does not rotate a key. A supplied workspace

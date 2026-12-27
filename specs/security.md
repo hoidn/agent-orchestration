@@ -765,3 +765,12 @@ and dispatches no provider. A source-only change offers `export` for
 a separate terminal-safe diff. A private preview grants no right to
 replace the running program. As with other owner controls, processes
 running as the same user remain inside the trusted-host boundary.
+
+To publish, the owner must keep the proposal's writer connection open
+through confirmation. The writer binds the token to that connection's
+proposal, current writer, run, selected bytes, checked plan and journal
+frontier. It checks the replacement again under the writer lock. A token
+from another connection, a former writer or a superseded selection grants
+no authority. Publication revokes previous live controls, including
+controls for a continuing lead. Repeating a program digest cannot
+restore them. Inspect the run again after a switch.

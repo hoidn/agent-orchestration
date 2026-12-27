@@ -159,9 +159,18 @@ a run with the release tagged `v0.2.1`, or start a new run from
 
 For a run launched with `--editable`, step 3 below rebuilds from the
 [source revision stored with the run](../specs/state.md#run-header-runjson).
-Removing or editing a source file in the checkout leaves that revision
-unchanged. ORC still checks configuration, inputs and external dependencies.
-Both forms of `--accept-changes` refuse with `resume_editable_acceptance`.
+ORC starts with the revision in the header and follows the complete
+`rebased` records in order. If you lost the connection after
+[confirming an edit](workflow_monitoring.md#edit-a-future-expression),
+resume the same run. A complete record selects the new revision.
+Without it, the previous version remains in force. ORC ignores
+unreferenced bundles. A missing or damaged bundle required by the
+history blocks recovery.
+
+Removing or editing a workflow source file in the checkout leaves the
+pinned version unchanged. ORC still checks configuration, inputs and
+external dependencies. Both forms of `--accept-changes` refuse with
+`resume_editable_acceptance`.
 
 ```text
 1) Load and validate the header (profile, schema, run id, shapes of the recipe and roots)

@@ -233,9 +233,14 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 
 ## Launch and rejoin a workflow
 
-Use `--join` to follow the lead or switch between calls. This example
-assumes `main.orc` and `inputs.json` in the workspace and keeps state
-in a directory with a space in its name.
+Use `--join` to open ORC's navigator and follow the lead or switch
+between attempts. It shows the selected exchange and sends input through
+the workflow writer. Direct access to a managed provider's terminal is
+unavailable. For an eligible ordinary call, use
+[`--chat`](#type-into-a-live-call) to work in its native terminal.
+
+This example assumes `main.orc` and `inputs.json` in the workspace and
+keeps state in a directory with a space in its name.
 
 ```bash
 python -m orchestrator run main.orc --input-file inputs.json --state-dir 'saved runs' --join
@@ -264,7 +269,7 @@ You can also join an ordinary batch run later.
 | Steer the selected worker | Wait for `steer TEXT` on that turn. For example, `steer Check the rollback example`. A retry has a new selection. |
 | Ask the lead | Wait for the idle lead to show a predecessor and `converse TEXT`. For example, `converse Which checks remain?` adds a metered turn. Earlier results stay fixed. |
 | Explore a completed Pi turn | If the selected attempt offers `fork`, [check the context and cost](#ask-a-separate-question-after-completion) before confirming. |
-| Preview an edit | On a run launched with `--editable`, [open the expression list](#edit-a-future-expression). |
+| Edit a future step | On a run launched with `--editable`, [open the expression list](#edit-a-future-expression). |
 | Leave | Use `quit`, Ctrl-D or Ctrl-C. Closing the terminal also leaves the executor running. |
 
 Help lists possible commands. Check the current selection for what
@@ -357,6 +362,17 @@ active writer with operator input enabled. `--no-chat` disables edits.
    retained calls, affected uses, future work, permissions and known costs.
    The final preview expires after 60 seconds. Use `cancel` to keep the
    current program. Disconnecting before confirmation releases the hold.
+6. To apply the change, enter the complete `confirm edit-…` command
+   displayed with the final preview. The writer checks the program,
+   environment and execution history again before it accepts the change.
+   On success, check the retained count and the new source and program
+   identifiers. Select the worker or lead again before sending input.
+
+If the connection drops after confirmation, rejoin and inspect the run.
+If the writer stopped, use the run ID to [resume the same run](runtime_execution_lifecycle.md#resume).
+The last complete change in its history determines which version runs.
+Your checkout stays unchanged. Keep a separate copy of any change you
+also want for future runs.
 
 The worker may start before you finish. Once it has started, use
 [steering](#answer-a-live-question) when offered. A completed call keeps

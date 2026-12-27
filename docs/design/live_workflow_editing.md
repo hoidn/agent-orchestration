@@ -4,7 +4,7 @@
 keeps completed results fixed. The [editing plan](../plans/2026-12-26-live-editing-plan.md)
 covers delivery under the [roadmap](../plans/2026-12-26-live-workflows-roadmap.md).
 The [operator guide](../workflow_monitoring.md#edit-a-future-expression)
-describes pinning source and checking an edit in a running workflow.
+describes pinning source, checking affected uses and applying a change in a running workflow.
 An ordinary run uses [edit and resume](../runtime_execution_lifecycle.md#edit-the-workflow-and-continue).
 Both paths preserve the history of completed work.
 
