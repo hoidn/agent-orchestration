@@ -589,3 +589,40 @@ It never started or steered a turn. All eight checks together added
 zero dispatches and USD 0. This establishes a local clone operation.
 ORC still needs a completion-bound checkpoint, consent, isolation and a
 live exercise before offering it to users.
+
+### Launched navigator through Pi
+
+After the closed-PATH launch and replay pass, the coordinator authorizes
+one synthetic `run --join` on Pi 1.10.0 with the scoped lead profile.
+Use only the existing OpenAI Codex subscription, `gpt-6-luna`, low
+effort. Two dispatches maximum. The first is a checked program turn
+with a 120 second timeout. The second is an explicit `converse`
+request after terminal loss and reattachment, subject to the writer's
+300 second service limit. Use `--max-retries 0 --max-cost-usd 0.01`.
+The cost guard can stop later admission. It cannot bound an in-flight
+reply. Count any cutoff as a dispatch. Stop on quota, an uncertain
+outcome or missing proof. No model fallback or retries.
+
+Hold the scope open with a local command. Check one native history,
+the response to the second turn, the earlier verified exchange, the
+original workflow output and byte-stable replay. Use private temporary
+files and keep all source and output synthetic. Do not invoke a test
+runner with a real provider. No quality comparison.
+
+At `0074d33bb` on Linux the coordinator launched with a real
+pseudoterminal and the installed profile above. The navigator
+followed the lead, printed recovery instructions and exited zero on
+loss of its controlling terminal. The writer survived with a single
+session. A new `join RUN --select KEY` reached the idle predecessor.
+The operator's turn recalled the synthetic word from the program
+turn. After detach and release, the earlier exchange contained only
+the original turn and the workflow output remained `archive`.
+Replaying the completed run preserved the memo and native history
+byte for byte. This demonstrates the ORC navigator and two scoped
+turns. It grants no direct terminal access or historical fork.
+
+Two dispatches used 752 input and 7 output tokens, then 863 input
+and 9 output, no cache. Priced total USD 0.00016950. There were no
+retries or quota cutoffs. The cumulative compatibility total is 29
+dispatches, 28 metered for USD 0.01131695 plus one prior interruption
+of unknown cost.

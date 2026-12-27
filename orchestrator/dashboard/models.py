@@ -103,6 +103,7 @@ class DashboardStep:
     retry_at: Optional[str] = None      # a failed row's next attempt starts by itself then (ISO time, RT16)
     source: Optional[str] = None        # the row's source position (`call.source`)
     produced: list[FileReference] = field(default_factory=list)    # workspace links of `call.files`
+    selection: Optional[str] = None     # exact managed attempt, never a control key
 
 
 @dataclass(frozen=True)

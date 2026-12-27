@@ -667,3 +667,20 @@ and their descendants run outside the listener's abstract socket scope.
 No provider callback, approval, mailbox entry or dashboard message grants
 owner access. The [managed controls](cli.md#managed-live-controls-target-240)
 are separate from durable host input and legacy chat.
+
+The [terminal navigator](cli.md#joining-an-existing-run) checks the workspace
+and uses the same owner socket at the captured memo frontier. Local selection
+and request numbers convey no authority. The client pins a draft to the
+displayed generation and target. It never redirects a draft to a replacement
+attempt or reissues a command on reconnection. Activity reads use the
+pinned directory and a bounded tail of the attempt's regular file without
+following symlinks. Terminal display escapes control characters. The
+dashboard escapes the shell-quoted `join` text as HTML. The command includes
+the workspace, run directory and opaque occurrence key, with a state
+directory when needed. It carries no credential or native locator.
+
+For a managed attempt, the checked view excludes legacy message delivery,
+native continuation and writable attachment. A forged mailbox, a valid
+dashboard form token or a direct wrapper invocation cannot enable them.
+`dashboard --write` and `dashboard --terminal` apply only to eligible ordinary
+calls. The dashboard can display the local command but never submits it.

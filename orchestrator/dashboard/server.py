@@ -51,8 +51,8 @@ from orchestrator.dashboard.preview import DASHBOARD_CSP, FRAME_CSP, RUN_PAGE_WR
 from orchestrator.dashboard.run_page import chat_stream, file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.terminal import EXIT_LINES, USER, Terminal, TerminalError, start, startup_lines, stop
-from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, attempt_directory, attempt_ended,
-                                                               open_messages, send, sender_name)
+from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, attempt_ended, open_for_delivery,
+                                                               send, sender_name)
 
 __all__ = ["DashboardApp", "DashboardResponse", "WriteAccess", "WriteRefused", "serve_dashboard"]
 
@@ -413,7 +413,7 @@ def _deliver(detail, row: Mapping, form: Mapping[str, str]) -> Optional[str]:
     attempt = int(form["attempt"]) if _ATTEMPT.fullmatch(form["attempt"]) else None
     if attempt is None or not row.get("result_path") or attempt_ended(detail.state.get("status", ""), row, attempt):
         return "call_ended"
-    messages = open_messages(detail.row.run_root, attempt_directory(row["result_path"], attempt))
+    messages = open_for_delivery(detail.row.run_root, row)
     if messages is None:
         return "no_open_input"
     try:

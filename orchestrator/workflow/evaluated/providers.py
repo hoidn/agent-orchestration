@@ -350,7 +350,8 @@ def launch_provider(
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     messages = None
     try:
-        messages = _chat_messages(executor, node, resolved, attempt_files, session_request) if chat else None
+        if chat and managed is None and restricted_profile is None:
+            messages = _chat_messages(executor, node, resolved, attempt_files, session_request)
         output = _AttemptOutput(attempt_files, identity, stream_output,
                                 continued=_has_history(resolved.policy, session_request), baseline=usage_baseline)
         try:

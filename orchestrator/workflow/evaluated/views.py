@@ -189,11 +189,17 @@ def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = No
         prefix = capture.prefix
         _, next_effect, halted = _outcome(prefix)
         view = _view(capture.authority, capture.snapshot, capture.terminal, next_effect, halted, capture.active)
-        if live:
+        if capture.snapshot.live.turns or (live and capture.snapshot.live.scopes):
             from .live_control import report_live
-            controls = report_live(capture, capture.files)
-            if controls is not None:
-                view["live"] = controls
+            from .live_sessions import _project_history
+            history = _project_history(capture.authority, capture.snapshot, None,
+                                       active=capture.active, status=capture.status)
+            for node in history.nodes:
+                row = view["steps"].get(node.identity)
+                if node.kind == "attempt" and row and row.get("managed") and row["attempt"] == node.attempt:
+                    row["selection"] = node.key
+            if live:
+                view["live"] = report_live(capture, capture.files, history=history)
         if describe:
             for reached in (*prefix.commits, *prefix.frontiers):
                 if reached.identity in view["steps"]:
@@ -508,7 +514,7 @@ def readable_stream(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
 def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
     """`{"terminal": command}` for a row in flight whose attempt's task turn runs in a terminal that is still up: the
     command that attaches to type into it (design provider_interactive_calls N10); `{}` for any other row."""
-    if row["status"] not in IN_FLIGHT or not row.get("result_path"):
+    if row.get("managed") or row["status"] not in IN_FLIGHT or not row.get("result_path"):
         return {}
     attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
     if os.path.lexists(attempt / "messages"):
@@ -586,7 +592,7 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
                          "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row),
-              **({} if row.get("managed") else live_terminal(run_root, row)),
+              **live_terminal(run_root, row),
               **(last_output(run_root, row) if view["status"] != "interrupted" else {})}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]

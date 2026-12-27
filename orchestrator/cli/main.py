@@ -9,7 +9,7 @@ from orchestrator._common.retry_policy import DEFAULT_DELAY_MS, MAX_DELAY_MS, MA
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
 PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "fork", "tune", "input", "live",
-                   "message", "report", "review", "dashboard", "monitor")
+                   "join", "message", "report", "review", "dashboard", "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
 HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--step-summaries",
                     "--summary-", "--live-agent-", "--backup-state", "--repair", "--force-restart", "--stream-output")
@@ -388,6 +388,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
     _add_run_options(run_parser)
     _add_provider_slots(run_parser)
+    run_parser.add_argument('--join', action='store_true', help='Start an independent run and attach a navigator')
     _add_snapshots(run_parser)
     _add_frontend_flags(run_parser)
     _hide_flags(run_parser, HIDDEN_RUN_FLAGS)
@@ -758,6 +759,10 @@ def create_parser() -> argparse.ArgumentParser:
         control.add_argument('--stdin', action='store_true', required=True, help='Read the payload from stdin')
         control.add_argument('--nonce', help='Unique command ID within this writer generation')
         control.add_argument('--state-dir', type=str)
+    join_parser = subparsers.add_parser('join', help='Inspect a run and interact with an exact live occurrence')
+    join_parser.add_argument('run_id', metavar='RUN')
+    join_parser.add_argument('--state-dir', metavar='DIR')
+    join_parser.add_argument('--select', metavar='KEY', help='Open an occurrence by its selection key')
     message_parser = subparsers.add_parser(
         'message',
         help='Send a message to a live call launched with its input open (not under --no-chat)',
@@ -923,12 +928,12 @@ def create_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(args: Optional[list] = None) -> int:
+def main(args: Optional[list] = None, *, published=None) -> int:
     """Main entry point for the CLI. A run or resume ended by Ctrl-C (SIGINT), SIGTERM or SIGHUP returns
     128 plus the signal number without a traceback; the run has ended its calls and printed its `resume` line."""
     from orchestrator.providers.control import RunSignal
     try:
-        return _main(args)
+        return _main(args, published=published)
     except RunSignal as interrupt:
         return 128 + interrupt.signum
 
@@ -940,7 +945,18 @@ def entry() -> None:
     sys.exit(main())
 
 
-def _main(args: Optional[list]) -> int:
+def _run(args, argv, published):
+    if args.join and published is None:
+        from .commands.join import launch_joined
+        args.run_argv = sys.argv[1:] if argv is None else argv
+        return launch_joined(args)
+    from .commands import run_workflow
+    from .progress import track_stdout
+    track_stdout()
+    return run_workflow(args, published=published).exit_code
+
+
+def _main(args: Optional[list], *, published=None) -> int:
     parser = create_parser()
     parsed_args = parser.parse_args(args)
 
@@ -953,12 +969,11 @@ def _main(args: Optional[list]) -> int:
         if not getattr(parsed_args, "quiet", False):
             say(f"using {used} beside {parsed_args.workflow}")
     parsed_args.terminal_lines = True  # library entry points (the SDK) leave it unset and print nothing
-    if parsed_args.command in {"run", "resume", "py", "plan", "apply"}:
+    if parsed_args.command in {"resume", "py", "plan", "apply"}:
         track_stdout()
 
     if parsed_args.command == 'run':
-        from .commands import run_workflow
-        return run_workflow(parsed_args).exit_code
+        return _run(parsed_args, args, published)
     elif parsed_args.command == 'py':
         from .commands.python import python_workflow
         return python_workflow(parsed_args)
@@ -996,10 +1011,12 @@ def _main(args: Optional[list]) -> int:
     elif parsed_args.command == 'tune':
         from orchestrator.cli.commands.tune import tune_command
         return tune_command(parsed_args)
-    elif parsed_args.command in {'input', 'message', 'live'}:
+    elif parsed_args.command in {'input', 'message', 'live', 'join'}:
         from .commands.human_input import human_input_command, message_command
+        from .commands.join import join_command
         from .commands.live import live_command
-        controls = {'input': human_input_command, 'message': message_command, 'live': live_command}
+        controls = {'input': human_input_command, 'message': message_command, 'live': live_command,
+                    'join': join_command}
         return controls[parsed_args.command](parsed_args)
     elif parsed_args.command == 'report':
         from orchestrator.cli.commands import report_workflow

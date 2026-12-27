@@ -227,6 +227,31 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 [attempt directories](../specs/state.md#attempt-directories) and the
 [display contract](../specs/observability.md).
 
+## Launch and rejoin a workflow
+
+From the workspace, start the workflow in a terminal. This example uses
+the input file beside `main.orc` and a runs directory with a space in its
+name.
+
+```bash
+python -m orchestrator run main.orc --input-file inputs.json --state-dir 'saved runs' --join
+```
+
+Save the printed rejoin command and the two private log paths. Use
+`list` and `select N` to inspect an attempt. For an available managed
+action, use the choices displayed on that selection. Ctrl-C detaches
+the navigator and the workflow keeps running. Copy the printed command
+into a new terminal, or replace `RUN` with the printed ID here.
+
+```bash
+python -m orchestrator join RUN --state-dir 'saved runs'
+python -m orchestrator report --run-id RUN --runs-root 'saved runs' --format json
+```
+
+After detaching, check the report for the outcome. The launcher returns
+the workflow's exit status when you stay attached until completion.
+See the [CLI contract](../specs/cli.md#launching-and-joining-a-run).
+
 ## Answer a live question
 
 For a [managed workflow](lisp_workflow_drafting_guide.md#175-questions-and-steering)

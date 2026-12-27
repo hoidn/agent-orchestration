@@ -242,6 +242,8 @@ this locking rule does not retain workflow supervision or watchdog execution.
   - `orchestrate run <workflow.orc> [--context k=v ...] [--context-file path] [--input name=value ...] [--input-file path] [--clean-processed] [--archive-processed <dst>]`
     - `--dry-run` builds and binds an admitted evaluated entry without executing
       effects; retired targets refuse before publication.
+    - `--join` starts the executor in a separate session and attaches a
+      [navigator](#launching-and-joining-a-run).
   - `orchestrate resume <run_id>`
     - The evaluated memo/profile recovery and preflight contract below applies.
       Retired profiles, and runs recorded at target 2.35–2.39
@@ -258,8 +260,11 @@ this locking rule does not retain workflow supervision or watchdog execution.
       before locks/writes. [Historical state](state.md#durable-host-input-state-and-recovery)
       remains unchanged. `input get` prints the pending evaluated request or
       retained historical request as JSON (exit 0); absent/invalid request exits 2.
+  - `orchestrator join RUN [--state-dir DIR] [--select KEY]`
+    - Inspect an existing run or interact with an exact managed occurrence from a terminal.
+      See [the navigator](#joining-an-existing-run).
   - `orchestrator message <run_id> <text> [--step <identity>] [--by <name>] [--state-dir <runs-root>]`
-    - Sends `<text>` to the live attempt of a call launched with its input open (`run` or `resume` without `--no-chat`)
+    - Sends `<text>` to the live attempt of an ordinary call launched with its input open (`run` or `resume` without `--no-chat`)
       ([design](../docs/design/dashboard_chat.md#operator-messages) O1 to O3): it creates one message file in
       the attempt's `messages/` ([state](state.md#attempt-directories)), and the run's own process writes the
       text to the call's input as one user message and records the outcome. Without `--step` it addresses the
@@ -401,7 +406,7 @@ followed by `-m orchestrator` when the module was invoked (see
 [the terminal lines](#evaluated-execution-target-235)). The spelling
 `orchestrate` elsewhere in this contract names the same program. `--help`
 lists the public commands (`run`, `py`, `compile`, `repl`, `resume`,
-`invalidate`, `fork`, `tune`, `input`, `live`, `message`, `report`, `review`,
+`invalidate`, `fork`, `tune`, `input`, `live`, `join`, `message`, `report`, `review`,
 `dashboard`, `monitor`). The retired and
 maintainer commands (`prompt`, `explain`,
 `workflow-lisp-route-readiness`, `provider-materialization-submit`,
@@ -504,7 +509,7 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--chat | --no-chat] [--snapshots DIR]
+  [--max-cost-usd USD] [--chat | --no-chat | --join] [--snapshots DIR]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD] [--snapshots DIR]
   [--chat | --no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
@@ -612,7 +617,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   prompts are consumed) ends
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
   ([state](state.md#attempt-directories)). Every other call launches with its input closed. A
-  [native command](providers.md#native-provider-commands) stays closed under every chat flag. The three states, the
+  [native command](providers.md#native-provider-commands) stays closed under every chat flag.
+  [Managed calls](#managed-live-controls-target-240) use the authenticated writer for owner input.
+  The three states for ordinary calls, the
   same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
   every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
   launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
@@ -1016,7 +1023,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   The Chat tab ([design](../docs/design/dashboard_chat.md#level-1-the-command) A1 to A5) shows one
   state line, the readable stream as Activity shows it, then the commands
   that apply as inert text; without `dashboard --write` it sends nothing. The state line gives at most
-  one reason, by its code, the first that applies: `not_a_provider_call` (a
+  one reason, by its code, the first that applies: `managed` (a managed attempt
+  with a shell-quoted local `join` command carrying its exact selection key),
+  `not_a_provider_call` (a
   command, run reference, host request or agent allocation); `agent_turn`;
   for an ended row, `call_ended` when it has a continue command, else
   `no_session_id`; for a live row, `phased`, then by its delivery, built-in template and
@@ -2339,3 +2348,72 @@ After writer loss, inspect the report and use `resume RUN` to reconcile
 evidence. Refresh the report for the new invocation. Unproved delivery
 blocks continuation and the affected join. A fresh run repeats effects.
 Completed managed runs replay without new provider calls.
+
+### Launching and joining a run
+
+`orchestrator run WORKFLOW --join` requires terminal input and output.
+Combining it with `--dry-run`, `--chat` or `--no-chat` refuses before
+launch with exit 2. The executor receives the ordinary run arguments and
+default input policy. It runs in its own OS session with stdin connected
+to `/dev/null`, and owns both the workspace and run writer locks.
+Its stdout and stderr go to separate owner-only files in the system
+temporary directory. Treat both as sensitive.
+
+At publication of the checked run authority the executor announces the
+run directory over a private pipe. The launcher prints the run ID in a
+shell-quoted rejoin command and gives both log paths before attaching.
+An error before publication returns the executor's exit status and shows
+the tail of its diagnostic output. An attachment failure after publication
+returns 2 and repeats the recovery command. The executor can continue.
+
+The navigator starts at the index. If the checked entry contains exactly
+one outer lead scope, it follows that lead when its first program turn
+starts. A nested lead, a repeated activation or a declaration in a called
+definition cannot qualify on its own. Absent, ambiguous and unused leads
+leave the index open. Selecting an occurrence or returning to the list
+ends automatic following. Attachment creates no opening message.
+
+While attached, the launcher returns the executor's exit status when it
+finishes, including while the operator is typing. Detaching first returns
+0 independently of the run outcome. The navigator discards pending
+terminal input and restores the previous settings when possible. Losing
+the terminal after publication leaves the executor and its logs active.
+
+### Joining an existing run
+
+Run `orchestrator join RUN [--state-dir DIR] [--select KEY]` from the
+workspace with terminal input and output. `DIR` defaults to
+`.orchestrate/runs`. The command checks the run and opens the
+[occurrence history](observability.md#evaluated-occurrence-history)
+or the exact selected node. It starts no work and takes no hold on
+completion. An invalid run, unavailable terminal or absent or ambiguous
+initial key refuses with exit 2. `quit`, Ctrl-C, Ctrl-D and terminal loss
+detach with exit 0. The executor determines the run outcome independently.
+
+Use `list` to see activation paths, attempts, leads and checked source sites.
+`select N` or `select KEY` opens a node. Local numbers stay with their
+original keys. The navigator refreshes while idle. `refresh` rereads the
+selection. Sibling progress leaves focus intact. A failed or superseded
+attempt stays inspectable. `activity` reads the last 8,192 bytes of the
+selected live attempt's readable activity when available. `exchange` opens
+the selected attempt's recorded exchange, with its evidence status and
+omissions. Treat activity and exchanges as sensitive. Native views, direct
+terminal input and historical forks are unavailable.
+
+For a managed turn, the navigator shows the route, requests, deadlines,
+delivery and available actions at the captured frontier. Use `steer TEXT`
+on a turn that admits steering. Use `answer N CHOICE...` for one numbered
+request on the selected turn. Supply one numbered option per question in
+order, or `=text` where free text is allowed. Use shell quoting for spaces.
+The client submits the exact displayed ID and option, preserving literal
+characters. An omitted ID or option cannot be selected. A handoff changes
+the request's number. On a lead, `converse TEXT` requires an idle scope
+with a committed program turn. The writer checks the predecessor again
+before dispatch. The normal cost and tool restrictions apply.
+
+Input binds to the displayed authority when typing starts. A stale action
+leaves focus intact. Refresh before acting on a new turn, handoff or
+writer generation. Writer loss or `--no-chat` permits inspection only.
+After an indeterminate submission, inspect delivery evidence before acting.
+The navigator never retries a submission. Durable host input and approvals
+keep their own authority.
