@@ -381,6 +381,7 @@ def run_evaluated_workflow(
     source_read_trace: SourceReadTrace,
     expected_run_identity: tuple[int, int] | None = None,
     reserved_run_fd: int | None = None,
+    published=None,
 ) -> tuple[int, str | None, Path | None, Mapping[str, Any]]:
     """Build and run an evaluated target without entering legacy run state."""
     reserved = expected_run_identity is not None or reserved_run_fd is not None
@@ -443,6 +444,7 @@ def run_evaluated_workflow(
                 run_files=run_files,
                 result_root=workspace_relative_path(state_manager.workspace, state_manager.run_root),
                 workspace=workspace,
+                published=published,
             ) as authority:
                 reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),

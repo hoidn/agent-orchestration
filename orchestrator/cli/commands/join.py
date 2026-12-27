@@ -11,11 +11,15 @@ from pathlib import Path
 import select
 import shlex
 import signal
+import subprocess
 import sys
+import tempfile
 import termios
 from uuid import uuid4
 
-from orchestrator.providers.observation import terminal_safe_text
+from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+from orchestrator.contracts.closed_program.sites import SEPARATOR
+from orchestrator.providers.observation import terminal_safe_line, terminal_safe_text
 from orchestrator.workflow.evaluated.live_control import Control, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
 from orchestrator.workflow.evaluated.live_sessions import (
@@ -101,8 +105,9 @@ def _details(node):
 class Navigator:
     """A local number names one stable key for the entire attachment."""
 
-    def __init__(self, run, workspace, selection, fd):
+    def __init__(self, run, workspace, selection, fd, *, lead=None):
         self.run, self.workspace, self.focus = run, workspace, selection
+        self.lead = lead
         self.fd = fd
         self.displayed_focus = None
         self.numbers = {}
@@ -113,6 +118,8 @@ class Navigator:
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
         with _inspection(self.run, self.workspace, controls=True) as (files, view):
+            if self.lead is not None:
+                self._follow(view)
             if self.focus is None:
                 lines = self._index(view)
             else:
@@ -137,6 +144,19 @@ class Navigator:
         self.displayed_focus = self.focus
         self.last = rendered
         return True
+
+    def _follow(self, view):
+        lead = next((n for n in view.nodes if n.kind == "lead" and n.identity == self.lead), None)
+        if lead is None:
+            return
+        # A responder or operator can also make a lead busy. Only program
+        # turns run in the scope body, outside these service sites.
+        prefix = f"{lead.identity}{SEPARATOR}body{SEPARATOR}"
+        if any(n.effect_class == "agent_turn" and n.identity.startswith(prefix)
+               and (n.agent_key == lead.agent_key or (n.status == "running" and lead.status == "busy"))
+               for n in view.nodes):
+            self.focus = lead.key
+            self.lead = None
 
     def _index(self, view):
         lines = []
@@ -185,6 +205,7 @@ class Navigator:
     def _select(self, token):
         key = next((k for k, n in self.numbers.items() if str(n) == token), token)
         self.focus = _select(self.view, key, "inspect").key
+        self.lead = None
 
     def _command(self, action, payload):
         if self.focus is None:
@@ -225,6 +246,7 @@ class Navigator:
             return False
         if action == "list":
             self.focus = None
+            self.lead = None
         elif action == "select":
             self._select(payload.strip())
         elif action in {"steer", "answer", "converse"}:
@@ -263,7 +285,7 @@ def _terminal(fd):
         yield
     finally:
         with suppress(OSError, termios.error):
-            termios.tcsetattr(fd, termios.TCSANOW, previous)
+            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
         signal.signal(signal.SIGHUP, handler)
 
 
@@ -293,10 +315,10 @@ def _line(fd, navigator, finished):
             draft.extend(char)
 
 
-def navigate(run, workspace, selection=None, *, finished=None):
+def navigate(run, workspace, selection=None, *, finished=None, lead=None):
     """Attach to an existing run. An optional executor status belongs to run --join."""
     fd = sys.stdin.fileno()
-    navigator = Navigator(run, workspace, selection, fd)
+    navigator = Navigator(run, workspace, selection, fd, lead=lead)
     with _terminal(fd):
         _print(HELP)
         navigator.refresh(force=True)
@@ -320,14 +342,105 @@ def join_command(args: Namespace) -> int:
         if args.run_id in {"", ".", ".."} or Path(args.run_id).name != args.run_id:
             raise ValueError("invalid run ID")
         run = _run_root(args.run_id, args.state_dir)
-        return navigate(run, Path.cwd(), args.select)
+        return _attach(run, args.select)
+    except (OSError, ValueError) as exc:
+        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
+        return 2
+
+
+def _attach(run, selection=None, *, finished=None, lead=None, recovery=None):
+    try:
+        if recovery:
+            _print(recovery)
+        return navigate(run, Path.cwd(), selection, finished=finished, lead=lead)
     except (KeyboardInterrupt, BrokenPipeError):
         return 0
     except OSError as exc:
         if exc.errno == errno.EIO:
             return 0
-        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
-        return 2
+        error = str(exc)
     except (ValueError, RecursionError, termios.error) as exc:
-        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
+        error = str(exc)
+    print(terminal_safe_text(f"join: {error}"), file=sys.stderr)
+    if recovery:
+        _print(recovery)
+    return 2
+
+
+def _outer_lead(program):
+    """Only entry-local scopes outside another lead or repeated activation qualify."""
+    tree = program.tree
+    leads = [node["site"] for node in _ast_nodes(tree["body"]) if node["k"] == "lead-scope"
+             and not any(segment.startswith(("lead-scope:", "loop:", "par-map:"))
+                         for segment in node["site"].split(SEPARATOR)[:-1])]
+    return SEPARATOR.join((tree["entry"], leads[0])) if len(leads) == 1 else None
+
+
+def _executor(fd):
+    """Child entry point. The announcement pipe never reaches a worker."""
+    from orchestrator.cli.main import main
+    from orchestrator.providers.control import mark_process_entry
+
+    os.set_inheritable(fd, False)
+    sys.argv[0] = sys.argv.pop(1)
+    logs = sys.argv[1:3]
+    del sys.argv[1:3]
+    mark_process_entry()
+    with os.fdopen(fd, "w") as channel:
+        def published(authority):
+            # Losing the launching client must never abort a published run.
+            with suppress(OSError):
+                json.dump(dict(run=str(authority.run_root), lead=_outer_lead(authority.program), logs=logs), channel)
+                channel.close()
+
+        status = main(published=published)
+        if not channel.closed:
+            json.dump(dict(error=status, logs=logs), channel)
+        sys.exit(status)
+
+
+def _spawn(argv):
+    with tempfile.NamedTemporaryFile(prefix="orc-join-", suffix=".stdout", delete=False) as out, \
+            tempfile.NamedTemporaryFile(prefix="orc-join-", suffix=".stderr", delete=False) as err:
+        read, write = os.pipe()
+        with os.fdopen(read) as channel, os.fdopen(write, "wb") as sender:
+            child = subprocess.Popen(
+                [sys.executable, "-P", "-c",
+                 f"from orchestrator.cli.commands.join import _executor; _executor({write})",
+                 sys.argv[0], out.name, err.name, *argv],
+                stdin=subprocess.DEVNULL, stdout=out, stderr=err, pass_fds=(write,), start_new_session=True,
+            )
+            sender.close()
+            identity = channel.read()
+    # An interpreter startup failure can close the pipe before the first message.
+    return child, json.loads(identity) if identity else dict(logs=[out.name, err.name])
+
+
+def _status(child):
+    status = child.poll()
+    return 128 - status if status is not None and status < 0 else status
+
+
+def launch_joined(args: Namespace) -> int:
+    from orchestrator.cli.progress import launcher
+    from orchestrator.cli.recovery import in_workspace, state_dir_flag
+
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or args.dry_run or args.chat is not None:
+        print("run --join requires a terminal and excludes --dry-run, --chat and --no-chat", file=sys.stderr)
         return 2
+    try:
+        child, startup = _spawn(args.run_argv)
+    except OSError as exc:
+        print(terminal_safe_text(f"run --join: {exc}"), file=sys.stderr)
+        return 1
+    out, err = map(Path, startup["logs"])
+    if "run" not in startup:
+        child.wait()
+        with err.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
+            print(terminal_safe_text(stream.read().decode(errors="replace")), file=sys.stderr)
+        return _status(child) or 1
+    run = Path(startup["run"])
+    command = in_workspace(str(Path.cwd())) + launcher() + f" join {shlex.quote(run.name)}"
+    recovery = f"{terminal_safe_line(command + state_dir_flag(str(run.parent)))}\nstdout {out}\nstderr {err}"
+    return _attach(run, finished=lambda: _status(child), lead=startup["lead"], recovery=recovery)

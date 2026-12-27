@@ -1,20 +1,29 @@
 """Terminal navigation and managed input through the public writer and dashboard."""
 
 from contextlib import contextmanager
+import ctypes
 import html
 import json
+import os
 from pathlib import Path
 import re
+import select
 import shlex
+import signal
+import subprocess
 import sys
+import termios
 from urllib.parse import quote
 
 import pytest
 
 from orchestrator.dashboard.commands import chat_state
+from orchestrator.run_lock import run_writer_active
 from orchestrator.workflow.evaluated.live_sessions import project, resolve
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests import test_dashboard_terminal as terminals
+from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import RUN, build_kit, kill_call_processes
 from tests.test_dashboard_terminal import Pty, _calls, _refusal, _request, _spawn
 from tests.test_dashboard_write_path import _fields, _post, request, serving
 from tests.test_live_cli import (
@@ -92,6 +101,312 @@ def test_terminal_only(tmp_path, monkeypatch):
     assert _tree_bytes(run) == before
 
 
+@contextmanager
+def launching(root, *args, launcher=None, **extra):
+    # Adopt the detached executor so this test can check its exit and reap it.
+    libc = ctypes.CDLL(None)
+    prior = ctypes.c_int()
+    assert libc.prctl(37, ctypes.byref(prior), 0, 0, 0) == 0
+    assert libc.prctl(36, 1, 0, 0, 0) == 0
+    children = Path(f"/proc/self/task/{os.getpid()}/children")
+    before = set(children.read_text().split())
+    argv = [*(launcher or command(root)), *args, "--join"]
+    operator = Pty(argv, cwd=root, env={**environment(root), **extra})
+    try:
+        yield operator
+    finally:
+        operator.kill()
+        try:
+            for pid in map(int, set(children.read_text().split()) - before):
+                try:
+                    if not os.waitpid(pid, os.WNOHANG)[0]:
+                        os.kill(pid, signal.SIGTERM)
+                        os.waitpid(pid, 0)
+                except ChildProcessError:
+                    pass
+        finally:
+            assert libc.prctl(36, prior.value, 0, 0, 0) == 0
+
+
+def executor_pid(operator):
+    pid = operator.process.pid
+    children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+    child, = map(int, children)
+    assert os.getsid(child) == child
+    assert os.readlink(f"/proc/{child}/fd/0") == "/dev/null"
+    return child
+
+
+def test_disconnect_then_rejoin(tmp_path):
+    kit = build_kit(tmp_path / "quoted ' &", ("claude", "claude"))
+    state = tmp_path / "outside ' state"
+    kit.plan({"item0": "converse_block_fail", "item1": "converse_block"})
+    with launching(kit.ws, *RUN, "--state-dir", str(state), "--max-retries", "1", "--retry-delay", "0",
+                   STAND_IN_KIT=str(kit.control), PATH=closed_path(kit.bin)) as operator:
+        try:
+            operator.wait_for(b"> ")
+            kit.wait_started("item0", "item1", process=operator.process)
+            child = executor_pid(operator)
+            run, = state.iterdir()
+            lines = operator.output.decode().splitlines()
+            argv, = [shlex.split(line) for line in lines if " join " in line]
+            assert argv[:3] == ["cd", str(kit.ws), "&&"]
+            assert argv[-4:] == ["join", run.name, "--state-dir", str(state)]
+            for fd in (1, 2):
+                log = Path(os.readlink(f"/proc/{child}/fd/{fd}"))
+                assert log.stat().st_mode & 0o077 == 0 and str(log) in operator.output.decode()
+            terminals._hang_up(operator)
+            assert operator.process.returncode == 0
+            assert run_writer_active(run) and kit.launches("item0") == 1
+            assert cli(kit.ws, *RUN).returncode == 2
+            kit.release("item1")
+            wait(lambda: any(r.get("value") == "reviews/item1.md" for r in rows(run)))
+            selected = next(n for n in project(run).nodes if n.kind == "attempt"
+                            and (run / n.result_path).parent == kit.attempt_dir("item0"))
+            with joined(kit.ws, run, selected.key) as rejoined:
+                rejoined.wait_for(selected.key.encode())
+                rejoined.write(b"steer old")
+                rejoined.wait_for(b"steer old")
+                kit.plan({})
+                kit.release("item0")
+                wait(lambda: kit.launches("item0") == 2)
+                rejoined.write(b"\n")
+                rejoined.wait_for(b"invalid")
+                rejoined.write(b"\x03")
+                assert rejoined.finish() == 0
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+            assert resolve(run, selected.key, "inspect").outcome == "failed"
+            assert kit.launches("item1") == 1
+            assert b"steer old" not in (kit.control / "received-item0.jsonl").read_bytes()
+        finally:
+            kit.release("item0")
+            kit.release("item1")
+            kill_call_processes(kit)
+
+
+@pytest.mark.parametrize("flag", ["--dry-run", "--chat", "--no-chat", None])
+def test_joined_preflight(tmp_path, monkeypatch, flag):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path)
+    if flag is None:
+        assert cli(tmp_path, *ARGS, "--join").returncode == 2
+    else:
+        with launching(tmp_path, *ARGS, flag) as operator:
+            assert operator.finish() == 2
+    assert not (tmp_path / ".orchestrate/runs").exists()
+    assert not (tmp_path / "requests.jsonl").exists()
+
+
+def test_joined_launch_error(tmp_path):
+    with launching(tmp_path, "run", "missing.orc") as operator:
+        assert operator.finish() == 1
+    assert b"missing.orc" in operator.output
+    assert not (tmp_path / ".orchestrate/runs").exists()
+
+
+@pytest.mark.parametrize("action", ["quit", "eof", "sigint", "hup", "finish"])
+def test_joined_lifetime(tmp_path, monkeypatch, action):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    with launching(tmp_path, *ARGS, "--quiet") as operator:
+        try:
+            operator.wait_for(b"> ")
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            child = executor_pid(operator)
+            operator.write(b"steer unfinished")
+            operator.wait_for(b"steer unfinished")
+            if action == "finish":
+                (tmp_path / "release").touch()
+            elif action in {"sigint", "hup"}:
+                operator.process.send_signal(signal.SIGINT if action == "sigint" else signal.SIGHUP)
+            else:
+                operator.write(b"\x04" if action == "eof" else b"\nquit\n")
+            assert operator.finish() == 0
+            if action != "finish":
+                assert run_writer_active(run)
+                (tmp_path / "release").touch()
+                wait(lambda: not run_writer_active(run))
+                assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+            assert not any(row["method"] == "turn/steer" for row in requests(tmp_path))
+        finally:
+            (tmp_path / "release").touch()
+
+
+def test_joined_propagates_failure(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True, result={"wrong": "type"})
+    with launching(tmp_path, *ARGS) as operator:
+        operator.wait_for(b"> ")
+        wait((tmp_path / "ready").is_file)
+        (tmp_path / "release").touch()
+        assert operator.finish() == 1
+    assert project(run_dir(tmp_path)).status == "failed"
+
+
+def test_joined_auto_follow(tmp_path, monkeypatch):
+    body = f'''(let* ((lead {LEAD})) (with-lead lead
+        (let* ((work {WORK}) (initial (lead (draft-work :brief work)))) initial)))'''
+    setup(tmp_path, monkeypatch, body, wait_for="release-lead")
+    worker(tmp_path, pause=True)
+    with launching(tmp_path, *ARGS) as operator:
+        try:
+            operator.wait_for(b"unopened")
+            assert b"Agent " not in operator.output
+            (tmp_path / "release").touch()
+            wait((tmp_path / "pi-ready").is_file)
+            operator.wait_for(b"Agent ")
+            assert len(captures(tmp_path)) == 1
+            (tmp_path / "release-lead").touch()
+            assert operator.finish() == 0
+        finally:
+            (tmp_path / "release").touch()
+            (tmp_path / "release-lead").touch()
+
+
+def test_joined_does_not_follow_a_responder_turn(tmp_path, monkeypatch):
+    body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"
+    setup(tmp_path, monkeypatch, body, wait_for="release-lead")
+    worker(tmp_path, requests=["ask"])
+    with launching(tmp_path, *ARGS) as operator:
+        try:
+            wait((tmp_path / "pi-ready").is_file)
+            operator.wait_for(b"busy")
+            assert b"Agent " not in operator.output
+            (tmp_path / "release-lead").touch()
+            assert operator.finish() == 0
+            assert len(captures(tmp_path)) == 1
+            assert b"Agent " not in operator.output
+        finally:
+            (tmp_path / "release-lead").touch()
+
+
+@pytest.mark.parametrize("variant", ["absent", "unused", "ambiguous", "manual"])
+def test_joined_index_without_automatic_focus(tmp_path, monkeypatch, variant):
+    turn = "(lead (draft-work :brief brief))"
+    body = f"(let* ((lead {LEAD})) (with-lead lead (let* ((work {WORK})) {turn})))"
+    if variant == "absent":
+        body = DIRECT
+    elif variant == "unused":
+        body = f"(let* ((lead {LEAD})) (with-lead lead {WORK}))"
+    elif variant == "ambiguous":
+        branch = f"(with-lead lead (let* ((work {WORK})) {turn}))"
+        body = f'(let* ((lead {LEAD})) (if (= brief "other") {branch} {branch}))'
+    setup(tmp_path, monkeypatch, body, wait_for="release-lead")
+    worker(tmp_path, pause=True)
+    with launching(tmp_path, *ARGS) as operator:
+        try:
+            operator.wait_for(b"> ")
+            wait((tmp_path / "ready").is_file)
+            run = run_dir(tmp_path)
+            if variant == "manual":
+                work = next(n for n in project(run).nodes if n.effect_class == "provider")
+                operator.wait_for(work.key.encode())
+                operator.write(b"select " + work.key.encode() + b"\n")
+                operator.wait_for(b"Source ")
+            (tmp_path / "release").touch()
+            if variant in {"manual", "ambiguous"}:
+                wait((tmp_path / "pi-ready").is_file)
+                if variant == "ambiguous":
+                    operator.wait_for(b"busy")
+                assert len(captures(tmp_path)) == 1
+            else:
+                assert not (tmp_path / "pi-launches.jsonl").exists()
+            assert b"Agent " not in operator.output
+            (tmp_path / "release-lead").touch()
+            assert operator.finish() == 0
+        finally:
+            (tmp_path / "release").touch()
+            (tmp_path / "release-lead").touch()
+
+
+def test_same_pty_queued_input_is_discarded(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"], steers=1)
+    with launching(tmp_path, *ARGS) as operator:
+        operator.wait_for(b"> ")
+        child = executor_pid(operator)
+        run = run_dir(tmp_path)
+        live = poll(tmp_path, run, lambda state: state["requests"] and state["turns"][0]["actions"])
+        turn, = live["turns"]
+        slave = os.open(f"/proc/{operator.process.pid}/fd/0", os.O_RDWR | os.O_NOCTTY)
+        try:
+            operator.write(b"quit\nsteer leaked\n")
+            assert operator.process.wait(timeout=10) == 0
+            assert termios.tcgetattr(slave)[3] & termios.ICANON
+            assert not select.select([slave], [], [], 0)[0]
+            argv = command(tmp_path, "join", run.name, "--select", turn["selection"])
+            with subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave,
+                                  cwd=tmp_path, env=environment(tmp_path)) as second:
+                try:
+                    operator.output = b""
+                    operator.wait_for(b"steer TEXT")
+                    operator.wait_for(b"> ")
+                    operator.write(b"steer intentional\n")
+                    operator.wait_for(b"acknowledged", timeout=7)
+                    operator.write(b"quit\n")
+                    assert second.wait(timeout=10) == 0
+                finally:
+                    second.kill()
+            assert send(tmp_path, run, "answer", live["requests"][0]["key"], answer())["disposition"] == "won"
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert [r["input"][0]["text"] for r in requests(tmp_path) if r["method"] == "turn/steer"] == ["intentional"]
+        finally:
+            os.close(slave)
+
+
+def test_detach_during_streaming_output(tmp_path):
+    kit = build_kit(tmp_path, ("claude",), plain=True)
+    kit.plan({"item0": "replay"})
+    data = b"line of output\n" * 16000
+    kit.stream("item0", data)
+    with launching(kit.ws, *RUN, STAND_IN_KIT=str(kit.control), PATH=closed_path(kit.bin)) as operator:
+        try:
+            operator.wait_for(b"> ")
+            kit.wait_started("item0", process=operator.process, timeout=12)
+            run = run_dir(kit.ws)
+            child = executor_pid(operator)
+            log = Path(os.readlink(f"/proc/{child}/fd/1"))
+            operator.write(b"\x03")
+            assert operator.finish() == 0
+            assert run_writer_active(run)
+            kit.release("item0")
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert log.read_bytes().count(b"line of output") == 16000
+        finally:
+            kit.release("item0")
+            kill_call_processes(kit)
+
+
+def test_attachment_error_prints_rejoin(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    launcher = [sys.executable, "-c", """
+from orchestrator.cli.commands import join
+from orchestrator.cli.main import entry
+def fail(*args, **kwargs):
+    raise ValueError("attachment failure")
+join.navigate = fail
+entry()
+"""]
+    with launching(tmp_path, *ARGS, launcher=launcher) as operator:
+        try:
+            assert operator.finish() == 2
+            run = run_dir(tmp_path)
+            assert operator.output.count(f"join {run.name}".encode()) >= 2
+            assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert project(run).status == "completed"
+        finally:
+            (tmp_path / "release").touch()
+
+
 def dashboard_join(root, run, identity):
     with serving(root, write=True) as server:
         path = f"/runs/w0/{quote(run.name)}?step={quote(identity, safe='')}&tab=chat"
@@ -104,7 +419,27 @@ def dashboard_join(root, run, identity):
     return command[-1]
 
 
-def test_retry_during_steer(tmp_path, monkeypatch):
+@contextmanager
+def _first_attempt(root, detached):
+    if not detached:
+        with launch(root) as proc:
+            yield proc.wait
+        return
+    with launching(root, *ARGS) as operator:
+        operator.wait_for(b"> ")
+        child = executor_pid(operator)
+        terminals._hang_up(operator)
+        assert operator.process.returncode == 0
+
+        def completed(timeout):
+            wait(lambda: not run_writer_active(run_dir(root)))
+            return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+
+        yield completed
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_retry_during_steer(tmp_path, monkeypatch, detached):
     root = tmp_path / "quoted ' & <workspace>"
     root.mkdir()
     body = f'''(parallel ((draft :workspace "draft" (expose {WORK}))
@@ -114,7 +449,7 @@ def test_retry_during_steer(tmp_path, monkeypatch):
     draft, checks = root / "draft", root / "checks"
     worker(draft, requests=["ask"], steers=1, result={"wrong": "type"})
     worker(checks, wait_for="release", result="sibling")
-    with launch(root) as proc:
+    with _first_attempt(root, detached) as completed:
         run = run_dir(root)
         live = poll(root, run, lambda state: any(t["actions"] for t in state["turns"]) and state["requests"])
         request_row, = live["requests"]
@@ -135,8 +470,7 @@ def test_retry_during_steer(tmp_path, monkeypatch):
             sibling_progress_key = resolve(run, selected.key, "steer").key
             assert sibling_progress_key == selected.key == dashboard_key
             assert send(root, run, "answer", request_row["key"], answer())["disposition"] == "won"
-            _, stderr = proc.communicate(timeout=12)
-            assert proc.returncode != 0, stderr
+            assert completed(timeout=12) != 0
             worker(draft, requests=["ask"], result="recovered")
             with launch(root, "resume", run.name) as retry:
                 retry_live = poll(root, run, lambda state: any(t["attempt"] == 2 and t["actions"] for t in state["turns"]))
@@ -408,12 +742,16 @@ def test_draft_queued_during_output(tmp_path, monkeypatch, first_render):
         marker = tmp_path / "pause-output"
         if first_render:
             marker.write_text("before first display")
-        with joined(tmp_path, run, scope["selection"], pause_output=True) as operator:
+        with joined(tmp_path, run, scope["selection"], pause_output=True, pause_refresh=not first_render) as operator:
             if not first_render:
                 operator.wait_for(scope["predecessor"].encode())
+                operator.wait_for(b"> ")
                 marker.write_text(scope["predecessor"])
+                (tmp_path / "pause-refresh").touch()
+                wait((tmp_path / "refresh-started").is_file)
                 assert send(tmp_path, run, "converse", scope["key"], "advance")["disposition"] == "queued"
                 poll(tmp_path, run, lambda state: state["scopes"][0]["predecessor"] != scope["predecessor"])
+                (tmp_path / "release-refresh").touch()
             wait((tmp_path / "output-started").is_file)
             operator.write(b"converse discarded")
             operator.wait_for(b"converse discarded")

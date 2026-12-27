@@ -242,6 +242,8 @@ this locking rule does not retain workflow supervision or watchdog execution.
   - `orchestrate run <workflow.orc> [--context k=v ...] [--context-file path] [--input name=value ...] [--input-file path] [--clean-processed] [--archive-processed <dst>]`
     - `--dry-run` builds and binds an admitted evaluated entry without executing
       effects; retired targets refuse before publication.
+    - `--join` starts the executor in a separate session and attaches a
+      [navigator](#launching-and-joining-a-run).
   - `orchestrate resume <run_id>`
     - The evaluated memo/profile recovery and preflight contract below applies.
       Retired profiles, and runs recorded at target 2.35–2.39
@@ -507,7 +509,7 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--chat | --no-chat] [--snapshots DIR]
+  [--max-cost-usd USD] [--chat | --no-chat | --join] [--snapshots DIR]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD] [--snapshots DIR]
   [--chat | --no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
@@ -2337,6 +2339,36 @@ After writer loss, inspect the report and use `resume RUN` to reconcile
 evidence. Refresh the report for the new invocation. Unproved delivery
 blocks continuation and the affected join. A fresh run repeats effects.
 Completed managed runs replay without new provider calls.
+
+### Launching and joining a run
+
+`orchestrator run WORKFLOW --join` requires terminal input and output.
+Combining it with `--dry-run`, `--chat` or `--no-chat` refuses before
+launch with exit 2. The executor receives the ordinary run arguments and
+default input policy. It runs in its own OS session with stdin connected
+to `/dev/null`, and owns both the workspace and run writer locks.
+Its stdout and stderr go to separate owner-only files in the system
+temporary directory. Treat both as sensitive.
+
+At publication of the checked run authority the executor announces the
+run directory over a private pipe. The launcher prints the run ID in a
+shell-quoted rejoin command and gives both log paths before attaching.
+An error before publication returns the executor's exit status and shows
+the tail of its diagnostic output. An attachment failure after publication
+returns 2 and repeats the recovery command. The executor can continue.
+
+The navigator starts at the index. If the checked entry contains exactly
+one outer lead scope, it follows that lead when its first program turn
+starts. A nested lead, a repeated activation or a declaration in a called
+definition cannot qualify on its own. Absent, ambiguous and unused leads
+leave the index open. Selecting an occurrence or returning to the list
+ends automatic following. Attachment creates no opening message.
+
+While attached, the launcher returns the executor's exit status when it
+finishes, including while the operator is typing. Detaching first returns
+0 independently of the run outcome. The navigator discards pending
+terminal input and restores the previous settings when possible. Losing
+the terminal after publication leaves the executor and its logs active.
 
 ### Joining an existing run
 

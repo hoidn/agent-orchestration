@@ -382,6 +382,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Path to a Workflow Lisp .orc source file'
     )
     _add_run_options(run_parser)
+    run_parser.add_argument('--join', action='store_true', help='Start an independent run and attach a navigator')
     _add_snapshots(run_parser)
     _add_frontend_flags(run_parser)
     _hide_flags(run_parser, HIDDEN_RUN_FLAGS)
@@ -920,12 +921,12 @@ def create_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(args: Optional[list] = None) -> int:
+def main(args: Optional[list] = None, *, published=None) -> int:
     """Main entry point for the CLI. A run or resume ended by Ctrl-C (SIGINT), SIGTERM or SIGHUP returns
     128 plus the signal number without a traceback; the run has ended its calls and printed its `resume` line."""
     from orchestrator.providers.control import RunSignal
     try:
-        return _main(args)
+        return _main(args, published=published)
     except RunSignal as interrupt:
         return 128 + interrupt.signum
 
@@ -937,7 +938,18 @@ def entry() -> None:
     sys.exit(main())
 
 
-def _main(args: Optional[list]) -> int:
+def _run(args, argv, published):
+    if args.join and published is None:
+        from .commands.join import launch_joined
+        args.run_argv = sys.argv[1:] if argv is None else argv
+        return launch_joined(args)
+    from .commands import run_workflow
+    from .progress import track_stdout
+    track_stdout()
+    return run_workflow(args, published=published).exit_code
+
+
+def _main(args: Optional[list], *, published=None) -> int:
     parser = create_parser()
     parsed_args = parser.parse_args(args)
 
@@ -950,12 +962,11 @@ def _main(args: Optional[list]) -> int:
         if not getattr(parsed_args, "quiet", False):
             say(f"using {used} beside {parsed_args.workflow}")
     parsed_args.terminal_lines = True  # library entry points (the SDK) leave it unset and print nothing
-    if parsed_args.command in {"run", "resume", "py", "plan", "apply"}:
+    if parsed_args.command in {"resume", "py", "plan", "apply"}:
         track_stdout()
 
     if parsed_args.command == 'run':
-        from .commands import run_workflow
-        return run_workflow(parsed_args).exit_code
+        return _run(parsed_args, args, published)
     elif parsed_args.command == 'py':
         from .commands.python import python_workflow
         return python_workflow(parsed_args)

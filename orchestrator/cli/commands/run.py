@@ -139,6 +139,7 @@ def run_workflow(
     expected_run_identity: Optional[tuple[int, int]] = None,
     reserved_run_fd: Optional[int] = None,
     logical_workflow_path: Optional[Path] = None,
+    published=None,
 ) -> RunWorkflowResult:
     """
     Run a workflow with safety checks.
@@ -205,6 +206,7 @@ def run_workflow(
             source_read_trace=source_read_trace,
             expected_run_identity=expected_run_identity,
             reserved_run_fd=reserved_run_fd,
+            published=published,
         )
         return RunWorkflowResult(
             exit_code=exit_code,

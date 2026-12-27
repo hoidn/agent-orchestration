@@ -532,6 +532,7 @@ def publish_run_authority(
     result_root: str | None = None,
     image=None,
     workspace: Path | None = None,
+    published: Callable[[RunAuthority], None] | None = None,
 ) -> Iterator[RunAuthority]:
     """Publish the checked program, header and empty memo under the run lock.
 
@@ -577,7 +578,10 @@ def publish_run_authority(
         physical.write_atomic(HEADER_FILENAME, canonical_json_bytes(header))
         os.fsync(physical.root_fd)
         _require_retained_root(physical)
-        yield load_run_authority(run_root, run_files=physical)
+        authority = load_run_authority(run_root, run_files=physical)
+        if published is not None:
+            published(authority)
+        yield authority
 
 
 def _require_retained_root(run_files: WorkspaceFiles) -> None:
