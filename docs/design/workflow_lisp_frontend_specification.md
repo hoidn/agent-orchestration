@@ -3621,9 +3621,34 @@ sequenceDiagram
 `.orchestrate/runs`. Diagnostics: `provider_bundle_path_source_invalid`,
 `provider_bundle_path_target_invalid`.
 
+### Native provider commands
+
+```lisp
+(providers.codex /review focus)
+(providers.claude /context :timeout-sec 60)
+(defproc triage ((p Provider) (text String)) -> String
+  (p /skill:triage text))
+```
+
+A provider extern or a `Provider` parameter in operator position accepts
+a bare command and zero or one pure String operand. A command starts with
+`/` and has one or more segments separated by `:` or `.`. Each segment
+matches `[A-Za-z0-9_][A-Za-z0-9_-]*`. A bound prompt operand retains
+its lexical meaning. A quoted string remains an ordinary prompt.
+Only `:model`, `:effort` and `:timeout-sec` may follow the argument.
+
+The checker emits one provider site with `prompt = {"slash_command": "/review"}`
+for the first example, the optional String as its sole input and a root
+String contract. The coordinator materializes the
+[native reply](../../specs/providers.md#native-provider-commands).
+An Agent turn, observer reviewer, or planned provider step requires a
+different delivery contract and cannot use this form.
+
 ### 22.1 Provider Output Authority
 
-The provider must produce structured state, not only prose.
+Ordinary provider calls must produce structured state. For a native
+command, the verified terminal reply supplies the String value and
+the coordinator writes its JSON representation.
 
 Example canonical bundle:
 

@@ -561,7 +561,17 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     dependencies and artifact reads; none is renamed, rebased or converted
     into another.
 - Provider request and attempt files
-  - The prompt is assembled through the ordinary composition pipeline
+  - For a [native provider command](providers.md#native-provider-commands),
+    `prompt.txt` holds the bare command plus one space and the argument when
+    nonempty, before the adapter translates it. No contract is appended.
+    The child receives `ORCHESTRATOR_ATTEMPT_PROMPT_PATH` pointing to that
+    attempt's `prompt.txt` so [recovery](cli.md#resume-preflight-precedence)
+    can detect a surviving process. It receives no
+    `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`. The coordinator
+    exclusively creates `result.json` from the verified terminal String,
+    using the same bytes for validation and the result digest. A preexisting
+    result fails with `provider_slash_result_invalid`.
+  - For ordinary provider delivery the prompt is assembled through the composition pipeline
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block
     and the output contract; the contract's `- path:` line is the attempt's
@@ -572,21 +582,22 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     CLI resolves it against its own working directory; every other call is sent
     the digested prompt. The prompt sent is written to `prompt.txt` before
     launch ([State](state.md#memo-records)).
-  - Environment: `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
+  - Ordinary delivery sets `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
     [Providers](providers.md) gives this route, and
     `ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY` as `sha256:` of the identity's
     UTF-8 bytes (R5); the working directory is the workspace; no run context,
     session, managed job or secrets (R1, R8). Policy is the effect node's
     `model`, `effort` and `timeout_sec` (R7).
-  - Result: the bundle at the attempt's `result.json`; `provider_result_missing`
-    when absent, `provider_result_invalid` with `violations` when it fails
+  - The attempt's `result.json` holds the checked result. An ordinary
+    provider reports `provider_result_missing` when its bundle is absent,
+    `provider_result_invalid` with `violations` when it fails
     the declared contract (the file is kept as evidence),
     `provider_exit_nonzero` or `provider_timeout` with
     `exit_info {exit_code, error}` on a failed process,
     `provider_preparation_failed` with `exit_info {error}` when the
     invocation cannot be prepared, and `provider_result_contract` or
     `provider_result_projection` as the provider spellings of the command
-    result codes; `stdout.txt` and `stderr.txt` are evidence only. They are
+    result codes. Both routes keep `stdout.txt` and `stderr.txt` as evidence. They are
     created before the call is prepared and grow while it runs; a call whose
     stdout is a Claude, Codex or `agy` transport also writes its readable
     stream to `activity.txt` as it arrives

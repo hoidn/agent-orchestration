@@ -22,6 +22,11 @@ its message names the guide's
 A run recorded at 2.35–2.39 is read-only: `report`, the dashboard and the
 monitor read it, nothing continues it, and it is finished with the release
 tagged `v0.2.1` ([targets and identity](../specs/versioning.md#targets-and-identity)).
+
+Target 2.40 supports [native provider commands](lisp_workflow_drafting_guide.md#native-provider-commands)
+as single String-returning calls. [Transport support](../specs/providers.md#native-provider-commands)
+depends on the selected binding and the provider's headless CLI.
+
 Target 2.40 includes the bounded parallel map, the bounded
 [Agent Sessions extension](lisp_workflow_drafting_guide.md#agent-sessions-target-238),
 [command-only confined children](lisp_workflow_drafting_guide.md#confined-workflow-children-target-238-command-only)

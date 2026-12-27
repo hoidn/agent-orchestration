@@ -2860,6 +2860,14 @@ value, given by a rule. A field not listed here is equal on both routes.
 | R11 | Generated helper commands | None. The present route runs inline Python steps that write managed write roots under `.orchestrate/workflow_lisp/`; the model has no write roots and no call frames, so nothing writes them |
 | R12 | A value in a command argument | Rendered by §§9.1/9.1.3 with checked static-template/value classification and explicit scope captures; preserve successful legacy bytes, including literal `True`/`False` versus substituted `true`/`false`, single-pass runtime strings and selected native/private scope resets |
 
+**Native provider commands (R2–R4).** For
+[slash delivery](../../specs/providers.md#native-provider-commands) the
+request is the canonical command line alone. The attempt passes
+`ORCHESTRATOR_ATTEMPT_PROMPT_PATH` for process recovery and omits R2's
+output path and R3's contract line. The adapter translates the command
+for the CLI. Only the coordinator publishes the returned String as
+`result.json`. R5 and the ordinary model, effort and timeout rules apply.
+
 **Amendment for target 2.39 phased delivery, R4/R7:** the
 [phased contract](workflow_lisp_phased_contract_delivery.md#one-render-task-once-materialization-retry)
 retains R4's one canonical composition, split at the generated contract into

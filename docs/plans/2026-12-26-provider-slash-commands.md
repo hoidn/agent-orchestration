@@ -32,16 +32,16 @@ stay external to the workflow closure. Use trusted project directories only.
 
 ## Implementation and checks
 
-- [ ] **1. Compiler.** Add failing compilation and malformed closed-node
+- [x] **1. Compiler.** Add failing compilation and malformed closed-node
   checks. Implement the chosen syntax in the existing callable provider
   path, including lexical provider values, diagnostics, source sites, WCC,
   closure checks and unsupported planning modes. Check ordinary calls and
   hidden-effect rules. Compile old and new forms with narrow pytest selectors.
-- [ ] **2. Provider dispatch.** Test and implement the built-in capability
+- [x] **2. Provider dispatch.** Test and implement the built-in capability
   check and native invocation in registry, executor and adapters. Keep
   structured evidence and the final text distinct. Verify flags, arguments,
   failure handling, normal provider calls and optional adapter isolation.
-- [ ] **3. Integration.** Connect evaluation, delivery identity, dispatch
+- [x] **3. Integration.** Connect evaluation, delivery identity, dispatch
   preflight, result publication and recovery. Exercise public CLI compile,
   run and resume with recording stand-ins on a closed PATH. Verify refusal,
   result ownership, missing terminal, CLI failure and memo reuse.
@@ -65,3 +65,39 @@ dispatch checks with subscription logins. Limit each to 120 seconds.
 Count every dispatched attempt including a cutoff against the cap. Pause
 that provider on a usage limit. Record actual calls and token evidence here.
 Pi and OMP have no live spend authorized. Initial spend is zero.
+
+The first agy launch returned an invalid model error before a turn. The
+installed agy 1.6.4 omits Flash from `agy models`. Use `gemini-4-hydrogen`
+with low effort for the second reserved call, with the same timeout and cap.
+This changes the isolated check only. Keep the registry defaults intact.
+
+### Dispatch evidence and cost
+
+The host ran all eight reserved attempts in disposable repositories with
+subscription logins. No rate-limit cutoff occurred. Counts below are
+uncached input, output, cache read and cache write, in that order.
+
+| Launch | Run | Tokens | Outcome |
+| --- | --- | --- | --- |
+| Codex 0.180.0, focused review | `20261227T011916Z-57qrsw` | nested usage unavailable | Native review returned text |
+| Codex, uncommitted review | `20261227T012220Z-l33tvx` | nested usage unavailable | Native review returned text |
+| Codex, skill | `20261227T011948Z-pq53jr` | 3916 / 14 / 9600 / 0 | Skill returned the fixture marker and argument |
+| Claude Code 2.1.358, skill | `20261227T011934Z-5kzm8y` | 2 / 257 / 11901 / 20030 | Skill returned the marker and argument |
+| Claude Code, `/context` | `20261227T012046Z-6mxs0w` | no usage rows | Local context report |
+| Claude Code, unknown command | `20261227T012602Z-buxzoz` | 2 / 150 / 11901 / 20492 | CLI spent a turn on a typo. The corrected implementation refused this recorded response. |
+| agy 1.6.4, Flash | `20261227T012034Z-xnhzq7` | no usage rows | CLI rejected the model and effort |
+| agy, Hydrogen | `20261227T012123Z-u9ywzl` | 13616 / 99 / 0 / 0 | Skill returned the marker and argument |
+
+The [packaged rates](../../orchestrator/providers/price_table.json) dated
+2026-11-11 price the three metered Claude and Codex skill or typo calls at
+$0.00904092 combined. This is a partial token-cost estimate. The table
+has no Hydrogen price. Both Codex review envelopes returned zero counters
+for the outer turn, with no accounting for nested work. The runtime now
+marks those rows incomplete and blocks that route under a spend cap.
+
+The final CLI replay used all seven completed captures with a closed
+provider path. It reproduced six exact String results, rejected the
+unlisted Claude command and ran the guide example. Pi 0.84.2 expanded a
+skill and a prompt template through its installed local implementation.
+Pi transport and recovery checks used stand-ins. No Pi or OMP model ran.
+Only synthetic test data belongs in the repository.

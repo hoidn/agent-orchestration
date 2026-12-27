@@ -287,6 +287,48 @@ Use the other forms when one of these holds:
 | The call needs its own `:inputs`, `:prompt-dependencies` or `:returns` | An extern-backed `provider-result` call |
 | The data is large, or changes between runs | A workflow input, given with `--input` or `--input-file` |
 
+## Native provider commands
+
+Put a bare slash command after the provider. The call returns a `String`
+that you can bind, pass to a later step or return from the workflow.
+Here is a complete `review.orc` for a trusted Git repository.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule review) (export run)
+  (defworkflow run ((focus String)) -> String
+    (providers.codex /review focus)))
+```
+
+Place `{"providers.codex":"codex"}` in `providers.json` beside it.
+Check the bindings first. The second command starts the native review.
+
+```bash
+python -m orchestrator run review.orc --input 'focus=Check the pending changes for regressions' --dry-run
+python -m orchestrator run review.orc --input 'focus=Check the pending changes for regressions'
+```
+
+| Task | Expression |
+| --- | --- |
+| Review uncommitted changes | `(providers.codex /review)` |
+| Invoke an installed Codex skill | `(providers.codex /skill:triage focus)` |
+| Invoke a Claude Code skill with a time limit | `(providers.claude /triage focus :timeout-sec 120)` |
+| Read Claude Code's context report | `(providers.claude /context)` |
+| Invoke an Antigravity skill | `(providers.agy /triage focus :model "gemini-4-hydrogen" :effort "low")` |
+| Apply a Pi prompt template | `(providers.pi /triage focus :model "gpt-6-luna")` |
+
+Bind each provider name you use. A `Provider` parameter works too.
+The command is fixed in the source. Supply up to one pure String expression
+for its argument, such as `(string/concat "Check " file)`. Optional
+`:model`, `:effort` and `:timeout-sec` follow the argument.
+Use `(providers.codex "/review")` for an ordinary prompt containing that text.
+
+The CLI decides which commands and skills are installed. A typo can spend
+a model turn. A dry run checks the transport only. Inspect the
+[dispatch table, permissions and metering limits](../specs/providers.md#native-provider-commands)
+before running in a new workspace. For a record, file output, or a persistent
+Agent turn, use a [structured provider call](#8-structured-provider-results).
+
 ## Runtime-Native Authoring Direction
 
 For new high-level Workflow Lisp, pass typed domain values by default and let

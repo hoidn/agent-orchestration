@@ -974,7 +974,9 @@ own delivery status and captured evidence.
     attaches relpath guidance to path nodes, and records the rendering as the
     provider input part `delivery`; a committed effect replays with the
     rendering it recorded, preserving historical bytes when a new rendering
-    version is introduced. Providers
+    version is introduced. The separate `slash/1` rendering binds a
+    [native provider command](providers.md#native-provider-commands) to
+    its command line and coordinator-owned String result. Providers
     bound to `omp` templates keep the earlier rendering (`legacy`). A
     `provider_result_missing` failure carries the head of the provider's
     stdout in its error text. The original through-2.34 flat prompt comparison
