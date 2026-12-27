@@ -1,7 +1,7 @@
 """Checked ownership and interrupted publication for managed turns."""
 
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
@@ -80,6 +80,37 @@ def test_computed_scope_matches_the_reached_agent(tmp_path, monkeypatch, pick):
         authority.run_files.write_atomic("memo.jsonl", _rows_bytes(rows))
         result, errors = _execute(authority, tmp_path, inputs=inputs)
         assert result == (1, None) and errors[0].code == "memo_inconsistent"
+
+
+def test_site_table_reader_rejects_an_escaped_scope_before_its_deciding_commit(tmp_path, monkeypatch):
+    (tmp_path / "probe.py").write_text("pass\n")
+    program = _program(tmp_path, """
+      (let* ((lead (agent provider))
+             (pick (command-result check :argv ("python" "probe.py") :returns Bool)))
+        (if pick (with-lead lead "chosen") "skipped"))
+    """)
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: _Adapter(3))
+    sites = site_classes(program)
+    scope, = sites.authority.scope_origins
+
+    def stop(row):
+        if row["record"] == "started" and sites.get(row["identity"]) == "command":
+            raise KeyboardInterrupt
+
+    with _publish(tmp_path, program) as authority:
+        with pytest.raises(KeyboardInterrupt):
+            _execute(replace(authority, observer=stop), tmp_path)
+        snapshot = read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        assert len(snapshot.pending_starts) == 1
+        agent, = snapshot.active_commits
+        forged = {"record": "live_scope_entered", "scope": scope, "agent": agent}
+        escaped = _rows_bytes([forged]).replace(b"live_scope_entered", br"live_scope_\u0065ntered")
+        raw = snapshot.raw + escaped
+        assert reduce_memo(raw, sites).live.scopes[scope].data == forged
+        authority.run_files.write_atomic("memo.jsonl", raw)
+        with pytest.raises(MemoError, match="lead evidence is unreachable"):
+            read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        assert authority.run_files.read("memo.jsonl") == raw
 
 
 def _resume_completed(root):

@@ -56,12 +56,13 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
 
     `site_classes` is the current program's table. A journal with `rebased` records is reduced with the tables of
     the earlier programs too, each from the artifact beside the journal, verified to its name (C10).
+    A checked scope site requires the verified run authority even before the first scope record.
     """
     path = Path(path)
     raw = _read_bytes(path, run_files)
     records = rebased_records(raw, _unscanned(raw))
     earlier = _lineage_tables(path.parent, records, site_classes, run_files) if records else ()
-    if authority is None and b'"live_scope_entered"' in raw and any(
+    if authority is None and any(
             getattr(getattr(table, "authority", None), "scope_origins", None) for table in (site_classes, *earlier)):
         authority = _load_live_authority(path.parent, raw, site_classes, run_files)
     return reduce_memo(raw, site_classes, earlier, run=path.parent.name, authority=authority)

@@ -61,7 +61,8 @@ def test_a_refused_continuation_raises_exactly_what_a_fresh_reduction_raises(bad
 
 def test_the_saved_fold_covers_every_reducer_state_field():
     names = set(vars(memo_reducer._Reducer(SITES)))
-    assert names - {"tables", "site_classes", "terminal"} == set(memo_reducer._STATE)
+    # Each reduction supplies its own authority and cache key. Table position and terminal are restored explicitly.
+    assert names - {"authority", "checked_header", "tables", "site_classes", "terminal"} == set(memo_reducer._STATE)
 
 
 NEXT = "workflow:demo::run / next"
