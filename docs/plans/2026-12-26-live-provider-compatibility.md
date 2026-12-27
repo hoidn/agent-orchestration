@@ -532,3 +532,31 @@ workspace skills or a different provider.
 Through this check there were 24 dispatches, 23 metered for
 USD 0.00876174 in priced tokens, plus one earlier interrupted
 dispatch with unknown cost.
+
+### Public CLI compatibility outcomes
+
+At `4b50d82e8` the closed-PATH rehearsal passed both routes.
+The two installed checks then used all three authorized dispatches,
+with no retry or limit. The worker used Codex 0.180.0. The lead used
+Pi 1.10.0. Each turn used `gpt-6-luna` at low effort.
+
+| Run and turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Owner route, worker | 9,543 | 62 | 9,408 | 0 | 0.00107938 |
+| Lead route, worker | 9,512 | 60 | 9,413 | 0 | 0.00107533 |
+| Lead route, responder | 1,950 | 72 | 0 | 0 | 0.00023100 |
+| Three of three | 21,005 | 194 | 18,821 | 0 | 0.00238571 |
+
+The owner route took 4,087 ms of provider time. From another process
+the operator read the current request in `report` and used `live answer`.
+The worker committed `no`. On the lead route the provider durations in
+completion order were 5,055 and 8,291 ms. The worker committed `yes`.
+The writer recorded one request per run, an acknowledged reply in each
+and one acknowledged steer on the lead route. Both routes passed dry-run
+before launch and published readable exchanges. Neither resume changed
+the journal or dispatched a call. These checks exercise headless control.
+Native input and attachment need separate evidence.
+
+Through this check there were 27 dispatches, 26 metered for
+USD 0.01114745 in priced tokens plus one interrupted dispatch of
+unknown cost.
