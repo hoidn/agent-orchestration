@@ -338,12 +338,16 @@ def test_skill_pending_native_completion(tmp_path, monkeypatch, missing):
         assert json.loads(receipt.read_text())["completion"] == "completed"
         if missing:
             receipt.unlink()
+            receipt.with_name("prompt.txt").unlink()
+            assert receipt.with_name("stdout.txt").stat().st_size
+        journal = authority.memo_path.read_bytes()
         result, errors = call(tmp_path, authority, {}, provider_slots=2, resume=True)
         assert requests(tmp_path) == before
         rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
         commits = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
         if missing:
             assert result[0] and errors and not commits
+            assert authority.memo_path.read_bytes() == journal
         else:
             assert errors == [] and result[0] == 0
             assert [row["value"] for row in commits] == ["checked"]
