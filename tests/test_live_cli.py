@@ -457,6 +457,25 @@ def test_expired_queued_control_has_no_effect(tmp_path):
             listener.close()
 
 
+def test_status_reply_completed_after_its_deadline_is_discarded(monkeypatch):
+    from types import SimpleNamespace
+
+    current_time = 0
+
+    def enqueue(request):
+        nonlocal current_time
+        _, (_, deadline, _), done = request
+        current_time = deadline + .01
+        done.set_result({"nonce": "late", "state": "draining"})
+
+    monkeypatch.setattr(live_control, "monotonic", lambda: current_time)
+    queue = SimpleNamespace(put_nowait=enqueue)
+    listener = SimpleNamespace(coordinator=SimpleNamespace(queue=queue))
+    status = live_control._EditMessage(Control("generation", "late", "status", "", ""), None)
+    with pytest.raises(TimeoutError):
+        live_control.Listener._dispatch(listener, status)
+
+
 def test_fdinfo_fallback_reads_only_run_lock_descriptors(tmp_path, monkeypatch):
     from io import StringIO
 
@@ -738,6 +757,52 @@ def test_idle_lead_conversation(tmp_path, monkeypatch):
     replay(tmp_path, run, tmp_path)
 
 
+def test_headless_answer_survives_unrelated_journal_advance(tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from orchestrator.cli.commands.live import _command
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    setup(root, monkeypatch, DIRECT)
+    worker(root, requests=["ask"], steers=1, pause_terminal=True)
+    monkeypatch.chdir(root)
+    with launch(root, *ARGS, "--state-dir", "../runs") as proc:
+        run = run_dir(root, "../runs")
+        live = poll(root, run, lambda state: state["requests"] and state["requests"][0]["actions"])
+        question, = live["requests"]
+        frontier = (run / "memo.jsonl").stat().st_size
+        connect = live_control._connected
+
+        def advance(files):
+            monkeypatch.setattr(live_control, "_connected", connect)
+            assert send(root, run, "steer", question["target"], "Context", "earlier")["disposition"] == "proposed"
+            later = poll(root, run, lambda state: any(
+                row.get("nonce") == "earlier" and row["disposition"] == "acknowledged" for row in state["deliveries"]))
+            assert later["requests"] == live["requests"] and later["generation"] == live["generation"]
+            assert (run / "memo.jsonl").stat().st_size > frontier
+            assert live_control._exchange(files, frontier=frontier) == {}
+            return connect(files)
+
+        monkeypatch.setattr(live_control, "_connected", advance)
+        args = Namespace(nonce="headless-answer", live_action="answer", key=question["key"])
+        result = _command(args, run, answer())
+        assert result.disposition == "won"
+        wait((root / "ready").is_file)
+        assert _command(args, run, answer()) == result
+        assert _command(args, run, answer(value="no")).disposition == "rejected"
+
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        with monkeypatch.context() as different:
+            different.chdir(sibling)
+            assert _command(args, run, answer()).disposition == "stale"
+        (root / "release").touch()
+        finished(proc)
+    assert sum(row.get("nonce") == args.nonce and row["record"] == "live_proposed" for row in rows(run)) == 1
+    assert sum(row["method"] == "reply" for row in requests(root)) == 1
+
+
 @pytest.mark.parametrize("action", ["answer", "steer"])
 def test_public_retry_after_turn_closes(tmp_path, monkeypatch, action):
     setup(tmp_path, monkeypatch, f'(let* ((first {DIRECT}) (second {DIRECT})) first)')
@@ -813,6 +878,85 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps("ok"))
     before = (run / "memo.jsonl").read_bytes(), captures(tmp_path)
     assert cli(tmp_path, "resume", run.name).returncode == 0
     assert before == ((run / "memo.jsonl").read_bytes(), captures(tmp_path))
+
+
+def test_run_signal_to_other_thread_interrupts_idle_writer(tmp_path, monkeypatch):
+    from contextlib import suppress
+    import signal
+    import sys
+
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"])
+    worker_pid = tmp_path / "worker-pid"
+    shim = tmp_path / "bin/codex"
+    shim.write_text(shim.read_text().replace(
+        'def request_log(row):', 'def request_log(row):\n    Path("worker-pid").write_text(str(os.getpid()))', 1))
+    hook = """
+from pathlib import Path
+from queue import Queue
+import signal
+from threading import Event, Thread, get_ident
+from orchestrator.workflow.evaluated import live_interaction, parallel
+from tests.test_live_cli import wait
+
+scheduled = Event()
+waiting = Event()
+call_at = live_interaction.LiveWriter.call_at
+def arm(writer, *args):
+    call_at(writer, *args)
+    scheduled.set()
+live_interaction.LiveWriter.call_at = arm
+
+class ObservedQueue(Queue):
+    def __init__(self):
+        super().__init__()
+        block = self.not_empty.wait
+        def observed_wait(timeout=None):
+            if scheduled.is_set():
+                waiting.set()
+            return block(timeout)
+        self.not_empty.wait = observed_wait
+        Thread(target=self.interrupt, daemon=True).start()
+
+    def interrupt(self):
+        assert waiting.wait(10)
+        wait(Path("send-signal").is_file)
+        with self.not_empty:
+            signal.pthread_kill(get_ident(), signal.SIGTERM)
+        Path("signal-sent").touch()
+
+parallel.Queue = ObservedQueue
+from orchestrator.cli.main import entry
+entry()
+"""
+    with subprocess.Popen([sys.executable, "-c", hook, *ARGS, "--editable"], cwd=tmp_path,
+                          env=environment(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            run = run_dir(tmp_path)
+            wait(lambda: any(row["record"] == "live_request_opened" for row in rows(run)))
+            before = rows(run)
+            pid = int(worker_pid.read_text())
+            os.kill(pid, 0)
+            (tmp_path / "send-signal").touch()
+            wait(lambda: (tmp_path / "signal-sent").is_file() or proc.poll() is not None)
+            _, stderr = proc.communicate(timeout=3)
+            assert proc.returncode == 128 + signal.SIGTERM, stderr
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+            assert rows(run) == before
+            assert before[-1]["record"] == "live_request_opened"
+        finally:
+            if proc.poll() is None:
+                with suppress(OSError, ValueError):
+                    pid = int(worker_pid.read_text())
+                    argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+                    if os.fsencode(shim) in argv:
+                        os.kill(pid, signal.SIGKILL)
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                proc.communicate(timeout=5)
 
 
 @pytest.mark.parametrize("flag", ["--dry-run", "--chat"])

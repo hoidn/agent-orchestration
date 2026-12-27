@@ -508,3 +508,220 @@ checks and journal writes. Only elapsed scheduling and the W5 stop
 used injected hooks. All providers were stand-ins on a closed path.
 The [results plan](2026-12-26-live-results-plan.md) owns the 2.41
 repeat with implicit text.
+
+## Integrated verification
+
+Independent review of `cfad3ab38..389d9e6c8` and the corrections
+through `8a2aff7be` closed six issues. The stopped-run notice now
+distinguishes a changed checkout from an editable run pinned to its
+snapshot. When a selected turn closes, the navigator drops its stale
+selection. The final preview lists the work that can actually start,
+including entry into a lead scope in either branch order. After a
+switch, admission distinguishes the retained group from a later group
+with the same label. A missing origin trace preserves retirement
+diagnostics. The process tests leave timed subprocess waits usable on
+Python 3.15.
+
+At `8a2aff7be`, 419 adjacent tests passed. Independent CLI probes used
+the printed recovery commands, compared the next dispatches to actual
+starts and repeated same-label groups and maps through a W5 stop,
+resume and a second replay. Three concurrent runs of
+`pytest -q tests/test_live_workflow_cli.py::test_live_workflow_lifecycle`
+passed. The README examples compiled to the same programs as their
+linked sources. The drafting guide checks reproduced the documented
+slot error, ran both branches, exercised the guard and timed calls,
+and applied an edit in Neovim. The provider cases used stand-ins.
+
+Against `7b13da4f4`, the generated, compile and digest comparisons
+from `python -m scripts.ci.checks compiler` found no changed outcomes.
+The additional generated checks covered 220 ordinary, 36 interaction,
+80 scoped and 204 timing inputs. All 58 tracked exports kept their
+outcomes, including 40 checked calls in the 12 successful builds.
+All 2,245 protected files, including 98 recovery files, were unchanged.
+The 10% sample with seed 254166 passed 3,147 with 83 skipped and one
+expected failure. Ruff found no new or increased F or C901 findings
+at complexity 12. The link check covered 43 changed pages and 1,676
+incoming links from 326 other pages.
+
+### Findings during verification
+
+Two release gates caught edit races at `8a2aff7be`. The CPython
+3.11 commit check lost the status stream during an idle lead edit
+(3,887 passed, one failure and one skipped). Python 3.15 passed 3,888
+with one skip on this run. It had lost the stream at a different
+preview in an earlier run. Injecting delays at result append and rebase
+sync exposed the 800 ms queue timeout on a read-only status query.
+`e34b66e7e` and `9fe23f1f3` give that query a single 3.8 s deadline
+including queue time. Late replies are discarded. Mutations retain
+800 ms for admission, up to 3 s after admission and one submission.
+
+The full 3.11 suite also found a valid hold refused immediately after
+an invalid request (31,085 passed, one failure, 1,022 skips and two
+expected failures). A synchronized check reproduced this on cancellation
+too. `eea9d694c` allows bounded cleanup of the exiting session after the
+peer has disconnected. A connected or half-closed peer retains its place.
+A stalled cleanup still refuses a second owner. The writer retains
+exclusive control. Both corrections passed independent review. The
+handoff had 187 passing adjacent checks on 3.11 and 13 on 3.15.
+Separate probes on both interpreters verified acceptance at 2.2 s,
+refusal beyond 3.8 s and immediate handoff after a terminal disconnect.
+
+At `eea9d694c`, the 10% sample passed 3,064 with 118 skipped (seed
+281438). Three concurrent lifecycle runs passed. The README, drafting
+guide, terminal editing, 540 generated cases, export and protected-file
+checks passed again. The commit gates each passed the 524 release
+contract cases.
+
+The 3.15 changed-module check at `eea9d694c` passed 3,895 with one
+skip. The 3.11 check passed 3,894 with one skip and one failure in
+`test_public_retry_after_turn_closes[steer]`. After the second steer
+was acknowledged, the answer produced a connection diagnostic and
+no proposal. Nine instrumented runs of the original build and three
+of the corrected build passed. The cause of this diagnostic remains
+unconfirmed.
+
+Separate synchronized runs on both versions exposed a stale response
+when a steering acknowledgement arrived after a headless client read
+the journal. The writer and the open question had not changed.
+`b9ab1df2b` separates the workspace-bound generation query from
+the inspection rights for an exact prefix. The writer still validates
+the selection and decides once. Both interpreters passed 144 adjacent
+tests. Independent socket probes confirmed a winning answer without
+retry, an identical decision for the same nonce and rejection of a
+conflicting payload. The old report prefix still grants no rights.
+
+The 3.11 unsampled run at `eea9d694c` passed 31,092, skipped
+1,022 and had two expected failures and one failure. All selection
+assertions in `test_queued_selection_cannot_cross_views[expressions]`
+passed. Shutdown timed out after 10 s. The usage record appeared
+when the 300 s worker deadline expired. A separate reproduction on
+3.11 and 3.15 at `b9ab1df2b` delivered a termination signal to a
+helper thread. A stack dump placed the writer in a queue wait of
+about 299 s. The main thread handled the signal only on a second wake.
+
+At `b014f8486`, the main thread limits each blocking queue wait
+to 100 ms while retaining the original deadline. Zero-time polls, the
+timer clock and background writers keep their existing behavior.
+Independent review accepted the fix and its regression. The adjacent
+3.11 run passed 276 tests. The focused 3.15 run passed seven. Separate
+public CLI probes on both versions delivered HUP, INT and TERM from a
+helper during a pending question and TERM during a turn with no question.
+All eight writers exited with 128 plus the signal number in 171–244 ms
+after delivery. The provider PID disappeared. The question or turn
+remained pending with no commit or terminal. The previous status, handoff
+and nonce probes passed on both versions.
+
+The 10% sample passed 3,090 tests with 98 skips (seed 644919).
+Three concurrent lifecycle checks, CLI recovery, both README examples,
+the drafting guide through 17.9 and the Neovim replacement passed.
+The CLI compiler differential across `generated.json`, `compile.json`
+and `digests.json` again found no changes against `7b13da4f4`.
+All 540 additional inputs retained their outcomes. Of 220 ordinary
+cases, 205 built and 136 evaluated. All 36 interaction cases built.
+Of 80 scoped cases, 70 built and 50 replayed. Of 204 timing cases,
+108 guards and 12 timers built. The 58 exports and 2,245 protected
+files also matched. All 43 changed pages and 1,676 incoming links passed
+the link checks.
+
+### Delivery when a response is late
+
+At `b014f8486` the two changed-module checks overlapped the 16-worker full suite
+on the same volume. Each passed the 524 release checks and 3,896
+changed-module cases, with one skip and one failure. Python 3.11
+failed in `test_public_retry_after_turn_closes[answer]`.
+Sixteen traced concurrent retries with the steering
+variant passed. In the 3.11 answer variant, the second request's retained
+journal contained one proposal, `won` and `offered`. The second stand-in
+had not recorded the reply when the caller stopped the writer.
+
+Controlled delays during the proposal and decision reproduced the
+connection diagnostic on both Python versions. At 700 ms per append
+the client received `won`. At 1.74 s per append the listener's three
+seconds elapsed after the proposal and before the durable decision.
+The CLI returned 2 with no disposition. The writer completed the decision,
+the stand-in saw one reply and an identical command with the same nonce
+returned that decision. Replay launched nothing. This accounts for the
+observed behavior under slow writes without proving the cause of either
+original failure.
+
+The Python 3.15 failure was the intentional expiry case of
+`test_joined_conversation_shows_exact_operator_outcome`. The terminal
+reported unknown delivery. The recorded frontier advanced from 7,104
+to 7,481 bytes at the worker's turn binding. No operator turn followed.
+In a separate public terminal reproduction, delaying command handling
+by 1.3 s exhausted the 800 ms admission window and produced the same
+notice. The writer discarded the late command. With zero injected delay
+the same writer queued the conversation and showed expiry. Neither
+case launched an operator turn or changed replay. Both passed on 3.11
+and 3.15. They demonstrate the handling of a late request. We did not measure
+the original delay directly.
+
+Independent review confirmed the difference between a command
+that has already won and one that misses admission. In the original
+3.15 run a volatile queue entry could also have expired before its
+first durable reservation. That would leave no operator record.
+This build warns on a lost response and never resubmits. It cannot
+follow a conversation whose queue response was lost. The
+[successor client](2026-12-26-live-results-plan.md) addresses that
+visibility gap. Interaction liveness is checked before recording the
+offer. A slow synchronous write can cross the deadline before native
+delivery. The check does not guarantee a native send time.
+
+### Local recovery build
+
+At `b014f8486`, the five affected CLI cases passed unchanged on both
+interpreters. We repeated
+`python -m scripts.ci.checks commit --base "$(git rev-parse main)"`
+against `7b13da4f4` without the simultaneous 16-worker suite.
+CPython 3.11.18 and 3.15.3 each passed all 524 release checks and
+3,897 changed-module tests with one skip. We made no timing or
+assertion changes between these runs. Heavy I/O can still expose
+the bounded response windows described above.
+
+On Linux with CPython 3.11.18,
+`python -m scripts.ci.checks release --retain-distributions`
+passed six package installs and ten frozen recovery cases.
+`pytest -q -n 16 --dist=worksteal` passed 31,095 with 1,022 skipped
+and two expected failures in 1,485.35 s. The exclusions and expected failures comprised
+914 historical campaign cases, 89 live or infrastructure opt-ins,
+nine guarded provider calls, three unavailable sealed environments,
+one host prerequisite and eight other prerequisites or expected failures.
+
+We installed the retained artifacts in six separate environments
+(full, core and core with Pi from wheel and source). Each passed
+`pip check` and the ten recovery cases. The full wheel also passed
+six recorded editing baselines, the combined CLI case and seven
+next-dispatch previews from a tests-only export. It handled HUP,
+INT and TERM during a question and TERM during a turn in 187–211 ms.
+The child exited and each pending state survived. Compile, dry-run and
+run accepted the current parent and child pair. Five prior, future and
+mixed combinations refused without publication. Four checked turns in
+one Agent session retained their ordinals, output and digest after a
+normal run and four separate stops before or after recording the result.
+Neither recovery nor replay added a dispatch. The providers were stand-ins.
+
+The annotated local tag `archive/last-2.40-b014f8486`
+(`b81932217592bf2c260de67c54834a082f9a32df`) points to
+`b014f8486934ac7cc801f72bcd85ad06b9d694a4`. Its package is 0.4.1.
+Use the [recovery instructions](../release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback) for the
+compatible source and installation. These hashes identify the local
+Linux 3.11 release check's artifacts. Rebuilds can differ.
+
+| File | SHA-256 |
+| --- | --- |
+| `orchestrator-0.4.1-py3-none-any.whl` | `b9ebfb64e5f9d6a09e6dc5312ee50ea667fe957c4aed5c9cd73de431679dde12` |
+| `orchestrator-0.4.1.tar.gz` | `8f17aca63880f86cf74e22d0444d41e02a9e636c0fb2682c9d7f2cf2c6fb6662` |
+| `orchestrator_core-0.4.1-py3-none-any.whl` | `c3cf2a915a9ee1c11a6c8e565a8368b7a9f2789ffad35913003904efb81fe365` |
+| `orchestrator_core-0.4.1.tar.gz` | `66a1e33cb816a41b1a150128b04fc99ba0e2b4936b23d84bed04397c4696a73e` |
+| `orchestrator_pi-0.4.1-py3-none-any.whl` | `b9d2ceb6d4488f32aa0182ff87261784e115aec1dd37e6b99b0ac7896cacb2a5` |
+| `orchestrator_pi-0.4.1.tar.gz` | `6339067ce23a1ccfb2f2fc9f2567ea5a516c9704e374c081bfb929804bf635d6` |
+
+One diagnostic limit remains. A registration exception before task
+start can leave the optional `phases.jsonl` audit without a final
+entry. The operational receipt still records the abort. No physical
+power loss was tested.
+
+Hosted checks, the isolated provider runner and publication remain
+outside this local verification. No public tag or package was published.
+See the [adapter ledger](2026-12-26-live-provider-compatibility.md)
+for installed provider evidence and unqualified actions.

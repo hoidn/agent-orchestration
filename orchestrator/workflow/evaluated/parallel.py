@@ -6,9 +6,10 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Queue, Empty
-from time import monotonic, time
 import re
-from threading import Event, get_ident
+from threading import Event, get_ident, main_thread
+from time import monotonic, time
+from time import monotonic as _queue_clock
 
 from orchestrator.contracts.closed_program.sites import _ast_nodes
 from orchestrator.contracts.closed_program.check_live import LiveReach, is_live_control
@@ -1061,9 +1062,21 @@ class ParallelCoordinator:
         if done():
             return
         try:
-            self._service(self.queue.get(timeout=timeout))
+            self._service(self._next_request(timeout))
         except Empty:
             self._grant_deferred()
+
+    def _next_request(self, timeout):
+        if get_ident() == main_thread().ident:
+            deadline = None if timeout is None else _queue_clock() + timeout
+            # Return to Python to handle signals delivered to another thread.
+            while timeout is None or timeout > .1:
+                try:
+                    return self.queue.get(timeout=.1)
+                except Empty:
+                    if deadline is not None:
+                        timeout = max(0, deadline - _queue_clock())
+        return self.queue.get(timeout=timeout)
 
     def _service(self, request):
         kind, args, reply = request

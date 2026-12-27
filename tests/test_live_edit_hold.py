@@ -1,5 +1,6 @@
 """Volatile edit proposals across the real terminal, writer and scheduler."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict
 import json
@@ -10,6 +11,7 @@ import socket
 import struct
 import subprocess
 import sys
+from time import monotonic
 from uuid import uuid4
 
 import pytest
@@ -321,6 +323,74 @@ def test_forged_holds_and_confirmations_do_not_take_over(tmp_path, monkeypatch):
     assert not any(row["record"] == "rebased" for row in rows(run))
 
 
+@pytest.mark.parametrize(("end", "stalled"), [("stale", False), ("cancelled", False), ("stale", True)])
+def test_next_edit_owner_can_attach_during_terminal_send_cleanup(tmp_path, monkeypatch, end, stalled):
+    args = _serial(tmp_path, monkeypatch)
+    if stalled:
+        (tmp_path / "stall-cleanup").touch()
+    hook = '''
+from pathlib import Path
+from threading import Thread
+from tests.test_live_cli import wait
+from orchestrator.workflow.evaluated import live_control
+
+send = live_control._send
+def gate(client, response):
+    if response.get("nonce") == "first" and response.get("state") in {"stale", "cancelled"}:
+        Path("terminal-ready").touch()
+        wait(Path("send-terminal").is_file)
+        send(client, response)
+        Path("terminal-sent").touch()
+        wait(Path("release-cleanup").is_file)
+    else:
+        send(client, response)
+live_control._send = gate
+
+join = Thread.join
+def release_join(thread, *args, **kwargs):
+    if (thread.name == "live-edit-owner" and Path("first-detached").exists()
+            and not Path("stall-cleanup").exists()):
+        Path("release-cleanup").touch()
+    return join(thread, *args, **kwargs)
+Thread.join = release_join
+'''
+    with _launch_hook(tmp_path, args, hook) as proc, ThreadPoolExecutor(1) as pool:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "calls.log").is_file)
+        generation, selection = _selection(tmp_path, run)
+        try:
+            with closing(WorkspaceFiles(run)) as files, live_control._connected(files) as (connection, pid):
+                def first(action, target="", payload=""):
+                    command = live_control.Control(generation, "first", action, target, payload)
+                    return live_control._call(connection, files, pid, edit=asdict(command))
+
+                if end == "cancelled":
+                    assert first("hold", selection, '"replacement"')["state"] == "draining"
+                    prior = pool.submit(first, "cancel")
+                else:
+                    prior = pool.submit(first, "hold", "sel-" + "0" * 64, '"replacement"')
+                try:
+                    wait((tmp_path / "terminal-ready").is_file)
+                    connection.shutdown(socket.SHUT_WR)
+                    with live_control.edit_client(run, generation, "competing") as competing:
+                        assert competing("hold", selection, '"other"')["state"] == "busy"
+                finally:
+                    (tmp_path / "send-terminal").touch()
+                assert prior.result(timeout=6)["state"] == end
+            wait((tmp_path / "terminal-sent").is_file)
+            (tmp_path / "first-detached").touch()
+            with live_control.edit_client(run, generation, "second") as second:
+                assert second("hold", selection, '"another"')["state"] == ("busy" if stalled else "draining")
+                if not stalled:
+                    assert second("cancel")["state"] == "cancelled"
+        finally:
+            (tmp_path / "release-cleanup").touch()
+            (tmp_path / "release").touch()
+        finished(proc)
+    assert len((tmp_path / "calls.log").read_text().splitlines()) == 2
+    assert not any(row["record"] == "rebased" for row in rows(run))
+
+
 def test_restricted_worker_cannot_reach_edit_actions(tmp_path, monkeypatch):
     if not socket_scope_available():
         pytest.skip("kernel does not support abstract Unix socket scopes")
@@ -556,6 +626,87 @@ live_edit.monotonic = lambda: float(Path("clock").read_text())
         (tmp_path / "release-middle").touch()
         finished(proc)
     assert len(calls.read_text().splitlines()) == 3
+
+
+@pytest.mark.parametrize("stage", ["drain", "publish", "timeout"])
+def test_edit_status_while_writer_is_publishing(tmp_path, monkeypatch, stage):
+    args = _serial(tmp_path, monkeypatch)
+    hook = '''
+from pathlib import Path
+from queue import Queue
+from threading import Event
+from time import sleep
+from tests.test_live_cli import wait
+from orchestrator.workflow.evaluated import live_control, live_edit, rebase, runtime
+
+stage = "STAGE"
+blocked = Event()
+polled = Event()
+enqueue = Queue.put_nowait
+def observe(queue, item):
+    enqueue(queue, item)
+    if blocked.is_set() and type(item) is tuple and item[:1] == ("operator",):
+        value = item[1][0]
+        if type(value) is live_control._EditMessage and value.command.action == "status":
+            if polled.is_set():
+                Path("duplicate-poll").touch()
+            polled.set()
+Queue.put_nowait = observe
+
+module, name = (rebase, "_write") if stage == "publish" else (runtime, "_append_effect_commit")
+publish = getattr(module, name)
+def gate(*args, **kwargs):
+    if not polled.is_set():
+        blocked.set()
+        Path("publication-started").touch()
+        assert polled.wait(5)
+        extra = live_control._FRAME_TIMEOUT + .15 if stage == "timeout" else .2
+        sleep(live_control._QUEUE_TIMEOUT + extra)
+        blocked.clear()
+    return publish(*args, **kwargs)
+setattr(module, name, gate)
+
+submit = live_edit.Hold.submit
+def stall(hold, command, peer, snapshot):
+    if stage == "timeout" and polled.is_set() and command.action == "status":
+        Path("status-admitted").touch()
+        wait(Path("release-status").is_file)
+    return submit(hold, command, peer, snapshot)
+live_edit.Hold.submit = stall
+'''
+    with _launch_hook(tmp_path, args, hook.replace("STAGE", stage)) as proc:
+        run = run_dir(tmp_path)
+        calls = tmp_path / "calls.log"
+        wait(calls.is_file)
+        generation, selection = _selection(tmp_path, run)
+        with live_control.edit_client(run, generation, uuid4().hex) as request:
+            assert request("hold", selection, '"replacement"')["state"] == "draining"
+            (tmp_path / "release").touch()
+            if stage == "publish":
+                preview = _await_preview(request)
+                assert request("confirm", payload=preview["token"])["state"] == "confirming"
+            wait((tmp_path / "publication-started").is_file)
+            if stage == "timeout":
+                try:
+                    begun = monotonic()
+                    with pytest.raises(ValueError):
+                        request("status")
+                    assert (tmp_path / "status-admitted").is_file()
+                    assert monotonic() - begun >= live_control._QUEUE_TIMEOUT + live_control._COMMAND_TIMEOUT
+                finally:
+                    (tmp_path / "release-status").touch()
+            elif stage == "publish":
+                assert request("status")["state"] == "applied"
+            else:
+                _await_preview(request)
+                assert request("cancel")["state"] == "cancelled"
+        finished(proc)
+    assert not (tmp_path / "duplicate-poll").exists()
+    assert len(calls.read_text().splitlines()) == 2
+    history = rows(run)
+    starts = [row["identity"] for row in history if row["record"] == "started"]
+    assert len(starts) == len(set(starts)) == 2
+    assert sum(row["record"] == "rebased" for row in history) == (stage == "publish")
 
 
 @pytest.mark.parametrize("action", ["finish", "cancel"])

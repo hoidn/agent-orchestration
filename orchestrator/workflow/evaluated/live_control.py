@@ -23,7 +23,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
-from .live_sessions import _inspection, _project_history, _redact_display, _select
+from .live_sessions import _inspection, _project_history, _redact_display, _select, _workspace
 
 _QUEUE_TIMEOUT = .8
 _COMMAND_TIMEOUT = 3
@@ -166,7 +166,7 @@ def _call(connection, files, pid, **message):
     challenge = uuid4().hex
     _send(connection, dict(run=_run(files), challenge=challenge, **message))
     timeout = _FRAME_TIMEOUT
-    if "frontier" not in message:
+    if "frontier" not in message and "workspace" not in message:
         timeout += _QUEUE_TIMEOUT + _COMMAND_TIMEOUT
     result = _receive(connection, timeout)
     if type(result) is not dict or result.pop("challenge", None) != challenge or not _owns_lock(files, pid):
@@ -224,11 +224,19 @@ class _EditPeer:
     def __init__(self, connection):
         self.closed = Event()
         self.retired = Event()
+        self.terminal = Event()
         self.poll = select.poll()
         self.poll.register(connection, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
+        self.hangup = select.poll()
+        self.hangup.register(connection, select.POLLHUP)
 
     def disconnected(self):
         return self.closed.is_set() or bool(self.poll.poll(0))
+
+    def can_reap(self):
+        # A half-close can still read the terminal frame. Poll independently of the writer.
+        hung_up = self.terminal.is_set() and any(events & select.POLLHUP for _, events in self.hangup.poll(0))
+        return hung_up or self.closed.is_set()
 
 
 def _valid(command, *, selection=False):
@@ -247,6 +255,22 @@ def _valid(command, *, selection=False):
     if command.action == "steer":
         return command.predecessor is None
     return command.action == "converse" and (selection or text(command.predecessor, 128))
+
+
+def selection_generation(capture, workspace):
+    """Read the current writer generation for a headless selection."""
+    snapshot = capture.snapshot
+    if not snapshot.live.turns and not snapshot.live.scopes and not snapshot.deadlines.reserved:
+        return None
+    _workspace(capture.authority, workspace)
+    if not capture.active:
+        return None
+    try:
+        bound = _digest(os.fspath(workspace.resolve(strict=True)))
+        generation = _exchange(capture.files, workspace=bound).get("generation")
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+    return generation if text(generation, 64) else None
 
 
 def submit(run_root: Path, command: Control, *, selection=False, fresh=False) -> Decision:
@@ -283,6 +307,7 @@ class Listener:
         self.closing = Event()
         self.edit_socket = None
         self.edit_thread = None
+        self.edit_peer = None
         self.hold = None
         if editable:
             from .live_edit import Hold
@@ -350,24 +375,36 @@ class Listener:
             result = dict(nonce=command.nonce, state="denied")
         elif command.generation != self.generation:
             result = dict(nonce=command.nonce, state="stale")
-        elif self.edit_thread is not None and self.edit_thread.is_alive():
+        elif self._edit_busy():
             result = dict(nonce=command.nonce, state="busy")
         else:
             self.edit_socket = client
-            self.edit_thread = Thread(target=self._edit_session, args=(client, packet, command, _EditPeer(client)),
+            self.edit_peer = _EditPeer(client)
+            self.edit_thread = Thread(target=self._edit_session, args=(client, packet, command, self.edit_peer),
                                       name="live-edit-owner", daemon=True)
             self.edit_thread.start()
             return True
         _send(client, dict(challenge=packet["challenge"], **result))
         return False
 
+    def _edit_busy(self):
+        thread = self.edit_thread
+        if thread is None or not thread.is_alive():
+            return False
+        if self.edit_peer.can_reap():
+            thread.join(_FRAME_TIMEOUT)
+        return thread.is_alive()
+
     def _edit_session(self, client, packet, command, peer):
         with client:
             try:
                 while not self.closing.is_set():
                     result = self._dispatch(_EditMessage(command, peer))
+                    terminal = result.get("state") not in {"draining", "checking", "preview", "confirming"}
+                    if terminal:
+                        peer.terminal.set()
                     _send(client, dict(challenge=packet["challenge"], **result))
-                    if result.get("state") not in {"draining", "checking", "preview", "confirming"}:
+                    if terminal:
                         return
                     if not self._wait_for_edit_frame(client, peer):
                         return
@@ -404,6 +441,8 @@ class Listener:
                 if not text(packet["operator"], 128):
                     raise ValueError("invalid operator nonce")
                 value = (value, packet["operator"])
+        elif set(packet) == {"run", "challenge", "workspace"} and text(packet["workspace"], 64):
+            value = packet["workspace"]
         elif set(packet) in ({"run", "challenge", "command"}, {"run", "challenge", "selection"}):
             field = "selection" if "selection" in packet else "command"
             if type(packet[field]) is not dict:
@@ -419,8 +458,16 @@ class Listener:
         done = Future()
         ready = Event()
         done.add_done_callback(lambda _: ready.set())
-        deadline = monotonic() + _QUEUE_TIMEOUT
+        status = type(value) is _EditMessage and value.command.action == "status"
+        budget = _QUEUE_TIMEOUT + _COMMAND_TIMEOUT if status else _QUEUE_TIMEOUT
+        deadline = monotonic() + budget
         self.coordinator.queue.put_nowait(("operator", (value, deadline, ready), done))
+        if status:
+            # Status can wait behind publication and gets one deadline for the entire poll.
+            result = done.result(timeout=max(0, deadline - monotonic()))
+            if monotonic() >= deadline:
+                raise TimeoutError("live edit status timed out")
+            return result
         if not ready.wait(_QUEUE_TIMEOUT):
             raise TimeoutError("live control queue timed out")
         return done.result(timeout=_COMMAND_TIMEOUT)
@@ -434,10 +481,12 @@ class Listener:
         if type(value) is tuple:
             value, operator = value
         # Only an admitted command can wait for durable publication beyond the queue deadline.
-        if type(value) is not int:
+        if type(value) not in (int, str):
             ready.set()
         if self.hold is not None and self.hold.retiring:
             return self._retired_result(value)
+        if type(value) is str:
+            return {"generation": self.generation} if value == self.workspace else {}
         writer = getattr(self.coordinator, "live", None)
         snapshot = self.coordinator._snapshot() if writer is None else writer.snapshot()
         if type(value) is _EditMessage:
@@ -445,16 +494,19 @@ class Listener:
                 return dict(nonce=value.command.nonce, state="denied")
             return self.hold.submit(value.command, value.peer, snapshot)
         if type(value) is int:
-            if value != snapshot.complete_bytes:
-                return {}
-            rights = self._rights(writer, snapshot)
-            if writer is not None and operator in writer.routes.operator_nonces:
-                command, status = writer.routes.operator_nonces[operator]
-                rights["operator"] = dict(status=status, fingerprint=operator_fingerprint(*command))
-            return rights
+            return self._frontier_rights(writer, snapshot, value, operator)
         if writer is None or getattr(self.coordinator, "replay_edit", None) is not None:
             return asdict(Decision(value.nonce, "denied"))
         return asdict(self._decide(writer, snapshot, value))
+
+    def _frontier_rights(self, writer, snapshot, frontier, operator):
+        if frontier != snapshot.complete_bytes:
+            return {}
+        rights = self._rights(writer, snapshot)
+        if writer is not None and operator in writer.routes.operator_nonces:
+            command, status = writer.routes.operator_nonces[operator]
+            rights["operator"] = dict(status=status, fingerprint=operator_fingerprint(*command))
+        return rights
 
     def _retired_result(self, value):
         peer, result = self.hold.finished
