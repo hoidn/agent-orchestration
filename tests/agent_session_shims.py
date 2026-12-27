@@ -168,7 +168,11 @@ if app_server:
     notice("turn/started", **turn_fields)
     notice("item/completed", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
            "content": [contents], "clientId": step.get("live_request_key", request_key)})
-    reply(request, turn=turn_fields["turn"])
+    if step.get("contradiction") == "rpc":
+        emit({"id": request["id"], "result": {"turn": turn_fields["turn"]},
+              "error": {"code": -32000, "message": "RPC failure"}})
+    else:
+        reply(request, turn=turn_fields["turn"])
     if mode in {"interrupted", "nonzero"}:
         sys.exit(1)
     notice("item/completed", **item_fields, item={"type": "agentMessage", "id": "progress", "text": "progress",
@@ -180,7 +184,10 @@ if app_server:
     if step.get("usage") is not None:
         totals = step["usage"]
         notice("thread/tokenUsage/updated", **item_fields, tokenUsage={"total": totals, "last": totals, "modelContextWindow": 10000})
-    notice("turn/completed", threadId=session, turn={**turn_fields["turn"], "status": "completed"})
+    completed = {**turn_fields["turn"], "status": "completed"}
+    if step.get("contradiction") == "turn":
+        completed["error"] = {"message": "Turn failure", "codexErrorInfo": None, "additionalDetails": None}
+    notice("turn/completed", threadId=session, turn=completed)
     finish()
     assert sys.stdin.buffer.read() == b""
     sys.exit(0)

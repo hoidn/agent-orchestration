@@ -122,11 +122,28 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         return PendingTurn("needs_quiescence", receipt, None, "the dispatched process group is still alive; quiesce under the writer lock")
     if stopped == "unprovable":
         return PendingTurn("unresolved", receipt, None, "the dispatched process group cannot be proven stopped")
+    return _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present)
+
+
+def _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present):
     first_turn = resolved.predecessor is None
-    if receipt.completion in {"abandoned", "conflicted"}:
-        return _uncertain(first_turn, receipt, None, f"native candidate is {receipt.completion}")
+    if receipt.completion == "abandoned":
+        return _uncertain(first_turn, receipt, None, "native candidate was abandoned")
+    if receipt.completion == "conflicted":
+        return PendingTurn("unresolved", receipt, None, "native and live evidence conflict")
+    try:
+        live = _captured_live_reply(authority.run_files, pending, receipt)
+    except ValueError as exc:
+        return PendingTurn("unresolved", receipt, None, f"captured live evidence is contradictory or malformed: {exc}")
     marker = workspace_relative_path(workspace, authority.run_root / pending.data["result_path"])
-    return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present)
+    return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present, live)
+
+
+def _captured_live_reply(run_files, pending, receipt):
+    if receipt.schema != TEXT_RECEIPT_SCHEMA:
+        return None
+    with _attempt_files(run_files, pending) as files:
+        return agent_turns.read_captured_reply(files, receipt)
 
 
 def _verify_pending_binding(authority, resolved, receipt: Receipt) -> None:
@@ -153,7 +170,7 @@ def _undispatched(receipt: Receipt | None) -> str | None:
     return "receipt records proven non-dispatch" if receipt.completion == "not_dispatched" else None
 
 
-def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_present) -> PendingTurn:
+def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_present, live) -> PendingTurn:
     """After quiescence, project a later exact native completion without its typed result; first turns bootstrap as before."""
     before = None if receipt.position_before is None else NativePosition.from_record(receipt.position_before)
     try:
@@ -163,6 +180,8 @@ def _classify_native(first_turn, receipt: Receipt, adapter, marker, result_prese
     if facts is None:
         return _uncertain(first_turn, receipt, None, "native session is missing, ambiguous or unknown")
     head, turn, text = facts
+    if turn is not None and live is not None and live != (turn.position.turn_id, text):
+        return PendingTurn("unresolved", receipt, turn, "native and captured live replies differ")
     if turn is not None and _agrees(receipt, turn, text) and (text is not None or result_present or not first_turn):
         return PendingTurn("recoverable", receipt, turn, "native completion confirmed", text)
     if turn is None and _head_unchanged(receipt, head, before):

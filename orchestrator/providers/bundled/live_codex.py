@@ -14,6 +14,10 @@ class AppServerError(ValueError):
     pass
 
 
+class AppServerConflict(AppServerError):
+    """The live transport carries contradictory terminal evidence."""
+
+
 _USAGE_FIELDS = {
     "inputTokens": "input_tokens",
     "outputTokens": "output_tokens",
@@ -46,6 +50,47 @@ def terminal_turn_id(stdout: bytes) -> str | None:
         return _identity(frame["turn_id"]) if frame.get("type") == "turn.completed" else None
     except (KeyError, ValueError):
         return None
+
+
+def captured_reply(stdout: bytes, *, thread_id: str) -> tuple[str, str] | None:
+    """Read already captured bridge evidence after the child has quiesced."""
+    complete = stdout[:stdout.rfind(b"\n") + 1]
+    rows = [_object(json.loads(line, object_pairs_hook=_unique_object)) for line in complete.splitlines()]
+    if any(row.get("type") == "turn.failed" and row.get("contradiction") is True for row in rows):
+        raise AppServerConflict("live Codex completion reported conflicting protocol evidence")
+    finals = [row for row in rows if _is_final_frame(row)]
+    completed = [row for row in rows if row.get("type") == "turn.completed"]
+    if not finals and not completed:
+        return None
+    sessions = [row.get("thread_id") for row in rows if row.get("type") == "thread.started"]
+    if sessions != [thread_id] or len(finals) != 1 or len(completed) > 1:
+        raise AppServerConflict("live Codex completion is ambiguous")
+    final = finals[0]
+    final_id = final.get("turn_id")
+    if completed:
+        return _validated_captured_terminal(complete, thread_id, final_id)
+    # The bridge emits a final frame only after native terminal success. A crash can cut its following usage frame.
+    return None if final_id is None else (_identity(final_id), _string(final["item"].get("text")))
+
+
+def _validated_captured_terminal(stdout, thread_id, final_id):
+    from .codec import CodexExecJsonlAccumulator
+
+    accumulator = CodexExecJsonlAccumulator(expected_session_id=thread_id)
+    accumulator.feed(stdout)
+    metadata, error = accumulator.finalize(expected_session_id=thread_id, require_terminal=True)
+    completed_id, text = terminal_turn_id(stdout), accumulator.final_text
+    if error is not None or metadata is None or text is None or completed_id is None:
+        raise AppServerConflict("live Codex completion is malformed")
+    if final_id is not None and final_id != completed_id:
+        raise AppServerConflict("live Codex reply and completion identify different turns")
+    return completed_id, text
+
+
+def _is_final_frame(row):
+    item = row.get("item")
+    return (row.get("type") == "item.completed" and isinstance(item, dict)
+            and item.get("type") == "agent_message" and item.get("phase") == "final_answer")
 
 
 def _object(value):
@@ -110,6 +155,8 @@ class CodexAppServer:
         notices = []
         for event in self.events():
             if type(event.get("id")) is int and event["id"] == request_id and "method" not in event:
+                if "result" in event and "error" in event:
+                    raise AppServerConflict("Codex app-server RPC response carries both a result and an error")
                 return _object(event.get("result")), notices
             notices.append(_notification(event))
         raise AppServerError("Codex app-server response is missing")
@@ -165,6 +212,8 @@ class _Turn:
                 raise AppServerError("duplicate Codex app-server turn start")
             self.started = True
             _emit("turn.started")
+        elif turn.get("status") == "completed" and turn.get("error") is not None:
+            raise AppServerConflict("Codex app-server completed turn carries an error")
         elif not self.started or not self.user_seen or self.final is None or turn.get("status") != "completed":
             raise AppServerError("Codex app-server turn lacks keyed successful final evidence")
         else:
@@ -200,7 +249,7 @@ class _Turn:
     def finish(self):
         if not self.complete:
             raise AppServerError("Codex app-server closed before turn completion")
-        _emit("item.completed", item=self.final)
+        _emit("item.completed", item=self.final, turn_id=self.turn_id)
         evidence = {"turn_id": self.turn_id}
         if self.usage is not None:
             total = self.usage
@@ -271,6 +320,9 @@ def _run(args):
             if process.wait() != 0:
                 raise AppServerError("Codex app-server exited unsuccessfully")
             turn.finish()
+        except AppServerConflict as exc:
+            _emit("turn.failed", error={"message": str(exc)}, contradiction=True)
+            raise
         finally:
             if not process.stdin.closed:
                 process.stdin.close()
@@ -287,7 +339,9 @@ def main():
     parser.add_argument("--disable-probe-features", action="store_true")
     try:
         _run(parser.parse_args())
-    except (AppServerError, KeyError, OSError, ValueError) as exc:
+    except AppServerConflict:
+        return 1
+    except (KeyError, OSError, ValueError) as exc:
         # Do not echo RPC errors, arguments or payloads to logs.
         message = str(exc) if isinstance(exc, AppServerError) else "Codex app-server protocol or I/O failed"
         _emit("turn.failed", error={"message": message})

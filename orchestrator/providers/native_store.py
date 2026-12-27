@@ -186,6 +186,11 @@ def read_complete_lines(path: Path, cursor: int = 0) -> tuple[list[dict[str, Any
     return rows, cursor + len(complete)
 
 
+def supports_correlated_turn(metadata_mode: str | None) -> bool:
+    """Whether this store format retains a native request key for replayable text evidence."""
+    return metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
+
+
 def native_store_adapter(metadata_mode: str | None) -> NativeStoreAdapter | None:
     """Select the store reader structurally from the template's metadata mode."""
     if metadata_mode not in {ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,

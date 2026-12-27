@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from orchestrator.providers.native_store import NativePosition
+from orchestrator.providers.native_store import NativePosition, supports_correlated_turn
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 DISPATCHED_FAILURE_CODES = frozenset({"agent_bootstrap_restarted", "agent_turn_result_invalid", "provider_result_invalid"})
@@ -48,6 +48,8 @@ def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
 
 
 def _check_text_proof(reducer, row, proof, latest, same_agent) -> None:
+    if not supports_correlated_turn(proof["adapter"]):
+        raise reducer.inconsistent("agent text proof names a native adapter without request correlation")
     key = proof["request_key"]
     try:
         if str(UUID(key)) != key:

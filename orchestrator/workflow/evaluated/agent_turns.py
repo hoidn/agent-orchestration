@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from orchestrator.providers.control import ProviderExecutionControl
 from orchestrator.providers.executor import verified_final_text
-from orchestrator.providers.native_store import NativePosition, NativeStoreError, native_store_adapter
+from orchestrator.providers.native_store import NativePosition, NativeStoreError, native_store_adapter, supports_correlated_turn
 from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
@@ -370,8 +370,7 @@ def _verify_keyed_completion(attempt, resolved, session_id, path, before, live_t
         raise _unresolved(attempt, session_id, "native store does not bind the text to this request")
     turn, text = facts
     if (live_turn_id, live_text) != (turn.position.turn_id, text):
-        update_receipt(attempt.attempt_files, completion="conflicted")
-        raise AgentTurnError("agent_turn_unresolved", f"{attempt.identity}: native and live replies differ", keep_pending=True)
+        raise _conflicted(attempt, "native and live replies differ")
     update_receipt(attempt.attempt_files, position_after=turn.position.record(), completion="completed")
     return facts
 
@@ -379,10 +378,30 @@ def _verify_keyed_completion(attempt, resolved, session_id, path, before, live_t
 def correlated_receipt_turn(receipt: Receipt, adapter, path, before):
     """Read one request-qualified successor and its verbatim text."""
     correlated = getattr(adapter, "correlated_turn", None)
-    if correlated is None or receipt.schema != TEXT_RECEIPT_SCHEMA:
+    if (correlated is None or receipt.schema != TEXT_RECEIPT_SCHEMA
+            or not supports_correlated_turn(receipt.adapter)):
         return None
     facts = correlated(path, after=before, generation=receipt.generation, request_key=receipt.request_key)
     return facts if facts is not None and facts[0].session_id == receipt.locator else None
+
+
+def read_captured_reply(attempt_files, receipt):
+    """Read any complete live evidence left by this keyed attempt."""
+    from orchestrator.providers.bundled.live_codex import captured_reply
+
+    try:
+        stdout = attempt_files.read("stdout.txt")
+    except FileNotFoundError:
+        return None
+    return captured_reply(stdout, thread_id=receipt.locator)
+
+
+def _conflicted(attempt, detail):
+    try:
+        update_receipt(attempt.attempt_files, completion="conflicted")
+    except Exception as exc:
+        detail = f"{detail}, recording the conflict failed ({type(exc).__name__})"
+    return AgentTurnError("agent_turn_unresolved", f"{attempt.identity}: {detail}", keep_pending=True)
 
 
 def _unresolved(attempt, locator, detail):
@@ -424,6 +443,18 @@ def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderP
     return receipt.mode == "resume" and quiesce(receipt) == "quiescent" and _head_unchanged(resolved, receipt)
 
 
+def _live_failure_conflict(attempt, receipt):
+    from orchestrator.providers.bundled.live_codex import AppServerConflict
+
+    try:
+        read_captured_reply(attempt.attempt_files, receipt)
+    except AppServerConflict as exc:
+        return _conflicted(attempt, str(exc))
+    except (OSError, ValueError) as exc:
+        return _unresolved(attempt, receipt.locator, f"could not read captured live evidence ({type(exc).__name__})")
+    return None
+
+
 def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
     """Design failure table rows 3 and 4: only the adapter can prove non-dispatch; exit codes and stdout never do.
 
@@ -433,6 +464,10 @@ def _unresolved_or_failed(attempt, exc: ProviderPerformerError):
         receipt = read_receipt(attempt.attempt_files)
     except MemoError as err:        # receipt evidence is broken: never permission to retry, so keep `started` pending
         return AgentTurnError(err.code, f"{attempt.identity}: {err}", keep_pending=True)
+    if receipt is not None and receipt.schema == TEXT_RECEIPT_SCHEMA and receipt.completion != "intent":
+        conflict = _live_failure_conflict(attempt, receipt)
+        if conflict is not None:
+            return conflict
     if receipt is not None and _proves_no_dispatch(attempt.resolved, receipt, exc):
         try:
             update_receipt(attempt.attempt_files, completion="not_dispatched")
@@ -523,7 +558,10 @@ def validate_turn(authority, resolved: ResolvedTurn, identity, commit, *, settle
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its replayed agent or predecessor")
     if ("request_key" in proof) != (resolved.provider_node.get("result_mode") == "text"):
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its delivery mode")
-    if native_store_adapter(proof["adapter"]) is None:
+    if "request_key" in proof:
+        if not supports_correlated_turn(proof["adapter"]):
+            raise MemoError("memo_inconsistent", f"agent text proof of {identity} names an adapter without request correlation")
+    elif native_store_adapter(proof["adapter"]) is None:
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} names an unknown native store adapter")
 
 

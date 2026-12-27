@@ -617,7 +617,8 @@ _FRESH_CORRELATED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.4
       text1)))'''
 
 
-def test_correlated_fresh_recovers_after_append_before_preparation(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("keeps_live_terminal", [False, True])
+def test_correlated_fresh_recovers_after_append_before_preparation(tmp_path, monkeypatch, keeps_live_terminal) -> None:
     _install(tmp_path, monkeypatch, {"codex": [{"text": ""}]})
     _stopped(tmp_path, _PRIVATE_TEXT_TURNS + _STOP_BEFORE_PREPARATION, {"STOP_TURN": "/ text1"},
              "run", *fixture(tmp_path, _FRESH_CORRELATED_SOURCE))
@@ -627,6 +628,9 @@ def test_correlated_fresh_recovers_after_append_before_preparation(tmp_path, mon
     requests = shim_requests(tmp_path)
     assert len(requests) == 1 and receipt["locator"] == requests[0]["session"]
     assert receipt["generation"] == receipt["request_key"] == requests[0]["request_key"]
+    if not keeps_live_terminal:
+        stdout = (run_root / pending.data["result_path"]).with_name("stdout.txt")
+        stdout.write_bytes(stdout.read_bytes().splitlines(keepends=True)[0])
     resumed = _correlated_resume(tmp_path, run_root.name)
     assert resumed.returncode == 0, resumed.stderr
     assert memo_of(tmp_path)[3].terminal.data["value"] == ""
@@ -634,12 +638,23 @@ def test_correlated_fresh_recovers_after_append_before_preparation(tmp_path, mon
 
 
 @pytest.mark.parametrize("changed", [{"native_text": "contradiction"}, {"native_turn_id": "different-native-turn"}])
-def test_correlated_live_native_disagreement_refuses_on_resume(tmp_path, monkeypatch, changed) -> None:
-    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], {"text": "reply", **changed}]})
-    run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
-    assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
+@pytest.mark.parametrize("crash", ["none", "complete", "partial"])
+def test_correlated_live_native_disagreement_refuses_on_resume(tmp_path, monkeypatch, changed, crash) -> None:
+    # Leave later turns available so an erroneous commit can finish the workflow.
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], {"text": "reply", **changed},
+                                              *_CORRELATED_PLAN["codex"][2:]]})
+    if crash != "none":
+        _stopped(tmp_path, _PRIVATE_TEXT_TURNS + _STOP_BEFORE_PREPARATION, {"STOP_TURN": "/ text1"},
+                 "run", *fixture(tmp_path, _CORRELATED_SOURCE))
+    else:
+        run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
+        assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
     run_root, _authority, classes, pending = memo_of(tmp_path)
     assert set(turns(pending, classes)) == {"checked1"}
+    if crash == "partial":
+        start, = pending.pending_starts.values()
+        stdout = (run_root / start.data["result_path"]).with_name("stdout.txt")
+        stdout.write_bytes(b"".join(stdout.read_bytes().splitlines(keepends=True)[:-1]))
     requests = shim_requests(tmp_path)
     refused = _correlated_resume(tmp_path, run_root.name)
     assert refused.returncode != 0 and "agent_turn_unresolved" in refused.stderr
@@ -687,3 +702,41 @@ def test_correlated_prior_usage_is_not_reported_as_new_turn_usage(tmp_path, monk
     attempt = (run_root / turns(memo, classes)["text2"]["result_path"]).parent
     usage = json.loads((attempt / "usage.json").read_text())
     assert usage["status"] == "unknown" and not usage.get("rows")
+
+
+@pytest.mark.parametrize("contradiction", ["rpc", "turn"])
+@pytest.mark.parametrize("keep_capture", [False, True])
+def test_correlated_contradictory_protocol_refuses_initial_and_recovered_commit(
+    tmp_path, monkeypatch, contradiction, keep_capture,
+) -> None:
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], {"text": "reply", "contradiction": contradiction},
+                                              *_CORRELATED_PLAN["codex"][2:]]})
+    run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
+    assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
+    run_root, _authority, classes, before = memo_of(tmp_path)
+    assert set(turns(before, classes)) == {"checked1"}
+    requests = shim_requests(tmp_path)
+    assert len(requests) == 2
+    if not keep_capture:
+        pending, = before.pending_starts.values()
+        (run_root / pending.data["result_path"]).with_name("stdout.txt").unlink()
+    refused = _correlated_resume(tmp_path, run_root.name)
+    assert refused.returncode != 0 and "agent_turn_unresolved" in refused.stderr
+    assert shim_requests(tmp_path) == requests and set(turns(memo_of(tmp_path)[3], classes)) == {"checked1"}
+
+
+def test_correlated_fresh_replay_rejects_an_adapter_without_keyed_evidence(tmp_path, monkeypatch) -> None:
+    _install(tmp_path, monkeypatch, {"codex": [{"text": "reply"}]})
+    run = _correlated_run(tmp_path, _FRESH_CORRELATED_SOURCE)
+    assert run.returncode == 0, run.stderr
+    run_root, _authority, classes, before = memo_of(tmp_path)
+    identity = turns(before, classes)["text1"]["identity"]
+    path = run_root / "memo.jsonl"
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    row = next(row for row in rows if row["record"] == "committed" and row["identity"] == identity)
+    row["proof"]["adapter"] = "claude_stream_json_stdout"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    shutil.rmtree(tmp_path / "codex")
+    resumed = _correlated_resume(tmp_path, run_root.name)
+    assert resumed.returncode != 0 and "memo_inconsistent" in resumed.stderr
+    assert len(shim_requests(tmp_path)) == 1
