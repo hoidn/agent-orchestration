@@ -10,9 +10,15 @@ from pathlib import Path
 import pytest
 
 from orchestrator.workflow.run_ref.contracts import RUN_REF_CONFINED_LIMITS, RUN_REF_CONFINED_NETWORKS
-from orchestrator.lsp.navigation import NavigationIndex, hover_at_lsp_position
+from orchestrator.lsp.navigation import (
+    NavigationIndex,
+    build_navigation_index,
+    hover_at_lsp_position,
+    project_form_completion_rows,
+)
 from orchestrator.workflow_lisp.agent_forms import _AGENT_KEYWORDS
 from orchestrator.workflow_lisp.definitions import WorkflowLispModule
+from orchestrator.workflow_lisp.compiler import compile_stage3_entrypoint
 from orchestrator.workflow_lisp.expressions import _PROVIDER_RESULT_KEYWORDS
 from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT, registered_form_heads
 from orchestrator.workflow_lisp.prompts import PromptSlotKind
@@ -99,6 +105,14 @@ def _typed_form(type_line: str, name: str) -> str:
     """A head that already had its form's type keeps that line; the form's text follows it."""
 
     return f"```text\n{type_line}\n```\n\n{_form(name)}"
+
+
+def _position_hover(index: NavigationIndex, path: Path, source: str, offset: int) -> tuple[str, str] | None:
+    line = source.count("\n", 0, offset)
+    character = offset - source.rfind("\n", 0, offset) - 1
+    answer = hover_at_lsp_position(index, source_path=path, line=line, character=character,
+                                   accepted_text_by_path={path.resolve(): source}, roots=())
+    return None if answer is None else (answer[0], source[answer[1].start.offset:answer[1].end.offset])
 
 
 HOVER_CASES = {
@@ -243,6 +257,91 @@ def test_with_observer_hover_covers_both_builtin_reviewer_profiles() -> None:
     summary = FORM_TEXT["with-observer"].summary.casefold()
     assert "codex" in summary
     assert "pi" in summary
+
+
+def test_live_form_heads_and_nested_keywords_have_position_hover(tmp_path: Path) -> None:
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule entry) (export run)
+      (defrecord Observed (value String) (reviews List[String]))
+      (defprompt write-guide (:fills) -> String "Write.")
+      (defprompt review-guide (:fills) -> String "Review.")
+      (defworkflow run () -> Observed
+        (let* ((monitor (agent provider))
+               (observed (with-observer (monitor :every "5m" :max 4)
+                 (review-guide) (writer (write-guide)))))
+          (record Observed :value observed.value :reviews observed.reviews)))
+      (defworkflow explicit () -> Observed
+        (let* ((monitor (agent provider)))
+          (parallel
+            ((work (writer (write-guide)))
+             (reviews (watch (ctx work) :every "5m" :max 4
+               (monitor (review-guide) :context ctx))))
+            (record Observed :value work :reviews reviews))))
+      (defworkflow exposed () -> String
+        (let* ((lead (agent provider)))
+          (with-lead lead
+            (parallel ((draft :workspace "draft" (expose (writer (write-guide))))) draft)))))'''
+    entry = tmp_path / "entry.orc"
+    entry.write_text(source, encoding="utf-8")
+    compiled = compile_stage3_entrypoint(
+        entry.resolve(),
+        source_roots=(tmp_path.resolve(),),
+        provider_externs={"provider": "test-provider", "writer": "writer-provider"},
+        prompt_externs={},
+        command_boundaries={},
+        validate_shared=False,
+        workspace_root=tmp_path.resolve(),
+    )
+    index = build_navigation_index(
+        compiled,
+        frozen_form_completions=project_form_completion_rows(tuple(registered_form_heads())),
+    )
+
+    observer_every = source.index(":every")
+    observer_max = source.index(":max")
+    watch_every = source.index(":every", observer_every + 1)
+    watch_max = source.index(":max", observer_max + 1)
+    cases = (
+        (source.index(":workspace"), "**keyword** `:workspace` · `parallel`", ":workspace"),
+        (observer_every, "**keyword** `:every` · `with-observer`", ":every"),
+        (observer_max, "**keyword** `:max` · `with-observer`", ":max"),
+        (source.index("(watch") + 1, "**form** `watch`", "watch"),
+        (watch_every, "**keyword** `:every` · `watch`", ":every"),
+        (watch_max, "**keyword** `:max` · `watch`", ":max"),
+        (source.index(":context"), "**keyword** `:context` · `watch`", ":context"),
+        (source.index("(expose") + 1, "**form** `expose`", "expose"),
+    )
+    for offset, expected, token in cases:
+        result = _position_hover(index, entry, source, offset)
+        assert result is not None, token
+        actual, selected = result
+        assert actual.startswith(expected)
+        assert selected == token
+
+
+def test_local_callables_named_watch_and_expose_keep_callable_hover(tmp_path: Path) -> None:
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule entry) (export run)
+      (defproc watch ((value Int)) -> Int value)
+      (defproc expose ((value Int)) -> Int value)
+      (defworkflow run () -> Int (expose (watch 7))))'''
+    entry = tmp_path / "entry.orc"
+    entry.write_text(source, encoding="utf-8")
+    compiled = compile_stage3_entrypoint(
+        entry.resolve(),
+        source_roots=(tmp_path.resolve(),),
+        validate_shared=False,
+        workspace_root=tmp_path.resolve(),
+    )
+    index = build_navigation_index(
+        compiled,
+        frozen_form_completions=project_form_completion_rows(tuple(registered_form_heads())),
+    )
+
+    for name in ("expose", "watch"):
+        result = _position_hover(index, entry, source, source.index(f"({name}") + 1)
+        assert result is not None
+        assert (result[1], result[0].startswith("**procedure**")) == (name, True)
 
 
 def test_the_type_table_names_exactly_the_built_in_primitives_and_constructors() -> None:

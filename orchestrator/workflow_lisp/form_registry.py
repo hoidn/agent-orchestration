@@ -708,12 +708,13 @@ FORM_TEXT: dict[str, FormText] = {
     "with-observer": FormText(
         '(with-observer (AGENT :every "5m" :max N) PROMPT SOURCE)',
         "Observes direct sequential Codex or Pi calls and commands with a continuing Codex or Pi agent and returns value and reviews.",
-        {":every": "Positive literal duration (ms, s, m or h).", ":max": "Positive literal visit cap, including completion."},
+        nested_keywords={":every": "Positive literal duration (ms, s, m or h).",
+                         ":max": "Positive literal visit cap, including completion."},
     ),
     "parallel": FormText(
         '(parallel ((NAME [:workspace PATH] BODY) ...) JOIN)',
         "Evaluates named branches and binds their results for a pure join. Also admits a source and watch branch.",
-        {":workspace": "Pure String or path evaluated in the enclosing environment."},
+        nested_keywords={":workspace": "Pure String or path evaluated in the enclosing environment."},
     ),
     "with-lead": FormText(
         '(with-lead AGENT BODY)',
@@ -726,7 +727,8 @@ FORM_TEXT: dict[str, FormText] = {
     "watch": FormText(
         '(watch (CTX WORK) :every "5m" :max N (AGENT PROMPT :context CTX))',
         "The observer branch of parallel; CTX is lexical evidence, not a portable value.",
-        {":every": "Positive literal duration.", ":max": "Visit cap including completion.", ":context": "The lexical CTX of this watch."},
+        {":every": "Positive literal duration.", ":max": "Visit cap including completion."},
+        {":context": "The lexical CTX of this watch."},
     ),
     # module structure and definitions
     "workflow-lisp": FormText(

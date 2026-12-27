@@ -37,6 +37,7 @@ from orchestrator.workflow_lisp.expressions import (
     MatchExpr,
     NameExpr,
     NamedParallelExpr,
+    ObserverExpr,
     ProcedureCallExpr,
     ProcRefLiteralExpr,
     ProviderResultExpr,
@@ -938,7 +939,7 @@ def _builtin_hovers(
 ) -> tuple[tuple[SourceSpan, str], ...]:
     """The registry text of each built-in head, keyword and type name in the original syntax of the compile.
 
-    A list is a form only where the compiler elaborated one at its span (`_elaborated_spans`): a list whose
+    A list is a form only where the compiler retained an expression or a specific wrapper proof: a list whose
     first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
     name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
     called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
@@ -953,7 +954,9 @@ def _builtin_hovers(
         compiled = compile_result.compiled_results_by_name.get(module_name)
         if compiled is None:
             continue
-        walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated)
+        observer_spans, exposed_call_spans = _retained_live_form_spans(compiled)
+        walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated,
+                         observer_spans, exposed_call_spans)
         for form in source.syntax_module.forms:
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_header_rows(source.syntax_module))
@@ -972,6 +975,24 @@ class _FormWalk:
 
     macros: Mapping[str, str | None]
     elaborated: frozenset[SourceSpan]
+    observer_spans: frozenset[SourceSpan] = frozenset()
+    exposed_call_spans: frozenset[SourceSpan] = frozenset()
+
+
+def _retained_live_form_spans(
+    compiled: object,
+) -> tuple[frozenset[SourceSpan], frozenset[SourceSpan]]:
+    """The observation groups and exposed provider calls whose wrappers have no retained expression node."""
+
+    observers: set[SourceSpan] = set()
+    exposed_calls: set[SourceSpan] = set()
+    for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
+        for node in walk_expr(owner.typed_body.expr):
+            if type(node) is ObserverExpr:
+                observers.add(node.span)
+            elif type(node) is ProviderResultExpr and node.expose:
+                exposed_calls.add(node.span)
+    return frozenset(observers), frozenset(exposed_calls)
 
 
 def _elaborated_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
@@ -1043,7 +1064,7 @@ def _form_rows(
         if form is not None:
             yield head.span, _form_markdown(form, FORM_TEXT[form])
         return
-    form = name if name in FORM_TEXT and _is_form(datum, name, chain, walk.elaborated) else None
+    form = name if name in FORM_TEXT and _is_form(datum, name, chain, walk) else None
     if form is not None:
         yield head.span, _form_markdown(form, FORM_TEXT[form])
     yield from _item_rows(datum, ((datum, form), *chain), walk, names)
@@ -1075,26 +1096,34 @@ def _is_form(
     datum: SyntaxList,
     name: str,
     chain: tuple[tuple[SyntaxList, str | None], ...],
-    elaborated: frozenset[SourceSpan],
+    walk: _FormWalk,
 ) -> bool:
-    """Whether a list headed by a registered name is that form: the compiler elaborated one at its span, or
-    it is a top-level form. Four forms leave no node at their own span: `fn` is the body of the `loop/recur`
+    """Whether a registered head is its form: the compiler retained a node at its span or a wrapper proof.
+
+    Six forms leave no node at their own span: `fn` is the body of the `loop/recur`
     around it; `cond` becomes an `if` at its first clause's span; a `let-proc` is joined through its locals,
     whose own spans the compiler keeps; a `proc-ref` argument of a call that specialization erased is joined
-    through that call's callee name. A `defun` body is inlined at each call with the call's span, so the
-    forms in it join nothing and answer nothing."""
+    through that call's callee name; `watch` is part of its retained observation group; and `expose` wraps its
+    retained provider call. A `defun` body is inlined at each call with the call's span, so the forms in it join
+    nothing and answer nothing."""
 
-    if datum.span in elaborated or not chain:
+    if datum.span in walk.elaborated or not chain:
         return True
+    if name == "watch":
+        return any(parent.span in walk.observer_spans and _identifier_at(parent, 0, "parallel") is not None
+                   for parent, _ in chain)
+    if name == "expose":
+        return len(datum.items) == 2 and type(datum.items[1]) is SyntaxList \
+            and datum.items[1].span in walk.exposed_call_spans
     if name == "fn":
         return chain[0][1] == "loop/recur"
     if name == "cond":
-        return len(datum.items) > 1 and datum.items[1].span in elaborated
+        return len(datum.items) > 1 and datum.items[1].span in walk.elaborated
     if name == "proc-ref":
         callee = _identifier_at(chain[0][0], 0)
-        return callee is not None and callee.span in elaborated
+        return callee is not None and callee.span in walk.elaborated
     bindings = datum.items[1] if name == "let-proc" and len(datum.items) > 1 else None
-    return type(bindings) is SyntaxList and any(item.span in elaborated for item in bindings.items)
+    return type(bindings) is SyntaxList and any(item.span in walk.elaborated for item in bindings.items)
 
 
 def _keyword_owner(keyword: str, chain: tuple[tuple[SyntaxList, str | None], ...]) -> tuple[str, str] | None:
