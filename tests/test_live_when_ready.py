@@ -224,3 +224,66 @@ def test_reject_tool_use_in_reviewer(tmp_path, monkeypatch):
         assert result[0] != 0 and errors
         assert count(tmp_path, "publish") == count(tmp_path, "build") == 0
         assert "timing_decided" not in authority.memo_path.read_text()
+
+
+@pytest.mark.parametrize("arm", ["(if true {} false)", "(if false true {})"])
+def test_conditional_guard_dispatch(tmp_path, monkeypatch, arm):
+    from tests.workflow_evaluated_timing_helpers import install, source, build, _publish, call, GUARD, count, captures
+
+    boundaries = install(tmp_path, monkeypatch, [False, True])
+    body = f"(f {arm.format(GUARD)} (h))"
+    program = build(tmp_path, source(body), providers={"pi": "pi"}, boundaries=boundaries)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, program, inputs=inputs) as authority:
+        assert call(tmp_path, authority, inputs) == ((0, False), [])
+        assert len(captures(tmp_path)) == 2
+        assert [count(tmp_path, name) for name in ("read", "build", "publish", "h")] == [1, 1, 1, 1]
+        assert call(tmp_path, authority, inputs, resume=True) == ((0, False), [])
+
+
+@pytest.mark.parametrize("mutation", ["locator", "end_line", "turn_id"])
+def test_reject_discontinuous_predicate_history(tmp_path, monkeypatch, mutation):
+    import json
+    from orchestrator.workflow.evaluated.memo import MemoError
+    from orchestrator.workflow.run_ref.contracts import canonical_sha256
+    from tests.workflow_evaluated_timing_helpers import install, source, build, _publish, call, GUARD, _replay, _records
+
+    boundaries = install(tmp_path, monkeypatch, [False, True])
+    program = build(tmp_path, source(GUARD.replace("(publish (build-docs))", "false")),
+                    providers={"pi": "pi"}, boundaries=boundaries)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, program, inputs=inputs) as authority:
+        assert call(tmp_path, authority, inputs) == ((0, False), [])
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        assert _replay(authority, rows).raw == authority.memo_path.read_bytes()
+        first, second = [row["proof"] for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+        if mutation == "locator":
+            locator = second["locator"]
+            second["locator"] = locator[:-1] + ("0" if locator[-1] != "0" else "1")
+        else:
+            second["position"][mutation] = first["position"][mutation]
+            if mutation == "turn_id":
+                bound = _records(rows, "live_turn_bound")[-1]
+                bound["turn"]["native_turn"] = second["position"][mutation]
+                reserved = _records(rows, "live_turn_reserved")[-1]
+                _records(rows, "live_turn_closed")[-1]["history_digest"] = canonical_sha256(
+                    [canonical_sha256([None, reserved]), bound])
+        _records(rows, "timing_decided")[-1]["receipt"] = canonical_sha256(second)
+        with pytest.raises(MemoError, match="predicate.*native predecessor"):
+            _replay(authority, rows)
+
+
+def test_same_type_local_return_cannot_skip_guard(tmp_path, monkeypatch):
+    from tests.workflow_evaluated_timing_helpers import install, source, build, _publish, call, count, captures
+
+    boundaries = install(tmp_path, monkeypatch, [True])
+    body = '''(take (if true
+      (when-ready (reviewer "Ready?" :show ((path guide)) :every "5ms" :max 2)
+        (let* ((x (build-docs))) guide))
+      guide))'''
+    text = source(body).replace("(defworkflow run", '(defproc take ((g Guide)) -> Bool (h)) (defworkflow run')
+    program = build(tmp_path, text, providers={"pi": "pi"}, boundaries=boundaries)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, program, inputs=inputs) as authority:
+        assert call(tmp_path, authority, inputs) == ((0, False), [])
+        assert len(captures(tmp_path)) == count(tmp_path, "build") == count(tmp_path, "h") == 1

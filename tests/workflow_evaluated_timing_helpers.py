@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from orchestrator.workflow.evaluated import machine, runtime, timing
-from orchestrator.workflow.evaluated.memo import MemoError, reduce_memo
+from orchestrator.workflow.evaluated.memo import MemoError, reduce_memo, _encode_record
 from orchestrator.workflow_lisp.command_boundaries import ExternalToolBinding
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.test_live_pi import captures, install_live_pi
@@ -229,18 +229,21 @@ def _records(rows, kind):
 
 
 def _replay(authority, rows):
-    data = "".join(json.dumps(row) + "\n" for row in rows).encode()
+    data = b"".join(_encode_record(row) for row in rows)
     return reduce_memo(data, machine.site_classes(authority.program), run="run-1", authority=authority)
 
 
 def _forged(root, authority, rows, scenario):
+    assert _replay(authority, rows).raw == authority.memo_path.read_bytes()
     if scenario == "ordinal_gap":
         row, = _records(rows, "timing_reserved")
         row["activation"] = row["activation"].replace("[1]", "[2]")
+        reason = "missing previous wake"
     else:
         row, = _records(rows, "timing_captured")
         row["contents"][0]["data"] = "YWJj"
-    with pytest.raises(MemoError):
+        reason = "snapshot digest or size differs"
+    with pytest.raises(MemoError, match=reason):
         _replay(authority, rows)
     return {"publish_count": count(root, "publish")}
 
@@ -276,6 +279,7 @@ def _released(root, authority, inputs, rows, launches, counts):
 
 
 def _scope(root, authority, rows):
+    assert _replay(authority, rows).raw == authority.memo_path.read_bytes()
     release, = _records(rows, "timing_decided")
     identity = release["activation"]
     commits = _records(rows, "committed")
@@ -289,6 +293,6 @@ def _scope(root, authority, rows):
                   after_discard=after["depends_on"], unrelated_join=after["depends_on"],
                   body_finished_before_next=commits.index(consume) < commits.index(after))
     build["depends_on"].remove(identity)
-    with pytest.raises(MemoError):
+    with pytest.raises(MemoError, match="committed dependencies differ from reached operands"):
         _replay(authority, rows)
     return dict(result, omitted_release_refused=True)

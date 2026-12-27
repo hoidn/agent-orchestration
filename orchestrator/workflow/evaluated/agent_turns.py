@@ -685,6 +685,9 @@ def validate_turn(authority, resolved: ResolvedTurn, identity, commit, *, settle
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its replayed agent or predecessor")
     if ("request_key" in proof) != (resolved.provider_node.get("result_mode") == "text"):
         raise MemoError("memo_inconsistent", f"agent turn proof of {identity} disagrees with its delivery mode")
+    if resolved.provider_node.get("timing_role") == "predicate" and resolved.predecessor is not None:
+        from .memo_reducer_agents import check_predicate_predecessor
+        check_predicate_predecessor(proof, resolved.predecessor.data["proof"])
     if "request_key" in proof:
         if not supports_correlated_turn(proof["adapter"]):
             raise MemoError("memo_inconsistent", f"agent text proof of {identity} names an adapter without request correlation")

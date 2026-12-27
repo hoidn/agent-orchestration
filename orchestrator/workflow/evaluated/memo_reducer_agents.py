@@ -61,6 +61,17 @@ def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
         raise reducer.inconsistent("agent receipt differs from the reserved native binding")
     if "request_key" in proof:
         _check_text_proof(reducer, row, proof)
+    if identity in reducer.deadlines.reserved and expected is not None:
+        check_predicate_predecessor(proof, reducer.active[expected].data["proof"])
+
+
+def check_predicate_predecessor(proof, previous):
+    from .memo_reducer import _inconsistent
+
+    current, prior = proof["position"], previous["position"]
+    if (proof["locator"] != previous["locator"] or current["turn_id"] == prior["turn_id"]
+            or current["end_line"] <= prior["end_line"]):
+        raise _inconsistent("predicate turn differs from its advancing native predecessor")
 
 
 def _check_text_proof(reducer, row, proof) -> None:
