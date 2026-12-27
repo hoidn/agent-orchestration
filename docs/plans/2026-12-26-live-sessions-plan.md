@@ -67,7 +67,7 @@ This step supplies inspection only.
 
 **Interfaces** — Add `exchange(run: Path, selection: str) -> Exchange` in `E/live_sessions.py`. Return sanitized text, omissions and evidence status.
 
-- [ ] In `test_historical_exchange`, adapt the four-turn `fixture` and `PLAN` to L1. Read the first designer turn after the second commits, then tamper with the attachment.
+- [x] In `test_historical_exchange`, adapt the four-turn `fixture` and `PLAN` to L1. Read the first designer turn after the second commits, then tamper with the attachment.
 
 ```python
 assert exchange(run, first.key).text == first_exchange
@@ -76,10 +76,22 @@ assert exchange(run, first.key).status == "corrupt"
 assert turns(memo_of(root)[3], classes)["a1"]["value"] == {"text": "d1"}
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_evaluated_agent_turns.py -k historical_exchange`. Expect missing exchange.
-- [ ] Before `finish_effect` appends a live provider or agent commit, freeze its bounded, sanitized exchange as owner-only `exchange.txt` through confined `WorkspaceFiles`. Validate `exchange_digest` in `_Reducer.committed` separately from coordinator proof. Preserve this binding during pending-turn recovery. Surface missing, truncated or corrupt evidence independently of result validation. Never reconstruct from a mutable session head.
-- [ ] Check symlink substitution, missing bytes and recovery without redispatch. Require `pytest -q tests/test_workflow_evaluated_agent_turns.py tests/test_workflow_evaluated_agent_turn_recovery.py tests/test_workflow_evaluated_memo.py` to pass.
-- [ ] Commit `feat: bind recorded exchanges to completed attempts`.
+- [x] Run `pytest -q tests/test_workflow_evaluated_agent_turns.py -k historical_exchange`. Expect missing exchange.
+- [x] Before `finish_effect` appends a live provider or agent commit, freeze its bounded, sanitized exchange as owner-only `exchange.txt` through confined `WorkspaceFiles`. Validate `exchange_digest` in `_Reducer.committed` separately from coordinator proof. Preserve this binding during pending-turn recovery. Surface missing, truncated or corrupt evidence independently of result validation. Never reconstruct from a mutable session head.
+- [x] Check symlink substitution, missing bytes and recovery without redispatch. Require `pytest -q tests/test_workflow_evaluated_agent_turns.py tests/test_workflow_evaluated_agent_turn_recovery.py tests/test_workflow_evaluated_memo.py` to pass.
+- [x] Commit `feat: bind recorded exchanges to completed attempts`.
+
+**Evidence** — The first historical selector lacked the exchange reader.
+`d87f62707` bound private display bytes to the committed attempt. Review
+reproduced four issues. `959f83376` bounded work before rendering,
+resynced a staged file and its directory after a post-rename interruption,
+preserved a pending start on publication failure and removed extra journal
+reads for ordinary calls. The re-review approved the fixes. The turn,
+recovery and memo selector passed 164 tests and 63 adjacent checks passed.
+The final module collected 36 tests. All 11 historical exchange checks
+passed, including tampering, unavailable native history and zero additional
+dispatches on recovery. The recovery test uses the actual writer's finish
+path. L1 Task 5 still owns interrupted public dispatch.
 
 ### Task 3. Join through the writer and close alternate routes
 
