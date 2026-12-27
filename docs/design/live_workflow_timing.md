@@ -133,21 +133,16 @@ release of a guarded body.
 
 ## Periodic visits belong to a named branch
 
-Inside `with-lead`, `expose` lets the nearest lead steer the author's call.
-The timer has its own explicit destination. For a text steer use
-`(steer draft focus)` below. In this proposed skill variant, `choose-focus` declares
-`-> String`, so the reviewer can choose the argument to a fixed skill.
-The author and tester are provider bindings with distinct writable roots.
+In the [worked example](../superpowers/specs/2026-12-26-live-workflows-design.md#a-worked-example),
+`expose` lets the nearest lead propose steering while answering a question.
+The timer has its own explicit destination. This branch uses the result
+of `choose-focus`, declared `-> String`, as a plain text instruction.
 
 ```lisp
-(parallel
-  ((draft  :workspace draft-dir (expose (author (write-change))))
-   (checks :workspace test-dir  (tester (test-change)))
-   (passes
-     (every (ctx draft) :interval "17m" :max 4
-       (let* ((focus (reviewer (choose-focus) :context ctx)))
-         (steer draft /skill:consistency-quality-pass focus)))))
-  (summarize draft checks passes))
+(passes
+  (every (ctx draft) :interval "17m" :max 4
+    (let* ((focus (reviewer (choose-focus) :context ctx)))
+      (steer draft focus))))
 ```
 
 Resolve `draft` lexically in the same checked version 2 group. Each

@@ -561,7 +561,7 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     dependencies and artifact reads; none is renamed, rebased or converted
     into another.
 - Provider request and attempt files
-  - For a [native provider command](providers.md#native-provider-commands),
+  - For a direct headless [native provider command](providers.md#native-provider-commands),
     `prompt.txt` holds the UTF-8 command token plus one space and the
     argument when nonempty, before adapter translation. It preserves the
     argument's whitespace and line breaks. Omission or an empty argument
@@ -574,6 +574,10 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     from the verified terminal reply, using the same bytes for validation
     and the result digest. A preexisting result file or another publication
     failure raises `provider_slash_result_invalid`.
+  - A [periodic skill checker](providers.md#managed-restricted-turns-target-240)
+    also uses `slash/1`. Its `prompt.txt` holds a UTF-8 JSON object with
+    `command` (the bare token) and `argument` (a String, empty if omitted).
+    The adapter verifies the registered skill and its delivery separately.
   - For ordinary provider delivery the prompt is assembled through the composition pipeline
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block

@@ -3820,10 +3820,10 @@ has its own source and reviewer requirements.
 
 Use `with-lead` when a worker may need advice from an agent in the
 enclosing workflow. The workflow still decides what runs. Put `expose`
-around one call in a named branch when that lead may also steer it.
-You can omit `expose` and still receive questions. To converse with a lead yourself,
-include an ordinary call to that lead before the group. The example below
-uses a responder only.
+around one call in a named branch to let the lead propose steering
+while answering a question. Omit `expose` to allow questions alone.
+To converse with a lead yourself, include an ordinary call to that lead
+before the group. The example below uses a responder only.
 
 This example uses a Pi lead and a Codex worker. Use a trusted Linux
 host with the [managed process restriction](../specs/security.md#restricted-managed-provider-processes)
@@ -3860,8 +3860,9 @@ asking. A permission request never goes to an agent for approval.
 
 The nearest enclosing lead can answer or pass. Passing a question
 outward leaves steering with the original lead. Only the selected
-attempt may receive a steer. A retry has a new key. Give a lead access
-only to branches whose information it can share.
+attempt may receive a steer. A retry has a new key. A conversation with
+the lead adds context. To steer a worker yourself, select it directly.
+Give a lead access only to branches whose information it can share.
 To intervene from a second terminal, see
 [answer a live question](workflow_monitoring.md#answer-a-live-question).
 
@@ -3955,9 +3956,11 @@ paths relative and free of hidden or symlink components. All files
 together must fit in 16 KiB. Snapshots persist in the private journal.
 
 Use a dedicated reviewer. A literal question uses the library's Boolean
-prompt. A named prompt must declare `-> Bool`. To delay both building
-and publishing, place `(publish (build-docs))` inside the guard in place
-of the final string. Binding the draft before the guard would start
+prompt. A named prompt must declare `-> Bool`. Keep document and output
+slots out of timing prompts. Pass evidence paths through `:show`. Write
+a literal interval such as `"20s"` and a positive integer literal for
+`:max`. To delay both building and publishing, replace the final string
+with `(publish (build-docs))`. Binding the draft before the guard would start
 the build immediately. Ordinary arguments still evaluate left to right.
 Other branches can run while this branch waits. A positive result
 selects the body once and returns its value, including `false`.
@@ -4031,9 +4034,10 @@ for the exact restrictions.
 ### 17.9 Let a reviewer choose a skill argument
 
 Use a separate checker when you want a review back. Keep the skill name
-in the program. Let a reviewer who sees the draft choose the focus. The
-checker receives the argument and its own session history. It cannot
-inspect the writer's workspace or run tools.
+in the program. The reviewer chooses a focus from the writer's public
+progress and tool names. There may be no progress to see yet. The
+checker gets the skill, the argument and its own session history. It
+cannot inspect the writer's workspace or run tools.
 
 Start from [the periodic example](#178-review-a-named-branch-at-intervals)
 in a fresh, trusted workspace with the same `providers.json`. Add this
@@ -4076,7 +4080,8 @@ omit the argument. To steer an open Codex turn use the
 [plain text action](#178-review-a-named-branch-at-intervals). Codex skill
 steering is unavailable.
 
-Use a dedicated Codex Agent and a unique local name. The skill file
+Use a dedicated Codex Agent and a unique name in the invocation
+workspace. Keep `:workspace` off the timer branch. The skill file
 must be UTF-8, at most 64 KiB, with only the name and description
 metadata shown above. It must have no tool dependencies. Keep the
 argument to one trimmed printable line of at most 8,192 UTF-8 bytes,

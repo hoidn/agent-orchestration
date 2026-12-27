@@ -18,8 +18,12 @@ The fragment illustrates the lexical route.
   (with-lead lead
     (let* ((brief (lead (scope-change))))
       (parallel
-        ((draft  :workspace draft-dir (expose (author (write-change :brief brief))))
-         (checks :workspace test-dir  (tester (test-change :brief brief))))
+        ((draft :workspace draft-dir
+           (expose (provider-result author :model "gpt-6-luna" :effort "low"
+                                    :prompt (write-change :brief brief))))
+         (checks :workspace test-dir
+           (provider-result tester :model "gpt-6-luna" :effort "low"
+                            :prompt (test-change :brief brief))))
         (summarize draft checks)))))
 ```
 
@@ -48,7 +52,9 @@ only the nearest lead a reference for that attempt. Passing a question
 outward never exports the target. Supply the lead a list of branch paths
 and opaque selection keys. A responder on the [scoped Pi profile](../../specs/providers.md#managed-restricted-turns-target-240)
 can propose plain text through `orc_steer` for one listed key. The writer
-checks the grant again after the service turn. No label search, focus fallback or broadcast.
+checks the grant again after the service turn. An operator conversation
+does not receive the responder's selection keys. To direct a worker, the
+operator selects that worker and uses `steer`.
 A human can independently select a managed call. The program can authorize
 a [timer](live_workflow_timing.md) without exposing that call to a lead.
 Expire all references on closure. Reuse of a session grants no old rights.

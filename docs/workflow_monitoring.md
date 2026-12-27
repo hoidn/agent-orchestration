@@ -272,9 +272,11 @@ is unknown, check the report before taking further action. The
 command for opening the selected occurrence.
 
 After `converse`, keep the lead selected to see the operator turn and
-its recorded exchange or failure. Treat the reply as sensitive. If
-the scope closes or the predecessor advances before dispatch, the
-current writer can report that the queued conversation expired.
+its recorded exchange or failure. Treat the reply as sensitive. A
+conversation adds context to the lead. To direct a worker, select the
+worker and use `steer`. If the scope closes or the predecessor advances
+before dispatch, the writer can report that the queued conversation
+expired.
 
 To return, paste the printed command into a terminal or substitute
 your run ID and runs directory here.
@@ -290,10 +292,13 @@ See the [CLI contract](../specs/cli.md#launching-and-joining-a-run).
 
 ### Ask a separate question after completion
 
-Join the finished run, select a managed Pi turn and read its `exchange`.
-You can inspect an earlier exchange even after the agent has moved on.
-Only a verified final turn of a tool-free session can offer `fork`.
-A later turn or a changed session file removes the offer.
+Join the finished run and select a tool-free Pi Agent turn, for example
+one in a named parallel branch. Read its `exchange`. Only a verified
+final turn of that session can offer `fork`. A later turn or a changed
+session file removes the offer. You can still inspect earlier exchanges.
+The scoped Pi lead and Codex worker in the
+[launch example](lisp_workflow_drafting_guide.md#176-open-the-leads-conversation-at-launch)
+do not offer forks.
 
 Type `fork` to see the model and effort. **Confirmation shares the full
 conversation with the provider and authorizes separate usage outside
@@ -335,8 +340,10 @@ A closed timer with remaining budget often means the source finished
 before another review could start.
 
 A [separate skill checker](lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
-returns its text with `COMPLETED`. That reply stays with the visit. To
-check a delivery to the worker, look for a steering outcome instead.
+returns its text with `COMPLETED`. The timer shows the outcome name.
+In the example the join returns the visits, so after success read
+`run.workflow_outputs.visits` and look for `outcome.text`. To check a
+delivery to the worker, look for a steering outcome.
 
 Each visit records its scheduled slot and its ordinal among starts.
 Gaps between slots are expected when the reviewer is busy or unavailable.
@@ -666,9 +673,10 @@ No pane is monitor, result, checkpoint, or resume authority.
 Pane bytes and transcripts do not replace provider transport or validated
 output bundles, and live tmux targets do not enter persisted workflow state.
 Use `orchestrator report` and the run's derived `state.json` view for workflow
-state. Do not use raw tmux `send-keys` to steer provider panes; message a
-call that kept its input open (any run not started with `--no-chat`) with `orchestrator message`
-([above](#watch-a-running-run)).
+state. Avoid raw tmux `send-keys`. For an ordinary call with chat input
+open, use [orchestrator message](#watch-a-running-run). For a managed
+worker use [the navigator or live commands](#answer-a-live-question)
+when the selected turn permits it.
 
 Claude, Codex and `agy` session panes show assistant text plus short
 tool-activity notices, the same lines as the console and the call's
