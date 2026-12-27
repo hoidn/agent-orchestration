@@ -35,15 +35,8 @@ def _ast_nodes(body: dict[str, Any]):
     elif kind in {"jump", "continue"}:
         for argument in body["args"]:
             yield from _value_nodes(argument)
-    elif kind == "par-group":
-        for branch in group_branches(body):
-            if branch.get("workspace") is not None:
-                yield from _value_nodes(branch["workspace"])
-            yield from _ast_nodes(branch["body"])
-        yield from _ast_nodes(body["join"])
-    elif kind == "lead-scope":
-        yield from _value_nodes(body["agent"])
-        yield from _ast_nodes(body["body"])
+    elif kind in {"par-group", "lead-scope"}:
+        yield from walk_control(body, _value_nodes, _ast_nodes)
     elif kind == "par-map":
         yield from _value_nodes(body["source"])
         yield from _value_nodes(body["workspace"])
@@ -58,6 +51,35 @@ def _ast_nodes(body: dict[str, Any]):
 
 def group_branches(node):
     return node["branches"] if node["version"] == 2 else (node["source"], node["watch"])
+
+
+def control_children(node):
+    """Visit control operands in order, keeping the join distinct from its branches."""
+    if node["k"] == "lead-scope":
+        yield "value", node["agent"]
+        yield "body", node["body"]
+        return
+    for branch in group_branches(node):
+        if branch.get("workspace") is not None:
+            yield "value", branch["workspace"]
+        yield "body", branch["body"]
+    yield "join", node["join"]
+
+
+def walk_control(node, walk_value, walk_body):
+    for edge, child in control_children(node):
+        yield from (walk_value if edge == "value" else walk_body)(child)
+
+
+def control_has_effect(node, pure_value, body_effect):
+    # Check every child, including pure operands, before deciding the effect.
+    effects = []
+    for edge, child in control_children(node):
+        if edge == "value":
+            pure_value(child)
+        else:
+            effects.append(body_effect(child))
+    return node["k"] == "lead-scope" or node["version"] == 2 or any(effects)
 
 
 def _bound_nodes(value: dict[str, Any]):

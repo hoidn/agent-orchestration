@@ -158,18 +158,22 @@ _LEAF_EXPRS = (
 )
 
 
-def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
-    """Return the direct child expressions for one authored expression node."""
-
+def _control_children(expr):
     if isinstance(expr, ObserverExpr):
         return (expr.source_expr, expr.reviewer_expr, *((expr.join_expr,) if expr.join_expr is not None else ()))
     if isinstance(expr, LeadScopeExpr):
         return (expr.agent, expr.body)
     if isinstance(expr, ExposeExpr):
         return (expr.call,)
-    if isinstance(expr, NamedParallelExpr):
-        return tuple(child for branch in expr.branches for child in (branch.workspace, branch.body)
-            if child is not None) + (expr.join_expr,)
+    return tuple(child for branch in expr.branches for child in (branch.workspace, branch.body)
+        if child is not None) + (expr.join_expr,)
+
+
+def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
+    """Return the direct child expressions for one authored expression node."""
+
+    if isinstance(expr, (ObserverExpr, LeadScopeExpr, ExposeExpr, NamedParallelExpr)):
+        return _control_children(expr)
     if isinstance(expr, _LEAF_EXPRS):
         return ()
     if isinstance(expr, RecordExpr):
@@ -391,6 +395,20 @@ def holds_effect_in_a_value(expr: ExprNode) -> bool:
     return any(getattr(node, flag, False) for node in walk_expr(expr) for flag in _VALUE_EFFECT_FLAGS)
 
 
+def _map_group(expr, on_name, bound, on_free_callee):
+    def visit(node, names=bound):
+        return map_expr(node, on_name, bound=names, on_free_callee=on_free_callee)
+
+    if isinstance(expr, ObserverExpr):
+        return replace(expr, source_expr=visit(expr.source_expr),
+            reviewer_expr=visit(expr.reviewer_expr, bound | {expr.context_name}),
+            join_expr=visit(expr.join_expr, bound | {expr.source_name, expr.reviews_name}))
+    return replace(expr,
+        branches=tuple(replace(branch, workspace=visit(branch.workspace),
+            body=visit(branch.body)) for branch in expr.branches),
+        join_expr=visit(expr.join_expr, bound | {branch.name for branch in expr.branches}))
+
+
 def map_expr(
     expr: object,
     on_name: Callable[[NameExpr], ExprNode],
@@ -442,19 +460,8 @@ def map_expr(
         # an invalid non-Name-rooted FieldAccessExpr; the caller owns how a
         # non-name substitution is handled.
         return expr
-    if isinstance(expr, ObserverExpr):
-        return replace(expr,
-            source_expr=map_expr(expr.source_expr, on_name, bound=bound, on_free_callee=on_free_callee),
-            reviewer_expr=map_expr(expr.reviewer_expr, on_name, bound=bound | {expr.context_name}, on_free_callee=on_free_callee),
-            join_expr=map_expr(expr.join_expr, on_name, bound=bound | {expr.source_name, expr.reviews_name}, on_free_callee=on_free_callee))
-    if isinstance(expr, NamedParallelExpr):
-        def visit(node, names=bound):
-            return map_expr(node, on_name, bound=names, on_free_callee=on_free_callee)
-
-        return replace(expr,
-            branches=tuple(replace(branch, workspace=visit(branch.workspace),
-                body=visit(branch.body)) for branch in expr.branches),
-            join_expr=visit(expr.join_expr, bound | {branch.name for branch in expr.branches}))
+    if isinstance(expr, (ObserverExpr, NamedParallelExpr)):
+        return _map_group(expr, on_name, bound, on_free_callee)
     if isinstance(expr, LetStarExpr):
         retained_input = expr.condition_normalization_input
         rewritten_retained_input = (

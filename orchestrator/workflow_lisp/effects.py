@@ -348,6 +348,9 @@ def parse_effect_clause(
     return frozenset(effects)
 
 
+_SUBJECTLESS_EFFECTS = {"host-input": HostInputEffect, "live-parallel": LiveParallelEffect}
+
+
 def render_effect_atom(effect: EffectAtom) -> str:
     """Render one effect atom for diagnostics."""
 
@@ -374,10 +377,8 @@ def render_effect_atom(effect: EffectAtom) -> str:
         label = "calls-workflow"
     elif isinstance(effect, RunsRefEffect):
         label = "runs-ref"
-    elif isinstance(effect, HostInputEffect):
-        return "host-input"
-    elif isinstance(effect, LiveParallelEffect):
-        return "live-parallel"
+    elif isinstance(effect, (HostInputEffect, LiveParallelEffect)):
+        return next(name for name, cls in _SUBJECTLESS_EFFECTS.items() if isinstance(effect, cls))
     elif isinstance(effect, UpdatesStateEffect):
         label = "updates-state"
     elif isinstance(effect, CapturesSnapshotEffect):
@@ -427,7 +428,7 @@ def _parse_effect_group(
                 expansion_stack=expansion_stack,
             )
         return (RunsRefEffect(subject=(names[0],)),)
-    if kind in {"host-input", "live-parallel"}:
+    if kind in _SUBJECTLESS_EFFECTS:
         if names:
             _raise_invalid_effect(
                 f"`{kind}` does not accept an authored subject",
@@ -435,7 +436,7 @@ def _parse_effect_group(
                 form_path=form_path,
                 expansion_stack=expansion_stack,
             )
-        return (HostInputEffect() if kind == "host-input" else LiveParallelEffect(),)
+        return (_SUBJECTLESS_EFFECTS[kind](),)
     constructors = {
         "reads": lambda value: ReadEffect(subject=_normalize_subject(value)),
         "writes": lambda value: WriteEffect(subject=_normalize_subject(value)),

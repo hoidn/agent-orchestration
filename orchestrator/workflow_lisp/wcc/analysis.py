@@ -45,7 +45,8 @@ from .model import (
     WccParallelMap,
     WccParallelGroup,
     WccLeadScope,
-    WccNamedParallel,
+    WccGroup,
+    group_children,
     WccRecordAtom,
     WccSelect,
     WccSelectArm,
@@ -291,6 +292,31 @@ def _loop_effect_compile_error(
     )
 
 
+def _scope_children(node: WccBody, *, proofs: bool = False):
+    """Walk lexical bodies, omitting named workspaces from loop proof contexts."""
+    if isinstance(node, WccLet):
+        yield node.body
+    elif isinstance(node, WccCase):
+        yield from (arm.body for arm in node.arms)
+    elif isinstance(node, WccJoin):
+        yield node.body
+        yield node.continuation
+    elif isinstance(node, WccIf):
+        yield node.then_body
+        yield node.else_body
+    elif isinstance(node, WccGroup):
+        for field, child in group_children(node):
+            if field != "agent" and not (proofs and field == "workspace_body"):
+                yield child
+    elif isinstance(node, WccParallelMap):
+        yield node.workspace_body
+        yield node.body
+    elif isinstance(node, WccRecJoin):
+        yield node.body
+        if node.exhaustion is not None:
+            yield node.exhaustion
+
+
 def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
     """Collect branch-local arm scopes and explicit join live-outs."""
 
@@ -305,45 +331,13 @@ def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
                 validate_wcc_provider_supervision(node.bound_value)
             elif isinstance(node.bound_value, WccProviderPeerGroup):
                 validate_wcc_provider_peer_group(node.bound_value)
-            walk(node.body)
-            return
-        if isinstance(node, WccCase):
+        elif isinstance(node, WccCase):
             _record_case(node, arm_scopes)
-            for arm in node.arms:
-                walk(arm.body)
-            return
-        if isinstance(node, WccJoin):
+        elif isinstance(node, WccJoin):
             joins_by_name[node.join_name] = node
-            walk(node.body)
-            walk(node.continuation)
-            return
-        if isinstance(node, WccIf):
-            walk(node.then_body)
-            walk(node.else_body)
-            return
-        if isinstance(node, WccJump):
+        elif isinstance(node, WccJump):
             jump_args_by_join[node.join_name].append(tuple(node.args))
-            return
-        if isinstance(node, WccParallelGroup):
-            walk(node.source_body)
-            walk(node.watch_body)
-            walk(node.join_body)
-            return
-        if isinstance(node, WccLeadScope):
-            walk(node.body)
-            return
-        if isinstance(node, WccNamedParallel):
-            for branch in node.branches:
-                if branch.workspace is not None:
-                    walk(branch.workspace)
-                walk(branch.body)
-            walk(node.join_body)
-            return
-        if isinstance(node, WccParallelMap):
-            walk(node.workspace_body)
-            walk(node.body)
-            return
-        if isinstance(node, WccRecJoin):
+        elif isinstance(node, WccRecJoin):
             loop_sites.append(
                 WccLoopSite(
                     loop_name=node.loop_name,
@@ -358,15 +352,10 @@ def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
                     roles=node.roles,
                 )
             )
-            walk(node.body)
-            if node.exhaustion is not None:
-                walk(node.exhaustion)
-            return
-        if isinstance(node, (WccLoopContinue, WccLoopDone)):
-            return
-        if isinstance(node, WccHalt):
-            return
-        raise TypeError(f"unsupported WCC analysis node: {type(node).__name__}")
+        elif not isinstance(node, (WccIf, WccGroup, WccParallelMap, WccLoopContinue, WccLoopDone, WccHalt)):
+            raise TypeError(f"unsupported WCC analysis node: {type(node).__name__}")
+        for child in _scope_children(node):
+            walk(child)
 
     walk(body)
     return WccScopeAnalysis(
@@ -910,6 +899,21 @@ def _referenced_wcc_select_arm_names(arm: WccSelectArm) -> set[str]:
     return referenced
 
 
+def _free_group_names(body: WccGroup, bound_names: frozenset[str]) -> set[str]:
+    if isinstance(body, WccLeadScope):
+        return (_referenced_wcc_names(body.agent) - bound_names
+            | _free_wcc_names_in_body(body.body, bound_names=bound_names))
+    if isinstance(body, WccParallelGroup):
+        join_names = {body.source_name, body.reviews_name}
+    else:
+        join_names = {branch.name for branch in body.branches}
+    names = set()
+    for field, child in group_children(body):
+        scope = bound_names | join_names if field == "join_body" else bound_names
+        names.update(_free_wcc_names_in_body(child, bound_names=scope))
+    return names
+
+
 def _free_wcc_names_in_body(
     body: WccBody,
     *,
@@ -963,22 +967,8 @@ def _free_wcc_names_in_body(
             for name in _referenced_wcc_names(arg)
             if name not in bound_names
         }
-    if isinstance(body, WccParallelGroup):
-        return (_free_wcc_names_in_body(body.source_body, bound_names=bound_names)
-            | _free_wcc_names_in_body(body.watch_body, bound_names=bound_names)
-            | _free_wcc_names_in_body(body.join_body,
-                bound_names=bound_names | {body.source_name, body.reviews_name}))
-    if isinstance(body, WccLeadScope):
-        return (_referenced_wcc_names(body.agent) - bound_names
-            | _free_wcc_names_in_body(body.body, bound_names=bound_names))
-    if isinstance(body, WccNamedParallel):
-        names = _free_wcc_names_in_body(body.join_body,
-            bound_names=bound_names | {branch.name for branch in body.branches})
-        for branch in body.branches:
-            if branch.workspace is not None:
-                names.update(_free_wcc_names_in_body(branch.workspace, bound_names=bound_names))
-            names.update(_free_wcc_names_in_body(branch.body, bound_names=bound_names))
-        return names
+    if isinstance(body, WccGroup):
+        return _free_group_names(body, bound_names)
     if isinstance(body, WccParallelMap):
         item_names = bound_names | {body.binder_name}
         return (_referenced_wcc_names(body.source) - bound_names
@@ -1047,7 +1037,7 @@ def _disqualifying_member_control_metadata(value: object):
             body = body.body
         return (_disqualifying_member_control_metadata(body.result)
             if isinstance(body, WccHalt) else body.metadata)
-    if isinstance(value, (WccParallelGroup, WccParallelMap, WccLeadScope, WccNamedParallel)):
+    if isinstance(value, (WccGroup, WccParallelMap)):
         return value.metadata
     if (
         isinstance(value, WccOpaqueFrontendValue)
@@ -1215,43 +1205,10 @@ def _proof_scopes(body: WccBody) -> tuple[object, ...]:
     scopes: list[object] = []
 
     def walk(node: WccBody) -> None:
-        if isinstance(node, WccLet):
-            walk(node.body)
-            return
         if isinstance(node, WccCase):
             scopes.extend(arm.body.metadata.proof_context for arm in node.arms)
-            for arm in node.arms:
-                walk(arm.body)
-            return
-        if isinstance(node, WccJoin):
-            walk(node.body)
-            walk(node.continuation)
-            return
-        if isinstance(node, WccIf):
-            walk(node.then_body)
-            walk(node.else_body)
-            return
-        if isinstance(node, WccParallelGroup):
-            walk(node.source_body)
-            walk(node.watch_body)
-            walk(node.join_body)
-            return
-        if isinstance(node, WccLeadScope):
-            walk(node.body)
-            return
-        if isinstance(node, WccNamedParallel):
-            for branch in node.branches:
-                walk(branch.body)
-            walk(node.join_body)
-            return
-        if isinstance(node, WccParallelMap):
-            walk(node.workspace_body)
-            walk(node.body)
-            return
-        if isinstance(node, WccRecJoin):
-            walk(node.body)
-            if node.exhaustion is not None:
-                walk(node.exhaustion)
+        for child in _scope_children(node, proofs=True):
+            walk(child)
 
     walk(body)
     return tuple(scopes)

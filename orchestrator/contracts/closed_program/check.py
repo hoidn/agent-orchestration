@@ -59,7 +59,7 @@ from .targets import READABLE_PROGRAM_TARGET_DSL_VERSIONS, target_dsl_uses_evalu
 
 from .targets import PATH_MODE_RUN_REF_TARGET_DSL_VERSION
 from . import check_agents
-from .node_walk import _ast_nodes, _effect_value_children
+from .node_walk import _ast_nodes, _effect_value_children, control_children, control_has_effect, group_branches
 from .names import (
     _parse_identity,
     _render_key_identity,
@@ -427,14 +427,8 @@ class _Checker:
                     self.fail("join_arity", "join must have exactly one result parameter", node)
                 walk_body(node.get("body"))
                 walk_body(node.get("cont"))
-            elif kind == "par-group":
-                for branch in self._group_shape(node):
-                    value(branch.get("workspace"))
-                    walk_body(branch["body"])
-                walk_body(node.get("join"))
-            elif kind == "lead-scope":
-                value(node.get("agent"))
-                walk_body(node.get("body"))
+            elif kind in {"par-group", "lead-scope"}:
+                self._walk_control(node, value, walk_body)
             elif kind == "par-map":
                 label(node)
                 value(node.get("source"))
@@ -731,20 +725,8 @@ class _Checker:
             elif kind == "join":
                 scan_body(node["body"], owner)
                 scan_body(node["cont"], owner)
-            elif kind == "par-group":
-                if node["version"] == 2:
-                    self.live_controls.add(owner)
-                for branch in self._group_shape(node):
-                    if branch.get("workspace") is not None:
-                        scan_value(branch["workspace"], owner)
-                    scan_body(branch["body"], owner)
-                scan_body(node["join"], owner)
-            elif kind == "lead-scope":
-                from .check_live import check_lead_shape
-                check_lead_shape(self, node)
-                self.live_controls.add(owner)
-                scan_value(node["agent"], owner)
-                scan_body(node["body"], owner)
+            elif kind in {"par-group", "lead-scope"}:
+                self._scan_control(node, owner, scan_value, scan_body)
             elif kind == "par-map":
                 scan_value(node["source"], owner)
                 scan_value(node["workspace"], owner)
@@ -769,16 +751,35 @@ class _Checker:
             scan_body(definition["body"], name)
         scan_body(self.tree["body"], entry)
 
-    def _group_shape(self, node):
+    def _walk_control(self, node, value, body):
         from .check_live import check_named_group_shape
         from .check_observer import check_group_shape
-        from .node_walk import group_branches
 
-        if node.get("version") == 2:
-            check_named_group_shape(self, node)
-        else:
-            check_group_shape(self, node)
-        return group_branches(node)
+        self._node_shape(node, _BODY_KEYS[node["k"]], node=node)
+        if node["k"] == "par-group":
+            check_shape = check_named_group_shape if node.get("version") == 2 else check_group_shape
+            check_shape(self, node)
+        for edge, child in control_children(node):
+            (value if edge == "value" else body)(child)
+
+    def _scan_control(self, node, owner, scan_value, scan_body):
+        from .check_live import check_lead_shape, is_live_control
+
+        if node["k"] == "lead-scope":
+            check_lead_shape(self, node)
+        if is_live_control(node):
+            self.live_controls.add(owner)
+        self._walk_control(node, lambda child: scan_value(child, owner), lambda child: scan_body(child, owner))
+
+    def _scan_control_origins(self, node, env, owner, value, body):
+        for edge, child in control_children(node):
+            if edge == "value":
+                value(child, env, owner)
+            elif edge == "join":
+                names = {branch["name"]: None for branch in group_branches(node)}
+                body(child, {**env, **names}, owner)
+            else:
+                body(child, dict(env), owner)
 
     def _scan_capture_argument_origins(self) -> dict[int, list[int | None]]:
         """Track direct capture-parameter references through lexical scopes."""
@@ -880,16 +881,8 @@ class _Checker:
                             nested[row[0]] = None
                 body(node.get("body"), dict(env), owner)
                 body(node.get("cont"), nested, owner)
-            elif kind == "par-group":
-                branches = self._group_shape(node)
-                for branch in branches:
-                    if branch.get("workspace") is not None:
-                        value(branch["workspace"], env, owner)
-                    body(branch["body"], dict(env), owner)
-                body(node["join"], {**env, **{branch["name"]: None for branch in branches}}, owner)
-            elif kind == "lead-scope":
-                value(node["agent"], env, owner)
-                body(node["body"], dict(env), owner)
+            elif kind in {"par-group", "lead-scope"}:
+                self._scan_control_origins(node, env, owner, value, body)
             elif kind == "par-map":
                 value(node.get("source"), env, owner)
                 nested = {**env, node.get("binder"): None}
@@ -1580,6 +1573,36 @@ class _Checker:
         for name in self.definitions:
             effectful(name)
 
+    def _control_sites(self, body, prefix, scope, next_label, escape):
+        """Verify lexical sites independently of the writer before descending."""
+        if body["k"] == "lead-scope":
+            label = next_label(scope, body["label"])
+            lead = (*prefix, f"lead-scope:{label}")
+            expected = (" / ".join(lead), " / ".join((*lead, "responder[*]")),
+                " / ".join((*lead, "operator[*]")))
+            if (body["site"], body["responder_site"], body["operator_site"]) != expected:
+                self.fail("lead_scope_site", "lead service sites differ from their lexical owner", body)
+            yield body["body"], (*lead, "body")
+            return
+
+        if body["version"] == 2:
+            label = next_label(scope, body["label"])
+            group = (*prefix, f"par-group:{label}")
+            for branch in body["branches"]:
+                path = (*group, f"branch:{escape(branch['label'])}")
+                if branch["site"] != " / ".join(path):
+                    self.fail("live_group_site", "branch site differs from its lexical owner", body)
+                yield branch["body"], path
+        else:
+            label = next_label(scope, body["source"]["name"], body["label"])
+            group = (*prefix, f"par-group:{label}")
+            if (body["source"]["site"] != " / ".join((*group, "source"))
+                    or body["watch"]["site"] != " / ".join((*group, "watch[*]"))):
+                self.fail("observer_site", "group branch sites differ from lexical ownership", body)
+            yield body["source"]["body"], (*group, "source")
+            yield body["watch"]["body"], (*group, "watch[*]")
+        yield body["join"], (*group, "join")
+
     def _check_identities_and_site_table(self) -> None:
         """Recompute every site and frame from typed-form AST edges and labels."""
 
@@ -1681,18 +1704,8 @@ class _Checker:
                 body = body_effect(node["body"])
                 cont = body_effect(node["cont"])
                 return body or cont
-            if kind == "par-group":
-                effects = []
-                for branch in self._group_shape(node):
-                    if branch.get("workspace") is not None:
-                        pure_value(branch["workspace"])
-                    effects.append(body_effect(branch["body"]))
-                effects.append(body_effect(node["join"]))
-                return node["version"] == 2 or any(effects)
-            if kind == "lead-scope":
-                pure_value(node["agent"])
-                body_effect(node["body"])
-                return True
+            if kind in {"par-group", "lead-scope"}:
+                return control_has_effect(node, pure_value, body_effect)
             if kind == "par-map":
                 pure_value(node["source"])
                 pure_value(node["workspace"])
@@ -1756,32 +1769,9 @@ class _Checker:
                     label = next_label(scope, param_name, body.get("label"))
                     walk_body(owner, body["body"], (*prefix, label, "body"), _SiteLabels())
                 walk_body(owner, body["cont"], prefix, scope)
-            elif kind == "par-group" and body["version"] == 2:
-                label = next_label(scope, body["label"])
-                group = (*prefix, f"par-group:{label}")
-                for branch in body["branches"]:
-                    path = (*group, f"branch:{escape(branch['label'])}")
-                    if branch["site"] != " / ".join(path):
-                        self.fail("live_group_site", "branch site differs from its lexical owner", body)
-                    walk_body(owner, branch["body"], path, _SiteLabels())
-                walk_body(owner, body["join"], (*group, "join"), _SiteLabels())
-            elif kind == "par-group":
-                label = next_label(scope, body["source"]["name"], body["label"])
-                group = (*prefix, f"par-group:{label}")
-                if (body["source"]["site"] != " / ".join((*group, "source"))
-                        or body["watch"]["site"] != " / ".join((*group, "watch[*]"))):
-                    self.fail("observer_site", "group branch sites differ from lexical ownership", body)
-                walk_body(owner, body["source"]["body"], (*group, "source"), _SiteLabels())
-                walk_body(owner, body["watch"]["body"], (*group, "watch[*]"), _SiteLabels())
-                walk_body(owner, body["join"], (*group, "join"), _SiteLabels())
-            elif kind == "lead-scope":
-                label = next_label(scope, body["label"])
-                lead = (*prefix, f"lead-scope:{label}")
-                expected = (" / ".join(lead), " / ".join((*lead, "responder[*]")),
-                    " / ".join((*lead, "operator[*]")))
-                if (body["site"], body["responder_site"], body["operator_site"]) != expected:
-                    self.fail("lead_scope_site", "lead service sites differ from their lexical owner", body)
-                walk_body(owner, body["body"], (*lead, "body"), _SiteLabels())
+            elif kind in {"par-group", "lead-scope"}:
+                for child, path in self._control_sites(body, prefix, scope, next_label, escape):
+                    walk_body(owner, child, path, _SiteLabels())
             elif kind == "par-map":
                 if body_effect(body["body"]):
                     label = next_label(scope, body["binder"], body.get("label"))
@@ -3437,13 +3427,12 @@ class _Checker:
                 observed = self._value(argument, env, owner=owner, loops=loops, scope=scope, allow_effect=False, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
                 self._require_type(observed, expected, "type_mismatch", argument)
             return (_BodyOutcome("jump", target=target),)
-        if (kind == "par-group" and node["version"] == 2) or kind == "lead-scope":
-            from .check_live import check_live_body
-            return check_live_body(self, node, env, owner=owner, scope=scope,
-                provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
-        if kind == "par-group":
+        if kind in {"par-group", "lead-scope"}:
+            from .check_live import check_live_body, is_live_control
             from .check_observer import check_group
-            return check_group(self, node, env, owner=owner, scope=scope,
+
+            check = check_live_body if is_live_control(node) else check_group
+            return check(self, node, env, owner=owner, scope=scope,
                 provider_origins=provider_origins, command_roots=command_roots,
                 command_index=command_index)
         if kind == "par-map":

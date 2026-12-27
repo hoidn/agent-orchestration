@@ -55,7 +55,7 @@ def test_checked_scope(tmp_path):
 
 
 @pytest.mark.parametrize("mutation", ["lead", "duplicate", "binder", "scope-site", "responder-site",
-    "operator-site", "branch-site", "malformed-branch", "exposure", "exposure-on-allocation",
+    "operator-site", "branch-site", "malformed-branch", "missing-join", "exposure", "exposure-on-allocation",
     "exposure-outside-branch", "branch-dependency", "join-effect"])
 def test_scope_forgery(tmp_path, mutation):
     program = compile_live(tmp_path)
@@ -77,6 +77,8 @@ def test_scope_forgery(tmp_path, mutation):
         draft["site"] = checks["site"]
     elif mutation == "malformed-branch":
         group["branches"] = [None]
+    elif mutation == "missing-join":
+        del group["join"]
     elif mutation == "exposure":
         writer["expose"] = "true"
     elif mutation.startswith("exposure-"):

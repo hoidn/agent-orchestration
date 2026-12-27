@@ -26,8 +26,8 @@ from ..wcc.anf import normalize_wcc_body_to_anf
 from ..wcc.hygiene import _free_names
 from ..wcc import model as w
 from ..wcc.model import (
-    WccBody, WccCase, WccHalt, WccIf, WccJoin, WccJump, WccLet,
-    WccLoopContinue, WccLoopDone, WccNameAtom, WccPerform, WccRecJoin, WccParallelMap, WccParallelGroup,
+    WccBody, WccCase, WccIf, WccJoin, WccJump, WccLet,
+    WccLoopContinue, WccLoopDone, WccNameAtom, WccPerform, WccRecJoin, WccParallelMap,
 )
 from .names import canonical_type_descriptor
 from orchestrator.contracts.closed_program.program import _canonical_json
@@ -654,8 +654,7 @@ def _wcc_continuation_binding_demands(
             operands = (*value.positional_args, *(item for _, item in value.keyword_args),
                 *w.perform_payload_values(value.perform_kind, value.operation_payload))
             return merge(perform_demand(value), *(value_demand(item) for item in operands))
-        if isinstance(value, (WccLet, WccCase, WccIf, WccJoin, WccRecJoin, WccParallelMap, WccParallelGroup,
-                w.WccLeadScope, w.WccNamedParallel, WccHalt, WccJump, WccLoopContinue, WccLoopDone)):
+        if isinstance(value, WccBody):
             return body_demand(value)
         if isinstance(value, Mapping):
             return merge(*(value_demand(item) for item in value.values()))
@@ -698,12 +697,8 @@ def _wcc_continuation_binding_demands(
             )
         elif isinstance(body, WccJoin):
             demand = merge(body_demand(body.body), body_demand(body.continuation))
-        elif isinstance(body, WccParallelGroup):
-            demand = merge(body_demand(body.source_body), body_demand(body.watch_body), body_demand(body.join_body))
-        elif isinstance(body, w.WccLeadScope):
-            demand = merge(value_demand(body.agent), body_demand(body.body))
-        elif isinstance(body, w.WccNamedParallel):
-            demand = merge(*(body_demand(child) for _, child in _wcc_semantic_children(body)))
+        elif isinstance(body, w.WccGroup):
+            demand = merge(*(value_demand(child) for _, child in w.group_children(body)))
         elif isinstance(body, WccParallelMap):
             demand = merge(value_demand(body.source),
                 body_demand(body.workspace_body), body_demand(body.body))
@@ -771,11 +766,7 @@ _CALL_CHILD_FIELDS = {
 def _wcc_semantic_children(node):
     """Ordinary executable edges, with named rows and sequential arms unwrapped."""
     if isinstance(node, w.WccNamedParallel):
-        for branch in node.branches:
-            if branch.workspace is not None:
-                yield "workspace_body", branch.workspace
-            yield "body", branch.body
-        yield "join_body", node.join_body
+        yield from w.group_children(node)
         return
     if isinstance(node, w.WccCase):
         yield "subject", node.subject
@@ -794,6 +785,10 @@ def _wcc_semantic_children(node):
             yield "bound_value", binding.bound_value
         yield "value", node.value
         return
+    yield from _wcc_field_children(node)
+
+
+def _wcc_field_children(node):
     for field in _CALL_CHILD_FIELDS.get(type(node), ()):
         value = getattr(node, field)
         if field in {"fields", "keyword_args"}:
