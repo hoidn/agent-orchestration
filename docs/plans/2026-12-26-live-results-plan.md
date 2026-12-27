@@ -194,7 +194,7 @@ session transport and control tests.
 
 **Interfaces** — Add `ExternalOutcome.final_text: str | None` and `providers.text_result(text: str) -> tuple[EvaluatedValue, str]`. Consume Tasks 1–2 for nodes with `result_mode="text"`.
 
-- [ ] Inject an inherited output variable, conflicting stray file and control characters. Compare a mode-only edit with unchanged operands and result.
+- [x] Inject an inherited output variable, conflicting stray file and control characters. Compare a mode-only edit with unchanged operands and result.
 
 ```python
 def test_text_publication(env, row, text, preview, unsupported_launches):
@@ -211,11 +211,32 @@ def test_text_attempt_still_visible(run_id, directory, pid):
     assert pid in attempt_processes(run_id, [directory])[directory]
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_evaluated_provider_delivery.py -k 'text_publication or text_attempt or inline_has_no_bundle'`. Expect bundle handling.
-- [ ] Render fills, documents and authorized context without output instructions, file, repair or second turn. Give orphan detection an attempt-local prompt locator. Preserve timeouts, retries, usage and caps. Escape controls only in views.
-- [ ] Commit inline through the writer. Reserve `result_path` solely as a locator. Suppress `committed_result_path` for text in `finish_effect`, `_reuse_effect_commit` and `committed_value`, even with a stray file. Hash the delivered prompt, operands, dependencies, policy and position-free declaration including mode through `provider_view`. Replay with recorded delivery. Refuse inconsistent modes with `effect_input_diverged` and show affected calls in rebase previews without shifting activation addresses.
-- [ ] Run `pytest -q tests/test_workflow_evaluated_{provider_delivery,provider_usage,spend_cap}.py tests/test_provider_call_processes.py`. Require green, including orphan detection.
-- [ ] Commit with `git commit -m "Publish inline text with delivery identity" -- $E/{providers,prompts,effect_execution,effect_inputs,runtime,replay,attempt_processes,memo_reducer,views}.py tests/test_workflow_evaluated_provider_delivery.py`.
+- [x] Run `pytest -q tests/test_workflow_evaluated_provider_delivery.py -k 'text_publication or text_attempt or inline_has_no_bundle'`. Expect bundle handling.
+- [x] Render fills, documents and authorized context without output instructions, file, repair or second turn. Give orphan detection an attempt-local prompt locator. Preserve timeouts, retries, usage and caps. Escape controls only in views.
+- [x] Commit inline through the writer. Reserve `result_path` solely as a locator. Suppress `committed_result_path` for text in `finish_effect`, `_reuse_effect_commit` and `committed_value`, even with a stray file. Hash the delivered prompt, operands, dependencies, policy and position-free declaration including mode through `provider_view`. Replay with recorded delivery. Refuse inconsistent modes with `effect_input_diverged` and show affected calls in rebase previews without shifting activation addresses.
+- [x] Run `pytest -q tests/test_workflow_evaluated_{provider_delivery,provider_usage,spend_cap}.py tests/test_provider_call_processes.py`. Require green, including orphan detection.
+- [x] Commit with `git commit -m "Publish inline text with delivery identity" -- $E/{providers,prompts,effect_execution,effect_inputs,runtime,replay,attempt_processes,memo_reducer,views}.py tests/test_workflow_evaluated_provider_delivery.py`.
+
+**Evidence** — The private writer proof at `f47e43724` used serial dispatch
+copies. It left the stored 2.40 shape, compiler and public behavior
+unchanged. The focused 48 cases verified text and checked delivery
+mismatches in both directions, pending starts, the process locator,
+exact strings, empty terminal output and recovery at four Agent
+interruption points. The adjacent run passed 587 checks and a final
+465 passed after consolidating environment cleanup. Both included
+the CLI lifecycle test.
+
+Review exposed two gaps. A stray locator could still count as activity
+or appear as a result link. Display summaries could emit unescaped
+control characters. At `e3c89ae7f`, all 35 delivery tests passed.
+The owner checks passed 380 tests, followed by 96 after an additional
+notification log correction. The tests read actual run state in
+the dashboard and monitor and checked output in the CLI, Markdown,
+email and JSON. An independent display check covered all 230 Unicode control,
+format, line and paragraph separator code points in CPython 3.11.
+Decoded values matched. All launches used closed stand-ins. The [target
+change](#integration-order-for-the-target-change) owns public
+admission, direct and imported source tests and edit previews.
 
 ### Task 4. Carry declaration origin through compilation
 
