@@ -119,6 +119,70 @@ def _resume_completed(root):
         return _execute(load_run_authority(run_root, run_files=files), root, resume=True)
 
 
+def test_failed_lead_body_resumes_inside_scope_with_committed_sibling(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
+    from tests.test_live_codex import install_live_codex
+    from tests.test_live_pi import captures, install_live_pi
+
+    install_live_codex(tmp_path, monkeypatch)
+    install_live_pi(tmp_path, monkeypatch)
+    (tmp_path / "draft").mkdir()
+    (tmp_path / "checks").mkdir()
+    (tmp_path / "draft" / ".orc-live-pi.json").write_text('{"stop_after_header": true}')
+    (tmp_path / "checks" / ".orc-live-codex.json").write_text('{"result": "sibling"}')
+    program = build(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule incomplete-lead) (export run)
+      (defprompt job (:fills) -> String "Run the job.")
+      (defworkflow run () -> String
+        (parallel
+          ((draft :workspace "draft"
+             (let* ((lead (agent responder :model "gpt-6-luna" :effort "low")))
+                 (with-lead lead
+                     (let* ((first (parallel
+                                    ((initial (lead (job))) (marker "nested")) initial))
+                            (second (lead (job)))) second))))
+           (checks :workspace "checks"
+             (provider-result worker :prompt (job) :model "gpt-6-luna" :effort "low")))
+          (string/concat draft checks))))''', providers={"worker": "codex", "responder": "pi"})
+
+    result, errors, _, before = _run(tmp_path, monkeypatch, program, IntegratedManagedAdapter())
+    assert result[0] != 0 and errors[0].code == "provider_exit_nonzero"
+    scope, = before.live.scopes
+    assert scope not in before.live.scope_closes
+    lead_agent = before.live.scopes[scope].data["agent"]
+    first, = [commit for commit in before.active_commits.values()
+              if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == lead_agent]
+    failed, = [row for row in before.entries if row.data["record"] == "failed"
+               and row.data["identity"] != first.data["identity"]]
+    assert failed.data["attempt"] == 1 and not before.pending_starts
+    assert any(commit.data["effect_class"] == "provider" for commit in before.active_commits.values())
+    assert len(captures(tmp_path)) == 2
+
+    (tmp_path / "draft" / ".orc-live-pi.json").write_text("{}")
+    resumed, resume_errors = _resume_completed(tmp_path)
+    assert (resumed, resume_errors) == ((0, "lead resultsibling"), [])
+    after = read_memo(tmp_path / ".state/runs/run-1/memo.jsonl", site_classes(program))
+    assert before.raw == after.raw[:len(before.raw)]
+    assert after.active_commits[first.data["identity"]].data == first.data
+    assert len([row for row in after.entries if row.data["record"] == "live_scope_closed"
+                and row.data["scope"] == scope]) == 1
+    second, = [commit for commit in after.active_commits.values()
+               if commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == lead_agent
+               and commit.data["identity"] != first.data["identity"]]
+    assert second.data["proof"]["predecessor"] == first.data["identity"]
+    assert second.data["attempt"] == 2
+    assert [(row.data["record"], row.data["attempt"]) for row in after.entries
+            if row.data.get("identity") == second.data["identity"]
+            and row.data["record"] in {"failed", "committed"}] == [("failed", 1), ("committed", 2)]
+    assert len(captures(tmp_path)) == 3
+
+    settled = after.raw
+    launches = captures(tmp_path)
+    assert _resume_completed(tmp_path) == ((0, "lead resultsibling"), [])
+    assert read_memo(tmp_path / ".state/runs/run-1/memo.jsonl", site_classes(program)).raw == settled
+    assert captures(tmp_path) == launches
+
+
 def test_completed_restricted_turns_replay_from_the_pinned_profile(tmp_path, monkeypatch):
     _install_restricted_pi(tmp_path, monkeypatch)
     program = _pi_program(tmp_path)
@@ -152,7 +216,7 @@ _CUT_DRIVER = r'''import os
 from pathlib import Path
 from dataclasses import replace
 from orchestrator.workflow.evaluated import runtime
-from tests.test_live_recovery import _DeliveryAdapter, _delivery_program, _provider_program
+from tests.test_live_recovery import _DeliveryAdapter, _delivery_program, _provider_program, _scoped_delivery_program
 from tests.test_workflow_evaluated_command_lifecycle import _publish
 
 root = Path.cwd()
@@ -167,7 +231,8 @@ def stop(row):
         os._exit(75)
 
 runtime.managed_adapter = lambda authority: _DeliveryAdapter(root, cut)
-program = _provider_program(root) if cut.startswith("provider-") else _delivery_program(root)
+program = (_provider_program(root) if cut.startswith("provider-") else
+           _scoped_delivery_program(root) if cut.startswith("scope-") else _delivery_program(root))
 with _publish(root, program) as authority:
     runtime.execute_pure_run(replace(authority, observer=stop), {},
         run_id="run-1", workspace=root, chat=True)
@@ -178,6 +243,15 @@ def _delivery_program(root):
     return _program(root, """(parallel
       ((draft :workspace "draft" (let* ((a (agent provider))) (let* ((first (a (job)))) (a (job)))))
        (checks :workspace "checks" (provider (job)))) (string/concat draft checks))""")
+
+
+def _scoped_delivery_program(root):
+    return _program(root, """(let* ((lead (agent provider)))
+      (with-lead lead
+        (parallel
+          ((draft :workspace "draft" (let* ((a (agent provider))) (let* ((first (a (job)))) (a (job)))))
+           (checks :workspace "checks" (provider (job))))
+          (string/concat draft checks))))""")
 
 
 def _provider_program(root):
@@ -324,6 +398,34 @@ def test_delivery_cut(tmp_path, monkeypatch, kind, cut):
         assert after.live.actions["action"].disposition == ("expired" if cut == "before-offer" else "acknowledged")
         assert _resume_completed(tmp_path) == ((0, "continuedsaved"), [])
         assert (root / "memo.jsonl").read_bytes() == after.raw
+
+
+def test_ambiguous_action_keeps_incomplete_scope_blocked(tmp_path, monkeypatch):
+    for directory in ("draft", "checks"):
+        (tmp_path / directory).mkdir()
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+        claude_home=tmp_path / "claude-home", plan={"codex": [{"result": "first"}, {"result": "continued"}]})
+    _stop_run(tmp_path, _CUT_DRIVER, "scope-steer-sent")
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: _DeliveryAdapter(tmp_path))
+    root = tmp_path / ".state" / "runs" / "run-1"
+    program = _scoped_delivery_program(tmp_path)
+    before = read_memo(root / "memo.jsonl", site_classes(program))
+    scope, = before.live.scopes
+    assert scope not in before.live.scope_closes
+    pending, = before.pending_starts.values()
+    proof = root / Path(pending.data["result_path"]).parent / "delivery.json"
+    proof.unlink()
+    calls = (tmp_path / "bin" / ".codex.calls").read_bytes()
+
+    result, errors = _resume_completed(tmp_path)
+    after = read_memo(root / "memo.jsonl", site_classes(program))
+    assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+    assert before.raw == after.raw[:len(before.raw)]
+    assert after.live.actions["action"].disposition == "uncertain"
+    assert scope not in after.live.scope_closes and after.terminal is None
+    assert (tmp_path / "bin" / ".codex.calls").read_bytes() == calls
+    assert _resume_completed(tmp_path)[1][0].code == "live_delivery_uncertain"
+    assert (root / "memo.jsonl").read_bytes() == after.raw
 
 
 def test_ordinary_provider_can_prove_an_action_separately_from_its_completion(tmp_path, monkeypatch):

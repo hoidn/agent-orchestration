@@ -369,20 +369,23 @@ class ParallelCoordinator:
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
         self.request('enter_scope', scope, reference, machine.lead_route)
         local = replace(machine, lead_route=(scope, *machine.lead_route))
+        completed = False
         try:
-            return local._body(node['body'], environment, owner, activation, loops)
+            result = local._body(node['body'], environment, owner, activation, loops)
+            completed = True
+            return result
         finally:
             if get_ident() == self.thread and self.fatal is None:
                 self.live.closing.add(scope)
                 while scope in self.services.values():
                     self._pump()
-            self.request('leave_scope', scope)
+            self.request('leave_scope', scope, completed)
 
     def _enter_scope(self, scope, reference, enclosing):
         self.live.enter_scope(scope, reference, enclosing)
 
-    def _leave_scope(self, scope):
-        self.live.leave_scope(scope)
+    def _leave_scope(self, scope, completed):
+        self.live.leave_scope(scope, completed)
 
     def close(self):
         if self.service_pool is not None:
