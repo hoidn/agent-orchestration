@@ -47,6 +47,11 @@ optional mode on historical nodes or alternate source flag.
    through independent decoding. Check dry-run delivery and adapter
    refusals. Complete the Task 4 tests together with the wrapper,
    command, agent and replay checks from Tasks 3 and 5.
+   During this cut, require each 2.41 operator turn to
+   carry the generation that accepted its message. Check the original
+   failure display when the writer exits before refresh and the false
+   match when a new writer accepts an expired message's ID and text.
+   Keep the three-field 2.40 payload readable under its original rules.
 2. Exercise the read-only boundary. Use the recorded target for run
    diagnostics. Test the lock boundary, the browser and terminal
    controls, host input, REPL, monitor and report. Check both installed
@@ -238,6 +243,76 @@ Decoded values matched. All launches used closed stand-ins. The [target
 change](#integration-order-for-the-target-change) owns public
 admission, direct and imported source tests and edit previews.
 
+### Navigator fixes for the successor client
+
+#### Matching a conversation to its writer
+
+In the [2.40 verification](2026-12-26-live-editing-plan.md#delivery-when-a-response-is-late),
+a dropped reply left the navigator unable to follow the submitted
+conversation. At `0470079ee`, the navigator remembered the selected
+lead and nonce after an uncertain send. It never retried the message.
+All 53 tests in `test_live_join.py` and `test_live_workflow_cli.py`
+passed at that revision.
+
+A second operator could still reuse an unreceived nonce on a different
+lead or predecessor. In pseudoterminal checks, the first client then
+displayed the other operator's response. At `54cf04502` the client
+matched the lead, predecessor, nonce and message. Both the original
+delivery and the refusal controls passed. At `6072ae145` the merged
+reader kept the writer's frontier check. All 19 selected tests for
+conversations, deadlines, handoff and edit status passed.
+
+Two independent checks showed that even these fields can match on a
+replacement writer. In one, the first writer never saw the command. In
+the other, it acknowledged a queue entry that expired before reservation.
+A worker failed, and the run resumed with the same idle lead. A second
+operator submitted the identical nonce and text. Both writers exited
+before the first client refreshed. That client showed the second
+operator's response. An attempted fix based on observing the reservation
+while the original writer was alive hid a real failure when the writer
+exited before refresh. The unpaused failure test stays in place.
+
+Independent design review confirmed the need to identify the accepting
+writer in the checked reservation. This is part of the 2.41 change.
+The [2.40 recovery build](2026-12-26-live-editing-plan.md#local-recovery-build)
+keeps its original operator input. Its installed wheel recorded the
+expected predecessor, nonce and prompt, completed the run, and replayed
+with no new calls. That older record alone cannot establish which writer
+accepted the message.
+
+#### Detaching during terminal output
+
+During verification of the preceding change, 109 tests passed and the
+combined lifecycle failed once with launcher status 120. A rerun passed.
+The first failure was not instrumented. Closing a pseudoterminal while
+Python had pending output reproduced that status on 3.11 and 3.15.
+The detached executor completed and replayed unchanged. The local 2.40
+recovery build can still return 120 when its terminal disappears.
+Use the run report to check the outcome.
+
+At `f1c0d6f40` the successor client protects the shutdown flush on dead
+streams. A closed terminal after publication exits 0. An error before
+publication keeps the executor's status. Independent pseudoterminal
+checks covered recovery output, terminal setup, an interrupted buffered
+write, a blocked large write, an output error and a missing source with
+closed diagnostics.
+
+Review at `6f66c6fe0` identified two remaining cases. A standalone
+client could exit on a hangup during setup or teardown. With input
+and output on different terminals, an edit handler could catch an
+output error and still accept an invisible command. At `221b0985f`
+both were fixed. But on a healthy terminal Ctrl-C as the launcher
+started to print the rejoin command could suppress the command and
+both log paths. The same test on the 2.40 tag preserved them.
+
+The final launcher waits through this first display. After the fix,
+21 independent checks on each of Python 3.11 and 3.15 passed. They
+covered that Ctrl-C, standalone attachment, split terminals and exit
+2 on a diagnosed failure even when its recovery message lost the
+terminal. The focused run of `tests/test_live_join.py` and
+`tests/test_live_workflow_cli.py` passed all 64 tests. Independent
+re-review approved the change.
+
 ### Task 4. Carry declaration origin through compilation
 
 **Files** — Modify the frontend, checker and dry-run paths below on the private integration branch. Extend the three indicated tests.
@@ -281,6 +356,25 @@ admitted exports, including 36 direct calls and four agent turns. The other
 contracts, prompts, configuration, results and position-free program
 digests matched. The archived-file inventory protected 2,245 files,
 including all 98 release recovery files. Recheck both after the cut.
+
+**Verified predecessor** — The [final 2.40 recovery build](2026-12-26-live-editing-plan.md#local-recovery-build)
+passed all 101 cases in `tests/test_migrate_orc_sources.py`,
+`tests/test_one_target_admission.py`, `tests/test_release_recovery.py`,
+`tests/test_release_frontends.py` and
+`tests/test_workflow_evaluated_edit_resume_baseline.py` at the annotated
+local tag `archive/last-2.40-b014f8486`. Run the old migration
+checks from that checkout when comparing 2.40 compiler output.
+
+The [ordinary](2026-12-26-live-provider-compatibility.md#ordinary-terminal-extraction)
+and [keyed](2026-12-26-live-provider-compatibility.md#keyed-codex-session-after-correcting-resume)
+Codex 0.180.0 checks met the two installed transport prerequisites.
+Independent review at `4f3d9e98a` confirmed the scope of that evidence.
+The ordinary check compared the terminal reply with a separate CLI
+file. The Agent check bound each reply to its key and native turn across
+a restart. Both used read-only probes. They establish extraction and
+correlation on those routes. They do not qualify other workspace
+settings, tool isolation or installed crash recovery. Keep managed text,
+open input, forks and separate observation transports unavailable.
 
 **Files** — Inventory with `git grep -l '2\.40' -- orchestrator workflows experiments tests scripts docs specs`. Include `pyproject.toml`, `orchestrator/__init__.py`, `$C/targets.py`, `$E/authority.py` and the tests below.
 
