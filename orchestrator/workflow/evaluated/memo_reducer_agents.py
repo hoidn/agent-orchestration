@@ -12,6 +12,8 @@ from typing import Any
 from uuid import UUID
 
 from orchestrator.providers.native_store import NativePosition, supports_correlated_turn
+from orchestrator.providers.pi.store import MAX_CHECKPOINT_BYTES
+from orchestrator.providers.types import ProviderSessionMetadataMode, RestrictedProfile
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 DISPATCHED_FAILURE_CODES = frozenset({"agent_bootstrap_restarted", "agent_turn_result_invalid", "provider_result_invalid"})
@@ -59,8 +61,24 @@ def check_committed_proof(reducer, row: dict[str, Any], identity: str) -> None:
         reservation.data["agent"], reservation.data["predecessor"], reducer.live.bindings[key].native_turn
     ):
         raise reducer.inconsistent("agent receipt differs from the reserved native binding")
+    if "checkpoint" in proof:
+        _check_checkpoint(reducer, proof, reservation)
     if "request_key" in proof:
         _check_text_proof(reducer, row, proof)
+
+
+def _check_checkpoint(reducer, proof, reservation):
+    from .memo_reducer import _digest, _object
+
+    if (reservation is None or reservation.data.get("profile") != RestrictedProfile.PI_JSON_V1
+            or proof["adapter"] != ProviderSessionMetadataMode.PI_JSON_STDOUT.value):
+        raise reducer.inconsistent("checkpoint requires a restricted Pi reservation")
+    checkpoint = _object(proof["checkpoint"], "proof.checkpoint")
+    if (set(checkpoint) != {"size", "digest", "location"} or type(checkpoint["size"]) is not int
+            or not 0 < checkpoint["size"] <= MAX_CHECKPOINT_BYTES):
+        raise reducer.inconsistent("Pi checkpoint has invalid fields or size")
+    _digest(checkpoint["digest"], "proof.checkpoint.digest")
+    _digest(checkpoint["location"], "proof.checkpoint.location")
 
 
 def _check_text_proof(reducer, row, proof) -> None:
@@ -143,7 +161,7 @@ def _proof_shape(reducer, value: Any) -> dict[str, Any]:
     from .memo_reducer import _object, _text
 
     proof = _object(value, "agent turn proof")
-    if set(proof) not in (_PROOF_FIELDS, _TEXT_PROOF_FIELDS):
+    if set(proof) not in (_PROOF_FIELDS, _TEXT_PROOF_FIELDS, _PROOF_FIELDS | {"checkpoint"}):
         raise reducer.inconsistent("agent turn proof fields do not match either receipt version")
     for field in ("adapter", "locator", "config_digest", *(() if "request_key" not in proof else ("generation", "request_key"))):
         _text(proof[field], f"proof.{field}")

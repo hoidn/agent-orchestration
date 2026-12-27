@@ -57,6 +57,7 @@ class NativeTurn:
     position: NativePosition
     user_line: int
     session_id: str | None = None
+    checkpoint: dict[str, str | int] | None = None
 
 
 @dataclass(frozen=True)
@@ -106,9 +107,10 @@ def _parse_row(path: Path, raw_line: bytes, where: str) -> dict[str, Any]:
     return value
 
 
-def _read_jsonl(path: Path, *, require_complete: bool = False) -> Records:
+def _read_jsonl(path: Path, *, require_complete: bool = False, raw: bytes | None = None) -> Records:
     try:
-        raw = path.read_bytes()
+        if raw is None:
+            raw = path.read_bytes()
     except OSError as error:
         raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
     if require_complete and not raw.endswith(b"\n"):

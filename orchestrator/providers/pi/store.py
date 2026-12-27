@@ -1,14 +1,19 @@
 """Read-only Pi v3 session lineage and completed-turn evidence."""
 from __future__ import annotations
 
+from contextlib import closing
+from hashlib import sha256
 import os
 import re
 from pathlib import Path
 
+from ..._common.safe_tree import SafeTreeError
+from ...workflow.workspace_files import WorkspaceFiles
 from ..native_store import (NativeHead, NativeLocate, NativePosition, NativeStoreError, NativeTurn,
                            _has_marker, _read_jsonl, _successor, _texts, _unique_match)
 from ..types import ProviderSessionMetadataMode
 
+MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _METADATA = {"thinking_level_change", "model_change", "compaction", "branch_summary", "custom", "label",
              "session_info", "context_edit", "usage"}
@@ -24,8 +29,8 @@ def _identity(value) -> bool:
     return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
 
 
-def _lineage(path: Path, *, require_complete=False):
-    records = _read_jsonl(path, require_complete=require_complete)
+def _lineage(path: Path, *, require_complete=False, raw=None):
+    records = _read_jsonl(path, require_complete=require_complete, raw=raw)
     header = records[0][1]
     if header.get("type") != "session" or type(header.get("version")) is not int or header["version"] != 3 \
             or not isinstance(header.get("id"), str) or not _UUID.fullmatch(header["id"]):
@@ -182,9 +187,31 @@ class PiNativeStore:
         facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
         return None if facts is None else facts[0]
 
-    def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str):
+    def _snapshot(self, path: Path):
+        """Bind the complete bytes to the original store location and file identity."""
+        with closing(WorkspaceFiles(self.home)) as files, files.open_read(path) as source:
+            before = os.fstat(source.fileno())
+            raw = source.read(MAX_CHECKPOINT_BYTES + 1)
+            after = os.fstat(source.fileno())
+            if (before.st_nlink != 1 or before.st_size != len(raw) or len(raw) > MAX_CHECKPOINT_BYTES
+                    or before.st_ctime_ns != after.st_ctime_ns or not raw.endswith(b"\n")):
+                raise NativeStoreError("Pi checkpoint lacks a stable, bounded regular file")
+            location = os.fsencode(path) + f"\0{before.st_dev}:{before.st_ino}".encode()
+            return raw, {"size": len(raw), "digest": "sha256:" + sha256(raw).hexdigest(),
+                         "location": "sha256:" + sha256(location).hexdigest()}
+
+    def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str,
+                        session_id: str | None = None):
         """Return the exact final text of one tool-free, closed successor."""
-        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
+        raw = checkpoint = None
+        if session_id is not None:
+            try:
+                raw, checkpoint = self._snapshot(path)
+            except (OSError, SafeTreeError, ValueError):
+                # Missing optional evidence must not interrupt ordinary completion.
+                pass
+        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker, raw=raw,
+                                          checkpoint=checkpoint, expected_id=session_id)
         if facts is None:
             return None
         turn, (_, *messages) = facts
@@ -203,9 +230,10 @@ class PiNativeStore:
         text = _reply_text(messages[-1])
         return None if text is None or proposals is None else (turn, text, proposals)
 
-    def _completed_successor(self, path, *, after, prompt_marker, session_id=None):
-        locator, records, active = _lineage(path, require_complete=session_id is not None)
-        if session_id is not None and locator != session_id:
+    def _completed_successor(self, path, *, after, prompt_marker, session_id=None, raw=None,
+                             checkpoint=None, expected_id=None):
+        locator, records, active = _lineage(path, require_complete=session_id is not None, raw=raw)
+        if (expected_id or session_id) and locator != (expected_id or session_id):
             return None
         completed, users, opened = _turns(active)
         target = None if opened else _successor(completed, after)
@@ -216,7 +244,25 @@ class PiNativeStore:
         if session_id is not None:
             start = 0 if after is None else after.end_line
         messages = [_message(row) for line, row in active if line > start and row["type"] == "message"]
-        return NativeTurn(target, matches[0]), messages
+        if checkpoint is not None and not _eligible_history(records, active, target):
+            checkpoint = None
+        return NativeTurn(target, matches[0], checkpoint=checkpoint), messages
+
+
+def _eligible_history(records, active, target):
+    """Require the whole file to be the closed, linear, tool-free branch."""
+    if len(active) != len(records) - 1 or target.end_line != len(records):
+        return False
+    for _, row in active:
+        if row["type"] == "message":
+            message = _message(row)
+            if message["role"] == "assistant" and (message.get("stopReason") != "stop" or not _reply_text(message)):
+                return False
+            if message["role"] == "toolResult" or message.get("toolsAdded"):
+                return False
+        elif row["type"] not in {"model_change", "thinking_level_change", "session_info", "usage", "custom"}:
+            return False
+    return True
 
 
 def _reply_text(message):
