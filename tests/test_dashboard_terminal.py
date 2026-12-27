@@ -151,12 +151,18 @@ class Pty:
         os.close(slave)
         Pty.opened.append(self)
         self.output = b""
+        self._closing = threading.Event()
         self._reader = threading.Thread(target=self._drain, daemon=True)
         self._reader.start()
 
     def _drain(self):
+        import select
         master = self.master
-        while True:
+        poll = select.poll()
+        poll.register(master, select.POLLIN)
+        while not self._closing.is_set():
+            if not poll.poll(50):
+                continue
             try:
                 data = os.read(master, 4096)
             except OSError:
@@ -184,6 +190,10 @@ class Pty:
 
     def close(self) -> None:
         if self.master is not None:
+            # A blocked read holds the master open even after another thread closes its descriptor.
+            self._closing.set()
+            self._reader.join(timeout=5)
+            assert not self._reader.is_alive()
             os.close(self.master)
             self.master = None
 
@@ -565,6 +575,15 @@ def _hang_up(process: Pty) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         raise
+
+
+def test_hang_up_an_idle_terminal_without_more_output(tmp_path):
+    import signal
+    child = "import pathlib, signal; pathlib.Path('ready').touch(); signal.pause()"
+    process = Pty([sys.executable, "-c", child], env=_wrapper_env(tmp_path), cwd=tmp_path)
+    _until((tmp_path / "ready").is_file, "silent child ready")
+    _hang_up(process)
+    assert process.process.returncode == -signal.SIGHUP
 
 
 def _answer_yes(process: Pty, session: str) -> None:
