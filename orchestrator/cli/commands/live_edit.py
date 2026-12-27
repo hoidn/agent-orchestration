@@ -1,6 +1,5 @@
 """One private editor invocation and the terminal's read-only candidate preview."""
 
-from dataclasses import asdict
 import difflib
 import os
 from pathlib import Path
@@ -23,9 +22,8 @@ def _read_saved(directory):
             raise ValueError("editor must save a private regular file")
         saved = stream.read(MAX_BYTES + 1)
     # Reserve the complete owner envelope, including JSON escaping and UTF-8 bytes.
-    command = live_control.Control("0" * 64, "0" * 32, "edit", "sel-" + "0" * 64, saved.decode())
-    if not text(command.payload, MAX_BYTES) or bounded_json(
-            dict(run="0" * 64, challenge="0" * 32, command=asdict(command))) is None:
+    command = live_control.Control("0" * 64, "0" * 32, "hold", "sel-" + "0" * 64, saved.decode())
+    if not text(command.payload, MAX_BYTES) or bounded_json(live_control.edit_packet(command)) is None:
         raise ValueError("invalid or oversized editor output")
     return saved
 
@@ -67,7 +65,8 @@ def generation(capture, workspace):
         return None
     try:
         rights = live_control._exchange(capture.files, frontier=capture.snapshot.complete_bytes)
-        if (rights["chat"] is True and rights["workspace"] == live_control._digest(os.fspath(workspace.resolve(strict=True)))
+        if (rights["chat"] is True and rights.get("editable") is True
+                and rights["workspace"] == live_control._digest(os.fspath(workspace.resolve(strict=True)))
                 and text(rights["generation"], 64)):
             return rights["generation"]
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
@@ -125,3 +124,46 @@ def diff(node, candidate):
     original = node._source_bytes.decode().splitlines(keepends=True)
     updated = candidate.bundle.sources[Path(path)].decode().splitlines(keepends=True)
     return "".join(difflib.unified_diff(original, updated, fromfile=path, tofile=path))
+
+
+def proposal_lines(reply):
+    state = reply["state"]
+    if state == "preview":
+        return _final_lines(reply["preview"], reply["token"])
+    if state == "draining":
+        return ["Edit proposal · draining · " + (", ".join(reply["blockers"]) or "next outer admission")]
+    if state == "unavailable":
+        return ["Edit confirmation verified · installation unavailable"]
+    lines = ["Edit proposal · " + state]
+    if "code" in reply:
+        lines.append("Diagnostic " + reply["code"])
+    if reply.get("identity"):
+        lines.append("Conflict at " + reply["identity"])
+    if reply.get("detail"):
+        lines.append(reply["detail"])
+    lines.extend("Affected use " + key for key in reply.get("uses", ()))
+    if state in {"refused", "stale"}:
+        lines.append("For a fresh execution, edit the workflow separately and launch a new run.")
+    return lines
+
+
+def _final_lines(preview, token):
+    lines = ["Final preview", f"{preview['file']} · {preview['owner']} · bytes {preview['start']}:{preview['end']}",
+             f"Source {preview['revision']} · program {preview['program']}",
+             "Checked permissions retained · " + preview["policy"]]
+    lines.extend(difflib.unified_diff(preview["before"].splitlines(), preview["after"].splitlines(),
+                                     fromfile="current expression", tofile="proposed expression", lineterm=""))
+    for label, key in (("Original use", "old_uses"), ("Candidate use", "uses")):
+        lines.extend(f"{label} {use['owner']} · {use['path']} · {use['binding'] or use['node_id']} · {use['site'] or 'pure'}"
+                     for use in preview[key])
+    lines.extend(f"Retained use {key}" for key in preview["retained_uses"])
+    lines.extend(f"Kept {identity} · attempt {attempt}" for identity, attempt in preview["kept"])
+    lines.extend(f"Idle lead {scope} · predecessor {previous} · profile {profile}"
+                 for scope, previous, profile in preview["leads"])
+    lines.extend(f"New effect {site} · {kind}" for site, kind in preview["new_sites"])
+    lines.extend(f"Future site {site} · {kind}" for site, kind in preview["future"])
+    lines.extend(f"Retained cost {identity} · {cost if cost is not None else 'unknown'} · {bound}"
+                 for identity, cost, bound in preview["costs"])
+    lines.append("Next dispatch · " + (", ".join(preview["next"]) or "none"))
+    lines.append(f"confirm {token} · within 60 seconds · cancel")
+    return lines

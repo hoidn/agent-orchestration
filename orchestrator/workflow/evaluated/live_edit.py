@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
+from hmac import compare_digest
 from itertools import zip_longest
+import os
+from time import monotonic
 from types import MappingProxyType
+from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from orchestrator.contracts.closed_program.program import strip_node_provenance, strip_provenance
+from orchestrator.workflow_lisp.source_sites import EditOrigin
 
 from . import live_source
 from .agent_sessions import resolve_agent_reference
@@ -19,6 +26,9 @@ from .machine import _checked_sites
 from .rebase import Plan, PlanRefusal, compute_plan
 from .replay import MissingCommit, ReachedEffect, discover_prefix
 from .values import EvaluatedValue
+
+if TYPE_CHECKING:
+    from .live_control import _EditPeer
 
 
 @dataclass(frozen=True)
@@ -71,6 +81,303 @@ def preview_plan(capture, workspace, node, replacement, *, adapter=None, interac
 
 def _digest(snapshot):
     return "sha256:" + sha256(snapshot.raw[:snapshot.complete_bytes]).hexdigest()
+
+
+_CONFIRM_SECONDS = 60
+
+
+@dataclass
+class _Proposal:
+    selection: str
+    origin: EditOrigin
+    replacement: bytes
+    nonce: str
+    peer: _EditPeer
+    ticket: str
+    reply: dict
+    deadline: float | None = None
+    proof: _Proof | None = None
+    outcome: Future | None = None
+
+
+@dataclass(frozen=True)
+class _Proof:
+    candidate: live_source.Preview
+    plan: Plan
+    token: str
+    display: dict
+
+
+class Hold:
+    """One attached client's volatile proposal, advanced only by the run writer."""
+
+    def __init__(self, listener, *, install=None):
+        from .live_control import _run
+
+        self.listener = listener
+        self.coordinator = listener.coordinator
+        self.writer = getattr(self.coordinator, "live", None)
+        self.run_key = _run(listener.files)
+        self.install = install
+        self.proposal = None
+        self.finished = None
+        self.job: Future | None = None
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="edit-proof")
+
+    def close(self):
+        self._finish("cancelled")
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def pending(self):
+        proposal = self.proposal
+        if proposal is not None:
+            if proposal.peer.disconnected() or self.coordinator.fatal is not None:
+                self._finish("cancelled")
+            elif proposal.deadline is not None and monotonic() >= proposal.deadline:
+                self._finish("expired")
+        return self.proposal is not None
+
+    def _finish(self, state, **details):
+        proposal, self.proposal = self.proposal, None
+        if proposal is not None:
+            if self.writer is not None:
+                self.writer.edit_frozen = False
+            self.finished = proposal.peer, dict(nonce=proposal.nonce, state=state, **details)
+            if proposal.outcome is not None:
+                proposal.outcome.set_result(self.finished[1])
+        if self.job is not None:
+            self.job.cancel()
+            if self.job.done():
+                self.job = None
+
+    def submit(self, command, peer, outcome, snapshot):
+        reply = dict(nonce=command.nonce)
+        self.pending()
+        if command.generation != self.listener.generation:
+            return dict(reply, state="stale")
+        if command.action == "hold":
+            return self._begin(command, peer, snapshot)
+        if self.finished is not None and self.finished[0] is peer:
+            return self.finished[1]
+        proposal = self.proposal
+        if proposal is None or proposal.peer is not peer or proposal.nonce != command.nonce:
+            return dict(reply, state="denied")
+        if command.action == "cancel":
+            self._finish("cancelled")
+            return self.finished[1]
+        if command.action == "confirm":
+            return self._confirm(command.payload, outcome)
+        if proposal.reply["state"] == "draining":
+            return dict(proposal.reply, blockers=self._blockers(snapshot))
+        return proposal.reply
+
+    def _begin(self, command, peer, snapshot):
+        reply = dict(nonce=command.nonce)
+        if self.proposal is not None or (self.job is not None and not self.job.done()):
+            return dict(reply, state="busy")
+        if (not self.coordinator.context["chat"] or snapshot.terminal is not None
+                or peer.disconnected() or snapshot.suspensions or self.coordinator.authority.source_bundle is None):
+            return dict(reply, state="denied")
+        try:
+            origin = self._selected_origin(command.target, snapshot)
+        except (ValueError, OSError, KeyError, TypeError, RecursionError):
+            return dict(reply, state="stale")
+        self.job = self.finished = None
+        reply.update(state="draining", blockers=self._blockers(snapshot))
+        self.proposal = _Proposal(command.target, origin, command.payload.encode(), command.nonce, peer, uuid4().hex, reply)
+        if self.writer is not None:
+            self.writer.edit_frozen = True
+        return reply
+
+    def _selected_origin(self, target, snapshot):
+        from .live_sessions import _project_history, _select
+
+        view = _project_history(self.coordinator.authority, snapshot, self.coordinator.context["workspace"],
+                                active=True, status="running", edit_files=self.listener.files)
+        return _select(view, target, "edit").edit_origin
+
+    def _confirm(self, token, outcome):
+        proposal = self.proposal
+        if (proposal.reply["state"] != "preview" or proposal.proof is None
+                or not compare_digest(proposal.proof.token, token)):
+            self._finish("stale", code="live_edit_stale")
+            return self.finished[1]
+        proposal.reply = dict(nonce=proposal.nonce, state="confirming")
+        proposal.outcome = outcome
+        self._start_proof(proposal)
+        return proposal.reply
+
+    def _blockers(self, snapshot):
+        coordinator = self.coordinator
+        return [name for name, active in (
+            ("active attempts or retries", coordinator.serial_active or coordinator.active),
+            ("admitted group", coordinator.items or coordinator.groups or coordinator.steps),
+            ("service turns or deferred delivery", coordinator.services or coordinator.deferred),
+            ("pending or unsettled attempts", snapshot.pending_starts or snapshot.unsettled_coordinators),
+            ("host input", snapshot.suspensions),
+            ("elapsed wait or monitor", coordinator.elapsed or coordinator.timers or _pending_timing(snapshot)),
+            ("unsettled interaction", _pending_interaction(snapshot)),
+        ) if active]
+
+    def boundary(self):
+        """Called before outer admission, while nested work is still allowed to drain."""
+        coordinator = self.coordinator
+        if coordinator.items:
+            return
+        while self.pending():
+            if self.writer is not None:
+                for agent, (scope, *_rest) in tuple(self.writer.routes.operators.items()):
+                    self.writer.routes.expire_queued_operator(scope, agent)
+            if coordinator.services:
+                coordinator._pump(lambda: not self.pending() or not coordinator.services)
+            else:
+                self._hold_at_boundary(self.proposal)
+
+    def _hold_at_boundary(self, proposal):
+        proposal.reply = dict(nonce=proposal.nonce, state="checking")
+        self._start_proof(proposal)
+
+        def released():
+            return self.proposal is not proposal or not self.pending()
+
+        while not released():
+            if self.job is not None and self.job.done():
+                self._checked_proof(proposal)
+            self.coordinator._pump(lambda: released() or (self.job is not None and self.job.done()))
+
+    def _start_proof(self, proposal):
+        self.job = self.pool.submit(self._build, proposal)
+        self.job.add_done_callback(lambda _job: self.coordinator.queue.put_nowait(("wake", (), None)))
+
+    def _build(self, proposal):
+        from .live_control import _digest as wire_digest, _run
+        from .live_protocol import bounded_json
+        from .live_sessions import _inspection, _select
+
+        coordinator = self.coordinator
+        authority = coordinator.authority
+        workspace = coordinator.context["workspace"]
+        with _inspection(authority.run_root, workspace, edits=True) as (capture, view):
+            base = capture.authority.source_bundle
+            if (not capture.active or capture.prefix.halted or _run(capture.files) != self.run_key
+                    or base is None or base.revision != authority.source_bundle.revision
+                    or view.revision != authority.program.digest):
+                raise PlanRefusal("live_edit_stale", "the checked writer or program changed")
+            node = _select(view, proposal.selection, "edit")
+            if node.edit_origin != proposal.origin:
+                raise PlanRefusal("live_edit_stale", "the checked expression selection changed")
+            candidate, plan = preview_plan(capture, workspace, node, proposal.replacement,
+                                           adapter=coordinator.adapter, interactive=coordinator.context["interactive"])
+            require_reuse(plan)
+            token = "edit-" + wire_digest(
+                self.listener.generation, self.run_key, proposal.nonce, proposal.ticket, proposal.selection,
+                base.revision, candidate.bundle.revision, asdict(node.edit_origin), authority.program.digest,
+                plan.reuse.journal_digest, plan.reuse.journal_bytes, sha256(proposal.replacement).hexdigest(),
+                base.recipe_digest, sha256(plan.reuse.policy).hexdigest(), plan.token)
+            display = _edit_display(node, candidate, plan, coordinator.context["site_classes"])
+            reply = dict(nonce=proposal.nonce, state="preview", token=token, preview=display)
+            if bounded_json(dict(reply, challenge="0" * 32)) is None:
+                raise PlanRefusal("live_edit_preview_too_large", "the checked preview exceeds the live message limit")
+            return _Proof(candidate, plan, token, display)
+
+    def _checked_proof(self, proposal):
+        job, self.job = self.job, None
+        try:
+            proof = job.result()
+            self._verify_boundary(proof)
+            if proposal.proof is not None and proof.token != proposal.proof.token:
+                raise PlanRefusal("live_edit_stale", "the confirmation proof changed")
+        except Exception as exc:
+            self._finish("refused", code=getattr(exc, "code", "live_edit_conflict"),
+                         detail=str(exc)[:4000], identity=(getattr(exc, "identity", None) or "")[:3000],
+                         uses=list(getattr(exc, "uses", ()))[:64])
+            self._deliver_result(proposal)
+            return
+        if not self.pending():
+            return
+        if proposal.proof is not None:
+            self._install(proposal, proof)
+            return
+        proposal.proof = proof
+        proposal.deadline = monotonic() + _CONFIRM_SECONDS
+        proposal.reply = dict(nonce=proposal.nonce, state="preview", token=proof.token, preview=proof.display)
+
+    def _verify_boundary(self, proof):
+        from .live_control import _owns_lock
+
+        coordinator = self.coordinator
+        snapshot = coordinator._snapshot()
+        reuse = proof.plan.reuse
+        if (not _owns_lock(self.listener.files, os.getpid()) or snapshot.terminal is not None
+                or snapshot.tail or snapshot.complete_bytes != reuse.journal_bytes
+                or _digest(snapshot) != reuse.journal_digest or self._blockers(snapshot)):
+            raise PlanRefusal("live_edit_stale", "the writer is outside the checked boundary")
+        _verify_idle(coordinator, snapshot, reuse)
+
+    def _deliver_result(self, proposal):
+        from .live_control import _FRAME_TIMEOUT, monotonic as wire_time
+
+        # Give the attached client one bounded exchange to read a definitive result before a terminal can win.
+        deadline = wire_time() + _FRAME_TIMEOUT
+        while not proposal.peer.disconnected() and wire_time() < deadline and self.coordinator.fatal is None:
+            self.coordinator._pump(proposal.peer.disconnected, limit=max(0, deadline - wire_time()))
+
+    def _install(self, proposal, proof):
+        if self.install is None:
+            self._finish("unavailable", code="live_edit_installation_unavailable")
+            self._deliver_result(proposal)
+            return
+        # The publication path must unwind to the evaluator's checked re-entry.
+        self.install(proof.candidate, proof.plan)
+        raise AssertionError("live edit installation returned to the old evaluator frames")
+
+
+def _verify_idle(coordinator, snapshot, reuse):
+    writer = getattr(coordinator, "live", None)
+    if writer is None and not reuse.open_scopes:
+        return
+    scopes = () if writer is None else tuple(reversed(tuple(writer.scopes)))
+    if (scopes != reuse.open_scopes or writer.closing or writer.channels or writer.controls
+            or writer.routes.operators or writer.routes.uncertain):
+        raise PlanRefusal("live_edit_stale", "the live lead stack or native obligations changed")
+    for index, scope in enumerate(scopes):
+        binding = reuse.bindings[scope]
+        reference = writer.scopes[scope]
+        agent = reference.json_value()["identity"]
+        previous = predecessor_commit(snapshot, agent)
+        actual = LeadBinding(reference, writer.agent_workspaces[agent], scopes[index + 1:],
+                             coordinator.scope_releases[scope], snapshot.live.profiles[agent],
+                             None if previous is None else previous.data["identity"])
+        if binding != actual:
+            raise PlanRefusal("live_edit_stale", "the live lead differs from its replayed binding", scope)
+
+
+def _pending_timing(snapshot):
+    deadlines = snapshot.deadlines
+    return (deadlines.pending or deadlines.reserved.keys() - deadlines.decided.keys()
+            or any(timer.closed is None or timer.active for timer in deadlines.timers.values()))
+
+
+def _pending_interaction(snapshot):
+    live = snapshot.live
+    return (live.turns.keys() - live.outcomes.keys() or live.turns.keys() - live.closes.keys()
+            or any(action.disposition not in {"acknowledged", "rejected", "expired"}
+                   for action in live.actions.values()))
+
+
+def _edit_display(node, candidate, plan, base_sites):
+    reuse = plan.reuse
+    row = node.edit_origin
+    return dict(file=row.file, owner=row.owner, start=row.start, end=row.end,
+                before=node.selected_bytes.decode(), after=candidate.index.slice(candidate.row).decode(),
+                program=candidate.program.digest, revision=candidate.bundle.revision,
+                uses=[asdict(use) for use in candidate.index.uses(candidate.row)],
+                old_uses=[asdict(use) for use in node.checked_uses], retained_uses=list(node.uses),
+                kept=[(entry.data["identity"], entry.data["attempt"]) for entry in plan.kept],
+                next=list(plan.runs_first), future=reuse.future_sites, costs=reuse.costs,
+                new_sites=[(site, kind) for site, kind in reuse.future_sites if base_sites.get(site) != kind],
+                leads=[(scope, reuse.bindings[scope].predecessor, reuse.bindings[scope].profile) for scope in reuse.open_scopes],
+                policy=sha256(reuse.policy).hexdigest())
 
 
 class Trace:

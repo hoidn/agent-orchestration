@@ -2460,3 +2460,33 @@ writer generation. Writer loss or `--no-chat` disables live workflow input.
 After an indeterminate submission, inspect delivery evidence before acting.
 The navigator never retries a submission. Durable host input and approvals
 keep their own authority.
+
+### Holding an editable run for preview
+
+On an active `--editable` run with owner input enabled, enter `expressions`,
+select an authored expression, and enter `edit` to prepare a private draft
+with the configured editor. A private draft allows dispatch to continue.
+For a source-only change, `export` displays the separate diff.
+
+Enter `propose` to request a dispatch hold. One attached owner client can
+hold a proposal. Already-admitted work, including group siblings, retries,
+questions and monitors, continues until the next enclosing admission.
+Use `list` and the usual `answer` command to settle a required question during
+the drain. The writer pauses new lead conversations while the proposal is
+pending. `cancel`, detaching, loss of the owner connection, or expiry
+releases the hold.
+
+At the held boundary the writer rebuilds the checked replacement and proves
+reuse of the retained prefix. The final preview shows the replacement,
+bindings and uses, retained attempts and costs, checked permissions, and the
+next dispatch. Enter `confirm TOKEN` with the token shown in that preview
+within 60 seconds. The writer recomputes the proof and checks the token before
+accepting confirmation. A conflicting or stale proposal releases the hold
+with a diagnostic. The preview phase currently reports installation
+unavailable after successful confirmation and resumes the existing program.
+A source change becomes durable only through the separate installation path.
+
+These controls use the run writer's bounded owner socket. The trusted host
+operator and unrestricted host commands have the same OS-user access
+boundary. Restricted managed roles cannot connect. Owner rights are scoped
+to the active writer and the invocation's input policy.

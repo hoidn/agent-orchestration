@@ -1,20 +1,25 @@
 """Authenticated local ingress for the current evaluated writer."""
 
+from __future__ import annotations
+
 from concurrent.futures import Future
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import stat
 import struct
-from threading import Event, Thread
+from threading import Event, Thread, get_ident
 from time import monotonic
 from uuid import uuid4
 
 from orchestrator.run_lock import run_root_matches_fd
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
+from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
@@ -142,22 +147,84 @@ def _send(connection, data):
     connection.sendall(struct.pack("!I", len(encoded)) + encoded)
 
 
-def _exchange(files, **message):
-    challenge = uuid4().hex
+@contextmanager
+def _connected(files):
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(2)
         connection.connect(_address(files))
         pid = _peer(connection)
         if not _owns_lock(files, pid):
             raise PermissionError("live peer does not own the run")
-        _send(connection, dict(run=_run(files), challenge=challenge, **message))
-        timeout = _FRAME_TIMEOUT
-        if "frontier" not in message:
-            timeout += _QUEUE_TIMEOUT + _COMMAND_TIMEOUT
-        result = _receive(connection, timeout)
-        if type(result) is not dict or result.pop("challenge", None) != challenge or not _owns_lock(files, pid):
-            raise PermissionError("live control authority changed")
-        return result
+        yield connection, pid
+
+
+def _call(connection, files, pid, **message):
+    challenge = uuid4().hex
+    _send(connection, dict(run=_run(files), challenge=challenge, **message))
+    timeout = _FRAME_TIMEOUT
+    if "frontier" not in message:
+        timeout += _QUEUE_TIMEOUT + _COMMAND_TIMEOUT
+    result = _receive(connection, timeout)
+    if type(result) is not dict or result.pop("challenge", None) != challenge or not _owns_lock(files, pid):
+        raise PermissionError("live control authority changed")
+    return result
+
+
+def _exchange(files, **message):
+    with _connected(files) as (connection, pid):
+        return _call(connection, files, pid, **message)
+
+
+def edit_packet(command):
+    """Measure the same owner envelope before committing to a private draft."""
+    return dict(run="0" * 64, challenge="0" * 32, edit=asdict(command))
+
+
+def _valid_edit(command):
+    if (not text(command.generation, 64) or not text(command.nonce, 128)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", command.nonce)
+            or command.request is not None or command.predecessor is not None):
+        return False
+    if command.action == "hold":
+        return text(command.target, 128) and text(command.payload, MAX_BYTES)
+    if command.target != "":
+        return False
+    if command.action == "confirm":
+        return text(command.payload, 69) and bool(re.fullmatch(r"edit-[0-9a-f]{64}", command.payload))
+    return command.action in {"status", "cancel"} and command.payload == ""
+
+
+@contextmanager
+def edit_client(run, generation, nonce):
+    """One attachment holds an edit only while its checked connection stays open."""
+    with closing(WorkspaceFiles(run)) as files, _connected(files) as (connection, pid):
+        def request(action, target="", payload=""):
+            command = Control(generation, nonce, action, target, payload)
+            if not _valid_edit(command):
+                raise ValueError("invalid live edit command")
+            response = _call(connection, files, pid, edit=asdict(command))
+            if response.get("nonce") != nonce or not text(response.get("state"), 32):
+                raise ValueError("invalid live edit response")
+            return response
+
+        yield request
+
+
+@dataclass(frozen=True, slots=True)
+class _EditMessage:
+    command: Control
+    peer: _EditPeer
+    outcome: Future
+
+
+class _EditPeer:
+    def __init__(self, connection):
+        self.closed = Event()
+        self.poll = select.poll()
+        self.poll.register(connection, select.POLLRDHUP | select.POLLHUP | select.POLLERR)
+
+    def disconnected(self):
+        return self.closed.is_set() or bool(self.poll.poll(0))
 
 
 def _valid(command, *, selection=False):
@@ -200,13 +267,19 @@ def submit(run_root: Path, command: Control, *, selection=False, fresh=False) ->
 class Listener:
     """The socket worker handles only bounded I/O. The run writer alone decides."""
 
-    def __init__(self, coordinator):
+    def __init__(self, coordinator, *, editable=False, install_edit=None):
         self.coordinator = coordinator
         self.files = coordinator.authority.run_files
         self.workspace = _digest(os.fspath(coordinator.context["workspace"]))
         self.generation = _digest(uuid4().hex, self.workspace)
         self.decisions = {}
         self.closing = Event()
+        self.edit_socket = None
+        self.edit_thread = None
+        self.hold = None
+        if editable:
+            from .live_edit import Hold
+            self.hold = Hold(self, install=install_edit)
         self.socket = socket.socket(socket.AF_UNIX)
         try:
             if not _owns_lock(self.files, os.getpid()):
@@ -224,23 +297,99 @@ class Listener:
         self.closing.set()
         self.socket.close()
         self.thread.join()
+        if self.edit_socket is not None:
+            try:
+                self.edit_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.edit_thread.join()
+        if self.hold is not None:
+            self.hold.close()
 
     def _serve(self):
         while not self.closing.is_set():
             try:
                 client, _ = self.socket.accept()
-                with client:
-                    _peer(client)
-                    packet = _receive(client)
-                    result = self._request(packet)
-                    _send(client, dict(challenge=packet["challenge"], **result))
+                self._serve_client(client)
             except (OSError, ValueError, TypeError, RecursionError, OverflowError):
                 continue
 
-    def _request(self, packet):
+    def _serve_client(self, client):
+        transferred = False
+        try:
+            _peer(client)
+            packet = _receive(client)
+            if type(packet) is dict and "edit" in packet:
+                transferred = self._open_edit(client, packet)
+            else:
+                result = self._request(packet)
+                _send(client, dict(challenge=packet["challenge"], **result))
+        finally:
+            if not transferred:
+                client.close()
+
+    def _read_edit(self, packet):
+        self._envelope(packet)
+        if set(packet) != {"run", "challenge", "edit"} or type(packet["edit"]) is not dict:
+            raise ValueError("invalid live edit envelope")
+        command = Control(**packet["edit"])
+        if not _valid_edit(command):
+            raise ValueError("invalid live edit command")
+        return command
+
+    def _open_edit(self, client, packet):
+        command = self._read_edit(packet)
+        if self.hold is None or command.action != "hold":
+            result = dict(nonce=command.nonce, state="denied")
+        elif command.generation != self.generation:
+            result = dict(nonce=command.nonce, state="stale")
+        elif self.edit_thread is not None and self.edit_thread.is_alive():
+            result = dict(nonce=command.nonce, state="busy")
+        else:
+            self.edit_socket = client
+            self.edit_thread = Thread(target=self._edit_session, args=(client, packet, command, _EditPeer(client)),
+                                      name="live-edit-owner", daemon=True)
+            self.edit_thread.start()
+            return True
+        _send(client, dict(challenge=packet["challenge"], **result))
+        return False
+
+    def _edit_session(self, client, packet, command, peer):
+        with client:
+            try:
+                while not self.closing.is_set():
+                    message = _EditMessage(command, peer, Future())
+                    result = self._dispatch(message)
+                    if result.get("state") == "confirming":
+                        result = self._confirmation(client, message.outcome)
+                    _send(client, dict(challenge=packet["challenge"], **result))
+                    if result.get("state") not in {"draining", "checking", "preview", "confirming"}:
+                        return
+                    while not self.closing.is_set() and not select.select([client], [], [], .1)[0]:
+                        pass
+                    if self.closing.is_set():
+                        return
+                    packet = _receive(client)
+                    command = self._read_edit(packet)
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                pass
+            finally:
+                peer.closed.set()
+                self.coordinator.queue.put_nowait(("wake", (), None))
+
+    def _confirmation(self, client, outcome):
+        while not outcome.done():
+            if self.closing.is_set() or select.select([client], [], [], .05)[0]:
+                raise ValueError("edit confirmation connection closed")
+        return outcome.result()
+
+    def _envelope(self, packet):
         if (type(packet) is not dict or packet.get("run") != _run(self.files)
                 or not text(packet.get("challenge"), 64)):
             raise ValueError("invalid live control envelope")
+
+    def _request(self, packet):
+        self._envelope(packet)
         if (set(packet) in ({"run", "challenge", "frontier"}, {"run", "challenge", "frontier", "operator"})
                 and type(packet["frontier"]) is int):
             value = packet["frontier"]
@@ -257,6 +406,9 @@ class Listener:
                 raise ValueError("invalid live control")
         else:
             raise ValueError("invalid live control envelope")
+        return self._dispatch(value)
+
+    def _dispatch(self, value):
         done = Future()
         ready = Event()
         done.add_done_callback(lambda _: ready.set())
@@ -269,32 +421,42 @@ class Listener:
     def handle(self, value, deadline, ready):
         if self.closing.is_set() or not _owns_lock(self.files, os.getpid()) or monotonic() >= deadline:
             return {}
+        if get_ident() != self.coordinator.thread:
+            raise PermissionError("live control decision must run on the writer thread")
         operator = None
         if type(value) is tuple:
             value, operator = value
         # Only an admitted command can wait for durable publication beyond the queue deadline.
         if type(value) is not int:
             ready.set()
-        writer = self.coordinator.live
-        snapshot = writer.snapshot()
+        writer = getattr(self.coordinator, "live", None)
+        snapshot = self.coordinator._snapshot() if writer is None else writer.snapshot()
+        if type(value) is _EditMessage:
+            return self.hold.submit(value.command, value.peer, value.outcome, snapshot)
         if type(value) is int:
             if value != snapshot.complete_bytes:
                 return {}
             rights = self._rights(writer, snapshot)
-            if operator in writer.routes.operator_nonces:
+            if writer is not None and operator in writer.routes.operator_nonces:
                 rights["operator"] = writer.routes.operator_nonces[operator][1]
             return rights
+        if writer is None:
+            return asdict(Decision(value.nonce, "denied"))
         return asdict(self._decide(writer, snapshot, value))
 
     def _rights(self, writer, snapshot):
+        rights = dict(generation=self.generation, allowed=[], chat=self.coordinator.context["chat"],
+                      workspace=self.workspace, statuses={})
+        if self.hold is not None:
+            rights["editable"] = True
+        if writer is None:
+            return rights
         projection = _history(writer.coordinator.authority, snapshot, self.generation)
-        statuses = {key: projection.lead_status(writer, row) for key, row in projection.scopes.items()
+        rights["statuses"] = {key: projection.lead_status(writer, row) for key, row in projection.scopes.items()
                     if row["scope"] not in snapshot.live.scope_closes}
-        allowed = []
-        if writer.coordinator.context["chat"]:
-            allowed = [row["key"] for row in projection.rows() if projection.available(writer, row)]
-        return dict(generation=self.generation, allowed=allowed, chat=writer.coordinator.context["chat"],
-                    workspace=self.workspace, statuses=statuses)
+        if rights["chat"]:
+            rights["allowed"] = [row["key"] for row in projection.rows() if projection.available(writer, row)]
+        return rights
 
     def _decide(self, writer, snapshot, command):
         nonce = command.nonce
@@ -418,7 +580,7 @@ class _Targets:
         return "idle" if writer.routes._conversation_ready(self.snapshot, agent, expected) else "unopened"
 
     def _can_converse(self, writer, row):
-        return self.lead_status(writer, row) == "idle"
+        return self.lead_status(writer, row) == "idle" and not writer.edit_frozen
 
     def submit(self, writer, command):
         nonce, target = command.nonce, command.target

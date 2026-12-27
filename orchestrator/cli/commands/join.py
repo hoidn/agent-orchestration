@@ -22,7 +22,7 @@ from uuid import uuid4
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.sites import SEPARATOR
 from orchestrator.providers.observation import terminal_safe_line, terminal_safe_text
-from orchestrator.workflow.evaluated.live_control import Control, submit
+from orchestrator.workflow.evaluated.live_control import Control, edit_client, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
 from orchestrator.workflow.evaluated.live_sessions import (
     SelectionError, _exchange_for, _inspection, _redact_display, _select, checked_fork, native_actions, recent_activity,
@@ -34,6 +34,8 @@ from .human_input import _run_root
 HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
 steer TEXT | answer N CHOICE... | converse TEXT
 expressions lists private selections for an authorized editable run.
+edit prepares a private draft. propose requests a dispatch hold.
+confirm TOKEN accepts the writer's preview. cancel releases the proposal.
 Choose one numbered option per question, or =text for free text. Quote spaces.
 Ctrl-C or Ctrl-D detaches. Native viewing and direct typing are unavailable.
 fork opens a separate, confirmed Pi conversation when the checked head is available."""
@@ -129,6 +131,9 @@ class Navigator:
         self.expressions = False
         self.owner = None
         self.preview = None
+        self.proposal = None
+        self.proposal_display = None
+        self.confirmation = None
 
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
@@ -141,12 +146,13 @@ class Navigator:
             rendered = self._render(capture.files, view, exchange)
         if not force and select.select([self.fd], [], [], 0)[0]:
             return False
+        edit_changed = self._poll_proposal()
         if force or rendered != self.last or self.focus != self.displayed_focus or owner != self.owner:
             _print(f"{self.run.name} · {view.status} · frontier {view.frontier}\n{rendered}")
         elif prior != view.frontier:
             _print(f"{view.status} · frontier {view.frontier}")
         else:
-            return False
+            return edit_changed
         # Output itself can block. A draft queued before the display finished
         # must not inherit its authority. The first view can still serve reads.
         if select.select([self.fd], [], [], 0)[0]:
@@ -352,17 +358,79 @@ class Navigator:
         _print("\n".join(live_edit.preview_lines(node, candidate)))
         self.preview = candidate
 
+    def _propose(self):
+        if self.proposal is not None:
+            raise ValueError("cancel the current proposal first")
+        if self.preview is None or self.preview.source_only or self.focus != self.displayed_focus or not self.owner:
+            raise ValueError("prepare an authorized edit with a changed program first")
+        node = _select(self.view, self.focus, "edit")
+        with _inspection(self.run, self.workspace, edits=True) as (capture, view):
+            live_edit._current(capture, view, self.workspace, node, self.owner)
+        replacement = self.preview.index.slice(self.preview.row).decode()
+        client = edit_client(self.run, self.owner, uuid4().hex)
+        request = client.__enter__()
+        self.proposal = client, request
+        try:
+            self._show_proposal(request("hold", node.key, replacement))
+        except BaseException:
+            self.close()
+            raise
+
+    def _show_proposal(self, reply):
+        lines = live_edit.proposal_lines(reply)
+        if lines == self.proposal_display and (reply["state"] != "preview" or self.confirmation):
+            return False
+        self.proposal_display = lines
+        _print("\n".join(lines))
+        if reply["state"] == "preview":
+            if not select.select([self.fd], [], [], 0)[0]:
+                self.confirmation = reply["token"]
+        elif reply["state"] not in {"draining", "checking", "confirming"}:
+            self.close()
+        return True
+
+    def _poll_proposal(self):
+        if self.proposal is None or select.select([self.fd], [], [], 0)[0]:
+            return False
+        try:
+            return self._show_proposal(self.proposal[1]("status"))
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            self.close()
+            _print("Edit proposal closed · writer connection lost · refresh before proposing again")
+            return True
+
+    def _edit_action(self, action, payload):
+        if action in {"edit", "export"} and not payload:
+            self._edit(action)
+        elif action == "propose" and not payload:
+            self._propose()
+        elif action in {"confirm", "cancel"} and self.proposal is not None:
+            if action == "confirm" and (not self.confirmation or payload != self.confirmation):
+                self.close()
+                raise ValueError("edit proposal closed because the displayed confirmation token did not match")
+            if action == "cancel" and payload:
+                raise ValueError("cancel takes no arguments")
+            self._show_proposal(self.proposal[1](action, payload=payload))
+        else:
+            raise ValueError("there is no attached edit proposal for that action")
+
+    def close(self):
+        proposal, self.proposal = self.proposal, None
+        self.confirmation = self.proposal_display = None
+        if proposal is not None:
+            proposal[0].__exit__(None, None, None)
+
     def dispatch(self, line):
         action, _, payload = line.partition(" ")
         if action == "quit" and not payload:
             return False
         if action == "list" or (action == "expressions" and not payload):
             self._switch_index(action == "expressions")
-        elif action in {"edit", "export"} and not payload:
+        elif action in {"edit", "export", "propose", "confirm", "cancel"}:
             try:
-                self._edit(action)
+                self._edit_action(action, payload)
             except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
-                _print(f"invalid · private preview unavailable · {exc} · refresh")
+                _print(f"invalid · {exc} · refresh")
         elif action == "select":
             self._select(payload.strip())
         elif action in {"steer", "answer", "converse"}:
@@ -464,23 +532,30 @@ def navigate(run, workspace, selection=None, *, finished=None, lead=None, detach
     """Attach to an existing run. An optional executor status belongs to run --join."""
     fd = sys.stdin.fileno()
     navigator = Navigator(run, workspace, selection, fd, lead=lead)
-    with _terminal(fd):
-        if detached is not None and detached.is_set():
-            return 0
-        _print(HELP)
-        navigator.refresh(force=True)
-        while True:
-            print("> ", end="", flush=True)
-            try:
-                line = _line(fd, navigator, finished)
-                if isinstance(line, int):
-                    if navigator.conversation and finished is not None and finished() is not None:
-                        navigator.refresh(force=True)
-                    return line
-                if not navigator.dispatch(line):
-                    return 0
-            except (SelectionError, UnicodeError) as exc:
-                _print(f"invalid · {exc} · refresh")
+    try:
+        with _terminal(fd):
+            return _navigate(navigator, fd, finished, detached)
+    finally:
+        navigator.close()
+
+
+def _navigate(navigator, fd, finished, detached):
+    if detached is not None and detached.is_set():
+        return 0
+    _print(HELP)
+    navigator.refresh(force=True)
+    while True:
+        print("> ", end="", flush=True)
+        try:
+            line = _line(fd, navigator, finished)
+            if isinstance(line, int):
+                if navigator.conversation and finished is not None and finished() is not None:
+                    navigator.refresh(force=True)
+                return line
+            if not navigator.dispatch(line):
+                return 0
+        except (SelectionError, UnicodeError) as exc:
+            _print(f"invalid · {exc} · refresh")
 
 
 def join_command(args: Namespace) -> int:
