@@ -346,6 +346,48 @@ class ProviderRegistry:
         opened = self._open_input.get(name) if open_input else None
         return opened or self._builtin_providers.get(f"{name}_metered") or template
 
+    def final_text_capability_error(
+        self, name: str, mode: str, *, observation: bool = False, missing: str | None = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Return a pre-launch refusal unless this built-in route has checked terminal reply evidence."""
+        if name in self._providers or name not in BUILTIN_OWNERS:
+            adapter = "workflow provider"
+            missing = missing or "verified built-in adapter identity"
+        else:
+            template = self._builtin(name)
+            adapter = template.command[0] if template and template.command else "unknown"
+            if missing is None:
+                if mode == "plain":
+                    selected = self.plain_call(name)
+                    metadata_mode = selected.command_metadata_mode if selected else None
+                    available = selected is not None
+                elif mode in {"fresh_session", "continuation"}:
+                    support = template.session_support if template else None
+                    command = (support.fresh_command if mode == "fresh_session" else support.resume_command) if support else None
+                    metadata_mode = support.metadata_mode if support else None
+                    available = command is not None
+                else:
+                    metadata_mode = None
+                    available = False
+                if not available:
+                    missing = f"a verified {mode} dispatch route"
+                elif adapter != "codex" or metadata_mode != ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value:
+                    missing = "a terminal-bound Codex exec JSONL reply with ordinary prompt data"
+                elif mode not in {"plain", "fresh_session", "continuation"}:
+                    missing = "request-bound terminal evidence for this invocation mode"
+        if observation and missing is None:
+            # Observation consumes the same provider stdout bytes as the authoritative transport accumulator.
+            if adapter != "codex":
+                missing = "terminal evidence on the observed stdout transport"
+        if missing is None:
+            return None
+        observed_mode = f"{mode}+observation" if observation else mode
+        return {
+            "type": "provider_final_text_unsupported",
+            "message": f"provider {name!r} adapter {adapter!r} invocation mode {observed_mode!r} lacks {missing}",
+            "context": {"provider": name, "adapter": adapter, "mode": observed_mode, "missing_capability": missing},
+        }
+
     def interactive_call(self, name: str) -> Optional[tuple]:
         """The interactive launch row of the built-in `name` (`INTERACTIVE_LAUNCH`); None for any other name and
         for a template a workflow registers under a built-in's name, as `plain_call` treats it."""

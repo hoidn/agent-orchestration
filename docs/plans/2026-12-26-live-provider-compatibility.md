@@ -75,3 +75,63 @@ does not establish this persistence property.
 
 These are protocol observations. Admission of a production ORC route still
 requires adapter integration, negative tests and crash recovery.
+
+### Ordinary terminal extraction
+
+At `e6b97f26a`, a fourth Codex turn used ORC’s
+`ProviderExecutor.prepare_invocation` with `require_final_text=True`,
+then `execute` and `verified_final_text`. For this check only, the probe
+removed the built-in sandbox bypass flag, required read-only ephemeral
+execution with tools and user configuration disabled, and requested an
+independent CLI final-message file. Installed Codex 0.180.0 emitted one
+started turn, one completed assistant item with phase `final_answer` and
+one completed turn. The five bytes from ORC, the expected string and
+the CLI file agreed exactly. The run took 2,248 ms. This qualifies the
+terminal event shape for that mode. It does not test native recovery.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 1,471 | 7 | 6,400 | 0 | 0.00021460 |
+| Codex total, four of eight | 4,039 | 48 | 15,892 | 0 | 0.00058682 |
+
+### Restricted checked turns
+
+The installed Codex schema limits `isolatedDynamicTools` to a fresh
+ephemeral thread. The isolated question and persistent receipt checks
+above cannot jointly qualify a persistent restricted agent. A separate
+local check on Linux Landlock ABI 8 let an owner connect to a private
+abstract Unix socket and denied a restricted process and its descendant
+with `EPERM`. The writer still needs an end-to-end check with the same
+restriction in place. See the [kernel interface](https://docs.kernel.org/userspace-api/landlock.html).
+
+The coordinator adds a separate cap of two checked Pi 1.10.0 turns
+through the same OpenAI subscription provider `openai-codex`, with
+`gpt-6-luna` and low effort. Require OAuth readiness without an API key
+and the host’s ChatGPT login. Use a disposable work and session directory,
+the built-in context exclusions, no tools, no MCP servers and no
+extensions. Each attempt counts before launch. Apply the same timeout,
+privacy, cutoff and coordinator-only rules. Check a fresh and a resumed
+turn for a unique checked marker, a settled response matching the native
+successor, no tool activity and metered usage. Keep the profile unavailable
+if the adapter cannot enforce this restriction or recover the same result.
+This check can support a checked answer or a predicate. It cannot establish
+support for steering through an agent tool.
+
+At `33ec0c862` both Pi turns passed. Before each launch, ChatGPT login
+was present and `pi auth check --provider openai-codex --no-refresh --json`
+reported ready with OAuth. ORC prepared a native session and a continuation
+using its built-in Pi adapter. The probe added `--no-tools --no-mcp
+--no-themes --offline` to the built-in exclusions and set a private
+`PI_CODING_AGENT_SESSION_DIR`. Each turn produced one settled assistant
+message, no tool event and the expected JSON Boolean (`false`, then
+`true`). The store’s `completed_turn` accepted the correct marker only
+at the immediate closed successor of the recorded predecessor. The
+persisted text and the transport result agreed. Verify the profile and
+the actual writer socket together before enabling these actions.
+No instruction or steering tool was exercised through Pi.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pi fresh | 496 | 5 | 0 | 0 | 0.00005210 |
+| Pi resumed | 550 | 5 | 0 | 0 | 0.00005750 |
+| Pi total, two of two | 1,046 | 10 | 0 | 0 | 0.00010960 |

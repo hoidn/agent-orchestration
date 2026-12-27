@@ -121,6 +121,17 @@ class SessionTransportAccumulator(Protocol):
     ) -> tuple[Mapping[str, Any] | None, Mapping[str, Any] | None]: ...
 
 
+def terminal_assistant_text(
+    accumulator: SessionTransportAccumulator | None,
+    metadata: Mapping[str, Any] | None,
+) -> str | None:
+    """Return decoded text attached to the transport's validated terminal response, if present."""
+    if accumulator is None or metadata is None or not hasattr(type(accumulator), "final_text"):
+        return None
+    text = getattr(accumulator, "final_text", None)
+    return text if isinstance(text, str) else None
+
+
 def __getattr__(name: str):
     if name in {"CodexExecJsonlAccumulator", "decode_codex_portable_context_v1",
                 "extract_codex_assistant_text", "_TOOL_ITEM_LABELS"}:
@@ -181,6 +192,7 @@ __all__ = [
     "SessionTransportAccumulator",
     "create_session_transport_accumulator",
     "supports_resume_boundary_observation",
+    "terminal_assistant_text",
     "tool_call_summary",
     "tool_started_notice",
     "transport_error_fails_call",

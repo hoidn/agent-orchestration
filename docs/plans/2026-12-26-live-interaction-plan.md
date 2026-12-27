@@ -63,6 +63,15 @@ Python coverage passed 257 tests. Both generated comparisons with
 shadowing cases. Independent re-review cleared all four findings. The run
 scenario reached the version 1 assumption in `observer.require_enabled`,
 addressed by Task 3. Compilation alone grants no launch capability.
+The compiler CI comparison against the same base had no deltas. On the
+combined compiler and occurrence reader at `130b2ecad`, the broad sample
+(seed 298254) passed 3,032 tests with 78 skipped.
+
+**Editor consistency follow-up** — Check branch definitions from the pure
+join, including shadowing and sibling isolation, against the existing
+language server. Keep syntax and form help aligned with checked admission.
+Use the navigation and form registry tests and regenerate only affected
+editor assets.
 
 ### Task 2. Bind interaction evidence to open attempts
 

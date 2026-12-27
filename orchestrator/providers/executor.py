@@ -57,6 +57,7 @@ from .session_transport import (
     SessionIdentitySnapshot,
     SessionTransportAccumulator,
     create_session_transport_accumulator,
+    terminal_assistant_text,
     transport_error_fails_call,
 )
 from ..security.secrets import SecretsManager
@@ -302,6 +303,7 @@ class ProviderExecutionResult:
     normalized_stdout: Optional[bytes] = None
     provider_session: Optional[Dict[str, Any]] = None
     classification: Optional[ProviderExecutionClassification] = None
+    final_text: Optional[str] = None
 
     @property
     def is_promotable(self) -> bool:
@@ -309,6 +311,19 @@ class ProviderExecutionResult:
         if self.classification is None:
             return self.exit_code == 0 and self.error is None
         return self.classification == "normal"
+
+
+def verified_final_text(execution: ProviderExecutionResult) -> str:
+    """Return the exact terminal assistant payload from a successful, verified provider execution."""
+    if (
+        not isinstance(execution, ProviderExecutionResult)
+        or execution.exit_code != 0
+        or execution.error is not None
+        or not execution.is_promotable
+        or not isinstance(execution.final_text, str)
+    ):
+        raise ValueError("provider execution has no verified successful final text")
+    return execution.final_text
 
 
 class ProviderExecutor:
@@ -431,6 +446,35 @@ class ProviderExecutor:
         except Exception:
             pass
 
+    def _final_text_capability_error(
+        self,
+        provider_name: str,
+        *,
+        required: bool,
+        session_request: Optional[ProviderSessionRequest],
+        fork_session: Optional[str],
+        open_input: Optional[OpenInput],
+        on_progress: Optional[Callable[[str, str], None]],
+        slash_command: Optional[str],
+    ) -> Optional[Dict[str, Any]]:
+        if not required or not self.registry.exists(provider_name):
+            return None
+        if open_input is not None:
+            mode = "open_input"
+        elif fork_session is not None:
+            mode = "fork"
+        elif session_request is None:
+            mode = "plain"
+        elif session_request.mode == ProviderSessionMode.RESUME:
+            mode = "continuation"
+        else:
+            mode = "fresh_session"
+        missing = ("ordinary prompt data; explicit provider slash dispatch was requested"
+                   if slash_command is not None else None)
+        return self.registry.final_text_capability_error(
+            provider_name, mode, observation=on_progress is not None, missing=missing,
+        )
+
     def prepare_invocation(
         self,
         provider_name: str,
@@ -449,6 +493,7 @@ class ProviderExecutor:
         on_progress: Optional[Callable[[str, str], None]] = None,
         reviewer: bool = False,
         slash_command: Optional[str] = None,
+        require_final_text: bool = False,
     ) -> Tuple[Optional[ProviderInvocation], Optional[Dict[str, Any]]]:
         """
         Prepare a provider invocation.
@@ -472,10 +517,18 @@ class ProviderExecutor:
             reviewer: Checked observer turn using trusted native read-only tools and final-answer result
             on_progress: Scoped public progress/tool-name sink; the coordinator stamps event identities
             slash_command: Checked native command at the start of a canonical prompt
+            require_final_text: Require one verified terminal assistant reply from this invocation
 
         Returns:
             Tuple of (invocation, error_dict) - error_dict is None if successful
         """
+        capability_error = self._final_text_capability_error(
+            provider_name, required=require_final_text, session_request=session_request, fork_session=fork_session,
+            open_input=open_input, on_progress=on_progress, slash_command=slash_command,
+        )
+        if capability_error is not None:
+            return None, capability_error
+
         try:
             slash_adapter, slash_argument = self._resolve_slash_call(
                 provider_name, slash_command, prompt_content, reviewer,
@@ -787,6 +840,7 @@ class ProviderExecutor:
                 open_input=open_input,
                 on_progress=on_progress,
                 slash_command=slash_command,
+                require_final_text=require_final_text,
             )
         except (TypeError, ValueError) as exc:
             self._remove_prepared_omp_roots(empty_cwd, attempt_authority)
@@ -3362,6 +3416,7 @@ class ProviderExecutor:
         normalized_stdout = b""
         provider_session: Dict[str, Any] | None = None
         error = None
+        final_text: str | None = None
         if accumulator is None:
             accumulator = create_session_transport_accumulator(
                 invocation.metadata_mode,
@@ -3394,12 +3449,26 @@ class ProviderExecutor:
             error = dict(parse_error) if parse_error is not None else None
             if error is None and provider_session is not None:
                 normalized_stdout, error = self._normalize_session_stdout(invocation, accumulator, provider_session)
+                if error is None and invocation.require_final_text:
+                    final_text = terminal_assistant_text(accumulator, provider_session)
 
         if invocation.slash_command is not None:
             error = self._settle_slash_text(invocation.slash_command, accumulator, provider_session,
                                             error=error, exit_code=exit_code)
-        elif error is not None and not transport_error_fails_call(invocation.metadata_mode, invocation.session_request):
+        elif error is not None and not invocation.require_final_text and not transport_error_fails_call(
+            invocation.metadata_mode, invocation.session_request
+        ):
             error = None  # a plain metered call: usage reads `unknown`, the result file decides
+        if invocation.require_final_text and error is None and final_text is None:
+            mode = ("continuation" if invocation.command_variant == "resume_command" else
+                    "fresh_session" if invocation.command_variant == "fresh_command" else "plain")
+            adapter = invocation.command[0] if invocation.command else "unknown"
+            missing = "one successful terminal assistant reply for the dispatched request"
+            error = {
+                "type": "provider_final_text_missing",
+                "message": f"provider adapter {adapter!r} invocation mode {mode!r} lacks {missing}",
+                "context": {"adapter": adapter, "mode": mode, "missing_capability": missing},
+            }
         if error is not None and exit_code == 0:
             exit_code = 2
 
@@ -3412,6 +3481,7 @@ class ProviderExecutor:
             normalized_stdout=normalized_stdout,
             provider_session=provider_session,
             error=error,
+            final_text=final_text if exit_code == 0 and error is None else None,
         )
 
     def _normalize_session_stdout(

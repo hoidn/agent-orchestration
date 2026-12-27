@@ -105,15 +105,14 @@ dashboard read evaluated runs only and refuse historical ones. See
   - Acceptance Tests: `acceptance/index.md`
 
 - Out of scope
-  - General authored concurrency/parallel blocks, while loops, unrestricted
-    complex expressions, and event-driven triggers (beyond polling via
-    `wait_for`). The historical bounded concurrency exceptions were v2.16
+  - Unbounded concurrency, while loops, unrestricted complex expressions
+    and arbitrary event triggers. Historical bounded forms include v2.16
     `with-live-providers` (exactly one worker and one supervisor), v2.17
     `with-live-provider-peers` (one static group of two through eight
     members), and v2.25 `trial` (a static bounded set of E1 child-run cells);
     each lowered to one atomic executable node and is retired with executable
-    entries through 2.34. The bounded target-2.37 parallel map is the current
-    exception; see [versioning](versioning.md#version-gating-summary).
+    entries through 2.34. Use the [capability matrix](../docs/capability_status_matrix.md)
+    to select a supported concurrency form.
 
 - Quick links
   - Path safety: `security.md#security-and-path-safety-normative`
@@ -144,18 +143,20 @@ are separate version tracks. Unknown fields and unsupported targets reject;
 gates without restoring retired execution or source compatibility.
 
 Commands and supported provider calls compose through typed values, calls,
-conditionals and bounded loops. Parallel mapping is a bounded target-2.37
-extension with separate qualification gates. Historical supervision, peer-group
-and trial nodes do not supply current concurrency. Public confined providers
-remain closed; bounded Agent Sessions and command-only confined children have
-their own [capability limits](../docs/capability_status_matrix.md).
+conditionals and bounded loops. The bounded parallel map,
+[observation](dsl.md#one-call-observation-target-240) and
+[named groups](dsl.md#scoped-leads-and-named-concurrent-work-target-240) have separate
+contracts. Check [implementation status](../docs/capability_status_matrix.md)
+for launch support and provider requirements. The
+[occurrence reader](observability.md#evaluated-occurrence-history) can
+inspect earlier attempts independently of live controls.
+
+Public confined providers remain closed. Bounded Agent Sessions and
+command-only confined children have their own capability limits.
 
 ## Out of Scope
 
-- General concurrency and parallel blocks; the bounded target-2.37 parallel
-  map is the only current exception (the v2.16 supervision, v2.17 peer-group
-  and v2.25 `trial` nodes are retired with executable entries through 2.34)
+- Unbounded concurrency and arbitrary background tasks
 - While loops
-- Parallel execution blocks
 - Complex expression evaluation
 - Event-driven triggers
