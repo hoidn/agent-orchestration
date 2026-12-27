@@ -51,18 +51,28 @@ def run_dir(root):
 
 
 @contextmanager
-def joined(root, run, selection=None, *, pause_refresh=False, pause_output=False):
+def joined(root, run, selection=None, *, pause_refresh=False, pause_output=False, drop_response=False):
     args = ["join", run.name, "--state-dir", str(run.parent)]
     if selection is not None:
         args.extend(["--select", selection])
     argv = command(root, *args)
-    if pause_refresh or pause_output:
+    if pause_refresh or pause_output or drop_response:
         # Pause the actual CLI at the requested capture or output boundary.
         argv = [sys.executable, "-c", """
 from pathlib import Path
 from tests.test_live_cli import wait
 from orchestrator.cli.commands import join
 from orchestrator.cli.main import entry
+from orchestrator.workflow.evaluated import live_control
+
+exchange = live_control._exchange
+def checked_exchange(files, **message):
+    if message.get("command", {}).get("request") == Path("drop-response").read_text():
+        Path("stale-sent").touch()
+        raise ValueError("incomplete live control frame")
+    return exchange(files, **message)
+if Path("drop-response").exists():
+    live_control._exchange = checked_exchange
 
 inspect = join._inspection
 def paused(*args, **kwargs):
@@ -840,7 +850,8 @@ Routes._offer_operator = expire
             (tmp_path / "release").touch()
 
 
-def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("drop_response", [False, True])
+def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch, drop_response):
     body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"
     setup(tmp_path, monkeypatch, body, terminal={"variant": "Pass"}, count=0, wait_for="pass")
     worker(tmp_path, requests=["ask"])
@@ -850,7 +861,9 @@ def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch):
         live = poll(tmp_path, run, lambda state: state["generation"] and state["requests"][0]["actions"])
         old, = live["requests"]
         turn, = live["turns"]
-        with joined(tmp_path, run, turn["selection"]) as operator:
+        if drop_response:
+            (tmp_path / "drop-response").write_text(old["key"])
+        with joined(tmp_path, run, turn["selection"], drop_response=drop_response) as operator:
             operator.wait_for(b"answer 1 CHOICE")
             operator.write(b"answer 1 2")
             operator.wait_for(b"answer 1 2")
@@ -859,6 +872,7 @@ def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch):
             assert next_live["requests"][0]["key"] != old["key"]
             operator.write(b"\n")
             operator.wait_for(b"stale", timeout=7)
+            assert not (tmp_path / "stale-sent").exists()
             assert not any(row["record"] == "live_proposed" and row["scope"] is None for row in rows(run))
             operator.wait_for(b"generation 1")
             number = re.findall(rb"Request (\d+) .*?generation 1", operator.output)[-1]
