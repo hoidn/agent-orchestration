@@ -1492,7 +1492,7 @@ def _elaborate_symbol(
 
 def _expression_form_spec(datum, head, available_names, procedure_names, session_state):
     name = head.resolved_name
-    spec = get_form_spec(name, target_dsl_version=session_state.target_dsl_version)
+    spec = get_form_spec(name)
     if name in {"parallel", "with-observer", "watch"}:
         if name in available_names | procedure_names | session_state.function_names:
             return None
