@@ -89,6 +89,7 @@ class Trace:
         self.boundary_route = None
         self.current = None
         self.attempts = {}
+        self.failures = {}
         for entry in snapshot.entries:
             if entry.data["record"] == "started":
                 self.attempts.setdefault(entry.data["identity"], []).append(entry.data["attempt"])
@@ -122,6 +123,25 @@ class Trace:
             self.record("retry", identity, strip_node_provenance(reached.node), reached.operands)
         if managed != ((identity, reached.commit.data["attempt"]) in self.snapshot.live.turns):
             self.refuse(identity, "managed admission differs from the recorded attempt")
+
+    def failed(self, key, reached, start, outcome):
+        if outcome.data["record"] != "failed" or key in self.snapshot.live.bindings:
+            self.refuse(key[0], "managed failure lacks a non-dispatched outcome")
+        self.failures[key] = reached, start, outcome
+        self.record("failed", key[0], key[1], strip_node_provenance(reached.node), reached.operands,
+                    reached.lead_route, reached.releases, reached.launch_workspace)
+
+    def check_failure_receipts(self, authority):
+        from .agent_guards import _receipt, _receipt_disagreement
+
+        for key, (_, start, outcome) in self.failures.items():
+            row = self.snapshot.live.turns[key].data
+            receipt = _receipt(authority.run_files, start.data)
+            if (receipt is None or receipt.completion != "not_dispatched"
+                    or (receipt.run_id, receipt.agent, receipt.predecessor) != (
+                        row["run"], row["agent"], row["predecessor"])
+                    or _receipt_disagreement(authority.run_files, start.data, outcome.data, receipt)):
+                self.refuse(key[0], "managed failure lacks an exact non-dispatch receipt")
 
     def check_profile(self, node, resolved, key):
         reservation = self.snapshot.live.turns.get(key)
@@ -202,18 +222,23 @@ class Trace:
         self._check_open(prefix)
 
     def _check_turns(self, prefix):
-        effects = {item.identity: item for item in prefix.commits}
+        effects = {(item.identity, attempt): item for item in prefix.commits
+                   for attempt in self._reached_attempts(item)}
+        effects.update((key, failed[0]) for key, failed in self.failures.items())
         for key, reservation in self.snapshot.live.turns.items():
             row = reservation.data
-            if key[0] not in effects:
-                self.refuse(key[0], "managed attempt has no retained effect")
-            reached = effects[key[0]]
+            reached = effects.get(key)
+            if reached is None or key[1] not in self.attempts.get(key[0], ()):
+                self.refuse(key[0], "managed attempt has no exact reached start or outcome")
             if row["anchor"] is None:
-                if key[0] not in self.attempts or key[1] not in self.attempts[key[0]]:
-                    self.refuse(key[0], "managed attempt is missing its start")
                 self._check_route(reached.lead_route, key, row["agent"])
             else:
                 self._check_service_route(key, row)
+
+    def _reached_attempts(self, reached):
+        if reached.node.get("service"):
+            return (reached.commit.data["attempt"],)
+        return self.attempts[reached.identity]
 
     def _check_service_route(self, key, row):
         anchor = row["anchor"]
@@ -268,6 +293,7 @@ def prove_reuse(authority, snapshot, planning, after, prefix, trace, costs):
     original = Trace(authority, snapshot)
     discover_prefix(authority, snapshot, trace=original)
     compare_traces(original, trace)
+    trace.check_failure_receipts(authority)
     for scope, binding in trace.bindings.items():
         agent = resolve_agent_reference(after, binding.reference.json_value(), run_id=authority.header["run_id"])
         node = trace.sites[checked_site(scope)]

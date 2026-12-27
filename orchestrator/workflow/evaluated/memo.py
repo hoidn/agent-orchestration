@@ -61,7 +61,9 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
     path = Path(path)
     raw = _read_bytes(path, run_files)
     records = rebased_records(raw, _unscanned(raw))
-    earlier = _lineage_tables(path.parent, records, site_classes, run_files) if records else ()
+    earlier = ()
+    if records:
+        *earlier, site_classes = _lineage_tables(path.parent, records, site_classes, run_files)
     if authority is None and any(
             getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites or table.authority.timers)
             for table in (site_classes, *earlier)):
@@ -110,7 +112,7 @@ def _site_table(root: Path, digest: str, load) -> dict[str, str]:
 
 
 def _lineage_tables(root: Path, records, site_classes, run_files) -> tuple[dict[str, str], ...]:
-    """The earlier programs' tables; the last record must name the caller's program (compared by table)."""
+    """Verified lineage tables through the current program, checked against the caller's mapping."""
     from .authority import PROGRAM_FILENAME, _read_file, load_run_header, verified_program
 
     header_digest = load_run_header(root, run_files=run_files)["program_digest"]
@@ -119,10 +121,10 @@ def _lineage_tables(root: Path, records, site_classes, run_files) -> tuple[dict[
     first = lambda: verified_program(read, header_digest, PROGRAM_FILENAME)  # noqa: E731
     tables = [_site_table(root, digests[0], first),
               *(_site_table(root, digest, lambda d=digest: verified_program(read, d)) for digest in digests[1:])]
-    if (tables[-1] != dict(site_classes)
-            or getattr(tables[-1], "authority", None) != getattr(site_classes, "authority", None)):
+    supplied = getattr(site_classes, "authority", None)
+    if tables[-1] != dict(site_classes) or supplied is not None and tables[-1].authority != supplied:
         raise _inconsistent("journal's rebased records do not end at the caller's program")
-    return tuple(tables[:-1])
+    return tuple(tables)
 
 
 def remember_tables(authority) -> None:
