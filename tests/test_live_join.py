@@ -247,10 +247,11 @@ def test_joined_propagates_failure(tmp_path, monkeypatch):
     assert project(run_dir(tmp_path)).status == "failed"
 
 
-def test_joined_auto_follow(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failed", [False, True])
+def test_joined_auto_follow(tmp_path, monkeypatch, failed):
     body = f'''(let* ((lead {LEAD})) (with-lead lead
         (let* ((work {WORK}) (initial (lead (draft-work :brief work)))) initial)))'''
-    setup(tmp_path, monkeypatch, body, wait_for="release-lead")
+    setup(tmp_path, monkeypatch, body, wait_for="release-lead", terminal={"bad": "value"} if failed else "result")
     worker(tmp_path, pause=True)
     with launching(tmp_path, *ARGS) as operator:
         try:
@@ -260,22 +261,45 @@ def test_joined_auto_follow(tmp_path, monkeypatch):
             wait((tmp_path / "pi-ready").is_file)
             operator.wait_for(b"Agent ")
             assert len(captures(tmp_path)) == 1
+            run = run_dir(tmp_path)
+            lead, = [n for n in project(run).nodes if n.kind == "lead"]
+            turn, = [n for n in project(run).nodes if n.effect_class == "agent_turn"]
+            assert turn.agent_key == lead.agent_key and turn.agent == lead.agent
             (tmp_path / "release-lead").touch()
-            assert operator.finish() == 0
+            assert operator.finish() == int(failed)
+            finished_turn = resolve(run, turn.key, "inspect")
+            assert finished_turn.agent_key == lead.agent_key
+            assert finished_turn.outcome == ("failed" if failed else "completed")
         finally:
             (tmp_path / "release").touch()
             (tmp_path / "release-lead").touch()
 
 
-def test_joined_does_not_follow_a_responder_turn(tmp_path, monkeypatch):
-    body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"
+@pytest.mark.parametrize("native", [False, True])
+def test_joined_does_not_follow_a_responder_turn(tmp_path, monkeypatch, native):
+    work = DIRECT
+    if native:
+        work = '''(parallel ((work (let* ((target (agent worker :model "gpt-6-luna" :effort "low")))
+                    (expose (target (draft-work :brief brief)))))) work)'''
+    body = f"(let* ((lead {LEAD})) (with-lead lead {work}))"
     setup(tmp_path, monkeypatch, body, wait_for="release-lead")
     worker(tmp_path, requests=["ask"])
     with launching(tmp_path, *ARGS) as operator:
         try:
             wait((tmp_path / "pi-ready").is_file)
             operator.wait_for(b"busy")
+            run = run_dir(tmp_path)
+            view = project(run)
+            lead, = [n for n in view.nodes if n.kind == "lead"]
+            operator.write(b"refresh\n")
+            wait(lambda: operator.output.count(lead.key.encode()) >= 2)
             assert b"Agent " not in operator.output
+            assert b" source " in operator.output.rsplit(lead.key.encode(), 1)[-1]
+            if native:
+                turn, = [n for n in view.nodes if n.effect_class == "agent_turn" and " / body / " in n.identity]
+                allocation, = [n for n in view.nodes if n.effect_class == "agent" and n.key != lead.agent_key]
+                assert turn.agent_key == allocation.key and turn.agent == allocation.identity
+                assert turn.agent_key != lead.agent_key
             (tmp_path / "release-lead").touch()
             assert operator.finish() == 0
             assert len(captures(tmp_path)) == 1

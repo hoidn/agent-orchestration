@@ -147,13 +147,12 @@ class Navigator:
 
     def _follow(self, view):
         lead = next((n for n in view.nodes if n.kind == "lead" and n.identity == self.lead), None)
-        if lead is None:
+        if lead is None or lead.agent_key is None:
             return
         # A responder or operator can also make a lead busy. Only program
         # turns run in the scope body, outside these service sites.
         prefix = f"{lead.identity}{SEPARATOR}body{SEPARATOR}"
-        if any(n.effect_class == "agent_turn" and n.identity.startswith(prefix)
-               and (n.agent_key == lead.agent_key or (n.status == "running" and lead.status == "busy"))
+        if any(n.effect_class == "agent_turn" and n.identity.startswith(prefix) and n.agent_key == lead.agent_key
                for n in view.nodes):
             self.focus = lead.key
             self.lead = None

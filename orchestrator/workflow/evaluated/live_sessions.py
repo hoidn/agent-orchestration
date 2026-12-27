@@ -270,7 +270,11 @@ class _History:
         self.current: dict[str, _Attempt] = {}
         self.sessions: dict[str, tuple[str, list[str]]] = {}
 
-    def start(self, node: Node):
+    def start(self, node: Node, reservation: JournalEntry | None):
+        # The reducer verifies the reservation against this start and allocation.
+        if reservation is not None and reservation.data["agent"] is not None:
+            allocation = self.current[reservation.data["agent"]].node
+            node = replace(node, agent=allocation.identity, agent_key=allocation.key)
         if (previous := self.current.get(node.identity)) is not None:
             previous.node = replace(previous.node, status="superseded", write_exclusion="attempt was superseded")
         attempt = _Attempt(node)
@@ -349,7 +353,8 @@ def _project_history(authority, snapshot, workspace, *, active, status) -> Proje
             program = authority.program_at(entry.offset)
             revision = by_revision[program.digest, revision_offset]
             if kind == "started":
-                history.start(revision.start(entry))
+                reservation = snapshot.live.turns.get((entry.data["identity"], entry.data["attempt"]))
+                history.start(revision.start(entry), reservation)
             else:
                 leads.append(revision.lead(entry, snapshot, history))
         else:
