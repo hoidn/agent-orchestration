@@ -281,6 +281,32 @@ to tests. The full `python -m scripts.ci.checks commit` rerun on
 tests and 1,725 changed-module tests. Recheck the full suite with the
 public CLI in place.
 
+### Task 5b. Resume an incomplete lead body
+
+**Files** — `E/parallel.py`, `E/live_interaction.py`,
+`tests/test_live_recovery.py` and `specs/state.md`. Preserve the
+checked replay and terminal rules.
+
+- [ ] Fail the second call under one lead after a proven pre-turn stop.
+  Resume from the same journal with working input. The first turn must
+  stay committed, the second must run once at its next ordinal and a
+  second replay must dispatch nothing. Include a nested scope or a
+  scope inside a concurrent group and one already committed sibling.
+- [ ] Keep the durable scope incomplete on a failed body. Always unwind
+  invocation-local handles and queued work, respecting the existing
+  service drain. Append one close only after the body finishes. Never
+  grant a new authority through an earlier closed scope. An ambiguous
+  prior send must still block continuation.
+- [ ] Collect and run the updated recovery module with the scheduler,
+  Pi, routing and live reducer cases. Check the scope records against
+  the replayed prefix and commit the fix.
+
+The coordinator reproduced the defect before public CLI admission.
+A Pi retry that stayed under the same lead failed with `memo_inconsistent`
+before dispatch because the failed body had already emitted a durable
+close. A turn after scope exit did not expose that error. Check both
+cases before declaring recovery complete.
+
 ### Task 6. Prove three Codex capabilities separately
 
 **Files** — Create `P/bundled/live_codex.py`, `tests/fixtures/providers/fake_live_codex.py`, `tests/test_live_codex.py`. Modify `P/{types,executor,adapters,usage}.py`, `P/bundled/{adapter,usage}.py`, `E/{providers,agent_turns}.py` and `specs/providers.md`.
