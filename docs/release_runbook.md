@@ -36,13 +36,21 @@ Python installation matching the CI matrix. Put `nvim` on `PATH` for the
 headless editor tests. CI installs the checksum-verified Neovim 0.12.7 release.
 Run from the repository root. Keep the resolved controller interpreter and its
 installation outside `/tmp`, `/var/tmp` and `/dev/shm` because the Linux compare
-harness masks those paths. The packaging test creates a child environment that
-inherits the base interpreter's packages, so install the LSP extra in that
-disposable interpreter. Keep real-provider tests disabled.
+harness masks those paths. The [sandbox](../experiments/compare/sandbox.py)
+mounts the interpreter's own `bin` and `lib`. Use a self-contained Python
+prefix so that both are available to child processes. The packaging test
+also inherits the base interpreter's packages, including the LSP extra.
+Use a build with `signal.pidfd_send_signal` so the
+[process guard](../experiments/seed_set/reaper.py) can enforce timeouts.
+Keep real-provider tests disabled. Upgrade the build tools in this
+disposable installation so old preinstalled versions do not select a
+different source archive name.
 
 ```sh
 unset ORC_TEST_ALLOW_REAL_PROVIDERS ORCHESTRATE_E2E
-python -m pip install -e '.[dev,lsp]' -r scripts/ci/requirements.txt
+export PYTHONNOUSERSITE=1
+python -c 'from signal import pidfd_send_signal'
+python -m pip install --upgrade -e '.[dev,lsp]' -r scripts/ci/requirements.txt
 evidence=$(mktemp -d)
 base=$(git merge-base HEAD origin/main)
 python -m scripts.ci.checks commit --base "$base" --output "$evidence"
