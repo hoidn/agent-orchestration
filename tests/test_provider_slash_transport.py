@@ -162,6 +162,12 @@ def claude_assistant(text):
     return {"type": "assistant", "session_id": "s", "message": {"content": [{"type": "text", "text": text}]}}
 
 
+CODEX_TOOL_EVENTS = [
+    {"type": "item.started", "item": {"type": "command_execution", "id": "tool-1", "command": "git status"}},
+    {"type": "item.completed", "item": {"type": "command_execution", "id": "tool-1", "exit_code": 0}},
+]
+
+
 @pytest.mark.parametrize(("provider", "rows", "expected", "exit_code"), [
     ("codex", [{"type": "thread.started", "thread_id": "s"}, {"type": "turn.started"}, assistant("preliminary"),
                {"type": "assistant.delta", "delta": "partial"},
@@ -185,6 +191,18 @@ def claude_assistant(text):
                {"type": "response.completed"}], "reply", 0),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("still preliminary", phase="commentary"),
                {"type": "turn.completed"}], None, 0),
+    pytest.param("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("early"),
+                          *CODEX_TOOL_EVENTS, {"type": "turn.completed"}], None, 0,
+                 id="codex-tool-invalidates-earlier-message"),
+    pytest.param("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("early"),
+                          {"type": "assistant.delta", "delta": "unfinished"}, {"type": "turn.completed"}], None, 0,
+                 id="codex-assistant-delta-invalidates-earlier-message"),
+    pytest.param("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("early"),
+                          {"type": "item.started", "item": {"type": "agent_message", "id": "pending"}},
+                          {"type": "turn.completed"}], None, 0, id="codex-open-message-invalidates-earlier-message"),
+    pytest.param("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("early"),
+                          *CODEX_TOOL_EVENTS, assistant("final"), {"type": "turn.completed"}], "final", 0,
+                 id="codex-completed-message-after-tool-is-final"),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("earlier interim"),
                assistant("latest interim", phase="commentary"), {"type": "turn.completed"}], None, 0),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("never final"),
