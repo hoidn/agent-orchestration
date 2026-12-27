@@ -139,14 +139,20 @@ def _valid(command, *, selection=False):
     return command.action == "converse" and (selection or text(command.predecessor, 128))
 
 
-def submit(run_root: Path, command: Control, *, selection=False) -> Decision:
+def submit(run_root: Path, command: Control, *, selection=False, fresh=False) -> Decision:
     """One owner submission. An indeterminate connection outcome never triggers a retry."""
     if type(command) is not Control or not _valid(command, selection=selection):
         raise ValueError("invalid live control")
-    with _inspection(run_root, None) as (files, projection):
+    with _inspection(run_root, None) as (capture, projection):
         if projection.status not in {"running", "settling"}:
             return Decision(command.nonce, "stale")
-        response = _exchange(files, **{"selection" if selection else "command": asdict(command)})
+        # Only a fresh nonce can skip the writer's replay check. Reconstruct the
+        # original generation's keys from this prefix, without querying new rights.
+        if fresh and command.request is not None:
+            targets = _Targets(capture.snapshot, projection, command.generation)
+            if command.request not in targets.requests:
+                return Decision(command.nonce, "stale")
+        response = _exchange(capture.files, **{"selection" if selection else "command": asdict(command)})
     if set(response) != {"nonce", "disposition"} or response["nonce"] != command.nonce:
         raise ValueError("invalid live control response")
     return Decision(**response)
