@@ -99,7 +99,7 @@ assert original.program.digest == indexed.program.digest
 
 **Interfaces** — Add `splice(bundle: SourceBundle, node: Node, replacement: bytes) -> SourceBundle` in `live_source.py`. Use L2's `resolve(run: Path, selection: str, action: str) -> Node`.
 
-- [ ] In `test_imported_literal` select the second identical string after Unicode and mixed CRLF/CR in an imported helper. Repeat with a compound expression and an inline template.
+- [x] In `test_imported_literal` select the second identical string after Unicode and mixed CRLF/CR in an imported helper. Repeat with a compound expression and an inline template.
 
 ```python
 assert raw[first.start:first.end] == raw[node.start:node.end]
@@ -107,11 +107,13 @@ assert first.end <= node.start
 assert changed == raw[:node.start] + replacement_expression + raw[node.end:]
 ```
 
-- [ ] Run `pytest -q tests/test_live_source.py -k imported_literal`. Expect no splice.
-- [ ] Resolve selections through the Task 2 index so `project(run: Path) -> Projection` shows all checked uses of the selected occurrence.
-- [ ] Recheck source revision, file digest, path and selected bytes. Require one `read_sexpr_text` item, splice its span only and reparse to verify siblings. Test token absorption, stale selections, a new out-of-scope name and ambiguous origins.
-- [ ] Require `pytest -q tests/test_live_source.py tests/test_workflow_lisp_{reader,source_sites}.py` to pass.
-- [ ] Commit `feat: resolve authored expressions to exact source bytes`.
+- [x] Run `pytest -q tests/test_live_source.py -k imported_literal`. Expect no splice.
+- [x] Resolve selections through the Task 2 index so `project(run: Path) -> Projection` shows all checked uses of the selected occurrence.
+- [x] Recheck source revision, file digest, path and selected bytes. Require one `read_sexpr_text` item, splice its span only and reparse to verify siblings. Test token absorption, stale selections, a new out-of-scope name and ambiguous origins.
+- [x] Require `pytest -q tests/test_live_source.py tests/test_workflow_lisp_{reader,source_sites}.py` to pass.
+- [x] Commit `feat: resolve authored expressions to exact source bytes`.
+
+**Evidence** — `37983d680` and `dfa94e1b3` passed independent review. The first build passed 50 narrow tests and 51 integration tests. An extra navigation probe exposed 33 edit rows to ordinary inspection. Four were numbered. Removing the companion while focused raised repeated selection errors. The correction keeps ordinary navigation independent, shares pinned file bytes and reuses validation positions. Six regressions and 102 adjacent checks passed. With the imported source removed, the coordinator round-tripped all 33 private selections, rejected eight invalid inputs, checked lexical rejection by rebuild and changed one Unicode token without updating the original memo or starting another call. The joined editable example preserved its result and replayed with no dispatch. Generated cases, 2,245 frozen files, the Python 3.15 compiler differential and the changed-file complexity check passed. No public application path is opened here.
 
 ### Task 4. Prepare a private candidate
 
