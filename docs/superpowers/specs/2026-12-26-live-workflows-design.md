@@ -2,7 +2,7 @@
 
 **Proposed architecture.** The examples sketch proposed extensions to Workflow Lisp.
 The [current contracts](../../../specs/index.md) still govern runnable programs.
-The [draft roadmap](../../plans/2026-12-26-live-workflows-roadmap.md) links
+The [implementation roadmap](../../plans/2026-12-26-live-workflows-roadmap.md) links
 the component designs and their implementation plans.
 
 A workflow can have a conversation that outlives any one call. The person
@@ -249,6 +249,7 @@ revoke outstanding targets, cancel and reap unfinished monitor calls and
 record their outcomes.
 A slow reviewer cannot send to the author's next turn.
 
+The proposed live actions reuse the [headless provider syntax](../../../specs/providers.md#native-provider-commands).
 The bare `/skill:name` token pairs a fixed invocation with argument text. Resolve
 the skill against the target adapter's declared capabilities. Render the
 provider's supported invocation, such as a slash command, only at that
