@@ -197,7 +197,7 @@ def test_retry_during_review(tmp_path):
 
 ### Task 5. Gate optional skill actions
 
-**Files** — Modify `F/timing.py`, `C/check_timing.py`, `E/{live_interaction,agent_turns}.py`, `orchestrator/providers/types.py`, `specs/providers.md`, `tests/workflow_evaluated_timing_helpers.py` and `tests/test_live_every.py`.
+**Files** — Modify `F/timing.py`, `C/check_timing.py`, `E/{live_interaction,agent_turns,agent_turn_recovery,live_profiles,live_routing,live_protocol,memo_reducer_live,timing}.py`, `orchestrator/providers/{types,executor,bundled/live_codex,bundled/adapter,bundled/store}.py`, `specs/{providers,state,security}.md`, `tests/workflow_evaluated_timing_helpers.py`, `tests/test_live_every.py` and the related closed-path native fixtures and transport tests. Include command binding and rechecking in the compiler, evaluator, journal or adapter wherever the action crosses those boundaries.
 
 **Interfaces** — Tasks 1–4 ship plain actions independently. Extend `Steer` and checker turns with the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands), keeping the static token separate from the optional `String` argument.
 
@@ -213,5 +213,6 @@ def test_skill_modes(tmp_path):
 
 - [ ] Run `pytest -q tests/test_live_every.py -k skill`. Expect missing skill support.
 - [ ] Keep token and data separate. Enforce read-only monitor and checker profiles. Check native start and steer independently at preflight and dispatch. Require the [L5 Tasks 1–2](2026-12-26-live-results-plan.md#task-2-recover-one-native-append) correlation and terminal proofs for starts and exact-turn acknowledgement for steering. Reject injection, ambiguous transports, headless-only support and simulated keystrokes.
+- [ ] Follow the [installed protocol results](2026-12-26-live-provider-compatibility.md#installed-codex-01800-result). For a read-only checker, exercise a Codex skill start using a unique enabled skill with no tool dependencies, registered explicitly in a confined directory. Keep the static skill and the argument separate up to the adapter. Test a substituted skill, unsafe argument, missing receipt, new key after restart and offline replay. A native mention alone may arrive without the skill body. Require positive evidence before enabling that mode. Codex 0.180.0 failed both steer variants. Keep that action closed on Codex, including when native skill start is available. Demonstrate separate capability gates with stand-ins. Leave installed checks to the coordinator and the compatibility ledger.
 - [ ] Repeat the complete module and expect PASS.
 - [ ] Commit with `git commit -m "feat(providers): gate live skill starts and steers independently"`.

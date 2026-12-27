@@ -172,7 +172,11 @@ even when a headless provider accepts the same command. Require provable session
 completion and `String` result for the checker, exact-turn acknowledgement
 for steering. Refuse a command that cannot preserve the
 [agent receipt](workflow_lisp_agent_sessions.md). Forbid simulated
-keystrokes. Ordinary implicit prompt results
+keystrokes. A user item can preserve the command text and key even
+when the model receives no skill instructions. Require evidence for the
+command under the selected profile before advertising that action. See
+the [independent start and steer checks](../plans/2026-12-26-live-provider-compatibility.md#installed-codex-01800-result).
+Ordinary implicit prompt results
 retain their contracts pending the independent [results migration](live_workflow_results.md).
 
 ## Scheduling, closure and restart
