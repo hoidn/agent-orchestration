@@ -252,8 +252,11 @@ def _call(reached) -> dict[str, Any]:
         call["source"] = node["@"]["span"]
     if "provider" in node:
         call["provider"] = node["provider"]
-    if isinstance(node.get("prompt"), Mapping) and "path" in node["prompt"]:
-        call["prompt"] = node["prompt"]["path"]
+    prompt = node.get("prompt")
+    if isinstance(prompt, Mapping) and "slash_command" in prompt:
+        call["slash_command"] = prompt["slash_command"]
+    elif isinstance(prompt, Mapping) and "path" in prompt:
+        call["prompt"] = prompt["path"]
     names = list(node.get("policy") or ())      # the policy operands are the tail (providers.resolve_provider_input)
     values = [value.json_value() for value in reached.operands[len(reached.operands) - len(names):]]
     policy = {name: value for name, value in zip(names, values) if name in _POLICY}

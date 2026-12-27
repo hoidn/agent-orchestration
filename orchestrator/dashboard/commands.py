@@ -111,7 +111,7 @@ CHAT_REASONS = {
     "interactive": "This call's task turn runs in its CLI's own terminal: watch it with the `tmux ... attach -r` "
                    "command below, or type into it with the `tmux ... attach` command without `-r`; while you are "
                    "attached to type, the call waits for you.",
-    "no_open_input": "This call cannot be messaged: its provider has no input that stays open.",
+    "no_open_input": "This call cannot be messaged because its input does not stay open.",
     "not_a_provider_call": "This step is not a provider call; there is nothing to message.",
     "input_closed": "This call's input has closed; it accepts no more messages.",
     "call_ended": "This call has ended; continue its conversation in your own terminal with the command below.",
@@ -216,9 +216,11 @@ def _template(name):
 def _live_reason(call: Mapping, attempt: Path) -> Optional[str]:
     """A live plain or two-turn call's reason, by whether the registry opens its built-in template's input with
     open input (`ProviderRegistry.opens_input`), else by the template's CLI and input mode, then by its attempt's
-    `messages/`. A call from a session (`:fork-session`, `:continue-session`) never opens its input, nor does a
-    two-turn call of a template that does not (design dashboard_chat I1). A workflow template registered under a
-    built-in's name is judged as the built-in: the row does not say which."""
+    `messages/`. A native slash command never opens its input, nor does a call from a session
+    (`:fork-session`, `:continue-session`) or a two-turn call of a template that does not (design dashboard_chat I1).
+    A workflow template registered under a built-in's name is judged as the built-in: the row does not say which."""
+    if "slash_command" in call:
+        return "no_open_input"
     template = _template(call.get("provider"))
     cli = template.command[0] if template is not None else None
     policy = call.get("policy", {})
