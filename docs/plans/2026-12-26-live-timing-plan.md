@@ -282,3 +282,60 @@ def test_skill_modes(tmp_path):
 **Evidence** — `2e61c98d1` added separate native start and steer checks through the managed executor and bridge. The ordinary provider adapter remains on the headless path. 52 periodic tests passed. Two 764-case integration runs each failed once. The pending-turn case refused the writer lock and the other failure involved a live answer. Both passed on serial rerun. The coordinator reproduced a global lock-list omission independently and tracks its correction with the writer.
 
 Independent review found the checker-only profile could label a lead or ordinary turn and a lost receipt and prompt could turn an actual completion into a preparation failure. `b6dce4c96` fixes both. Nine direct regressions and 343 integration tests passed. Coordinator checks confirmed that recovery retained the pending journal and sent nothing, and that direct and helper lead substitutions both refused. A crash after directory creation and before receipt publication now needs investigation. The reviewer approved. The [guide](../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument) passed with a quick draft, two focus choices from a Pi reviewer, a fixed argument and no argument on stand-ins. Replay added no calls. At `2a03e37dc` two [installed Codex checker turns](2026-12-26-live-provider-compatibility.md#periodic-checker-through-the-public-cli) produced the body-only result and preserved native and journal bytes across replay. Native skill steering remains unavailable. All three CI differential sets matched `7b13da4f4`, as did the 204 timing cases.
+
+## Integrated verification
+
+The independent plan review identified gaps in public progress,
+cancellation between monitor calls, exclusive reviewer use and the
+effective Pi timeout. `7606ab12a` preserves the restricted observation
+boundary, checks source closure before admitting another monitor,
+isolates the guard from the lead and limits Pi to 600 seconds. Dry runs
+also show the actual timing role and checked contract. The new cases
+passed alongside 343 integration checks and 187 closed-program checks.
+Re-review approved. A concurrent run also exposed an ambiguous synthetic
+run ID in the timing and version 1 observation fixtures. `6a1537361`
+gives them distinct IDs and preserves the production process checks.
+A held sibling and 329 companion cases passed.
+
+Against `7b13da4f4`, the generated checks at `2728b4174` included 220
+programs (205 admitted, 136 evaluated), 36 additional accepted cases
+and 80 scoped cases (70 accepted, 50 replayed). The three CI compiler
+files had no changed base outcomes on Python 3.15.3. The 58 retained
+exports kept 12 successes, 46 refusals and 40 checked calls. All 2,245
+protected files matched, including the 98 release fixtures. The timing
+comparison kept all 204 outcomes, including 108 guards and 12 timers
+accepted. The subsequent fixture-only change left that compiler intact.
+
+The [periodic](../lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals)
+and [skill](../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
+examples passed eight public CLI scenarios using closed stand-ins. Quick
+drafts had no visits. Completed visits with a fixed or omitted argument
+needed no Pi reviewer. Text steering was acknowledged only on the
+selected attempt. Each replay left reports, journals and launch counts
+unchanged. The scoped and timed design fragments passed dry runs with
+typed declarations around them. The [compatibility ledger](2026-12-26-live-provider-compatibility.md)
+records the separate installed evidence. Native skill steering stays
+disabled.
+
+At `b10f3d399`, `pytest -q -n 16 --dist=worksteal --sample 10` passed
+3,080 tests and skipped 89 with seed 292895. The first full run caught
+an outdated exhaustive traversal fixture. At `6629221a5` the fixture
+classified `WhenReadyExpr` and checked the predicate, first check,
+later check and body order. All 216 focused checks passed. Seed 363762
+passed 3,065 tests with 97 skips. Two subsequent suite failures came
+from test setup. The retry selector could observe a bound turn before
+its question. The simulated stop budget expired in a real checkpoint
+helper before the fake stop. `1f5098305` waits for the question on the
+same turn and isolates that simulated deadline. The three failing cases
+including both attachment modes passed, followed by all 90 tests in the
+affected modules. The next sample passed 3,020 and skipped 99 with seed
+370274. Ruff F and C901 at 12 found no new or increased findings.
+
+At `1f5098305`, `python -m scripts.ci.checks release` on CPython
+3.11 ran the unsampled suite in 20m43s with 30,857 passing, 1,022 skipped
+and two expected failures. The release summary groups the latter two
+with skips. The full, core and Pi packages each passed clean wheel and
+sdist installation, dependency, import and CLI compile checks. All ten
+frozen recovery cases passed. These local checks use closed provider
+stand-ins. The [separate installed probes](2026-12-26-live-provider-compatibility.md)
+bound the claims about native commands and steering. No package was published.
