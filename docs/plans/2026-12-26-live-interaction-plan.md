@@ -200,7 +200,7 @@ remain separate checks.
 
 **Interfaces** — Add `LiveWriter.reconcile(target: TurnKey, nonce: str) -> Decision` and replay registered service turns through `_Discovery._advance_agent_cursor`.
 
-- [ ] Adapt `STOP_AFTER_RECORD` from `tests/test_workflow_evaluated_agent_turn_recovery.py` in `test_delivery_cut`. Stop before offer, after send and after acknowledgement. Simulate missing evidence and invalid continuation after an earlier committed turn.
+- [x] Adapt `STOP_AFTER_RECORD` from `tests/test_workflow_evaluated_agent_turn_recovery.py` in `test_delivery_cut`. Stop before offer, after send and after acknowledgement. Simulate missing evidence and invalid continuation after an earlier committed turn.
 
 ```python
 assert duplicate_sends == repeated_commits == 0
@@ -208,10 +208,25 @@ assert sibling_saved and not uncertain_joined
 assert invalid_session_blocks_join
 ```
 
-- [ ] Run `pytest -q tests/test_live_recovery.py`. Expect unreachable service history.
-- [ ] Reconstruct activation and service order from checked scope, predecessor and journal positions. Use `classify_pending_turn` and exact native request evidence. Allow proven non-dispatch fallback. Preserve completed superseded turns. Unknown delivery blocks affected continuation and join, even after request cleanup or alternate settlement. Keep saved siblings readable.
-- [ ] Repeat with `tests/test_workflow_evaluated_{agent_turn_recovery,observer_resume,parallel_resume}.py`. Expect PASS.
-- [ ] Commit `fix: reconcile live delivery without redispatch`.
+- [x] Run `pytest -q tests/test_live_recovery.py`. Expect unreachable service history.
+- [x] Reconstruct activation and service order from checked scope, predecessor and journal positions. Use `classify_pending_turn` and exact native request evidence. Allow proven non-dispatch fallback. Preserve completed superseded turns. Unknown delivery blocks affected continuation and join, even after request cleanup or alternate settlement. Keep saved siblings readable.
+- [x] Repeat with `tests/test_workflow_evaluated_{agent_turn_recovery,observer_resume,parallel_resume}.py`. Expect PASS.
+- [x] Commit `fix: reconcile live delivery without redispatch`.
+
+**Evidence** — The initial run refused computed lead bindings and interrupted
+sessions. `e91322f75` passed 22 recovery cases, 112 focused journal and
+writer checks and 251 replay, view and provider regressions. The
+process-exit tests cover sends and replies, missing and crossed evidence,
+typed Pi continuations, invalid superseded turns and service settlement.
+A standalone provider with action evidence but no proven native result
+stays pending.
+
+Review found that an escaped JSON record name could avoid the checked
+scope lookup. `73da53468` selects it from verified sites and preserves
+the incremental reducer's state audit. Both regressions, 193 related
+checks and ten computed-lead probes passed. Independent review cleared
+both findings. The original 10% sample and the installed checks have
+separate evidence.
 
 ### Task 6. Prove three Codex capabilities separately
 
