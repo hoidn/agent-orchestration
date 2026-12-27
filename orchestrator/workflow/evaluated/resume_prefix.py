@@ -18,7 +18,7 @@ from .interactive_turns import attempt_terminal
 from .attempts import accepted_attempt_lines, unproven_command_retries
 from .closure import resolve_command_evidence
 from .memo import MemoError, read_memo
-from .replay import discover_prefix
+from .replay import Prefix, discover_prefix
 
 
 def _runtime():
@@ -38,7 +38,7 @@ def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
     `rebase.py`); None reads the journal. `commits_proven`: the caller has already compared every reached commit's
     fresh input (condition 5), so it is not compared again."""
     if snapshot is None:
-        snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+        snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     prefix = discover_prefix(authority, snapshot, inputs=inputs, run_id=run_id, provider_io=provider_io)
     _validate_discovered_prefix(authority, prefix, snapshot, workspace, defer_parallel_fault=True, confined=confined,
                                 commits_proven=commits_proven)
@@ -52,15 +52,15 @@ def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
 
 
 def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, site_classes, confined=None):
-    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
-    _runtime()._require_live_recovery(snapshot)
+    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
     snapshot, prefix = checked_resume_prefix(authority, inputs, run_id=run_id, workspace=workspace,
         provider_io=provider_io, site_classes=site_classes, confined=confined, snapshot=snapshot)
     if authority.accept_changes and not authority.plan_accepted:
         _require_changes_to_accept(snapshot, prefix, workspace)
     commits = sorted(snapshot.active_commits.values(), key=lambda entry: entry.offset)
-    return snapshot, commits, len(prefix.commits), prefix.value, not prefix.halted
+    # Discovery checks every active commit, including untyped historical service results.
+    return snapshot, commits, len(commits), prefix.value, not prefix.halted
 
 
 # The classes `resume` leaves to their own recovery: an agent turn quiesces its recorded process group, and a phased
@@ -131,9 +131,9 @@ def _evidence_differs(item, start, workspace) -> bool:
 
 
 def _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=None):
-    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     if not snapshot.entries:
-        return frozenset()
+        return Prefix()
     prefix = discover_prefix(authority, snapshot, inputs=inputs, run_id=run_id, provider_io=provider_io)
     _validate_discovered_prefix(authority, prefix, snapshot, workspace, defer_parallel_fault=True, confined=confined)
     run_ref_obligations = []
@@ -145,7 +145,7 @@ def _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io
     for reached in run_ref_obligations:
         resolved, _parts = resolve_run_ref_input(reached.node, reached.operands)
         _runtime().reconcile_evaluated_run_ref(authority, resolved, reached.identity, workspace, reached.commit, site_classes)
-    return frozenset(reached.identity for reached in prefix.frontiers)
+    return prefix
 
 
 def _validate_discovered_prefix(authority, prefix, snapshot, workspace, *, defer_parallel_fault=False, confined=None,
@@ -158,12 +158,29 @@ def _validate_discovered_prefix(authority, prefix, snapshot, workspace, *, defer
     if proof_only:
         return
     frontiers = frozenset(reached.identity for reached in prefix.frontiers)
+    managed = {identity for (identity, attempt) in snapshot.live.turns
+               if (identity, attempt) not in snapshot.live.outcomes}
     for reached in prefix.frontiers:
+        if reached.identity in managed:
+            _check_managed_boundary(authority, reached, snapshot, workspace)
+            continue
         effect_inputs._check_resume_boundary(authority, snapshot, reached.node, reached.operands,
             reached.identity, reached.reader, workspace, reached.owner, reached_frontiers=frontiers,
             launch_workspace=reached.launch_workspace, confined=confined)
     if prefix.fault is not None and not (defer_parallel_fault and prefix.fault_in_parallel):
         raise prefix.fault
+
+
+def _check_managed_boundary(authority, reached, snapshot, workspace):
+    pending = snapshot.pending_starts.get(reached.identity)
+    if reached.node["class"] != "agent_turn" or pending is None:
+        return
+    from .agent_turn_recovery import resolve_pending_input
+
+    launch_cwd = effect_inputs.resolve_launch_cwd(workspace, reached.launch_workspace,
+        identity=reached.identity, previous=pending)
+    resolve_pending_input(authority, reached.node, reached.operands, reached.identity, snapshot,
+        dict(workspace=workspace, reader=reached.reader, launch_cwd=launch_cwd))
 
 
 def _resume_refusal(exc: Exception) -> tuple[int, None]:

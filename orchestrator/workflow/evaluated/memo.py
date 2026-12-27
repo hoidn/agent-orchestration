@@ -50,7 +50,8 @@ def _read_bytes(path: Path, run_files: WorkspaceFiles | None = None) -> bytes:
         os.close(fd)
 
 
-def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None) -> MemoSnapshot:
+def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
+              authority=None) -> MemoSnapshot:
     """Read a journal snapshot without locking, repairing, or reconciling it.
 
     `site_classes` is the current program's table. A journal with `rebased` records is reduced with the tables of
@@ -60,7 +61,23 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
     raw = _read_bytes(path, run_files)
     records = rebased_records(raw, _unscanned(raw))
     earlier = _lineage_tables(path.parent, records, site_classes, run_files) if records else ()
-    return reduce_memo(raw, site_classes, earlier, run=path.parent.name)
+    if authority is None and b'"live_scope_entered"' in raw and any(
+            getattr(getattr(table, "authority", None), "scope_origins", None) for table in (site_classes, *earlier)):
+        authority = _load_live_authority(path.parent, raw, site_classes, run_files)
+    return reduce_memo(raw, site_classes, earlier, run=path.parent.name, authority=authority)
+
+
+def _load_live_authority(root, raw, sites, files):
+    from .authority import HEADER_FILENAME, PROGRAM_FILENAME, _read_file, load_run_authority_from_bytes
+
+    def read(name):
+        return _read_file(root / name, files)
+
+    authority = load_run_authority_from_bytes(root, header_bytes=read(HEADER_FILENAME),
+        program_bytes=read(PROGRAM_FILENAME), memo_bytes=raw, read_artifact=read)
+    if authority.program.digest != sites.authority.revision:
+        raise _inconsistent("live journal does not end at the caller's checked program")
+    return authority
 
 
 def _unscanned(raw: bytes) -> int:
@@ -175,7 +192,7 @@ def _preflight_live_append(authority, kind: str, encoded: bytes) -> None:
     raw = _read_bytes(authority.memo_path, authority.run_files)
     if raw and not raw.endswith(b"\n"):
         raise MemoError("memo_torn_tail", "writer must repair the tail after preflight")
-    reduce_memo(raw + encoded, sites, earlier, run=authority.run_root.name)
+    reduce_memo(raw + encoded, sites, earlier, run=authority.run_root.name, authority=authority)
 
 
 def append_record(path: Path, record: Mapping[str, Any], *, run_files: WorkspaceFiles | None = None,

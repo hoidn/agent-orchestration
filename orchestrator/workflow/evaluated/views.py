@@ -126,7 +126,7 @@ def publish_evaluated_view(authority, entry, *, start_reached=False):
     try:
         files = authority.run_files
         snapshot = reduce_memo(files.read(MEMO_FILENAME)[:entry.end], site_classes(authority.program),
-                               earlier_tables(authority), run=authority.run_root.name)
+                               earlier_tables(authority), run=authority.run_root.name, authority=authority)
         if snapshot.complete_bytes != entry.end or snapshot.entries[-1] != entry:
             raise MemoError("memo_inconsistent", "published prefix differs from synchronized append")
         reached = start_reached and entry.data["record"] == "started"
@@ -164,7 +164,7 @@ def _capture_evaluated_run(run_root: Path, *, run_files: WorkspaceFiles | None =
         authority = load_run_authority_from_bytes(root, header_bytes=header, program_bytes=program,
                                                   memo_bytes=memo, read_artifact=files.read)
         snapshot = reduce_memo(memo, site_classes(authority.program), earlier_tables(authority),
-                               run=root.name)
+                               run=root.name, authority=authority)
         prefix = discover_prefix(authority, snapshot)
         terminal = _checked_terminal(snapshot, prefix.value, prefix.halted)
         active = run_writer_active(root, root_fd=files.root_fd)

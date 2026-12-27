@@ -471,7 +471,10 @@ class ParallelCoordinator:
         self.services.pop(token)
         if self.fatal is None:
             error = future.exception()
-            callback(future.result() if error is None else None, error)
+            if getattr(error, 'code', None) == 'agent_turn_result_invalid':
+                self._stop(error)
+            else:
+                callback(future.result() if error is None else None, error)
 
     def observer_preflight(self, machine, node, environment, owner, activation, loops):
         from orchestrator.contracts.closed_program.sites import _effect_value_children
@@ -946,4 +949,5 @@ class ParallelCoordinator:
                     self.e1_lifecycle = None
 
     def _snapshot(self):
-        return read_memo(self.authority.memo_path, self.context['site_classes'], run_files=self.authority.run_files)
+        return read_memo(self.authority.memo_path, self.context['site_classes'], run_files=self.authority.run_files,
+                         authority=self.authority)

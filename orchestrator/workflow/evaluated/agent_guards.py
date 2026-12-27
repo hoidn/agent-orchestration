@@ -49,6 +49,11 @@ def validate_prefix_receipts(authority, snapshot) -> None:
     """At resume, receipts of pending and dispatched-failure agent attempts must agree with the journal
     (`memo_inconsistent`); a failed attempt with a non-dispatched code is never consulted."""
     for entry, closing in _uncommitted_agent_attempts(snapshot):
+        key = entry.data["identity"], entry.data["attempt"]
+        if closing is not None and closing["code"] == "agent_turn_result_invalid" and key in snapshot.live.turns:
+            reservation = snapshot.live.turns[key]
+            if reservation.data["anchor"] is not None:
+                raise MemoError("agent_turn_result_invalid", f"managed service {key[0]} has an invalid native continuation")
         if closing is not None and closing["code"] not in DISPATCHED_FAILURE_CODES:
             continue
         row = entry.data

@@ -48,6 +48,8 @@ class PendingTurn:
     native_turn: Any            # NativeTurn | None
     detail: str
     native_text: str | None = None
+    terminal_json: bytes | None = None
+    quiescent: bool = False
 
 
 def quiesce(receipt: Receipt, *, probe_only: bool = False) -> str:
@@ -103,7 +105,7 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
     try:
         files = authority.run_files.subroot(Path(pending.data["result_path"]).parent)
     except FileNotFoundError:       # killed between the `started` append and `mkdir_exclusive`: no receipt, no launch
-        return PendingTurn("not_dispatched", None, None, "attempt directory never created")
+        return PendingTurn("not_dispatched", None, None, "attempt directory never created", quiescent=True)
     try:
         receipt = read_receipt(files)
         result_present = receipt is not None and receipt.schema != TEXT_RECEIPT_SCHEMA and files.exists("result.json")
@@ -116,13 +118,13 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         _verify_pending_binding(authority, resolved, receipt)
     undispatched = _undispatched(receipt)
     if undispatched is not None:
-        return PendingTurn("not_dispatched", receipt, None, undispatched)
+        return PendingTurn("not_dispatched", receipt, None, undispatched, quiescent=True)
     stopped = quiesce(receipt, probe_only=probe_only)
     if stopped == "alive":
         return PendingTurn("needs_quiescence", receipt, None, "the dispatched process group is still alive; quiesce under the writer lock")
     if stopped == "unprovable":
         return PendingTurn("unresolved", receipt, None, "the dispatched process group cannot be proven stopped")
-    return _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present)
+    return replace(_classify_quiescent(authority, pending, workspace, resolved, receipt, result_present), quiescent=True)
 
 
 def _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present):
@@ -131,12 +133,55 @@ def _classify_quiescent(authority, pending, workspace, resolved, receipt, result
         return _uncertain(first_turn, receipt, None, "native candidate was abandoned")
     if receipt.completion == "conflicted":
         return PendingTurn("unresolved", receipt, None, "native and live evidence conflict")
+    marker = workspace_relative_path(workspace, authority.run_root / pending.data["result_path"])
+    if resolved.restricted_profile is not None:
+        return _classify_restricted(authority.run_files, pending, receipt, resolved.adapter, marker)
     try:
         live = _captured_live_reply(authority.run_files, pending, receipt)
     except ValueError as exc:
         return PendingTurn("unresolved", receipt, None, f"captured live evidence is contradictory or malformed: {exc}")
-    marker = workspace_relative_path(workspace, authority.run_root / pending.data["result_path"])
     return _classify_native(first_turn, receipt, resolved.adapter, marker, result_present, live)
+
+
+def _classify_restricted(run_files, pending, receipt, adapter, marker):
+    """A checked terminal needs both a captured Pi completion and the exact native successor."""
+    from .live_protocol import MAX_BYTES
+
+    session = _restricted_terminal(run_files, pending, receipt)
+    locator = receipt.locator if session is None else session["session_id"]
+    before = None if receipt.position_before is None else NativePosition.from_record(receipt.position_before)
+    try:
+        located = None if locator is None else adapter.locate(locator)
+        if located is None or located.path is None:
+            return PendingTurn("unresolved", receipt, None, "restricted session is missing or ambiguous")
+        head = adapter.head(located.path)
+        facts = adapter.completed_reply(located.path, after=before, prompt_marker=marker)
+    except NativeStoreError:
+        return PendingTurn("unresolved", receipt, None, "restricted native store is unreadable")
+    if head.locator == locator and facts is None and _head_unchanged(receipt, head, before):
+        return PendingTurn("not_dispatched", receipt, None, "head unchanged, process group quiescent")
+    if session is not None and facts is not None and head.locator == locator:
+        turn, text = facts
+        if text == session["last_assistant_text"] and _agrees(receipt, turn, text):
+            raw = text.encode("utf-8")
+            if len(raw) <= MAX_BYTES:
+                return PendingTurn("recoverable", replace(receipt, locator=locator), turn,
+                    "restricted native completion confirmed", terminal_json=raw)
+    return PendingTurn("unresolved", receipt, None, "restricted terminal and native successor do not agree")
+
+
+def _restricted_terminal(run_files, pending, receipt):
+    from orchestrator.providers.pi.transport import PiJsonAccumulator
+
+    try:
+        with _attempt_files(run_files, pending) as files:
+            raw = files.read("stdout.txt")
+    except (OSError, ValueError):
+        return None
+    codec = PiJsonAccumulator()
+    codec.feed(raw)
+    session, _ = codec.finalize(expected_session_id=receipt.locator, require_terminal=True)
+    return session if session is not None and session["turns_completed"] == 1 else None
 
 
 def _captured_live_reply(run_files, pending, receipt):
@@ -150,17 +195,16 @@ def _verify_pending_binding(authority, resolved, receipt: Receipt) -> None:
     expected_text = resolved.provider_node.get("result_mode") == "text"
     if (receipt.schema == TEXT_RECEIPT_SCHEMA) != expected_text:
         raise MemoError("memo_inconsistent", "agent receipt delivery differs from its reservation")
-    if not expected_text:
-        return
     predecessor = resolved.predecessor
     expected = None if predecessor is None else predecessor.data
     if (receipt.run_id, receipt.agent, receipt.adapter, receipt.config_digest) != (
             authority.header["run_id"], resolved.agent.identity, resolved.adapter.metadata_mode, resolved.agent.config_digest):
-        raise MemoError("memo_inconsistent", "agent text receipt differs from the bound agent or run")
+        raise MemoError("memo_inconsistent", "agent receipt differs from the bound agent or run")
     actual = (receipt.predecessor, receipt.position_before)
     expected_binding = (None, None) if expected is None else (expected["identity"], expected["proof"]["position"])
-    if actual != expected_binding or (expected is not None and receipt.locator != expected["proof"]["locator"]):
-        raise MemoError("memo_inconsistent", "agent text receipt differs from the committed native predecessor")
+    if actual != expected_binding or receipt.mode != ("fresh" if expected is None else "resume") or (
+            expected is not None and receipt.locator != expected["proof"]["locator"]):
+        raise MemoError("memo_inconsistent", "agent receipt differs from the committed native predecessor")
 
 
 def _undispatched(receipt: Receipt | None) -> str | None:
@@ -322,25 +366,42 @@ def restart_failed_turn(authority, identity, snapshot, context) -> None:
         abandon_candidate(authority, files, latest, read_receipt(files), context["site_classes"])
 
 
-def _recovered_attempt(authority, node, operands, identity, snapshot, classified: PendingTurn, dependencies, context):
-    """The pending ordinal re-resolved at its own result path; its input must not have changed since `started`."""
+def resolve_pending_input(authority, node, operands, identity, snapshot, context):
+    """Rebind the exact pending attempt, including durable profile and service inputs."""
     from . import effect_inputs
-    from .effect_execution import PreparedAttempt
 
     pending = snapshot.pending_starts[identity]
     resolved, parts, _files = effect_inputs._resolve_effect_input(
         authority, node, operands, identity, context["workspace"], context["reader"], None, pending, None,
         pending.data["result_path"], owner=None, launch_cwd=context.get("launch_cwd"), snapshot=snapshot)
-    parts = replay_parts(parts, pending.data["input_parts"], declaration_subject(node, resolved),      # comparison point 2
+    parts = replay_parts(parts, pending.data["input_parts"], declaration_subject(node, resolved),
                          written_subject(authority, pending, node, resolved))
-    if canonical_sha256(parts) != pending.data["input_digest"]:
+    if parts != pending.data["input_parts"] or canonical_sha256(parts) != pending.data["input_digest"]:
         raise effect_inputs._EffectInputDiverged(identity, "the pending agent turn's input changed before recovery")
+    return resolved
+
+
+def confirm_recovered_receipt(run_files, pending, classified):
     if classified.receipt.completion != "completed":
-        _update(context["run_files"], pending, position_after=classified.native_turn.position.record(), completion="completed")
+        _update(run_files, pending, locator=classified.receipt.locator,
+            position_after=classified.native_turn.position.record(), completion="completed")
+
+
+def _recovered_attempt(authority, node, operands, identity, snapshot, classified: PendingTurn, dependencies, context):
+    """The pending ordinal re-resolved at its own result path; its input must not have changed since `started`."""
+    pending = snapshot.pending_starts[identity]
+    resolved = resolve_pending_input(authority, node, operands, identity, snapshot, context)
+    confirm_recovered_receipt(context["run_files"], pending, classified)
+    return recovered_attempt(authority, node, identity, pending, resolved, classified, dependencies, context)
+
+
+def recovered_attempt(authority, node, identity, pending, resolved, classified, dependencies, context):
+    from .effect_execution import PreparedAttempt
+
     return PreparedAttempt(authority, node, identity, pending.data["attempt"], pending.data["result_path"], pending.data["input_digest"],
                            pending.data["input_parts"], pending.data["implementation_files"],
                            agent_turns.turn_dependencies(resolved, dependencies), replace(resolved, pending=classified),
-                           context["workspace"], context["workspace_files"], context["site_classes"], context["provider_executor"],
+                           context["workspace"], context["workspace_files"], context["site_classes"], context.get("provider_executor"),
                            context["run_files"].subroot(Path(pending.data["result_path"]).parent), context.get("launch_cwd"),
                            context.get("stream_output", False), views=context.get("views"), recovered=True)
 
@@ -350,4 +411,4 @@ def recover_pending_turn(attempt):
     from .effect_execution import ExternalOutcome
     pending = attempt.resolved.pending
     turn = pending.native_turn if pending.native_text is None else (pending.native_turn, pending.native_text)
-    return ExternalOutcome(result_path=agent_turns._result_path(attempt), agent_turn=turn)
+    return ExternalOutcome(result_path=agent_turns._result_path(attempt), agent_turn=turn, terminal_json=pending.terminal_json)

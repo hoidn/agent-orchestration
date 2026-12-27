@@ -37,6 +37,19 @@ class Delivery:
         return native_delivery_key(self.target, self.nonce, self.action)
 
 
+@dataclass(frozen=True, slots=True)
+class DeliveryProof:
+    """Code-owned adapter proof from the exact native action, obtained without resending."""
+
+    target: TurnKey
+    nonce: str
+    native_key: str
+    request_id: str | None
+    generation: int | None
+    disposition: str
+    receipt: dict
+
+
 def native_delivery_key(target: TurnKey, nonce: str, action: str) -> str:
     """A stable client ID for channel transport and later native proof."""
     identity = json.dumps([asdict(target), nonce, action], ensure_ascii=False, sort_keys=True)

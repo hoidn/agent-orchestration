@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from orchestrator._common.retry_policy import LAST_TIME
 from orchestrator.workflow.evaluated import memo_reducer_agents as agents
 from orchestrator.workflow.evaluated.closure_evidence import validate_implementation_evidence
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 from .live_interaction import LiveMemo
 
@@ -183,9 +184,12 @@ def _implementation_files(value: Any) -> None:
 class _Reducer:
     inconsistent = staticmethod(_inconsistent)
 
-    def __init__(self, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None) -> None:
+    def __init__(self, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None, authority=None) -> None:
         from .memo_reducer_lineage import checked_tables
         self.tables = checked_tables(site_classes, earlier)     # lineage order; the caller's table is the last
+        self.authority = authority if any(getattr(getattr(table, "authority", None), "scope_origins", None)
+                                          for table in self.tables) else None
+        self.checked_header = None if self.authority is None else canonical_sha256(dict(self.authority.header))
         self.record_offsets: list[int] = []                    # offsets of the `rebased` records folded so far
         self.site_classes = self.tables[0]                     # the table in force at the fold's position
         self.entries: list[JournalEntry] = []
@@ -205,7 +209,6 @@ class _Reducer:
         complete_bytes = raw.rfind(b"\n") + 1
         complete, tail = raw[:complete_bytes], raw[complete_bytes:]
         offset = start
-        from .memo_reducer_lineage import Lineage
         for record in complete[start:].split(b"\n")[:-1]:
             line = record + b"\n"
             data = _decode_line(line, offset)
@@ -213,6 +216,22 @@ class _Reducer:
             self.accept(entry)
             self.entries.append(entry)
             offset = entry.end
+            if self.authority is not None and data["record"] == "live_scope_entered":
+                self._prove_scope(raw, entry)
+        return self._snapshot(raw, complete_bytes, tail)
+
+    def _prove_scope(self, raw, entry):
+        from dataclasses import replace
+        from .replay import discover_prefix
+
+        program = self.authority.program_at(entry.offset)
+        if program.digest != self.site_classes.authority.revision:
+            raise _inconsistent("scope program differs from the verified journal revision")
+        discover_prefix(replace(self.authority, program=program), self._snapshot(raw[:entry.end], entry.end, b""))
+
+    def _snapshot(self, raw, complete_bytes, tail):
+        from .memo_reducer_lineage import Lineage
+
         return MemoSnapshot(
             raw,
             complete_bytes,
@@ -568,11 +587,12 @@ class _Reducer:
         self.terminal = entry
 
 
-def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None) -> MemoSnapshot:
+def reduce_memo(raw: bytes, site_classes: Mapping[str, str], earlier=(), *, run: str | None = None,
+                authority=None) -> MemoSnapshot:
     """Reduce complete records without touching journal bytes; `earlier`: one site table per `rebased` record."""
     if not isinstance(raw, bytes):
         raise TypeError("raw memo must be bytes")
-    reducer = _Reducer(site_classes, earlier, run=run)
+    reducer = _Reducer(site_classes, earlier, run=run, authority=authority)
     snapshot = reducer.reduce(raw, _resume_cached_prefix(reducer, raw))
     if len(reducer.record_offsets) != len(reducer.tables) - 1:
         raise _inconsistent("journal's rebased records do not end at the caller's program")
@@ -597,6 +617,8 @@ def _resume_cached_prefix(reducer: _Reducer, raw: bytes) -> int:
     from .memo_reducer_lineage import fold_continues
     cached = _LAST
     if cached is None or not raw.startswith(cached[1]) or not fold_continues(cached[0], reducer):
+        return 0
+    if cached[0].checked_header != reducer.checked_header:
         return 0
     run = reducer.live.run
     journal_run = cached[0].live.journal_run

@@ -27,7 +27,7 @@ from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 from .authority import RunAuthority, workspace_result_locator, _require_retained_root
 from .agent_sessions import resolve_allocation_input
-from .agent_turns import AgentTurnError, resolve_turn_input, turn_dependencies, validate_turn
+from .agent_turns import AgentTurnError, live_turn_input, resolve_turn_input, turn_dependencies, validate_turn
 from .agent_turn_recovery import classify_pending_turn, latest_failure
 from .declaration import declaration_subject, replay_parts, written_subject
 from .memo import MemoError
@@ -294,12 +294,23 @@ def _resolve_effect_input(
         resolved, parts = _resolve_external_input(authority, node, operands, identity, workspace, reader,
             commit, result_path, launch_cwd, snapshot, fresh_delivery, observation)
         implementation_files = {}
+    reservation = _recorded_live_input(snapshot, node, commit or baseline, identity, result_path)
+    if reservation is not None:
+        resolved, parts = live_turn_input(authority, workspace, result_path, resolved, parts,
+            profile=reservation.data.get("profile"), service_input=reservation.data.get("service_input"))
     if launch_cwd is not None:
         parts["launch_cwd"] = _cwd_digest(workspace, launch_cwd)
     if observer_timeout is not None and node['class'] in {'provider', 'agent_turn'}:
         from .observer import bounded_input
         resolved, parts = bounded_input(resolved, parts, observer_timeout)
     return resolved, parts, implementation_files
+
+
+def _recorded_live_input(snapshot, node, record, identity, result_path):
+    if (snapshot is None or node["class"] != "agent_turn" or record is None
+            or record.data["result_path"] != result_path):
+        return None
+    return snapshot.live.turns.get((identity, record.data["attempt"]))
 
 
 def _resolve_external_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot,

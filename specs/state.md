@@ -2363,7 +2363,7 @@ keys and adapter evidence belong to the journal.
 
 | Record | Fields beyond `record` | Admission |
 | --- | --- | --- |
-| `live_scope_entered` | `scope`, `agent`, optional `profile` | Open one concrete checked lead activation with its lexical Agent allocation, following aliases and checked helper arguments. The raw reducer requires exactly one active concrete allocation reachable from that operand. Enclosing lead scopes must already be open. |
+| `live_scope_entered` | `scope`, `agent`, optional `profile` | Open one concrete checked lead activation with its lexical Agent allocation, following aliases and checked helper arguments. The raw reducer requires exactly one active concrete allocation reachable from that operand. With verified run authority, checked prefix replay through the entry proves which concrete allocation the operand selected. Enclosing lead scopes must already be open. |
 | `live_turn_reserved` | `activation`, `attempt`, `run`, `revision`, `site`, `agent`, `predecessor`, `anchor`, optional `profile`, optional `service_input` | Reserve the next attempt before `started`. Ordinary turns carry a null anchor. Provider turns also carry null agent and predecessor. A responder anchor is `{scope, turn, request_id, generation}` of the current request route. An operator anchor is `{scope}` after the lead's first settled program turn. Service ordinals start at zero per concrete scope and kind. |
 | `live_turn_bound` | `turn` | Bind the native turn once, after its ordinary start. Managed agent starts bind the allocation and latest predecessor in their ordinary input parts. The agent commit proof must agree with the reserved allocation and predecessor and the bound native turn. |
 | `live_request_opened` | `turn`, `request_id`, `questions`, `evidence`, `route`, `deadline`, optional `version` | Freeze the request once for that bound turn and ID. The route lists concrete scopes in nearest-first order, omitting the caller's allocation and repeated allocations. A responder turn inherits only the remainder of the question's route. A finite positive deadline and initial route generation zero apply. |
@@ -2408,7 +2408,21 @@ checked writer validates ordinary appends against outstanding live obligations
 before sync.
 
 A complete reservation, native binding or offer may be the last record of
-an interrupted prefix. A successful terminal requires every managed turn
+an interrupted prefix. Recovery reconstructs each checked service at its
+original activation and attempt, including its launch workspace, predecessor
+and frozen input. It preserves settled service history even after a requester
+chooses another responder. A native continuation that produces an invalid
+result after a committed turn blocks the affected join.
+
+Recovery expires actions that were never offered. For an offered action, a
+new acknowledgement or rejection requires an independent exact native proof
+of the turn, nonce, native action key and, for a reply, its request and
+generation. A request cleanup notification and a completed native turn
+alone do not prove action delivery. Uncertain delivery prevents a commit and
+its dependents while completed siblings remain readable. A native completion
+with a recoverable result commits under its existing ordinal after all
+interaction obligations are resolved. Proven non-dispatch permits ordinary
+retry or service fallback. A successful terminal requires every managed turn
 finished and scope closed. Invalidation and rebase reject active interaction
 cuts or retirement of evidence needed by a recorded close. Torn tails are
 ignored by readers and repaired under the ordinary writer preflight rules.

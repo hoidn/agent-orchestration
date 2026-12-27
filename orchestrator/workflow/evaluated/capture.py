@@ -134,7 +134,7 @@ def load_run_for_capture(run_root: Path) -> tuple[RunAuthority, MemoSnapshot]:
         authority = load_run_authority_from_bytes(root, header_bytes=header, program_bytes=program,
                                                   memo_bytes=memo, read_artifact=files.read)
         snapshot = reduce_memo(memo, site_classes(authority.program), earlier_tables(authority),
-                               run=root.name)
+                               run=root.name, authority=authority)
         return authority, snapshot
     except (OSError, OverflowError, TypeError, ValueError) as exc:
         if isinstance(exc, (MemoError, RunAuthorityError)):

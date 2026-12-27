@@ -10,7 +10,8 @@ from orchestrator.workflow.pure_expr import PureExprEvaluationError
 
 from .authority import workspace_result_locator
 from .effect_inputs import effect_dependencies
-from .machine import evaluate_closed_program
+from .live_interaction import service_effect
+from .machine import evaluate_closed_program, site_nodes
 from .memo import JournalEntry, MemoError
 from .memo_reducer import is_coordinator_class
 from .provider_io import WorkflowIOReader
@@ -64,9 +65,11 @@ class _Discovery:
         self.settlements = {}
         self.agent_cursor = {}
         self.observer_groups = set()
-        self.lead_scopes = set()
-        self.service_turns = {identity: row.data['anchor']['scope']
-            for (identity, _), row in snapshot.live.turns.items() if row.data['anchor'] is not None}
+        self.lead_scopes = {}
+        self.agent_workspaces = {}
+        self.agent_turns = []
+        self.service_sites = {}
+        self.service_turns = {key: row for key, row in snapshot.live.turns.items() if row.data['anchor'] is not None}
         for entry in snapshot.entries:
             row = entry.data
             if row['record'] in {'started', 'settled'}:
@@ -83,35 +86,70 @@ class _Discovery:
             self._frontier(reached)
             raise MissingCommit(identity)
         self._check_order(commit)
+        dependencies = effect_dependencies(operands, launch_workspace)
         if node['class'] == 'agent_turn':
-            self._advance_service_cursor(commit.offset, commit.data['proof']['agent'])
-        dependencies = self._advance_agent_cursor(commit, effect_dependencies(operands, launch_workspace))
-        if dependencies != commit.data['depends_on']:
+            turn = commit, dependencies, operands[0].json_value()['identity']
+            if self.service_turns:
+                self.agent_turns.append(turn)
+            else:
+                self._advance_agent_cursor(*turn)
+        elif dependencies != commit.data['depends_on']:
             raise MemoError('memo_inconsistent', 'committed dependencies differ from reached operands')
+        if node['class'] == 'agent' and self.service_turns:
+            self.agent_workspaces[identity] = launch_workspace
         self.consumed.add(identity)
         self.prefix.commits.append(reached)
         self.order.predecessors = (commit,)
         return committed_value(self.authority, node, commit, identity, started=self.starts[(identity, commit.data["attempt"])], operands=operands)
 
-    def _advance_service_cursor(self, before_offset=float('inf'), agent=None):
-        """Account for anchored turn order in views. Delivery recovery checks the full service input separately."""
-        rows = (self.snapshot.active_commits.get(identity) for identity in self.service_turns.keys() - self.consumed)
-        for row in sorted((row for row in rows if row is not None), key=lambda row: row.offset):
-            if row.offset < before_offset and (agent is None or row.data['proof']['agent'] == agent):
-                self._advance_agent_cursor(row, row.data['depends_on'])
-                self.consumed.add(row.data['identity'])
+    def _service_effect(self, reservation):
+        row = reservation.data
+        scope = row['anchor']['scope']
+        reference = self.lead_scopes.get(scope)
+        if reference is None or reference.json_value()['identity'] != row['agent']:
+            raise MemoError('memo_inconsistent', 'service evidence differs from its reached lead scope')
+        data = row.get('service_input')
+        if data is None:
+            return None
+        program = self.authority.program_at(reservation.offset)
+        if program.digest not in self.service_sites:
+            self.service_sites[program.digest] = site_nodes(program)
+        node, operands = service_effect(self.service_sites[program.digest], row['activation'], reference,
+            data['prompt'], data['result'], data['contract'], data['timeout_sec'])
+        key = row['activation'], row['attempt']
+        commit = self.snapshot.active_commits.get(key[0])
+        if self.snapshot.live.outcomes.get(key) != commit:
+            commit = None
+        return ReachedEffect(node, operands, key[0], '', None, commit,
+            self.agent_workspaces[row['agent']], self.snapshot.live.routes[key])
 
-    def _advance_agent_cursor(self, commit, dependencies):
-        """Logical cursor: an `agent_turn` commit names the agent's previous replayed turn as its predecessor (and
-        dependency), then becomes the agent's head. No native read: later turns may already exist natively."""
-        if commit.data['effect_class'] != 'agent_turn':
-            return dependencies
+    def _collect_service_history(self):
+        for key, reservation in self.service_turns.items():
+            reached = self._service_effect(reservation)
+            outcome = self.snapshot.live.outcomes.get(key)
+            if outcome is None:
+                if reached is not None:
+                    self.prefix.frontiers.append(reached)
+                continue
+            if outcome != self.snapshot.active_commits.get(key[0]):
+                continue
+            dependencies = outcome.data['depends_on']
+            if reached is not None:
+                committed_value(self.authority, reached.node, outcome, reached.identity)
+                dependencies = effect_dependencies(reached.operands, reached.launch_workspace)
+                self.prefix.commits.append(reached)
+            self.consumed.add(key[0])
+            self.agent_turns.append((outcome, dependencies, reservation.data['agent']))
+
+    def _advance_agent_cursor(self, commit, dependencies, agent):
+        """Use journal order for shared allocations even when sibling traversal interleaves."""
         proof = commit.data['proof']
-        head = self.agent_cursor.get(proof['agent'])
-        if proof['predecessor'] != head:
-            raise MemoError('memo_inconsistent', 'agent turn predecessor differs from the replayed agent cursor')
-        self.agent_cursor[proof['agent']] = commit.data['identity']
-        return sorted(set(dependencies) | ({head} if head else set()))
+        head = self.agent_cursor.get(agent)
+        if proof['agent'] != agent or proof['predecessor'] != head:
+            raise MemoError('memo_inconsistent', 'agent turn differs from the reached allocation or predecessor')
+        self.agent_cursor[agent] = commit.data['identity']
+        if sorted(set(dependencies) | ({head} if head else set())) != commit.data['depends_on']:
+            raise MemoError('memo_inconsistent', 'committed dependencies differ from reached operands')
 
     def _frontier(self, reached):
         self.frontiers.add(reached.identity)
@@ -191,7 +229,7 @@ class _Discovery:
 
     def lead_scope(self, machine, node, environment, owner, activation, loops):
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
-        self.lead_scopes.add(scope)
+        self.lead_scopes[scope] = reference
         entry = self.snapshot.live.scopes.get(scope)
         if entry is not None and entry.data['agent'] != reference.json_value()['identity']:
             raise MemoError('memo_inconsistent', 'recorded lead differs from the reached lexical Agent')
@@ -291,18 +329,23 @@ class _Discovery:
         groups = set(self.snapshot.observer_opens)
         if groups - self.observer_groups:
             raise MemoError('memo_inconsistent', 'observer evidence is unreachable from the checked program')
-        if set(self.snapshot.live.scopes) - self.lead_scopes:
+        if set(self.snapshot.live.scopes) - self.lead_scopes.keys():
             raise MemoError('memo_inconsistent', 'lead evidence is unreachable from the checked program')
-        if set(self.service_turns.values()) - self.lead_scopes:
-            raise MemoError('memo_inconsistent', 'service evidence is outside a reached scope')
-        self._advance_service_cursor()
+        self._collect_service_history()
+        for commit, dependencies, agent in sorted(self.agent_turns, key=lambda row: row[0].offset):
+            self._advance_agent_cursor(commit, dependencies, agent)
         if self.consumed != set(self.snapshot.active_commits):
             raise MemoError('memo_inconsistent', 'an active commit is unreachable from the evaluated program')
-        if set(self.snapshot.pending_starts) - self.frontiers - self.service_turns.keys():
+        if set(self.snapshot.pending_starts) - self.frontiers - {identity for identity, _ in self.service_turns}:
             raise MemoError('memo_inconsistent', 'a pending start is unreachable from the evaluated program')
 
 
 def committed_value(authority, node, commit, identity, *, started=None, operands=None):
+    if node['class'] == 'agent':
+        descriptor = commit.data['value']
+        if not isinstance(descriptor, dict) or (descriptor.get('identity'), descriptor.get('run_id')) != (
+                identity, authority.header['run_id']):
+            raise MemoError('memo_inconsistent', 'Agent descriptor differs from its reached allocation or run')
     if node['class'] == 'request_input':
         from .host_input import validate_checked_request
         if started is None:

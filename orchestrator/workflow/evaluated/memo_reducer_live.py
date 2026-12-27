@@ -89,7 +89,7 @@ def _check_scope_agent(reducer: _Reducer, scope: str, site: str, allocation: Jou
     active = [identity for identity, commit in reducer.active.items()
               if commit.data["effect_class"] == "agent" and _checked(identity) in possible
               and _matches_allocation_activation(scope, identity)]
-    if active != [allocation.data["identity"]]:
+    if allocation.data["identity"] not in active or (reducer.authority is None and len(active) != 1):
         raise _inconsistent("scope does not bind exactly one checked lexical allocation")
 
 
@@ -705,6 +705,16 @@ def check_end(reducer: _Reducer, identity: str, attempt: int, *, committed: bool
             raise _inconsistent("managed commit lacks its native binding")
         if any(_attempt(turn) == key and request.cancelled for (turn, _), request in live.requests.items()):
             raise _inconsistent("managed commit follows a cancelled question")
+        if any(_attempt(turn) == key and _invalid_service(live, service)
+               for (turn, _, _), service in live.services.items()):
+            raise _inconsistent("managed commit follows an invalid native continuation")
+
+
+def _invalid_service(live, key):
+    outcome = live.outcomes.get(key)
+    return (outcome is not None and outcome.data["record"] == "failed"
+            and outcome.data["code"] == "agent_turn_result_invalid"
+            and live.turns[key].data["anchor"] is not None)
 
 
 def check_terminal(reducer: _Reducer) -> None:
@@ -712,6 +722,8 @@ def check_terminal(reducer: _Reducer) -> None:
     if live.scopes.keys() != live.scope_closes.keys() or any(
             not _turn_finished(reducer, key) for key in live.turns):
         raise _inconsistent("completed terminal leaves a live interaction obligation")
+    if any(_invalid_service(live, key) for key in live.outcomes):
+        raise _inconsistent("completed terminal follows an invalid native continuation")
 
 
 def check_cut(live: LiveMemo, active: dict[str, JournalEntry], cut: int | None, unsettled) -> None:

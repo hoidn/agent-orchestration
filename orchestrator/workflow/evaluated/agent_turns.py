@@ -276,15 +276,20 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
 
 
 def _managed_turn_input(authority, node, result_path, resolved, parts, context):
-    if context.get("profile_live") is not None:
-        profile = context["profile_live"](node, resolved)
-        if profile is not None:
-            from .live_profiles import terminal_input
-            marker = workspace_relative_path(context["workspace"], authority.run_root / result_path)
-            resolved = terminal_input(resolved, profile, marker)
-            parts = {**parts, **resolved.input_parts}
-    if context.get("live_service_input") is not None:
-        parts = {**parts, "live_service": canonical_sha256(context["live_service_input"])}
+    select_profile = context.get("profile_live")
+    profile = select_profile(node, resolved) if select_profile is not None else None
+    return live_turn_input(authority, context["workspace"], result_path, resolved, parts,
+        profile=profile, service_input=context.get("live_service_input"))
+
+
+def live_turn_input(authority, workspace, result_path, resolved, parts, *, profile, service_input):
+    if profile is not None:
+        from .live_profiles import terminal_input
+        marker = workspace_relative_path(workspace, authority.run_root / result_path)
+        resolved = terminal_input(resolved, profile, marker)
+        parts = {**parts, **resolved.input_parts}
+    if service_input is not None:
+        parts = {**parts, "live_service": canonical_sha256(service_input)}
     return resolved, parts
 
 

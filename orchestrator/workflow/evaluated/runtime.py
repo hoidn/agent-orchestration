@@ -154,10 +154,11 @@ def execute_pure_run(
         confined=confined), expire_host_input)
     try:
         _require_retained_root(run_files)
-        before = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files)
+        before = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files, authority=authority)
         if before.terminal is not None and before.terminal.data["outcome"] == "completed":
-            return 0, before.terminal.data["value"]
-        _require_live_recovery(before)
+            return _checked_completed_run(authority, before)
+        if not expire_host_input and (before.live.turns or before.live.scopes):
+            raise effect_inputs._PreflightRefusal('live_resume_required', 'saved managed interaction requires resume')
 
         handler = _execution_handler(serial, authority, inputs, run_id, workspace, provider_io,
             checked_site_classes, run_files, workspace_files, stream_output, serial.warnings,
@@ -197,17 +198,21 @@ def execute_pure_run(
             run_files.close()
 
 
+def _checked_completed_run(authority, snapshot):
+    value = snapshot.terminal.data["value"]
+    if snapshot.live.turns or snapshot.live.scopes:
+        from .replay import discover_prefix
+        prefix = discover_prefix(authority, snapshot)
+        if not prefix.halted or canonical_sha256(prefix.value) != canonical_sha256(value):
+            raise MemoError("memo_inconsistent", "completed terminal differs from checked managed replay")
+    return 0, value
+
+
 def _reported_refusal(exc, on_error):
     result = _resume_refusal(exc)
     if on_error is not None:
         on_error(exc)
     return result
-
-
-def _require_live_recovery(snapshot):
-    if snapshot.live.turns or snapshot.live.scopes:
-        raise effect_inputs._PreflightRefusal('live_recovery_unavailable',
-            'saved managed interaction requires checked recovery')
 
 
 def _execution_failed(authority, checked_sites, exc, on_error, confined):
@@ -231,17 +236,21 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
     observer.require_enabled(authority.program, interactive=interactive)
     if not has_parallel(authority.program):
         return handle
-    frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
+    prefix = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     managed = has_managed(authority.program)
     adapter = managed_adapter(authority) if managed else None
     if managed:
         from .live_interaction import preflight_managed
         preflight_managed(authority.program, checked_classes=site_classes, adapter=adapter, interactive=interactive)
-    return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
+    coordinator = ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
-        confined=confined, chat=chat, interactive=interactive), frontiers=frontiers,
-        host_provider_warnings=host_provider_warnings, managed=managed,
-        adapter=adapter)
+        confined=confined, chat=chat, interactive=interactive),
+        frontiers=(reached.identity for reached in prefix.frontiers), host_provider_warnings=host_provider_warnings,
+        managed=managed, adapter=adapter)
+    if managed:
+        from .live_recovery import recover_prefix
+        recover_prefix(coordinator.live, prefix)
+    return coordinator
 
 
 def _can_append_failure_terminal(exc):
@@ -315,7 +324,7 @@ def execute_pure_resume(
     if result[0] == 0:
         from .run_ref import retry_evaluated_cleanup
         try:
-            completed = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files)
+            completed = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files, authority=authority)
             pending = retry_evaluated_cleanup(authority, completed, workspace)
             for row in pending:
                 logger.error('[run_ref_cleanup_pending] %s attempt=%s: %s', row['identity'], row['attempt'], row['error'])
@@ -331,7 +340,7 @@ def _persist_completed_terminal(
     site_classes: Mapping[str, str],
     value: Any,
 ) -> tuple[int, Any]:
-    after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+    after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     if after.pending_starts or after.unsettled_coordinators:
         message = "evaluation returned with an unsettled effect"
         logger.error("[memo_inconsistent] %s", message)
@@ -358,7 +367,7 @@ def _append_failed_terminal_if_clear(
     message: str,
 ) -> None:
     try:
-        snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+        snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     except (MemoError, OSError, ValueError):
         return
     if snapshot.pending_starts or snapshot.unsettled_coordinators or snapshot.terminal is not None:
@@ -419,7 +428,7 @@ def prepare_effect(
     profile_live=None,
     live_service_input=None,
 ) -> PreparedAttempt | EvaluatedValue:
-    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     commit = snapshot.active_commits.get(identity)
     if commit is None:
         effect_inputs._ensure_effect_can_start(snapshot, identity,
@@ -729,7 +738,7 @@ def _check_phased_slots(authority, node, identity, snapshot, resolved, workspace
 def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, closure=None,
                          retry_at=None) -> Exception | None:
     try:
-        after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+        after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
         pending = after.pending_starts.get(identity)
         if pending is not None and pending.data["attempt"] == ordinal:
             failure = {

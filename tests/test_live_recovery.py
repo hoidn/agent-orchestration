@@ -1,0 +1,470 @@
+"""Checked ownership and interrupted publication for managed turns."""
+
+from contextlib import closing
+from dataclasses import asdict
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from time import monotonic, sleep
+
+import pytest
+
+from orchestrator.workflow.evaluated import effect_execution, live_interaction, runtime
+from orchestrator.workflow.evaluated.authority import load_run_authority
+from orchestrator.workflow.evaluated.live_profiles import PiRestricted
+from orchestrator.workflow.evaluated.machine import site_classes
+from orchestrator.workflow.evaluated.memo import MemoError, append_record, read_memo, reduce_memo
+from orchestrator.workflow.evaluated.views import load_evaluated_view
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
+from orchestrator.workflow.workspace_files import WorkspaceFiles
+from tests.agent_session_shims import closed_path, install_agent_shims
+from tests.test_live_routes import VALID, _RouteAdapter, _install_restricted_pi, _pi_program
+from tests.test_live_scheduler import _Adapter, _program, _run
+from tests.test_workflow_evaluated_command_lifecycle import _publish
+from tests.test_workflow_lisp_live import source
+from tests.workflow_lisp_closed_program_helpers import build
+
+
+def _execute(authority, root, *, inputs=None, resume=False):
+    errors = []
+    run = runtime.execute_pure_resume if resume else runtime.execute_pure_run
+    result = run(authority, inputs or {}, run_id="run-1", workspace=root, on_error=errors.append)
+    return result, errors
+
+
+def _rows_bytes(rows):
+    return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+
+
+@pytest.mark.parametrize("pick", [True, False])
+def test_computed_scope_matches_the_reached_agent(tmp_path, monkeypatch, pick):
+    program = build(tmp_path, source(
+        "(let* ((a (agent provider)) (b (agent provider)) (lead (if pick a b))) (with-lead lead \"done\"))"
+    ).replace("(defworkflow run ()", "(defworkflow run ((pick Bool))"), providers={"provider": "codex"})
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: _Adapter(3))
+    inputs = {"pick": pick}
+    sites = site_classes(program)
+    with _publish(tmp_path, program, inputs=inputs) as authority:
+        assert _execute(authority, tmp_path, inputs=inputs) == ((0, "done"), [])
+        snapshot = read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        scope, = snapshot.live.scopes.values()
+        agents = list(snapshot.active_commits)
+        expected, other = agents if pick else agents[::-1]
+        assert scope.data["agent"] == expected
+
+        # Checked cache entries must never relax the standalone fold.
+        with pytest.raises(MemoError, match="lexical allocation"):
+            reduce_memo(snapshot.raw, sites)
+        assert read_memo(authority.memo_path, sites, run_files=authority.run_files).live.scopes == snapshot.live.scopes
+        header = authority.run_files.read("run.json")
+        swapped = json.loads(header)
+        swapped.update(bound_inputs={"pick": not pick}, input_digest=canonical_sha256({"pick": not pick}))
+        authority.run_files.write_atomic("run.json", json.dumps(swapped).encode())
+        with pytest.raises(MemoError, match="lexical Agent"):
+            read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        authority.run_files.write_atomic("run.json", header)
+
+        prefix = snapshot.raw[:scope.offset]
+        authority.run_files.write_atomic("memo.jsonl", prefix)
+        with pytest.raises(MemoError):
+            append_record(authority.memo_path, {**scope.data, "agent": other},
+                          run_files=authority.run_files, checked_authority=authority)
+        assert authority.run_files.read("memo.jsonl") == prefix
+
+        rows = [dict(entry.data) for entry in snapshot.entries]
+        for row in rows:
+            if row.get("effect_class") == "agent" and row["identity"] == expected:
+                row["value"] = snapshot.active_commits[other].data["value"]
+        authority.run_files.write_atomic("memo.jsonl", _rows_bytes(rows))
+        result, errors = _execute(authority, tmp_path, inputs=inputs)
+        assert result == (1, None) and errors[0].code == "memo_inconsistent"
+
+
+def _resume_completed(root):
+    run_root = root / ".state" / "runs" / "run-1"
+    with closing(WorkspaceFiles(run_root)) as files:
+        return _execute(load_run_authority(run_root, run_files=files), root, resume=True)
+
+
+def test_completed_restricted_turns_replay_from_the_pinned_profile(tmp_path, monkeypatch):
+    _install_restricted_pi(tmp_path, monkeypatch)
+    program = _pi_program(tmp_path)
+    assert _run(tmp_path, monkeypatch, program, PiRestricted())[:2] == ((0, "checked"), [])
+    assert _resume_completed(tmp_path) == ((0, "checked"), [])
+    assert len((tmp_path / "pi-launches.jsonl").read_text().splitlines()) == 2
+
+
+def test_completed_service_history_replays_without_redispatch(tmp_path, monkeypatch):
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+        claude_home=tmp_path / "claude-home", plan={"codex": [{"result": VALID}, {"result": "later"}]})
+    program = _program(tmp_path, """
+      (let* ((lead (agent provider)))
+        (with-lead lead
+          (let* ((worker (provider (job)))) (lead (job)))))
+    """)
+    monkeypatch.setattr(live_interaction, "monotonic", lambda: 100.0)
+    adapter = _RouteAdapter(tmp_path)
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, program, adapter)
+    assert (result, errors) == ((0, "later"), [])
+    assert len(snapshot.live.services) == 1
+    calls = (tmp_path / "bin" / ".codex.calls").read_bytes()
+    assert _resume_completed(tmp_path) == ((0, "later"), [])
+    assert (tmp_path / "bin" / ".codex.calls").read_bytes() == calls
+    view = load_evaluated_view(tmp_path / ".state" / "runs" / "run-1")
+    service, _ = next(iter(snapshot.live.services.values()))
+    assert view["steps"][service]["status"] == "completed"
+
+
+_CUT_DRIVER = r'''import os
+from pathlib import Path
+from dataclasses import replace
+from orchestrator.workflow.evaluated import runtime
+from tests.test_live_recovery import _DeliveryAdapter, _delivery_program, _provider_program
+from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+root = Path.cwd()
+cut = os.environ["ORC_TEST_LIVE_CUT"]
+
+def stop(row):
+    if row.get("nonce") != "action":
+        return
+    if cut.endswith("before-offer") and row["record"] == "live_proposed":
+        os._exit(75)
+    if cut.endswith("acknowledged") and row.get("disposition") == "acknowledged":
+        os._exit(75)
+
+runtime.managed_adapter = lambda authority: _DeliveryAdapter(root, cut)
+program = _provider_program(root) if cut.startswith("provider-") else _delivery_program(root)
+with _publish(root, program) as authority:
+    runtime.execute_pure_run(replace(authority, observer=stop), {},
+        run_id="run-1", workspace=root, chat=True)
+'''
+
+
+def _delivery_program(root):
+    return _program(root, """(parallel
+      ((draft :workspace "draft" (let* ((a (agent provider))) (let* ((first (a (job)))) (a (job)))))
+       (checks :workspace "checks" (provider (job)))) (string/concat draft checks))""")
+
+
+def _provider_program(root):
+    return _program(root, "(parallel ((worker (provider (job)))) worker)")
+
+
+class _DeliveryAdapter(_Adapter):
+    def __init__(self, root, cut="sent"):
+        super().__init__(3)
+        self.root, self.cut = root, cut
+
+    def capabilities(self, attempt):
+        return {"steer", "question", "reply"}
+
+    def perform(self, attempt, channel):
+        if attempt.node["class"] == "provider":
+            channel.register(1, "sibling")
+            if self.cut.startswith("provider-"):
+                self._send(attempt, channel)
+            attempt.attempt_files.write_atomic("result.json", b'"saved"')
+            return effect_execution.ExternalOutcome(
+                result_path=(attempt.authority.run_root / attempt.result_path).relative_to(self.root).as_posix())
+        outcome = self._service(attempt, channel)
+        if attempt.resolved.predecessor is None:
+            return outcome
+        self._wait_for_sibling(channel)
+        self._send(attempt, channel)
+        return outcome
+
+    def _send(self, attempt, channel):
+        target = channel.key
+        self._propose(channel, target)
+        delivery = channel.next_delivery(timeout=5)
+        assert channel.begin_delivery(delivery)
+        with (self.root / "sent").open("ab") as sent:
+            sent.write(b"sent\n")
+        attempt.attempt_files.write_atomic("delivery.json", json.dumps({
+            "target": asdict(target), "nonce": delivery.nonce, "native_key": delivery.native_key,
+            "request_id": delivery.request_id, "generation": delivery.generation,
+        }).encode())
+        if self.cut.endswith("sent"):
+            os._exit(75)
+        assert channel.finish_delivery(delivery, "acknowledged", {"turn": target.native_turn}).disposition == "acknowledged"
+
+    def _propose(self, channel, target):
+        from orchestrator.providers.types import Answer, Question, QuestionItem
+
+        if self.cut.startswith("reply-"):
+            question = Question(target, "request", (QuestionItem("pick", "Choose", ("yes",)),), {}, monotonic() + 30)
+            channel.open_question(question)
+            answer = Answer((("pick", "yes"),))
+            decide = channel.call(lambda writer: writer.respond(target, "request", 0, "action", answer))
+            assert decide.disposition == "won"
+        else:
+            steer = live_interaction.Steer("action", "guidance")
+            assert channel.call(lambda writer: writer.offer_steer(target, steer)).disposition == "proposed"
+
+    @staticmethod
+    def _wait_for_sibling(channel):
+        end = monotonic() + 5
+        while monotonic() < end:
+            if channel.call(lambda writer: any(
+                    row.data.get("value") == "saved" for row in writer.snapshot().active_commits.values())):
+                return
+            sleep(.01)
+        raise AssertionError("sibling did not publish")
+
+    def reconcile_delivery(self, delivery, *, attempt):
+        from orchestrator.workflow.evaluated.live_protocol import DeliveryProof
+
+        if not attempt.attempt_files.exists("delivery.json"):
+            return None
+        proof = json.loads(attempt.attempt_files.read("delivery.json"))
+        proof["target"] = live_interaction.TurnKey(**proof["target"])
+        return DeliveryProof(**proof, disposition="acknowledged", receipt={"turn": proof["target"].native_turn})
+
+
+def _stop_run(root, script, cut):
+    child = subprocess.run([sys.executable, "-c", script], cwd=root, check=False, capture_output=True,
+        env={**os.environ, "PATH": closed_path(root / "bin"), "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+             "ORC_TEST_LIVE_CUT": cut}, timeout=15)
+    assert child.returncode == 75, child.stderr.decode()
+
+
+@pytest.mark.parametrize("kind,cut", [
+    ("steer", "before-offer"), ("steer", "sent"), ("steer", "acknowledged"),
+    ("steer", "missing"), ("steer", "crossed"), ("steer", "invalid-result"),
+    ("reply", "before-offer"), ("reply", "sent"), ("reply", "crossed"),
+])
+def test_delivery_cut(tmp_path, monkeypatch, kind, cut):
+    for directory in ("draft", "checks"):
+        (tmp_path / directory).mkdir()
+    continuation = {"invalid": True} if cut == "invalid-result" else "continued"
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+        claude_home=tmp_path / "claude-home", plan={"codex": [{"result": "first"}, {"result": continuation}]})
+    stage = "sent" if cut in {"missing", "crossed", "invalid-result"} else cut
+    _stop_run(tmp_path, _CUT_DRIVER, f"{kind}-{stage}")
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: _DeliveryAdapter(tmp_path))
+    root = tmp_path / ".state" / "runs" / "run-1"
+    program = _delivery_program(tmp_path)
+    before = read_memo(root / "memo.jsonl", site_classes(program))
+    pending, = before.pending_starts.values()
+    proof = root / Path(pending.data["result_path"]).parent / "delivery.json"
+    if cut == "missing":
+        proof.unlink()
+    if cut == "crossed":
+        crossed = json.loads(proof.read_text())
+        if kind == "reply":
+            crossed["generation"] = 1
+        else:
+            crossed["nonce"] = "different"
+        proof.write_text(json.dumps(crossed))
+    calls = (tmp_path / "bin" / ".codex.calls").read_bytes()
+    sent = tmp_path / "sent"
+    assert sent.exists() == (cut != "before-offer")
+
+    result, errors = _resume_completed(tmp_path)
+    after = read_memo(root / "memo.jsonl", site_classes(program))
+    assert before.raw == after.raw[:len(before.raw)]
+    assert not sent.exists() or sent.read_bytes() == b"sent\n"
+    assert (tmp_path / "bin" / ".codex.calls").read_bytes() == calls
+    assert any(row.data["value"] == "saved" for row in after.active_commits.values())
+    if cut in {"missing", "crossed"}:
+        assert result[0] != 0 and errors[0].code == "live_delivery_uncertain"
+        assert after.terminal is None and pending.data["identity"] in after.pending_starts
+        assert after.live.actions["action"].disposition == "uncertain"
+        assert load_evaluated_view(root)["status"] != "completed"
+        assert _resume_completed(tmp_path)[0][0] != 0
+        assert (root / "memo.jsonl").read_bytes() == after.raw
+    elif kind == "reply" and cut == "before-offer":
+        assert result[0] != 0 and errors[0].code == "live_recovery_pending"
+        assert after.live.actions["action"].disposition == "expired"
+        request, = after.live.requests.values()
+        assert request.cancelled and after.terminal is None
+    elif cut == "invalid-result":
+        assert result[0] != 0 and errors[0].code == "agent_turn_result_invalid"
+        assert after.pending_starts == {} and after.terminal is None
+        assert load_evaluated_view(root)["status"] != "completed"
+        assert _resume_completed(tmp_path)[1][0].code == "agent_turn_result_invalid"
+        assert (root / "memo.jsonl").read_bytes() == after.raw
+    else:
+        assert (result, errors) == ((0, "continuedsaved"), [])
+        assert after.active_commits[pending.data["identity"]].data["attempt"] == 1
+        assert after.live.actions["action"].disposition == ("expired" if cut == "before-offer" else "acknowledged")
+        assert _resume_completed(tmp_path) == ((0, "continuedsaved"), [])
+        assert (root / "memo.jsonl").read_bytes() == after.raw
+
+
+def test_ordinary_provider_can_prove_an_action_separately_from_its_completion(tmp_path, monkeypatch):
+    _stop_run(tmp_path, _CUT_DRIVER, "provider-sent")
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: _DeliveryAdapter(tmp_path))
+    root = tmp_path / ".state" / "runs" / "run-1"
+    sites = site_classes(_provider_program(tmp_path))
+    before = read_memo(root / "memo.jsonl", sites)
+    assert before.live.actions["action"].disposition == "offered"
+
+    result, errors = _resume_completed(tmp_path)
+    assert result[0] != 0 and errors[0].code == "live_recovery_pending"
+    after = read_memo(root / "memo.jsonl", sites)
+    assert after.live.actions["action"].disposition == "acknowledged"
+    assert after.pending_starts == before.pending_starts
+    assert after.terminal is None and (tmp_path / "sent").read_bytes() == b"sent\n"
+
+
+_CUT_SERVICE = r'''import os
+from dataclasses import replace
+from pathlib import Path
+from orchestrator.workflow.evaluated import runtime
+from tests.test_live_recovery import _ConversationAdapter, _service_program
+from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+root = Path.cwd()
+cut = os.environ["ORC_TEST_LIVE_CUT"]
+runtime.managed_adapter = lambda authority: _ConversationAdapter(root)
+
+def stop(row):
+    identity = row.get("identity", row.get("activation", row.get("turn", {}).get("activation", "")))
+    if row["record"] == cut and " / operator[" in identity:
+        os._exit(75)
+
+with _publish(root, _service_program(root)) as authority:
+    runtime.execute_pure_run(replace(authority, observer=stop), {},
+        run_id="run-1", workspace=root, chat=True)
+'''
+
+
+def _service_program(root):
+    return _program(root, """(let* ((lead (agent provider)))
+        (with-lead lead (let* ((initial (lead (job)))) (provider (job)))))""")
+
+
+class _ConversationAdapter(_Adapter):
+    def __init__(self, root):
+        super().__init__(3)
+        self.root = root
+
+    def perform(self, attempt, channel):
+        if attempt.node["class"] == "agent_turn":
+            return self._service(attempt, channel)
+        channel.register(1, "ordinary")
+        channel.call(self._queue)
+        attempt.attempt_files.write_atomic("result.json", b'"ordinary"')
+        return effect_execution.ExternalOutcome(
+            result_path=(attempt.authority.run_root / attempt.result_path).relative_to(self.root).as_posix())
+
+    @staticmethod
+    def _queue(writer):
+        scope, = writer.scopes
+        previous, = [row.data["identity"] for row in writer.snapshot().active_commits.values()
+                     if row.data["effect_class"] == "agent_turn"]
+        assert writer.converse(scope, previous, "operator", "Continue").disposition == "queued"
+        writer.routes.poll()
+
+
+@pytest.mark.parametrize("cut", ["live_turn_reserved", "started", "live_turn_bound", "live_turn_closed", "committed"])
+def test_service_turn_cut(tmp_path, monkeypatch, cut):
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+        claude_home=tmp_path / "claude-home", plan={"codex": [{"result": "initial"}, {"result": "operator"}]})
+    _stop_run(tmp_path, _CUT_SERVICE, cut)
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: _ConversationAdapter(tmp_path))
+    root = tmp_path / ".state" / "runs" / "run-1"
+    sites = site_classes(_service_program(tmp_path))
+    before = read_memo(root / "memo.jsonl", sites)
+    service, = [key for key, row in before.live.turns.items() if row.data["anchor"] is not None]
+    calls = (tmp_path / "bin" / ".codex.calls").read_bytes()
+
+    # The ordinary worker fixture has no pending native receipt. Its own
+    # ambiguous cut may block completion, but the service can still reconcile.
+    result, errors = _resume_completed(tmp_path)
+    after = read_memo(root / "memo.jsonl", sites)
+    assert before.raw == after.raw[:len(before.raw)]
+    assert (tmp_path / "bin" / ".codex.calls").read_bytes() == calls
+    assert service in after.live.outcomes
+    if cut in {"live_turn_reserved", "started"}:
+        assert after.live.outcomes[service].data["code"] == "provider_preparation_failed"
+    else:
+        assert after.active_commits[service[0]].data["value"] == "operator"
+        assert service in after.settlements
+    assert result == (0, "ordinary") or errors[0].code == "live_recovery_pending"
+    assert len([row for row in after.entries if row.data.get("identity") == service[0]
+                and row.data["record"] in {"failed", "committed"}]) == 1
+
+
+_CUT_PI = r'''import os
+from pathlib import Path
+from orchestrator.workflow.evaluated import agent_turns, runtime
+from orchestrator.workflow.evaluated.live_profiles import PiRestricted
+from tests.test_live_routes import _pi_program
+from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+root = Path.cwd()
+runtime.managed_adapter = lambda authority: PiRestricted()
+write_receipt = agent_turns.write_receipt
+
+def stop(files, receipt):
+    write_receipt(files, receipt)
+    if receipt.completion == "completed":
+        os._exit(75)
+
+agent_turns.write_receipt = stop
+with _publish(root, _pi_program(root)) as authority:
+    runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=root)
+'''
+
+
+@pytest.mark.parametrize("crossed", [False, True])
+def test_restricted_pending_requires_agreeing_terminal_and_native_reply(tmp_path, monkeypatch, crossed):
+    _install_restricted_pi(tmp_path, monkeypatch)
+    _stop_run(tmp_path, _CUT_PI, "receipt")
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: PiRestricted())
+    root = tmp_path / ".state" / "runs" / "run-1"
+    sites = site_classes(_pi_program(tmp_path))
+    before = read_memo(root / "memo.jsonl", sites)
+    pending, = before.pending_starts.values()
+    identity = pending.data["identity"]
+    assert (identity, 1) not in before.live.bindings
+    if crossed:
+        captured = root / Path(pending.data["result_path"]).parent / "stdout.txt"
+        captured.write_bytes(captured.read_bytes().replace(b"checked", b"crossed"))
+    result, errors = _resume_completed(tmp_path)
+    after = read_memo(root / "memo.jsonl", sites)
+    if crossed:
+        assert result[0] != 0 and errors[0].code == "agent_turn_unresolved"
+        assert before.raw == after.raw and after.terminal is None
+    else:
+        assert (result, errors) == ((0, "checked"), [])
+        assert after.active_commits[identity].data["attempt"] == 1
+        assert len(after.live.bindings) == 2
+    assert len((tmp_path / "pi-launches.jsonl").read_text().splitlines()) == (1 if crossed else 2)
+
+
+def test_superseded_invalid_responder_blocks_the_join(tmp_path, monkeypatch):
+    from orchestrator.providers.types import Answer
+
+    class Takeover(_RouteAdapter):
+        def perform(self, attempt, channel):
+            if attempt.node.get("service") != "responder":
+                return super().perform(attempt, channel)
+            outcome = self._service(attempt, channel)
+
+            def takeover(writer):
+                reservation = writer.snapshot().live.turns[(attempt.identity, attempt.ordinal)].data
+                anchor = reservation["anchor"]
+                decision = writer.respond(live_interaction.TurnKey(**anchor["turn"]),
+                    anchor["request_id"], anchor["generation"], "takeover", Answer((("pick", "yes"),)))
+                assert decision.disposition == "won"
+
+            channel.call(takeover)
+            return outcome
+
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+        claude_home=tmp_path / "claude-home", plan={"codex": [{"result": "initial"}, {"result": "invalid union"}]})
+    monkeypatch.setattr(live_interaction, "monotonic", lambda: 100.0)
+    run = runtime.execute_pure_run
+    monkeypatch.setattr(runtime, "execute_pure_run", lambda *args, **kwargs: run(*args, **kwargs, chat=True))
+    result, errors, _, snapshot = _run(tmp_path, monkeypatch, _service_program(tmp_path), Takeover(tmp_path))
+    assert result[0] != 0 and errors[0].code == "agent_turn_result_invalid"
+    action = snapshot.live.actions["takeover"]
+    assert action.disposition == "acknowledged"
+    assert not snapshot.terminal or snapshot.terminal.data["outcome"] != "completed"
+    assert _resume_completed(tmp_path)[1][0].code == "agent_turn_result_invalid"

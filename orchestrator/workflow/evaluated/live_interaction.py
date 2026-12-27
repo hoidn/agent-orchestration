@@ -194,6 +194,7 @@ class LiveWriter:
         self.deadlines = []
         self.deadline_sequence = 0
         self.profiles = {}
+        self.recovery_attempts = {}
         from .live_routing import Routes
         self.routes = Routes(self)
 
@@ -223,11 +224,16 @@ class LiveWriter:
         row = dict(record='live_scope_entered', scope=scope, agent=binding.identity)
         if profile is not None:
             row['profile'] = profile
-        self.append(row)
+        saved = self.snapshot().live.scopes.get(scope)
+        if saved is None:
+            self.append(row)
+        elif saved.data != row:
+            raise MemoError('memo_inconsistent', 'saved scope differs from its checked allocation or profile')
         self.scopes[scope] = reference
 
     def leave_scope(self, scope):
-        self.append(dict(record='live_scope_closed', scope=scope))
+        if scope not in self.snapshot().live.scope_closes:
+            self.append(dict(record='live_scope_closed', scope=scope))
         reference = self.scopes.pop(scope)
         self.routes.expire_queued_operator(scope, reference.json_value()['identity'])
         self.closing.discard(scope)
@@ -285,7 +291,12 @@ class LiveWriter:
             row['service_input'] = service_input
         if profile is not None:
             row['profile'] = profile
-        self.append(row)
+        saved = self.snapshot().live.turns.get((identity, ordinal))
+        if saved is None:
+            self.append(row)
+        elif saved.data != row:
+            from .memo import MemoError
+            raise MemoError('memo_inconsistent', 'saved reservation differs from its reached turn')
 
     def register(self, target: TurnKey) -> None:
         self._require_owner()
@@ -299,6 +310,12 @@ class LiveWriter:
         self._require_owner()
         return self.routes.respond(target, request_id, generation, nonce, reply)
 
+    def reconcile(self, target: TurnKey, nonce: str) -> Decision:
+        """Reconcile a durable action against read-only proof of that same native action."""
+        from .live_recovery import reconcile_delivery
+        self._require_owner()
+        return reconcile_delivery(self, target, nonce)
+
     def offer_steer(self, target: TurnKey, payload: Steer) -> Decision:
         self._require_owner()
         return self.routes.offer_steer(target, payload)
@@ -309,6 +326,8 @@ class LiveWriter:
 
     def ready(self, attempt):
         """An early worker outcome waits for its own exchanges and service evidence."""
+        from .memo_reducer_live import _invalid_service
+
         snapshot = self.snapshot()
         key = attempt.identity, attempt.ordinal
         turn = snapshot.live.bindings.get(key)
@@ -321,7 +340,8 @@ class LiveWriter:
                 for (target, _), request in snapshot.live.requests.items())
             or any(action.proposed.data['turn'] == target_key and action.disposition not in
                 {'acknowledged', 'expired', 'rejected'} for action in snapshot.live.actions.values())
-            or any(target == turn and (service not in snapshot.live.outcomes or service in snapshot.unsettled_coordinators)
+            or any(target == turn and (service not in snapshot.live.outcomes or service in snapshot.unsettled_coordinators
+                    or _invalid_service(snapshot.live, service))
                 for (target, _, _), service in snapshot.live.services.items()))
 
     def close_turn(self, attempt, error):
@@ -336,8 +356,9 @@ class LiveWriter:
 
     def close_reserved(self, identity, ordinal, *, snapshot=None):
         snapshot = self.snapshot() if snapshot is None else snapshot
-        self.append(dict(record='live_turn_closed', activation=identity,
-            attempt=ordinal, history_digest=snapshot.live.history_digest(identity, ordinal)))
+        if (identity, ordinal) not in snapshot.live.closes:
+            self.append(dict(record='live_turn_closed', activation=identity,
+                attempt=ordinal, history_digest=snapshot.live.history_digest(identity, ordinal)))
 
     def schedule_service(self, scope, kind, anchor, prompt, result, done, *, contract=None, timeout_sec=None,
                          service_input=None):
@@ -368,12 +389,21 @@ class LiveWriter:
 
 
 def service_turn(coordinator, scope, kind, prompt, result, contract, timeout_sec):
-    """Instantiate a checked service site with trusted, deterministically rendered input."""
+    """Instantiate the next checked service site for a new turn."""
+    ordinal = coordinator._snapshot().live.ordinals.get((scope, kind), 0)
+    identity = f'{scope} / {kind}[{ordinal}]'
+    node, operands = service_effect(coordinator.checked_sites, identity,
+        coordinator.live.scopes[scope], prompt, result, contract, timeout_sec)
+    return node, operands, identity
+
+
+def service_effect(sites, identity, reference, prompt, result, contract, timeout_sec):
+    """Apply frozen service inputs to the checked site at its concrete activation."""
     from .memo import MemoError
     from .values import coerce_evaluated_value
 
-    projected = coordinator.checked_sites.get(f'{checked_site(scope)} / {kind}[*]')
-    if projected is None or projected.get('service') != kind:
+    projected = sites.get(checked_site(identity))
+    if projected is None or not projected.get('service'):
         raise MemoError('memo_inconsistent', 'service is outside the checked scope')
     if contract is None:
         if result != {'kind': 'primitive', 'name': 'String'}:
@@ -381,7 +411,7 @@ def service_turn(coordinator, scope, kind, prompt, result, contract, timeout_sec
         contract = {'kind': 'output_bundle', 'payload': {
             'fields': [{'json_pointer': '', 'name': '__result__', 'type': 'string'}]}}
     text = prompt.replace('{', '{{').replace('}', '}}')
-    operands = (coordinator.live.scopes[scope],)
+    operands = (reference,)
     policy = {}
     if timeout_sec is not None:
         timeout = {'kind': 'primitive', 'name': 'Int'}
@@ -389,8 +419,7 @@ def service_turn(coordinator, scope, kind, prompt, result, contract, timeout_sec
         operands += (coerce_evaluated_value(timeout_sec, timeout),)
     node = {**projected, 'k': 'perform', 'contract': contract, 'result': result, 'policy': policy,
         'inputs': [], 'dependencies': None, 'prompt': {'template': text, 'fills': []}, 'repeat': 'never'}
-    ordinal = coordinator._snapshot().live.ordinals.get((scope, kind), 0)
-    return node, operands, f'{scope} / {kind}[{ordinal}]'
+    return node, operands
 
 
 def preflight_managed(program, *, checked_classes, adapter, interactive):
