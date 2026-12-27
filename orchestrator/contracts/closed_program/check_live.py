@@ -338,9 +338,17 @@ def check_live_boundaries(tree, fail):
     for node in local_nodes:
         if is_named_group(node):
             _check_group_boundaries(reach, node, fail)
+        elif node["k"] == "lead-scope":
+            _check_lead_observer_boundary(reach, node, fail)
         elif node["k"] == "par-map" and reach.is_managed(node["body"]):
             _check_concurrent(reach, node["body"], fail)
     if any("expose" in node for node in local_nodes):
         _check_exposure(reach, local_nodes, fail)
     if any(is_named_group(node) for node in local_nodes):
         _AgentOwnership(reach, fail).body(tree["body"], {}, set())
+
+
+def _check_lead_observer_boundary(reach, scope, fail):
+    for child in reach.nodes(scope["body"]):
+        if child["k"] == "par-group" and child["version"] == 1:
+            fail("lead_observer_boundary", "version 1 observation requires its own scope outside a managed lead", scope)
