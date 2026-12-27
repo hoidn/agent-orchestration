@@ -7,7 +7,6 @@ unreadable candidate (read or parse error), or a retired run (no evaluated autho
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
@@ -21,6 +20,7 @@ from orchestrator.dashboard.models import (
     DashboardStep,
     RunRecord,
 )
+from orchestrator.providers.observation import terminal_safe_json
 from orchestrator.workflow.evaluated.authority import PROFILE
 from orchestrator.workflow.evaluated.views import (
     IN_FLIGHT, effect_label, last_output, last_output_text, retired_run_refusal, row_time,
@@ -81,7 +81,7 @@ class RunProjector:
             duration_ms=payload.get("duration_ms"), error=payload.get("error"),
             outcome=payload.get("host_settlement"),
             file_refs=attempt_file_refs(payload, resolver, warnings) if attempt_files else {},
-            output_preview=json.dumps(payload["value"], ensure_ascii=False)[:200] if "value" in payload else "",
+            output_preview=terminal_safe_json(payload["value"])[:200] if "value" in payload else "",
             attempt=payload.get("attempt"), selection=payload.get("selection"), started_at=payload.get("started_at"),
             completed_at=payload.get("completed_at"), program=payload.get("program"), retry_at=payload.get("retry_at"))
 

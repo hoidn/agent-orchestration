@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from email.message import EmailMessage
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from orchestrator.cli.recovery import in_workspace
+from orchestrator.providers.observation import terminal_safe_json, terminal_safe_text
 from orchestrator.workflow.evaluated.authority import PROFILE, RunTargetRetiredError, refuse_retired_run_target
 from orchestrator.workflow.evaluated.views import has_evaluated_authority, retired_run_refusal
 
@@ -106,7 +106,7 @@ def _workflow_output_lines(state):
     if state.get("result_persistence_profile") == PROFILE:
         if state["status"] != "completed":
             return []
-        return ["", "Workflow outputs:", json.dumps(outputs, ensure_ascii=False, allow_nan=False)]
+        return ["", "Workflow outputs:", terminal_safe_json(outputs, allow_nan=False)]
     if isinstance(outputs, Mapping) and outputs:
         return ["", "Workflow outputs:", *[f"- {key}: {value}" for key, value in outputs.items()]]
     return []
@@ -215,7 +215,7 @@ def _safe_log_previews(run_root: Path, step_name: str | None, secrets: tuple[str
             text = resolved.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        text = _redact(text[:MAX_STREAM_PREVIEW_CHARS], secrets)
+        text = terminal_safe_text(_redact(text[:MAX_STREAM_PREVIEW_CHARS], secrets))[:MAX_STREAM_PREVIEW_CHARS]
         remaining = MAX_TOTAL_LOG_PREVIEW_CHARS - total
         if remaining <= 0:
             break

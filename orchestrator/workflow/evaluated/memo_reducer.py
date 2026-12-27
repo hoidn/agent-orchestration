@@ -32,7 +32,7 @@ COORDINATOR_CLASSES = frozenset({"run_ref", "agent_turn", "provider_phased"})
 EXCHANGE_BASE_OMISSIONS = frozenset({"contract", "interaction", "transport"})
 EXCHANGE_OMISSIONS = EXCHANGE_BASE_OMISSIONS | {"prompt", "sanitized", "truncated"}
 
-_TEXT_DELIVERY_DIGEST = canonical_sha256(TEXT_DELIVERY_NAME)
+TEXT_DELIVERY_DIGEST = canonical_sha256(TEXT_DELIVERY_NAME)
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
@@ -441,7 +441,7 @@ class _Reducer:
 
     @staticmethod
     def _check_inline_text(row, effect_class):
-        if row["input_parts"].get("delivery") != _TEXT_DELIVERY_DIGEST:
+        if row["input_parts"].get("delivery") != TEXT_DELIVERY_DIGEST:
             return
         if effect_class not in {"provider", "agent_turn"} or not isinstance(row["value"], str):
             raise _inconsistent("inline provider result must be a String")

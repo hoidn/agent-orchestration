@@ -1,6 +1,6 @@
 """Which files of an evaluated effect's attempt directory the run and effect pages link.
 
-Policy: the effect's result path, then the attempt directory's top-level regular files (not symlinks,
+Policy: the effect's bundle result path, then the attempt directory's top-level regular files (not symlinks,
 FIFOs, devices or subdirectories), sorted by name and keyed by name as it is, at most `LINK_LIMIT`.
 Each goes through the run-scope `FileReferenceResolver`. Not linked, by owner ruling (2026-11-11):
 `receipt.json` (native session locator, process group) and an agent turn's `stdout.txt` (the raw
@@ -9,7 +9,8 @@ for the `stdout.txt` of every attempt that has an `activity.txt` (a metered prov
 transport stream, design V3); `activity.txt`, the readable stream, is linked in its place, and the readable
 stream (or a provider call's plain `stdout.txt`) is labelled as unmasked provider output. The file route
 still serves every file to someone who types the path. Names that are not UTF-8 are skipped.
-Every skip is reported as a warning. Reads one directory listing; never opens a file.
+Unsafe entries raise page warnings. Inline text attempts use the result path only as a locator.
+Reads one directory listing; never opens a file.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import os
 from pathlib import Path
 
 from orchestrator.dashboard.files import UnsafePathError
+from orchestrator.workflow.evaluated.prompts import TEXT_DELIVERY_NAME
 from orchestrator.workflow.evaluated.spend_cap import CAPPED_CLASSES as PROVIDER_CLASSES
 
 LINK_LIMIT = 50
@@ -32,10 +34,13 @@ def attempt_file_refs(payload, resolver, warnings: list[str]) -> dict:
     """File references for one evaluated view row (`result_path`, `effect_class`), keyed by file name."""
     result = Path(payload["result_path"])
     hidden = _UNLINKED | _UNLINKED_BY_CLASS.get(payload["effect_class"], frozenset())
+    inline = payload.get("delivery") == TEXT_DELIVERY_NAME
+    if inline:
+        hidden |= {result.name}
     listed = _listed_names(result.parent, hidden, resolver, warnings)
     if _READABLE in listed:     # stdout.txt is the raw transport stream
         listed = [name for name in listed if name != "stdout.txt"]
-    names = list(dict.fromkeys([result.name, *listed]))
+    names = listed if inline else list(dict.fromkeys([result.name, *listed]))
     if len(names) > LINK_LIMIT:
         warnings.append(f"{len(names) - LINK_LIMIT} more files in {result.parent} are not linked (limit {LINK_LIMIT})")
     references = {}

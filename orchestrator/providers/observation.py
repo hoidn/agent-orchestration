@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import json
 import os
 import shlex
 import shutil
@@ -40,29 +41,24 @@ except LookupError:
     pass
 
 
+def _display_literal(character: str) -> bool:
+    return character in "\n\t" or unicodedata.category(character) not in {"Cc", "Cf", "Cs", "Cn", "Co", "Zl", "Zp"}
+
+
 def terminal_safe_text(text: str) -> str:
     """Project one authoritative text fragment for terminal display only."""
     return "".join(
-        character
-        if (
-            character == "\n"
-            or character == "\t"
-            or unicodedata.category(character) not in {
-                "Cc",
-                "Cf",
-                "Cs",
-                "Cn",
-                "Co",
-                "Zl",
-                "Zp",
-            }
-        )
-        else (
-            f"\\U{ord(character):08x}"
-            if ord(character) > 0xFFFF
-            else f"\\u{ord(character):04x}"
-        )
+        character if _display_literal(character)
+        else (f"\\U{ord(character):08x}" if ord(character) > 0xFFFF else f"\\u{ord(character):04x}")
         for character in text
+    )
+
+
+def terminal_safe_json(value: object, **options) -> str:
+    """Render JSON for display, retaining printable Unicode and escaping controls as valid JSON."""
+    return "".join(
+        character if _display_literal(character) else json.dumps(character)[1:-1]
+        for character in json.dumps(value, ensure_ascii=False, **options)
     )
 
 

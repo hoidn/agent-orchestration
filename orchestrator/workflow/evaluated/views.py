@@ -28,6 +28,8 @@ from orchestrator.workflow.evaluated.authority import (
 )
 from orchestrator.workflow.evaluated.machine import evaluate_closed_program, site_classes
 from orchestrator.workflow.evaluated.memo import JournalEntry, MemoError, MemoSnapshot, earlier_tables, reduce_memo
+from orchestrator.workflow.evaluated.memo_reducer import TEXT_DELIVERY_DIGEST
+from orchestrator.workflow.evaluated.prompts import TEXT_DELIVERY_NAME
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 from .replay import MissingCommit as _MissingCommit, Prefix, discover_prefix
@@ -373,6 +375,8 @@ def _effect_rows(snapshot):
         rows[identity] = {"name": identity, "identity": identity, "status": "running", "effect_class": kind,
                           "attempt": row["attempt"], "result_path": row["result_path"],
                           "started_at": _timestamp(row["time"])}
+        if row["input_parts"].get("delivery") == TEXT_DELIVERY_DIGEST:
+            rows[identity]["delivery"] = TEXT_DELIVERY_NAME
     for identity, target in rows.items():
         if (identity, target["attempt"]) in snapshot.live.turns:
             target["managed"] = True
@@ -567,15 +571,18 @@ def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
 
 def last_output(run_root: Path, row: Mapping[str, Any]) -> dict[str, str | None]:
     """L1: `{"last_output_at": time}` for a running row: the newest modification time among its attempt's non-empty
-    regular `stdout.txt`, `stderr.txt` and `result.json`, None while it has none; `{}` for any other row. Reads file
-    metadata, no content."""
+    regular `stdout.txt`, `stderr.txt` and any bundle result, None while it has none; `{}` for any other row.
+    Reads file metadata, no content."""
     if row["status"] != "running" or not row.get("result_path"):
         return {}
-    attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
+    path = Path(run_root).absolute() / row["result_path"]
+    names = ("stdout.txt", "stderr.txt")
+    if row.get("delivery") != TEXT_DELIVERY_NAME:
+        names += ("result.json",)
     times = []
-    for name in ("stdout.txt", "stderr.txt", "result.json"):
+    for name in names:
         try:
-            found = os.lstat(attempt / name)
+            found = os.lstat(path.with_name(name))
         except FileNotFoundError:
             continue
         if stat.S_ISREG(found.st_mode) and found.st_size:

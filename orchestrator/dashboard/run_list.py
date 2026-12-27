@@ -8,7 +8,6 @@ run is running or settling. Every value is escaped.
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from datetime import datetime
@@ -18,6 +17,7 @@ from urllib.parse import quote
 
 from orchestrator.dashboard.file_pages import chip, e, page, start_time, workflow_name
 from orchestrator.dashboard.run_page import LIVE, error_code, warnings_section
+from orchestrator.providers.observation import terminal_safe_json, terminal_safe_text
 from orchestrator.workflow.evaluated.views import duration_text
 
 STATUS_FILTERS = {"running": ("running", "settling"), "attention": ("failed", "interrupted", "suspended"),
@@ -88,8 +88,9 @@ def _failure(detail) -> str:
 def _result(value) -> str:
     """A record as `key: value · key: value` (a path-like string by its file name); any other value short."""
     if not isinstance(value, dict):
-        return _short(value)
-    return _cut(" · ".join(f"{key}: {_field(item)}" for key, item in value.items()), 2 * SHORT_VALUE)
+        return terminal_safe_text(_short(value))
+    return terminal_safe_text(_cut(" · ".join(f"{key}: {_field(item)}" for key, item in value.items()),
+                                   2 * SHORT_VALUE))
 
 
 def _field(value) -> str:
@@ -100,7 +101,7 @@ def _field(value) -> str:
 
 def _short(value, limit: int = SHORT_VALUE) -> str:
     """A string as itself, any other value as JSON, cut at `limit` characters."""
-    return _cut(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), limit)
+    return _cut(value if isinstance(value, str) else terminal_safe_json(value), limit)
 
 
 def _cut(text: str, limit: int) -> str:

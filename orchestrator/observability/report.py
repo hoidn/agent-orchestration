@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Mapping
 
+from orchestrator.providers.observation import terminal_safe_json
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.views import (
     effect_label, in_flight, last_output_text, map_groups, map_summary, row_time,
@@ -18,7 +19,7 @@ def _render_kv_lines(items: Iterable[tuple[str, Any]]) -> str:
 
 
 def _render_json_fence(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, indent=2)
+    payload = terminal_safe_json(value, indent=2)
     fence = "```"
     while fence in payload:
         fence += "`"

@@ -444,7 +444,7 @@ _TEXT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
            (checked (provider-result providers.codex :prompt (check :answer text1)
                       :model "gpt-6-luna" :effort "low")))
       text1)))'''
-_TEXT = '  "yes"\r\n⌘ \x00\x1b[31m\x9b32m  '
+_TEXT = '  "yes"\r\n⌘ \x00\x1b[31m\x9b32m\u202e\U000e0001  '
 _TEXT_DRIVER = r"""
 import json, os
 from pathlib import Path
@@ -548,6 +548,60 @@ def test_text_publication(tmp_path, text_run, terminal):
     assert json.loads(run.stdout.strip().split("\n")[-1]) == terminal
 
 
+def test_text_publication_readers_ignore_stray_bundle(tmp_path, text_run):
+    from orchestrator.dashboard.projection import RunProjector
+    from orchestrator.dashboard.scanner import RunScanner
+
+    args = text_run({"codex": [{"exec_text": _TEXT, "stray_bundle": True}, {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args)
+    assert run.returncode == 0, run.stderr
+    scanned, = RunScanner([tmp_path]).scan().runs
+    detail = RunProjector().project_detail(scanned)
+    text, checked = detail.steps
+    text_row = scanned.state["steps"][text.ref]
+    locator = scanned.run_root / text_row["result_path"]
+    assert text_row["value"] == detail.workflow_outputs == _TEXT
+    assert json.loads(locator.read_bytes()) == "stray"
+    assert "result.json" not in text.file_refs
+    assert {"activity.txt", "prompt.txt"} <= text.file_refs.keys()
+    assert checked.file_refs["result.json"].status == "ok"
+
+
+def test_text_publication_result_summaries_escape_controls(tmp_path, text_run):
+    from dataclasses import replace
+
+    from orchestrator.dashboard.projection import RunProjector
+    from orchestrator.dashboard.run_list import now_line
+    from orchestrator.dashboard.scanner import RunScanner
+    from orchestrator.monitor.classifier import classify_run
+    from orchestrator.monitor.messages import render_event_email
+    from orchestrator.observability.report import render_status_markdown
+    from orchestrator.workflow.evaluated.views import report_snapshot
+    from tests.test_monitor_messages_emailer import _config
+    from tests.test_workflow_evaluated_liveness import _monitor_run
+
+    args = text_run({"codex": [{"exec_text": _TEXT}, {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args)
+    assert run.returncode == 0, run.stderr
+    scanned, = RunScanner([tmp_path]).scan().runs
+    detail = RunProjector().project_detail(scanned)
+    summary = now_line(detail)[1]
+    text = detail.steps[0].output_preview
+    event = classify_run(_monitor_run(tmp_path), stale_after_seconds=60)
+    row = scanned.state["steps"][detail.steps[0].ref]
+    stdout = (scanned.run_root / row["result_path"]).with_name("stdout.txt")
+    with stdout.open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"text": _TEXT}, ensure_ascii=False) + "\n")
+    body = render_event_email(replace(event, step=row["identity"]), _config()).get_content()
+    reported = body.split("Workflow outputs:\n", 1)[1].split("\n", 1)[0]
+    markdown = render_status_markdown(report_snapshot(scanned.state, scanned.run_root))
+    for display in (summary, text, body, run.stdout, markdown):
+        assert all(character not in display for character in ("\x00", "\x1b", "\x9b", "\u202e", "\U000e0001"))
+        assert "⌘" in display
+    assert "\n" in summary and '"yes"' in summary
+    assert json.loads(text) == json.loads(reported) == _TEXT
+
+
 def test_inline_has_no_bundle_and_reuses_interrupted_prefix(tmp_path, text_run):
     from tests.agent_session_shims import shim_requests
     from tests.test_workflow_evaluated_agent_turns import memo_of
@@ -630,13 +684,18 @@ def test_text_attempt_process_locator(tmp_path, text_run):
     import subprocess
     import sys
     import time
+    from datetime import datetime, timezone
 
+    from orchestrator.monitor.classifier import classify_run
+    from orchestrator.monitor.models import MonitorEventKind
     from orchestrator.workflow.evaluated.attempt_processes import attempt_processes
+    from orchestrator.workflow.evaluated.views import load_evaluated_view, report_snapshot
     from tests.agent_session_shims import shim_requests
     from tests.test_workflow_evaluated_agent_turn_recovery import _FAKE_OBSERVATION
     from tests.test_workflow_evaluated_agent_turns import memo_of
+    from tests.test_workflow_evaluated_liveness import _monitor_run
 
-    args = text_run({"codex": [{"exec_text": "", "mode": "complete-then-hang"}]})
+    args = text_run({"codex": [{"exec_text": "", "mode": "complete-then-hang", "stray_bundle": True}]})
     with subprocess.Popen([sys.executable, "-c", _FAKE_OBSERVATION + _TEXT_DRIVER, "run", *args],
                           cwd=tmp_path, env=_env(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
         try:
@@ -650,6 +709,22 @@ def test_text_attempt_process_locator(tmp_path, text_run):
             directory = str(Path(pending.data["result_path"]).parent)
             assert request["attempt_prompt"] == str(run_root / directory / "prompt.txt")
             assert request["pid"] in attempt_processes(run_root.name, [directory])[directory]
+
+            stdout = run_root / directory / "stdout.txt"
+            while b'"type": "turn.completed"' not in stdout.read_bytes():
+                assert run.poll() is None and time.monotonic() < deadline, "stand-in did not finish writing"
+                time.sleep(0.02)
+            stray = run_root / pending.data["result_path"]
+            assert json.loads(stray.read_bytes()) == "stray"
+            quiet_from = 1_000_000_000
+            os.utime(stdout, (quiet_from, quiet_from))
+            now = datetime.now(timezone.utc)
+            event = classify_run(_monitor_run(tmp_path), now=now, stale_after_seconds=60)
+            assert event is not None and event.kind is MonitorEventKind.STALLED
+            assert event.step == pending.data["identity"]
+            row, = report_snapshot(load_evaluated_view(run_root), run_root)["steps"]
+            assert row["last_output_at"] == datetime.fromtimestamp(quiet_from, timezone.utc).isoformat()
+            assert row["result_path"] == pending.data["result_path"]
         finally:
             run.terminate()
             run.communicate(timeout=10)
