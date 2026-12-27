@@ -151,10 +151,10 @@ class _Discovery:
         self.order.map_barrier = max(self.order.map_barrier, captured.offset)
         return None in captured.data['contents']
 
-    def _check_barrier(self, entry):
+    def _check_barrier(self, entry, subject='predicate'):
         if (entry.offset <= self.order.map_barrier or
                 any(entry.offset <= self._settled_offset(commit) for commit in self.order.predecessors)):
-            raise MemoError('memo_inconsistent', 'predicate precedes its structured predecessor')
+            raise MemoError('memo_inconsistent', f'{subject} precedes its structured predecessor')
 
     def decision(self, identity, verdict):
         decision = self.snapshot.deadlines.decided.get(identity)
@@ -215,6 +215,8 @@ class _Discovery:
                     self.prefix.frontiers.append(reached)
                 continue
             if outcome != self.snapshot.active_commits.get(key[0]):
+                if self.trace is not None and reached is not None:
+                    self._retain_failure(key, reached, outcome)
                 continue
             dependencies = outcome.data['depends_on']
             if reached is not None:
@@ -224,6 +226,11 @@ class _Discovery:
                 self.prefix.commits.append(reached)
             self.consumed.add(key[0])
             self.agent_turns.append((outcome, dependencies, reservation.data['agent']))
+
+    def _retain_failure(self, key, reached, outcome):
+        start = self.starts[key]
+        self._check_release(reached, start)
+        self.trace.failed(key, reached, start, outcome)
 
     def _advance_agent_cursor(self, commit, dependencies, agent):
         """Use journal order for shared allocations even when sibling traversal interleaves."""
@@ -331,8 +338,11 @@ class _Discovery:
         entry = self.snapshot.live.scopes.get(scope)
         if self.trace is not None:
             self.trace.current = scope
-        if entry is not None and entry.data['agent'] != reference.json_value()['identity']:
-            raise MemoError('memo_inconsistent', 'recorded lead differs from the reached lexical Agent')
+        if entry is not None:
+            if entry.data['agent'] != reference.json_value()['identity']:
+                raise MemoError('memo_inconsistent', 'recorded lead differs from the reached lexical Agent')
+            self._check_barrier(entry, 'lead scope entry')
+            self.order.map_barrier = entry.offset
         if self.trace is not None:
             if entry is None:
                 self.trace.boundary_route = machine.lead_route
@@ -340,11 +350,15 @@ class _Discovery:
             self.trace.enter(scope, reference, owner, machine, self.agent_workspaces)
         local = replace(machine, lead_route=(scope, *machine.lead_route))
         result = local._body(node['body'], environment, owner, activation, loops)
-        if entry is not None and scope not in self.snapshot.live.scope_closes:
+        close = self.snapshot.live.scope_closes.get(scope)
+        if entry is not None and close is None:
             if self.trace is not None:
                 self.trace.boundary_route = local.lead_route
                 self.trace.record('close_due', scope)
             raise MissingCommit(scope)
+        if close is not None:
+            self._check_barrier(close, 'lead scope close')
+            self.order.map_barrier = close.offset
         if self.trace is not None:
             self.trace.record('closed', scope, result)
         return result
@@ -403,12 +417,10 @@ class _Discovery:
             try:
                 result = machine._body(branch['body'], environment, owner, activation, (*loops, ('visit', ordinal)))
             except MissingCommit as exc:
-                if ordinal not in period.results:
+                settled = period.results.get(ordinal)
+                if settled is None:
                     raise
-                if exc.identity in self.snapshot.pending_starts or ordinal in period.ready:
-                    raise MemoError('memo_inconsistent', 'settled visit lacks its monitor history') from exc
-                del self.prefix.frontiers[before:]
-                self.frontiers.discard(exc.identity)
+                self._finish_missing_visit(period, ordinal, settled, before, exc)
             else:
                 self.prefix.visit_text[identity, ordinal] = result.json_value()
                 ready = period.ready.get(ordinal)
@@ -420,6 +432,23 @@ class _Discovery:
             raise MissingCommit(identity)
         self.order.map_barrier = max(self.order.map_barrier, period.closed.offset)
         return periodic.aggregate(branch, period, self.snapshot, descriptor)
+
+    def _finish_missing_visit(self, period, ordinal, settled, before, exc):
+        if exc.identity in self.snapshot.pending_starts or ordinal in period.ready:
+            raise MemoError('memo_inconsistent', 'settled visit lacks its monitor history') from exc
+        if self.trace is not None:
+            for reached in self.prefix.frontiers[before:]:
+                self._retain_monitor_failures(reached, settled)
+        del self.prefix.frontiers[before:]
+        self.frontiers.discard(exc.identity)
+
+    def _retain_monitor_failures(self, reached, settled):
+        for key, outcome in self.snapshot.live.outcomes.items():
+            if key[0] == reached.identity:
+                if outcome.offset >= settled.offset:
+                    self.trace.refuse(key[0], 'monitor failure follows its visit settlement')
+                self._check_order(self.starts[key], committed=False)
+                self._retain_failure(key, reached, outcome)
 
     def _observed_group(self, machine, node, environment, owner, activation, loops):
         from .observer import binding, records

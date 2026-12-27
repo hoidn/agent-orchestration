@@ -483,6 +483,19 @@ def test_a_reader_holding_the_program_before_a_record_is_refused(serial_base, tm
         read_memo(before.memo_path, site_classes(before.program))
 
 
+def test_plain_site_mapping_reads_an_ordinary_rebase(serial_base, tmp_path):
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.evaluated.memo import read_memo
+
+    workspace, run_root = _copy(serial_base, tmp_path)
+    _edit(workspace, [*SERIAL, cmd("s5", "s4")], "s5")
+    fx.rebase(run_root, workspace, None, RUN_ARGS)
+    authority = load_run_authority(run_root)
+    sites = site_classes(authority.program)
+    assert read_memo(authority.memo_path, dict(sites)) == read_memo(authority.memo_path, sites)
+
+
 def test_each_run_root_verifies_its_own_artifact(serial_base, tmp_path):
     """Two run roots with one lineage digest in one process (the REPL): the second's artifact is checked too."""
     from orchestrator.workflow.evaluated.authority import load_run_authority

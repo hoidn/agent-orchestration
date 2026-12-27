@@ -336,7 +336,25 @@ def test_operator_head_is_the_last_service_turn(tmp_path, monkeypatch):
     assert _tree_bytes(run) == before
 
 
-def test_preview_keeps_worker_retry_review(tmp_path, monkeypatch):
+def _fail_first_launch(monkeypatch, activation):
+    from orchestrator.workflow.evaluated import agent_turns
+    from orchestrator.workflow.evaluated.providers import ProviderPerformerError
+
+    launch = agent_turns.launch_provider
+    failed = False
+
+    def fail_before_dispatch(node, resolved, identity, *args, **kwargs):
+        nonlocal failed
+        if activation in identity and not failed:
+            failed = True
+            raise ProviderPerformerError("provider_preparation_failed", "stand-in failed before launch")
+        return launch(node, resolved, identity, *args, **kwargs)
+
+    monkeypatch.setattr(agent_turns, "launch_provider", fail_before_dispatch)
+
+
+@pytest.mark.parametrize("failed_monitor", [False, True])
+def test_preview_keeps_worker_retry_review(tmp_path, monkeypatch, failed_monitor):
     from threading import Event
 
     from orchestrator.cli.commands import evaluated
@@ -370,14 +388,20 @@ def test_preview_keeps_worker_retry_review(tmp_path, monkeypatch):
             else:
                 retried.set()
         if row["record"] == "timing_visit_settled":
-            (tmp_path / "release").touch()
+            if failed_monitor and row["ordinal"] == 1:
+                now += 100
+            else:
+                (tmp_path / "release").touch()
 
     execute = evaluated.execute_pure_run
     monkeypatch.setattr(evaluated, "execute_pure_run",
                         lambda authority, *args, **kw: execute(replace(authority, observer=advance), *args, **kw))
     monkeypatch.setattr(retry, "_process_may_live", lambda *_: False)
     monkeypatch.setattr(IntegratedManagedAdapter, "perform", stagger)
-    action = '(let* ((text (reviewer (focus) :context ctx))) (steer work text))'
+    if failed_monitor:
+        _fail_first_launch(monkeypatch, "visit[1]")
+    action = ('(reviewer (focus) :context ctx)' if failed_monitor else
+              '(let* ((text (reviewer (focus) :context ctx))) (steer work text))')
     later = '(provider-result author :prompt (later) :model "gpt-6-luna" :effort "low")'
     text = script(action=action).replace("(defworkflow run", '(defprompt later (:fills) -> String "future") (defworkflow run')
     text = text.replace("(parallel ((passes", "(let* ((handled (parallel ((passes")
@@ -389,9 +413,111 @@ def test_preview_keeps_worker_retry_review(tmp_path, monkeypatch):
         worker_turns = {key: outcome for key, outcome in capture.snapshot.live.outcomes.items() if "branch:work" in key[0]}
         assert [(key[1], row.data["record"]) for key, row in worker_turns.items()] == [(1, "failed"), (2, "committed")]
         period, = capture.snapshot.deadlines.timers.values()
-        assert period.starts[1].data["target"]["attempt"] == 1 and period.closed and period.results
+        assert period.closed and period.results
+        if not failed_monitor:
+            assert period.starts[1].data["target"]["attempt"] == 1
+        if failed_monitor:
+            assert period.results[1].data["outcome"]["variant"] == "FAILED"
+            assert 2 in period.results
         _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"changed"',
                                          adapter=IntegratedManagedAdapter())
         assert {entry.data["attempt"] for entry in plan.kept if "branch:work" in entry.data["identity"]} == {2}
         assert len(plan.reuse.costs) == 2
     assert _tree_bytes(run) == before
+
+
+def test_reuse_of_failed_responder_needs_exact_receipt(tmp_path, monkeypatch):
+    from tests.workflow_inprocess_cli_helpers import cli_inprocess
+
+    body = f"""(let* ((lead {LEAD}) (backup {LEAD}))
+      (with-lead backup
+        (let* ((initial (with-lead lead {WORK})))
+          (backup (draft-work :brief "future")))))"""
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, requests=["ask"])
+    _fail_first_launch(monkeypatch, "responder[")
+    run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide", cli=cli_inprocess)
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved" and row["anchor"] is None
+              and row["predecessor"])
+    before = _tree_bytes(run)
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        failures = [(key, row) for key, row in capture.snapshot.live.outcomes.items() if row.data["record"] == "failed"]
+        (failed, _), = failures
+        assert failed in capture.snapshot.live.services.values()
+        assert any(entry.data.get("reason") == "unavailable" for entry in capture.snapshot.entries
+                   if entry.data["record"] == "live_handoff")
+        node = _select(view, b'"future"')
+        adapter = IntegratedManagedAdapter()
+        _, plan = live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=adapter)
+        assert live_edit.require_reuse(plan) is None
+        start = next(entry for entry in capture.snapshot.entries if entry.data["record"] == "started"
+                     and (entry.data["identity"], entry.data["attempt"]) == failed)
+        receipt = (run / start.data["result_path"]).with_name("receipt.json")
+        raw = receipt.read_bytes()
+        receipt.unlink()
+        with pytest.raises(PlanRefusal) as missing:
+            live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=adapter)
+        assert missing.value.identity == failed[0]
+        receipt.write_text(json.dumps({**json.loads(raw), "attempt": failed[1] + 1}))
+        with pytest.raises(PlanRefusal) as crossed:
+            live_edit.preview_plan(capture, tmp_path, node, b'"new"', adapter=adapter)
+        assert crossed.value.identity == failed[0]
+        receipt.write_bytes(raw)
+    assert _tree_bytes(run) == before
+
+
+def test_recorded_lead_close_follows_ordinary_body_effect(tmp_path, monkeypatch):
+    from tests.test_workflow_evaluated_edit_resume_plan import STEP
+
+    body = f"""(let* ((lead {LEAD})
+                     (value (with-lead lead (command-result h :argv ("python" "h.py" "h" 1) :returns Int))))
+               (with-lead lead (lead (draft-work :brief "future"))))"""
+    setup(tmp_path, monkeypatch, body)
+    (tmp_path / "h.py").write_text(STEP)
+    (tmp_path / "commands.json").write_text(json.dumps({
+        "h": {"stable_command": ["python", "h.py"], "closure": ["h.py"]}
+    }))
+    run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide",
+               "--command-boundaries-file", "commands.json")
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved")
+    path = run / "memo.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    rows = list(map(json.loads, lines))
+    close = next(i for i, row in enumerate(rows) if row["record"] == "live_scope_closed")
+    start = next(i for i, row in enumerate(rows) if row["record"] == "started" and " / body / " in row["identity"])
+    assert start < close
+    lines.insert(start, lines.pop(close))
+    path.write_bytes(b"".join(lines))
+    from orchestrator.workflow.evaluated.memo import MemoError
+
+    with pytest.raises((PlanRefusal, MemoError)):
+        with _inspection(run, tmp_path, edits=True) as (capture, view):
+            live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"',
+                                   adapter=IntegratedManagedAdapter())
+    assert path.read_bytes() == b"".join(lines)
+
+
+def test_scope_barriers_keep_siblings_independent(tmp_path, monkeypatch):
+    body = f"""(let* ((left-lead {LEAD}) (right-lead {LEAD})
+                     (result (parallel ((left (with-lead left-lead "left"))
+                                        (right (with-lead right-lead "right"))) left)))
+               (with-lead left-lead (left-lead (draft-work :brief "future"))))"""
+    setup(tmp_path, monkeypatch, body)
+    run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide")
+    _truncate(run, lambda row: row["record"] == "live_turn_reserved")
+    path = run / "memo.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    rows = list(map(json.loads, lines))
+    first_scope = min(i for i, row in enumerate(rows) if row["record"] == "live_scope_entered")
+    last_branch = max(i for i, row in enumerate(rows) if row["record"] == "live_scope_closed")
+    branches = lines[first_scope:last_branch + 1]
+    reordered = [line for line in branches if b"branch:right" in line]
+    reordered.extend(line for line in branches if b"branch:left" in line)
+    assert len(reordered) == len(branches) == 4 and b"branch:right" in reordered[0]
+    lines[first_scope:last_branch + 1] = reordered
+    path.write_bytes(b"".join(lines))
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"',
+                                         adapter=IntegratedManagedAdapter())
+        assert len(plan.reuse.bindings) == 3 and len(plan.reuse.open_scopes) == 1
+    assert path.read_bytes() == b"".join(lines)
