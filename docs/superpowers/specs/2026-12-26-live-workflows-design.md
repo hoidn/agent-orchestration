@@ -254,7 +254,8 @@ revoke outstanding targets, cancel and reap unfinished monitor calls and
 record their outcomes.
 A slow reviewer cannot send to the author's next turn.
 
-The proposed live actions reuse the [headless provider syntax](../../../specs/providers.md#native-provider-commands).
+The [dedicated checker](../../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
+uses [headless provider syntax](../../../specs/providers.md#native-provider-commands).
 The bare `/skill:name` token pairs a fixed invocation with argument text. Resolve
 the skill against the target adapter's declared capabilities. Render the
 provider's supported invocation, such as a slash command, only at that

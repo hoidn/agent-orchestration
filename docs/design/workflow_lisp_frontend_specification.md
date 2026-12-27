@@ -3667,7 +3667,10 @@ String contract. The
 [provider contract](../../specs/providers.md#native-provider-commands) owns
 binding and launch admission. Native commands can appear in eligible
 [observation sources](workflow_lisp_structured_concurrency.md#observe-one-expression).
-Agent turns, observer reviewer turns and planned provider steps exclude this form.
+Ordinary Agent turns, observer reviewer turns and planned provider steps
+exclude this form. The final action of a version 2
+[periodic visit](../../specs/dsl.md#checked-timing-forms-target-240) can
+use a dedicated checker Agent with a separately admitted command.
 
 ### 22.1 Provider Output Authority
 

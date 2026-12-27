@@ -2371,7 +2371,7 @@ include surrounding whitespace or Unicode escapes. The result digest
 covers those exact bytes.
 
 For [every](dsl.md#checked-timing-forms-target-240), the same tool-free
-Pi profile carries the checked String monitor and checker turns. Each visit
+Pi profile carries the checked String prompts of monitor and checker turns. Each visit
 uses the saved observation as untrusted JSON data. The writer enforces the
 Agent's exclusive session, advancing native predecessor, metering, spend
 cap and a timeout of at most 600 seconds per turn. A monitor failure can
