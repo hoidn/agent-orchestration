@@ -346,6 +346,29 @@ and completion allowed retry. A changed item ID, key or text did not.
 These use local stand-ins. The installed Codex 0.180.0 schema constrains
 the permitted envelopes. No installed-provider overload was induced.
 
+The sample at `55c07e32d` exposed an import of the bundled Codex
+adapter during an ordinary Pi Agent turn. Checking the component
+installs separately revealed the same dependency when constructing
+the managed adapter. `5538a9b88` and `d67aaa558` isolate both paths.
+The four package checks passed, including the new installed guard
+test. The independent installed CLI ran and resumed a Pi lead in both
+full and core plus Pi installations, with one stand-in launch in each.
+Core alone returned `provider_adapter_missing` before dispatch.
+
+An adjacent run then reproduced a lost question. The native turn could
+close while its question was queued. A denied registration left no
+journal request and the original retry check accepted the empty set.
+A deterministic regression failed before `2f3bcfc26` and passed after
+it. All 375 live checks passed. With six concurrent CLI clients in
+separate workspaces, 36 runs and their resumes each made one stand-in
+launch and left the unanswered attempt pending. In five of those runs
+the turn closed before registration. Independent review accepted both
+corrections.
+The original sample failed one of 3,277 cases. Repeating seed 598821
+at `2f3bcfc26` passed 3,176 tests with 100 skips and one expected
+failure. Ruff found no new F or C901 findings. Links on all 42
+changed pages and 1,675 links into those pages passed.
+
 **Task 6b, publication and recovery**
 
 - [ ] In `test_apply_once` adapt `tests/stand_in_kit.py` for two Claude items and a serial call with an inline literal in an imported helper. Run `--editable`, join during `converse_block`, edit while a sibling finishes, request the hold, release, explicitly apply, disconnect before acknowledgement and reopen without the editor. Compare `kit.sent_as_digested("serial")` by digest with the checked candidate.
