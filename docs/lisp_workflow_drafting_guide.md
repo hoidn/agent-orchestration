@@ -2097,7 +2097,7 @@ Refused at compile time:
 | `workflow_boundary_type_invalid`, `workflow_return_type_invalid` | An `Agent`, or a record or union carrying one, in a `defworkflow` parameter or return, a `call` argument, or a `run-ref` input or result |
 | `provider_result_return_type_invalid`, `command_result_return_type_invalid` | A provider or command result type that carries an `Agent` |
 | `loop_state_runtime_transport_forbidden` | An `Agent` in `loop/recur` state |
-| `parallel_agent_boundary` | An `Agent` entering or leaving a parallel worker, or a worker reaching an allocation or turn through a helper, child workflow, macro or `ProcRef` |
+| `parallel_agent_boundary` | An `Agent` crosses a parallel-map boundary, or a worker uses an agent without reaching a lead scope or named group. This includes indirect calls. |
 | `let_proc_capture_agent_forbidden` | A `let-proc` or `bind-proc` capturing an `Agent` |
 | `pure_expr_operand_type_mismatch` | Equality or printing of an `Agent` |
 | `agent_origin_mismatch` | Closed-program check: a turn's provider origins omit a provider its `Agent` operand can reach, as in a hand-edited closed program |
@@ -3716,13 +3716,16 @@ What to rely on:
   every item is checked before it starts, so a batch overshoots the cap by at
   most the metered calls already running.
 
-Not available inside a parallel map: an `Agent`
-entering or leaving a worker (`parallel_agent_boundary`), phased providers
-(`parallel_provider_boundary`), a `:continue-session` call
-(`parallel_session_append_boundary`), host input
-(`parallel_host_input_boundary`), and confined run-reference sites. A policy that picks its next
-candidate after seeing each result is not a batch and is not expressible
-here.
+Keep `Agent` handles inside the worker that owns them. A worker can allocate
+its own agent only when it reaches a [lead scope or named group](../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240),
+including through a helper. Check [launch support](capability_status_matrix.md)
+before using this form. Sharing the same handle across map items fails
+with `parallel_agent_boundary`.
+
+Parallel maps reject phased providers (`parallel_provider_boundary`),
+`:continue-session` (`parallel_session_append_boundary`), host input
+(`parallel_host_input_boundary`) and confined run-reference sites. Use a
+sequential loop if each result selects the next candidate.
 
 Evidence: `tests/test_workflow_evaluated_parallel_cwd_variants.py`,
 `tests/test_workflow_evaluated_parallel_reserved_root.py`,
@@ -3767,6 +3770,7 @@ The compiler accepts exactly these effect kinds and refuses any other with
 - `calls-workflow`
 - `runs-ref` (one child workflow name)
 - `host-input` (no subject)
+- `live-parallel` (no subject) for a [named group](../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
 
 If a procedure's effects are hard to explain, the procedure is probably too
 broad.

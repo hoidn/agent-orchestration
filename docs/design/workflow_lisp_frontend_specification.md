@@ -785,7 +785,9 @@ entry here or in a heading.
 | `list` | Constructs a `List[T]` from elements of one type | [§10.3](#103-target-218-bounded-list-traversal) |
 | `list/map` | Maps a pure body over a list | [§10.3](#103-target-218-bounded-list-traversal) |
 | `with-observer` | Direct sequential provider calls and commands with one continuing reviewer, returning value and reviews | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
-| `parallel` | Names source and watch branches and a pure join | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
+| `parallel` | A pure join over the [source and watch pair](../../specs/dsl.md#one-call-observation-target-240) or ordered named branches | [Named groups](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) |
+| `with-lead` | Resolve a lexical Agent and install its route while evaluating the body | [Scoped leads](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240) |
+| `expose` | Mark one direct call in a named branch for steering by the nearest lead | [Directed steering](live_workflow_interaction.md#two-directions-different-authority) |
 | `watch` | Lexical observation branch inside parallel | [Current DSL contract](../../specs/dsl.md#one-call-observation-target-240) |
 | `list/map-effect` | Evaluates a body that may hold effects once per element of a list of at most `:max` elements | [§10.3](#103-target-218-bounded-list-traversal) |
 | `path/join-under` | A path below the root of a named path type | [§10.3](#103-target-218-bounded-list-traversal) |
@@ -2531,9 +2533,12 @@ source's order. An empty source gives the empty list and evaluates no body.
   ([evaluated execution §11](workflow_lisp_evaluated_execution.md#11-parallel-effects)). `:max`
   and `:parallel` are positive integer literals and `:workspace` is required; the clauses come in
   any order before the body, each once. `:workspace` is a pure `String` or path expression that
-  may read the binder; it names an existing directory, one per element. An `Agent` does not
-  enter or leave the body, and the body allocates none, directly or through a call
-  (`parallel_agent_boundary`; [agent sessions](workflow_lisp_agent_sessions.md)). A parallel
+  may read the binder and names an existing directory per element. An `Agent`
+  cannot enter or leave a worker. Only a worker that reaches a
+  [lead scope or named group](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
+  can allocate and use its own agents. The checker follows helper calls and
+  rejects shared handles (`parallel_agent_boundary`). See
+  [agent sessions](workflow_lisp_agent_sessions.md#authoring-and-composition). A parallel
   map may be written directly in the body of a serial map or of a loop. Diagnostics:
   `list_map_effect_max_invalid`; `list_map_effect_workspace_invalid` (absent, or not pure);
   `pure_expr_operand_type_mismatch` (a workspace of another type);
@@ -3007,6 +3012,7 @@ Effect kinds:
 - `updates-state(context)`
 - `runs-ref(child-workflow)`
 - `host-input` (no subject)
+- `live-parallel` (no subject) for a [named group](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
 
 The compiler accepts exactly these kinds and refuses any other with
 `unsupported procedure effect kind`.
