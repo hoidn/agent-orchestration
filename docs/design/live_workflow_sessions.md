@@ -7,7 +7,10 @@ can inspect it independently of the current session. This design expands
 [Joining, leaving and returning](../superpowers/specs/2026-12-26-live-workflows-design.md#joining-leaving-and-returning).
 See [launch and rejoin](../workflow_monitoring.md#launch-and-rejoin-a-workflow)
 and the [CLI contract](../../specs/cli.md#launching-and-joining-a-run).
-Native actions have separate [evidence requirements](#provider-evidence-and-safety). The [roadmap](../plans/2026-12-26-live-workflows-roadmap.md)
+A [private Pi conversation](../../specs/providers.md#exploratory-pi-forks)
+requires the exact verified closed head. Direct native viewing and
+typing remain subject to [independent proof](#provider-evidence-and-safety).
+The [roadmap](../plans/2026-12-26-live-workflows-roadmap.md)
 and [session plan](../plans/2026-12-26-live-sessions-plan.md) own delivery.
 
 ## Select an occurrence first
