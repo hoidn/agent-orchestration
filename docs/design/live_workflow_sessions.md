@@ -5,9 +5,9 @@ projects verified history. Where a managed turn includes a
 [recorded exchange](../../specs/state.md#recorded-exchanges), readers
 can inspect it independently of the current session. This design expands
 [Joining, leaving and returning](../superpowers/specs/2026-12-26-live-workflows-design.md#joining-leaving-and-returning).
-The commands below are proposals. For runnable instructions use
-[monitoring](../workflow_monitoring.md#watch-a-running-run) and the
-[CLI contract](../../specs/cli.md). The [roadmap](../plans/2026-12-26-live-workflows-roadmap.md)
+See [launch and rejoin](../workflow_monitoring.md#launch-and-rejoin-a-workflow)
+and the [CLI contract](../../specs/cli.md#launching-and-joining-a-run).
+Native actions have separate [evidence requirements](#provider-evidence-and-safety). The [roadmap](../plans/2026-12-26-live-workflows-roadmap.md)
 and [session plan](../plans/2026-12-26-live-sessions-plan.md) own delivery.
 
 ## Select an occurrence first

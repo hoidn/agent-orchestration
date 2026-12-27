@@ -150,7 +150,9 @@ conditionals and bounded loops. The bounded parallel map,
 contracts. Check [implementation status](../docs/capability_status_matrix.md)
 for launch support and provider requirements. The
 [occurrence reader](observability.md#evaluated-occurrence-history) can
-inspect earlier attempts independently of live controls.
+inspect earlier attempts independently of live controls. The
+[navigator](cli.md#launching-and-joining-a-run) can follow a lead or
+open one occurrence from a running or completed workflow.
 
 Public confined providers remain closed. Bounded Agent Sessions and
 command-only confined children have their own capability limits.

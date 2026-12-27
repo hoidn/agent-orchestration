@@ -12,7 +12,9 @@ and continue it, see the lifecycle guide's
 ## Watch A Running Run
 
 The [readers](../specs/cli.md#evaluated-readers) inspect the run journal.
-Use [live answers](#answer-a-live-question) for a managed question.
+Use the [navigator](#launch-and-rejoin-a-workflow) to follow one
+attempt or the [live commands](#answer-a-live-question) to answer a
+managed question from a second terminal.
 For ordinary calls the available controls depend on the launch mode.
 They include `orchestrator message`, the dashboard under `--write` and
 the browser terminal.
@@ -229,19 +231,45 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 
 ## Launch and rejoin a workflow
 
-From the workspace, start the workflow in a terminal. This example uses
-the input file beside `main.orc` and a runs directory with a space in its
-name.
+Use `--join` to follow the lead or switch between calls. This example
+assumes `main.orc` and `inputs.json` in the workspace and keeps state
+in a directory with a space in its name.
 
 ```bash
 python -m orchestrator run main.orc --input-file inputs.json --state-dir 'saved runs' --join
 ```
 
-Save the printed rejoin command and the two private log paths. Use
-`list` and `select N` to inspect an attempt. For an available managed
-action, use the choices displayed on that selection. Ctrl-C detaches
-the navigator and the workflow keeps running. Copy the printed command
-into a new terminal, or replace `RUN` with the printed ID here.
+Run from the launch workspace, with both input and output connected
+to a terminal. The executor runs in its own OS session and writes to
+two private log files. Save the printed rejoin command and log paths.
+Treat them as sensitive. Use the default chat setting. Check a
+workflow with `--dry-run` in a separate command. Neither an explicit
+chat flag nor a dry run can be combined with `--join`.
+
+If the entry has exactly one outer lead, the navigator follows that
+lead when its first program turn starts. A lead that only answers
+questions leaves the index open. See the
+[workflow example](lisp_workflow_drafting_guide.md#176-open-the-leads-conversation-at-launch).
+You can also join an ordinary batch run later.
+
+| What you want to do | What to type in the navigator |
+| --- | --- |
+| Choose a call | Use `list` and `select N` with the displayed number. Check the branch, iteration and attempt. Manual selection ends automatic following. |
+| Read one turn | Use `activity` while it runs or `exchange` to open a recorded exchange. Check the displayed status and omissions. A later turn never substitutes for this one. |
+| Answer a question | On the selected turn, `answer 2 1` picks option 1 for request 2 with one question. Give one choice per question. Quote free text such as `answer 2 '=Keep both examples'` only where allowed. |
+| Steer the selected worker | Wait for `steer TEXT` on that turn. For example, `steer Check the rollback example`. A retry has a new selection. |
+| Ask the lead | Wait for the idle lead to show a predecessor and `converse TEXT`. For example, `converse Which checks remain?` adds a metered turn. Earlier results stay fixed. |
+| Leave | Use `quit`, Ctrl-D or Ctrl-C. Closing the terminal also leaves the executor running. |
+
+Help lists possible commands. Check the current selection for what
+you can send. The run can advance as you type. If the writer refuses
+a stale action, use `refresh` and inspect the target again. If delivery
+is unknown, check the report before taking further action. The
+[dashboard](#watch-a-running-run) shows a read-only view and a
+command for opening the selected occurrence.
+
+To return, paste the printed command into a terminal or substitute
+your run ID and runs directory here.
 
 ```bash
 python -m orchestrator join RUN --state-dir 'saved runs'

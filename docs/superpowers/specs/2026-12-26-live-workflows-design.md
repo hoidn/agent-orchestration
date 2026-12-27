@@ -264,8 +264,8 @@ a turn and steering one. Never simulate delivery with terminal keystrokes.
 
 ## Joining, leaving and returning
 
-Proposed `orchestrator run … --join` starts the ordinary run and attaches
-the terminal to the unique outer workflow lead. Require an unambiguous
+[`orchestrator run … --join`](../../../specs/cli.md#launching-and-joining-a-run)
+starts the ordinary run and opens the workflow navigator. Require an unambiguous
 root declaration for automatic entry. Wait for its first program turn
 without inventing a startup prompt. While waiting, or if that call never
 occurs, show the navigator. Plain batch launches retain their behavior.

@@ -3863,6 +3863,49 @@ only to branches whose information it can share.
 To intervene from a second terminal, see
 [answer a live question](workflow_monitoring.md#answer-a-live-question).
 
+### 17.6 Open the lead's conversation at launch
+
+A lead that only answers worker questions has no ordinary turn to open.
+To start with a conversation, give the lead a task in the program.
+In the same directory with the Pi and Codex bindings from
+[the preceding example](#175-questions-and-steering), save this as
+`joined.orc`.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule joined) (export run)
+  (defprompt outline (:fills) -> String "Give one topic for a short guide.")
+  (defprompt draft (:fills (brief :text)) -> String "Draft the guide about {brief}.")
+  (defworkflow run () -> String
+    (let* ((lead (agent responder :model "gpt-6-luna" :effort "low")))
+      (with-lead lead
+        (let* ((brief (provider-result lead :prompt (outline) :timeout-sec 120))
+               (article
+                 (parallel
+                   ((work (expose
+                            (provider-result worker :model "gpt-6-luna" :effort "low"
+                                             :prompt (draft :brief brief) :timeout-sec 120))))
+                   work)))
+          article)))))
+```
+
+Check the profiles first. The second command uses your provider accounts
+and needs a terminal.
+
+```bash
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --dry-run
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --join
+```
+
+The navigator follows the first program turn of the unique outer lead.
+While the worker runs, `converse What remains uncertain?` starts another
+metered turn if the lead is idle. That answer can inform later turns.
+The worker still has the original `brief`. To change its instructions
+during this attempt, select the worker and use `steer` when offered.
+The workflow can finish while you type. See
+[launch and rejoin](workflow_monitoring.md#launch-and-rejoin-a-workflow)
+for selection, detaching and reading the committed exchanges.
+
 ## 18. Effects
 
 Procedural abstraction must not hide effects.
