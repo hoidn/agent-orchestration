@@ -45,7 +45,7 @@ stay external to the workflow closure. Use trusted project directories only.
   preflight, result publication and recovery. Exercise public CLI compile,
   run and resume with recording stand-ins on a closed PATH. Verify refusal,
   result ownership, missing terminal, CLI failure and memo reuse.
-- [ ] **4. Authoring and verification.** Update the drafting guide, language
+- [x] **4. Authoring and verification.** Update the drafting guide, language
   and provider contracts and capability matrix. Run the example and a
   generated compiler differential against main. Collect changed test modules,
   run focused modules, the random tenth and the full suite under tmux.
@@ -101,3 +101,22 @@ unlisted Claude command and ran the guide example. Pi 0.84.2 expanded a
 skill and a prompt template through its installed local implementation.
 Pi transport and recovery checks used stand-ins. No Pi or OMP model ran.
 Only synthetic test data belongs in the repository.
+
+## Verification
+
+Independent review approved `2c68a7b37` after checking that a Codex tool
+call or an unfinished reply invalidates earlier progress text. A completed
+reply after a tool remains eligible.
+
+- All 182 tests in the six changed modules passed on Python 3.13.
+  The 10% sample (seed `995661`) passed 2,975 tests with 85 skips.
+  The full suite passed 30,054 with 1,022 skips and two expected failures.
+- The compiler matched `main` at `829f1582d` on 231 generated pre-existing
+  forms, including division, bound names and quoted slash prompts.
+  Both revisions accepted 161 cases and rejected 70.
+- The full, core and Pi packages built. Stand-ins confirmed the full
+  distribution supports Codex and Pi, core plus Pi dispatches a skill,
+  and core alone diagnoses both missing adapters before launch.
+- In a copy with the owner's local changes, 322 provider and recovery
+  tests passed. The CLI also ran a reusable `Provider` procedure over
+  three isolated workspaces with two workers, returning results in order.
