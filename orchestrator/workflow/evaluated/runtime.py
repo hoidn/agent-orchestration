@@ -652,7 +652,7 @@ def _validate_attempt_outcome(attempt, outcome):
             workspace_files=attempt.workspace_files, result_path=outcome.result_path)
     else:
         result, digest = provider_result(attempt.node, attempt.resolved, attempt.attempt_files,
-            attempt.workspace_files, outcome.result_path,
+            attempt.workspace_files, outcome.result_path, slash_text=outcome.slash_text,
             transport=provider_transport(attempt.provider_executor, attempt.node))
     return result, digest, None, None
 

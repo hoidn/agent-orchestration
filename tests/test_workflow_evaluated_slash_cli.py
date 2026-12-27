@@ -56,6 +56,19 @@ if index != 2:  # The first skill attempt must not pass without a terminal event
 '''
 
 
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]])
+def test_unsupported_command_on_a_later_branch_stops_before_any_launch(tmp_path, flags):
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule main) (export run)
+      (defworkflow run ((focus String)) -> String
+        (if (= focus "") (providers.codex /review) (providers.codex /compact))))'''
+    root = _workspace(tmp_path / "ws", "codex", source)
+    result = _orchestrator(root, "run", "main.orc", "--input", "focus=", *flags)
+    assert result.returncode == 2 and "[provider_slash_unsupported]" in result.stderr, result.stderr
+    assert "/compact" in result.stderr
+    assert not list((root / ".orchestrate" / "runs").glob("*"))
+
+
 def test_public_cli_codex_review_chat_skill_and_resume_keep_string_lineage(tmp_path):
     root = _workspace(tmp_path / "ws", "codex", CODEX_CHAIN)
     standin = root / "bin" / "codex"
@@ -105,20 +118,13 @@ def test_public_cli_codex_review_chat_skill_and_resume_keep_string_lineage(tmp_p
     assert any(row.get("complete") is True and row.get("reason") is None for row in skill_usage)
 
 
-CLAUDE_USAGE = {"inputTokens": 11, "outputTokens": 7, "cacheReadInputTokens": 5,
-                "cacheCreationInputTokens": 3, "costUSD": 0.25}
-AGY_USAGE = {"input_tokens": 10, "output_tokens": 3, "thinking_tokens": 2,
-             "cache_read_tokens": 4, "total_tokens": 13}
-PI_USAGE = {"input": 10, "output": 3, "cacheRead": 5, "cacheWrite": 2,
-            "cost": {"total": 0.02}}
-
-
-@pytest.mark.parametrize(("provider", "slash", "protocol"), [
-    ("claude", "/plugin:skill", "claude"),
-    ("agy", "/plugin:skill", "agy"),
-    ("pi", "/repo:template.v2", "pi"),
+@pytest.mark.parametrize(("provider", "slash"), [
+    ("claude", "/plugin:skill"),
+    ("claude", "/unavailable"),
+    ("agy", "/plugin:skill"),
+    ("pi", "/repo:template.v2"),
 ])
-def test_public_cli_routes_literal_slash_input_through_native_transports(tmp_path, provider, slash, protocol):
+def test_public_cli_routes_literal_slash_input_through_native_transports(tmp_path, provider, slash):
     model = ' :model "pi-test"' if provider == "pi" else ""
     source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
       (defmodule main) (export run)
@@ -129,32 +135,23 @@ def test_public_cli_routes_literal_slash_input_through_native_transports(tmp_pat
     prompt = slash + " literal ${MODEL}\n--tools"
     rows = {
         "claude": [
-            {"type": "system", "subtype": "init", "session_id": "00000000-0000-4000-8000-000000000001"},
-            {"type": "assistant", "session_id": "00000000-0000-4000-8000-000000000001",
-             "message": {"id": "msg_1", "model": "claude-haiku-5-5", "content": [
-                 {"type": "text", "text": "native reply"}], "usage": {
-                     "input_tokens": 11, "output_tokens": 7, "cache_read_input_tokens": 5,
-                     "cache_creation_input_tokens": 3}}},
+            {"type": "system", "subtype": "init", "session_id": "s", "slash_commands": ["plugin:skill"]},
             {"type": "result", "subtype": "success", "is_error": False, "result": "native reply",
-             "session_id": "00000000-0000-4000-8000-000000000001", "total_cost_usd": 0.25,
-             "modelUsage": {"claude-haiku-5-5": CLAUDE_USAGE}},
+             "session_id": "s"},
         ],
         "agy": [
-            {"event": "step_update", "conversation_id": "conversation-1", "step_update": {
-                "step_type": "agent_response", "text_delta": "native reply", "usage": AGY_USAGE}},
-            {"event": "result", "conversation_id": "conversation-1", "result": {
-                "status": "SUCCESS", "response": "native reply", "conversation_id": "conversation-1",
-                "num_turns": 1, "usage": AGY_USAGE}},
+            {"event": "step_update", "conversation_id": "s", "step_update": {
+                "step_type": "agent_response", "text_delta": "native reply"}},
+            {"event": "result", "conversation_id": "s", "result": {"status": "SUCCESS", "response": "native reply"}},
         ],
         "pi": [
             {"type": "session", "version": 3, "id": "00000000-0000-4000-8000-000000000003", "cwd": "/synthetic"},
             {"type": "agent_start"}, {"type": "message_start", "message": {"role": "assistant"}},
             {"type": "message_end", "message": {"role": "assistant", "content": [
-                {"type": "text", "text": "native reply"}], "stopReason": "stop", "model": "pi-model",
-                "usage": PI_USAGE}},
+                {"type": "text", "text": "native reply"}], "stopReason": "stop"}},
             {"type": "agent_end", "messages": []}, {"type": "agent_settled"},
         ],
-    }[protocol]
+    }[provider]
     standin.write_text(f"#!{sys.executable}\n" + r'''import json, os, sys
 from pathlib import Path
 argv = sys.argv[1:]
@@ -168,6 +165,10 @@ for row in json.loads(os.environ["STANDIN_ROWS"]):
 
     result = _orchestrator(root, "run", "main.orc", "--source-root", ".",
                            "--provider-externs-file", "providers.json", rows=json.dumps(rows))
+    if slash == "/unavailable":
+        assert result.returncode == 1 and "[provider_slash_unsupported]" in result.stderr, result.stderr
+        assert not list(root.rglob("result.json"))
+        return
     assert result.returncode == 0, result.stderr
     (call,) = [json.loads(line) for line in (root / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
     assert not call["has_output"]

@@ -369,12 +369,10 @@ def launch_provider(
         raise
     _close_messages(messages)
     invocation = output.launches[-1][0]
-    if "slash_command" in node["prompt"]:
-        _publish_slash_result(attempt_files, execution)
-    elif (reviewer and invocation.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+    if (reviewer and invocation.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
             and execution.exit_code == 0 and execution.error is None and execution.provider_session is not None):
         attempt_files.create("result.json", execution.provider_session["last_assistant_text"].encode("utf-8"), exclusive=True)
-    elif invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
+    if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
             raise ProviderPerformerError(
                 "provider_result_missing",
@@ -384,16 +382,13 @@ def launch_provider(
     return execution
 
 
-def _publish_slash_result(attempt_files, execution):
-    """The coordinator owns the String bundle. Never accept transport frames or partial text as the reply."""
+def verified_slash_text(execution) -> str:
+    """Only send a successful terminal reply across the worker boundary."""
     session = execution.provider_session or {}
     text = session.get("last_assistant_text")
     if not execution.is_promotable or session.get("is_error") or not isinstance(text, str):
         raise ProviderPerformerError("provider_slash_result_invalid", "native command returned no successful final text")
-    try:
-        attempt_files.create("result.json", json.dumps(text).encode("utf-8"), exclusive=True)
-    except OSError as exc:
-        raise ProviderPerformerError("provider_slash_result_invalid", f"cannot publish command result: {exc}") from exc
+    return text
 
 
 def _session_source(executor, node, resolved, attempt_files: WorkspaceFiles, identity, *, cwd,
@@ -739,8 +734,9 @@ def _labelled_consoles(identity: str) -> tuple[LabelledLines, ...]:
 
 
 def _provider_execution_failure(execution):
-    code = ("provider_timeout" if (execution.error or {}).get("type") == "timeout"
-        else "provider_exit_nonzero")
+    reason = (execution.error or {}).get("type")
+    code = {"timeout": "provider_timeout", "provider_slash_unsupported": "provider_slash_unsupported"}.get(
+        reason, "provider_exit_nonzero")
     return ProviderPerformerError(code,
         f"evaluated provider failed: {execution.error or execution.exit_code}",
         exit_info={"exit_code": execution.exit_code, "error": execution.error})
@@ -889,10 +885,8 @@ def _in(unit, low, high):
     return unit is not None and low <= unit <= high
 
 
-def provider_result(node, resolved, attempt_files, workspace_files, result_path, *, transport=None):
-    """The validated result; `transport` (the call's metadata mode) decodes the reply quoted when it is missing. An
-    unpaired surrogate escape in the result is replaced by U+FFFD before validation (`replace_lone_surrogates`); the
-    attempt's `result-repair.json` counts the replacements, and `result.json` keeps what the provider wrote."""
+def _read_provider_result(attempt_files, result_path, transport):
+    """Read the provider's file, retaining the original bytes on disk when repairing lone surrogates."""
     try:
         result_bytes = attempt_files.read("result.json")
     except FileNotFoundError as exc:
@@ -906,6 +900,21 @@ def provider_result(node, resolved, attempt_files, workspace_files, result_path,
     if replaced:
         attempt_files.write_atomic("result-repair.json",
                                    json.dumps({"lone_surrogates_replaced": replaced}).encode("utf-8"))
+    return result_bytes
+
+
+def provider_result(node, resolved, attempt_files, workspace_files, result_path, *, transport=None, slash_text=None):
+    """Validate native text from the worker or read the provider's structured result."""
+    if "slash_command" in node["prompt"]:
+        if not isinstance(slash_text, str):
+            raise ProviderPerformerError("provider_slash_result_invalid", "missing native command reply")
+        result_bytes = json.dumps(slash_text).encode("utf-8")
+        try:
+            attempt_files.create("result.json", result_bytes, exclusive=True)
+        except (OSError, ValueError) as exc:
+            raise ProviderPerformerError("provider_slash_result_invalid", f"cannot publish command result: {exc}") from exc
+    else:
+        result_bytes = _read_provider_result(attempt_files, result_path, transport)
     try:
         expected = validate_expected_outputs(
             resolved.expected_outputs, workspace=workspace_files.workspace,

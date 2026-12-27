@@ -15,7 +15,7 @@ from .interpreters import is_image_pin
 from . import agent_turn_recovery, agent_turns, phased_providers
 from .agent_sessions import perform_allocation
 from .prompts import is_two_turn
-from .providers import launch_provider, launch_two_turn
+from .providers import launch_provider, launch_two_turn, verified_slash_text
 from .run_ref import perform_evaluated_run_ref
 
 
@@ -54,6 +54,7 @@ class ExternalOutcome:
     run_ref: Any = None
     agent_turn: Any = None
     phased: Any = None
+    slash_text: str | None = None
 
 
 def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
@@ -85,21 +86,22 @@ def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
         result = perform_evaluated_run_ref(attempt.authority, attempt.resolved,
             attempt.identity, attempt.ordinal, attempt.workspace)
         return ExternalOutcome(run_ref=result)
-    return ExternalOutcome(result_path=_dispatch_provider(attempt, logical_root))
+    return _dispatch_provider(attempt, logical_root)
 
 
 def _dispatch_provider(attempt, logical_root):
-    """One provider attempt, in one launch or in two turns (`:delivery :two-turn`); its workspace-relative result."""
+    """Return the result locator and any native reply the coordinator must publish."""
     path = workspace_relative_path(attempt.workspace, attempt.authority.run_root / attempt.result_path)
     launch = (partial(launch_two_turn, capped=attempt.authority.spend_cap_usd is not None,
                       interactive=attempt.interactive)
               if is_two_turn(attempt.node) else launch_provider)
-    launch(attempt.node, attempt.resolved, attempt.identity,
+    execution = launch(attempt.node, attempt.resolved, attempt.identity,
         executor=attempt.provider_executor, attempt_files=attempt.attempt_files,
         workspace_files=attempt.workspace_files, result_path=path,
         stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
         logical_workspace_root=logical_root, chat=attempt.chat, on_progress=attempt.on_progress)
-    return path
+    text = verified_slash_text(execution) if "slash_command" in attempt.node["prompt"] else None
+    return ExternalOutcome(result_path=path, slash_text=text)
 
 
 def _dispatch_command(attempt, logical_root):

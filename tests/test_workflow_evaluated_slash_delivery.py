@@ -6,15 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.providers.types import ProviderSessionMetadataMode
+from orchestrator.workflow.evaluated.effect_execution import PreparedAttempt, perform_external
 from orchestrator.workflow.evaluated.effect_inputs import _EffectInputDiverged, _provider_delivery_name
 from orchestrator.workflow.evaluated.providers import ProviderPerformerError, resolve_provider_input
+from orchestrator.workflow.evaluated.runtime import _validate_attempt_outcome
 from orchestrator.workflow.evaluated.values import EvaluatedValue
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow_lisp.build import FrontendBuildRequest
-from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle, require_extern_targets
-from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from tests.test_workflow_evaluated_provider_delivery import _execution, _launch_and_read
+from tests.test_workflow_evaluated_provider_delivery import _attempt_files, _execution, _fake_executor
 from tests.test_workflow_lisp_provider_slash import compile_call, provider_nodes
 
 
@@ -44,49 +44,48 @@ def test_slash_request_retains_argument_bytes_and_tracks_replay(tmp_path, argume
             _provider_delivery_name(node, SimpleNamespace(data={"input_parts": parts}), "site")
 
 
-def test_preflight_checks_slash_on_a_later_branch_before_starting_a_run(tmp_path):
-    compile_call(tmp_path, '(if (= focus "") (providers.codex "work") (providers.codex /compact))')
-    manifest = tmp_path / "providers.json"
-    manifest.write_text(json.dumps({"providers.codex": "codex"}))
-    request = FrontendBuildRequest(source_path=tmp_path / "slash.orc", source_roots=(tmp_path,),
-        entry_workflow="slash::run", provider_externs_path=manifest, workspace_root=tmp_path)
-    built = build_closed_program_bundle(request)
-    with pytest.raises(LispFrontendCompileError) as stopped:
-        require_extern_targets(built, request)
-    assert [d.code for d in stopped.value.diagnostics] == ["provider_slash_unsupported"]
+def _attempt(root, session):
+    (node,) = provider_nodes(compile_call(root, "(providers.codex /review)").tree)
+    files, workspace_files, path = _attempt_files(root)
+    execution = _execution(b"partial")
+    execution.provider_session = session
+    executor = _fake_executor(execution, metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value)
+    executor.registry = ProviderRegistry()
+    resolved = resolve_provider_input(node, [], workspace=root, reader=None,
+        result_path=path, delivery_name=_provider_delivery_name(node, None, "site"))
+    return PreparedAttempt(authority=SimpleNamespace(run_root=root, confined=False, header={"interpreters": {}}),
+        node=node, identity="site", ordinal=1, result_path=path, input_digest="", parts=resolved.input_parts,
+        implementation_files={}, dependencies=(), resolved=resolved, workspace=root, workspace_files=workspace_files,
+        site_classes={}, provider_executor=executor, attempt_files=files)
 
 
 @pytest.mark.parametrize("session", [None, {}, {"normalized_stdout": "partial"},
     {"is_error": True, "last_assistant_text": "denied"}, {"last_assistant_text": 17}])
 def test_slash_never_promotes_partial_messages_or_errors(tmp_path, session):
-    (node,) = provider_nodes(compile_call(tmp_path, "(providers.codex /review)").tree)
-    execution = _execution(b"partial")
-    execution.provider_session = session
+    attempt = _attempt(tmp_path, session)
     with pytest.raises(ProviderPerformerError) as stopped:
-        _launch_and_read(tmp_path, node, None, execution=execution,
-                         metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value)
+        _validate_attempt_outcome(attempt, perform_external(attempt))
     assert stopped.value.code == "provider_slash_result_invalid"
     assert not list(tmp_path.rglob("result.json"))
 
 
 @pytest.mark.parametrize("text", ["", '{"ok":true}\n'])
-def test_slash_commits_the_final_text_as_a_string_even_if_it_looks_like_json(tmp_path, text):
-    (node,) = provider_nodes(compile_call(tmp_path, "(providers.codex /review)").tree)
-    execution = _execution(b"partial")
-    execution.provider_session = {"last_assistant_text": text}
-    (value, _), _ = _launch_and_read(tmp_path, node, None, execution=execution,
-                                    metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value)
-    assert value.json_value() == text
+def test_coordinator_publishes_the_verified_string_and_digests_the_same_bytes(tmp_path, text):
+    attempt = _attempt(tmp_path, {"last_assistant_text": text})
+    outcome = perform_external(attempt)
+    path = tmp_path / attempt.result_path
+    assert not path.exists()
+    value, digest, *_ = _validate_attempt_outcome(attempt, outcome)
+    assert value.json_value() == json.loads(path.read_bytes()) == text
+    assert digest == "sha256:" + sha256(path.read_bytes()).hexdigest()
 
 
-def test_slash_does_not_reuse_or_overwrite_a_provider_planted_result(tmp_path):
-    (node,) = provider_nodes(compile_call(tmp_path, "(providers.codex /review)").tree)
-    execution = _execution(b"partial")
-    execution.provider_session = {"last_assistant_text": "done"}
-    planted = tmp_path / "effects/site/attempt-1/result.json"
+def test_slash_does_not_reuse_or_overwrite_a_result_planted_after_the_worker_returns(tmp_path):
+    attempt = _attempt(tmp_path, {"last_assistant_text": "done"})
+    outcome = perform_external(attempt)
+    planted = tmp_path / attempt.result_path
+    planted.write_text('"planted"')
     with pytest.raises(ProviderPerformerError) as stopped:
-        _launch_and_read(tmp_path, node, None, execution=execution,
-                         metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
-                         before_return=lambda: planted.write_text('"planted"'))
+        _validate_attempt_outcome(attempt, outcome)
     assert stopped.value.code == "provider_slash_result_invalid"
     assert planted.read_text() == '"planted"'
