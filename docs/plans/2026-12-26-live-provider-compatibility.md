@@ -716,3 +716,21 @@ viewing and direct typing remain unqualified. For the three checks
 combined, five dispatches, four metered for USD 0.00024630 and one
 unknown. The compatibility cumulative total is 34 dispatches, 32
 metered for USD 0.01156325 plus two of unknown cost.
+
+### Predicate checks under the public writer
+
+A closed-path CLI trial at `4ad947bac` committed a negative decision,
+captured changed evidence on the next interval and released exactly
+one local publishing command. It reused both decisions on replay with
+the source evidence removed.
+
+For the corresponding installed check, the coordinator authorizes at
+most two Pi 1.10.0 subscription dispatches via openai-codex, model
+`gpt-6-luna`, effort low, tool-free managed profile and one provider
+slot. Run a synthetic two-check `when-ready` with a two-second interval
+and no chat or retries. Cap the run at USD 0.01 in priced tokens and
+bound the external harness to 135 s for the first decision and 140 s
+for completion. Start with a pending marker and publish a ready marker
+only after observing a negative first decision. Count interruptions,
+stop on quota or mismatch, and use the saved history for replay.
+No quality comparison or real publication.
