@@ -341,6 +341,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
             logger.error(render_diagnostic(diagnostic))
+        if getattr(exc, "pinned_configuration_changed", False):
+            reporter.error(exc, **_stored_context(exc, run_root, run_files))
         return 2
     except (OSError, UnicodeError, ValueError, ReservedRunRootError, _PreflightRefusal) as exc:
         # a coded preflight refusal also comes from the strict pass of an acceptance (rebase.accept_plan)

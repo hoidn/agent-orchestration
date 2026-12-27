@@ -329,18 +329,46 @@ def rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgra
     if request.source_path != bundle.entry or _recipe_digest(request) != bundle.recipe_digest:
         raise RunAuthorityError("pinned build request differs from its launch recipe")
     trace = SourceReadTrace(pinned=bundle.sources, edges=bundle.edges, stdlib_root=bundle.stdlib_root)
-    with trace.scoped():
-        built = prepare_closed_program_bundle(request, source_read_trace=trace)
+    try:
+        with trace.scoped():
+            built = prepare_closed_program_bundle(request, source_read_trace=trace)
+    except LispFrontendCompileError as exc:
+        _mark_observed_configuration_drift(exc, bundle.configuration)
+        raise
     observed = capture(request, built, trace)
-    if observed.configuration != bundle.configuration:
-        old, new = dict(bundle.configuration), dict(observed.configuration)
-        changed = tuple(path for path in (*old, *new) if old.get(path) != new.get(path))
+    changed = _configuration_drift(bundle.configuration, observed.configuration, complete=True)
+    if changed:
         raise PinnedConfigurationChanged(changed)
     if (tuple(dict.fromkeys(observed.reads)) != tuple(dict.fromkeys(bundle.reads))
             or observed.sources != bundle.sources or observed.editable != bundle.editable
             or observed.edges != bundle.edges or observed.roots != bundle.roots):
         raise RunAuthorityError("pinned source graph or configuration has changed")
     return built
+
+
+def _configuration_drift(expected, observed, *, complete: bool) -> tuple[Path, ...]:
+    old, new = dict(expected), dict(observed)
+    candidates = (*old, *new) if complete else tuple(path for path in new if path in old)
+    seen: set[Path] = set()
+    changed: list[Path] = []
+    for path in candidates:
+        if path not in seen and old.get(path) != new.get(path):
+            changed.append(path)
+            seen.add(path)
+    return tuple(changed)
+
+
+def _mark_observed_configuration_drift(error: LispFrontendCompileError, expected) -> None:
+    observed = getattr(error, "configuration_revision_vector", None)
+    if not isinstance(observed, tuple) or any(
+        not isinstance(item, tuple) or len(item) != 2 or not isinstance(item[0], Path) or not isinstance(item[1], str)
+        for item in observed
+    ):
+        return
+    changed = _configuration_drift(expected, observed, complete=False)
+    if changed:
+        error.pinned_configuration_changed = True
+        error.paths = tuple(map(str, changed))
 
 
 @dataclass(frozen=True)
