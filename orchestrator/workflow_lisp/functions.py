@@ -46,6 +46,7 @@ from .expressions import (
     ProcRefLiteralExpr,
     ProcedureCallExpr,
     ProviderResultExpr,
+    ProviderSlashCommand,
     RecordUpdateExpr,
     RecordExpr,
     RunRefExpr,
@@ -698,7 +699,7 @@ def _normalize_expr(
                 ),
             )
             if isinstance(expr.prompt, PromptApplicationExpr)
-            else _normalize_expr(
+            else expr.prompt if isinstance(expr.prompt, ProviderSlashCommand) else _normalize_expr(
                 expr.prompt,
                 typed_functions_by_name=typed_functions_by_name, allocator=allocator,
             )

@@ -53,6 +53,7 @@ from ..expressions import (
     ProcedureCallExpr,
     ProviderBundlePathExpr,
     ProviderResultExpr,
+    ProviderSlashCommand,
     ObserverExpr,
     RequestInputExpr,
     RecordUpdateExpr,
@@ -6519,7 +6520,9 @@ def _elaborate_effect_expr_to_binding_value(
         operation_payload = {"return_spec": expr.return_spec}
         if expr.observation_source is not None:
             operation_payload["observation_source"] = expr.observation_source
-        if isinstance(expr.prompt, PromptApplicationExpr):
+        if isinstance(expr.prompt, ProviderSlashCommand):
+            operation_payload["slash_command"] = expr.prompt.command
+        elif isinstance(expr.prompt, PromptApplicationExpr):
             from orchestrator.workflow.prompt_fragment_contract import _RENDERERS_BY_KIND
 
             application = expr.prompt
@@ -6642,7 +6645,7 @@ def _elaborate_effect_expr_to_binding_value(
             target_name="agent" if agent_turn else _require_name_expr(expr.provider),
             prompt_name=(
                 None
-                if isinstance(expr.prompt, PromptApplicationExpr)
+                if isinstance(expr.prompt, (PromptApplicationExpr, ProviderSlashCommand))
                 else _require_name_expr(expr.prompt)
             ),
             positional_args=tuple(

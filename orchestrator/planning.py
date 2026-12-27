@@ -486,6 +486,8 @@ def _unsupported(node: Mapping[str, Any]) -> str | None:
         return None
     if node.get("class") not in {"provider", "command"}:
         return f"a `{node.get('class')}` step is not allowed in a plan: use `provider-result` or `command-result`"
+    if "slash_command" in (node.get("prompt") or {}):
+        return "a plan cannot use a native provider slash command"
     extra = sorted(set(node) - PROVIDER_KEYS) if node["class"] == "provider" else []
     extra += sorted(set(node.get("policy") or {}) - {"model", "effort"}) if node["class"] == "provider" else []
     if extra or node.get("inputs") or node.get("dependencies"):

@@ -3,6 +3,8 @@
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 
+from orchestrator.contracts.provider_slash import is_provider_slash_command
+
 from .. import expressions as e
 from ..type_env import TypeRef
 from ..wcc import model as w
@@ -131,6 +133,12 @@ def _closed_perform_payload(perform, builder):
                         raise ValueError("prepared executable command text is invalid")
                 else:
                     raise ValueError("prepared executable command transport part has an unknown kind")
+        return
+    if kind == "provider_result" and isinstance(payload, Mapping) and "slash_command" in payload:
+        _payload_fields(payload, {"return_spec", "slash_command"}, {"model", "effort", "timeout_sec"}, "slash command")
+        if (not is_provider_slash_command(payload["slash_command"]) or perform.prompt_name is not None
+                or len(perform.positional_args) > 1 or perform.returns_type_name != "String"):
+            raise ValueError("prepared executable slash command is invalid")
         return
     allowed = {"prompt_application", "prompt_dependencies", "model", "effort", "timeout_sec", "fork_session",
         "continue_session", "delivery",

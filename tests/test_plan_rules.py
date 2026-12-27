@@ -83,6 +83,14 @@ def test_the_demo_plan_bounds_seven_agent_steps_and_three_commands(tmp_path):
     assert bound(program, lambda node: int(node.get("class") == "command")) == 3
 
 
+def test_plan_refuses_native_provider_command(tmp_path):
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule plan) (export run)
+      (defworkflow run ((job String)) -> String
+        (providers.worker /review :model "claude-sonnet-5-5" :effort "high")))"""
+    assert refusal_code(tmp_path, source) == "plan_effect_unsupported"
+
+
 def test_job_3_of_l1_maps_at_most_four_items(tmp_path):
     """The accepted plan of L1 job 3 maps over (list/take split.steps 4) with :max 4."""
     program = closed(tmp_path, (FIXTURES / "l1_job3_plan.orc").read_text(encoding="utf-8"), KIT_BINDINGS)

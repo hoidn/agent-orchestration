@@ -12,6 +12,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Callable
 
+from orchestrator.contracts.provider_slash import is_provider_slash_command
 from orchestrator.workflow.run_ref.contracts import (
     CONFINED_IMAGE_RE,
     RUN_REF_CONFINED_LIMITS,
@@ -929,11 +930,21 @@ class AgentExpr:
 
 
 @dataclass(frozen=True)
+class ProviderSlashCommand:
+    """A static command token in a callable provider's prompt position."""
+
+    command: str
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+
+
+@dataclass(frozen=True)
 class ProviderResultExpr:
     """One provider result with a typed structured return contract."""
 
     provider: "ExprNode"
-    prompt: "ExprNode | PromptApplicationExpr"
+    prompt: "ExprNode | PromptApplicationExpr | ProviderSlashCommand"
     inputs: tuple["ExprNode", ...]
     span: SourceSpan
     form_path: tuple[str, ...]
@@ -1556,6 +1567,10 @@ def _elaborate_list(
             session_state=session_state,
         )
     if head.resolved_name in available_names:
+        command = syntax_identifier(datum.items[1]) if len(datum.items) > 1 else None
+        if _has_provider_slash_policy(datum, command, available_names):
+            return _elaborate_provider_slash_call(datum, head, command, form_path=form_path,
+                bound_names=bound_names, procedure_names=procedure_names, session_state=session_state)
         _refuse_keyword_arguments(datum, None, form_path)
         return _elaborate_procedure_call(
             datum,
@@ -4145,6 +4160,60 @@ def _direct_authored_callee_span(
     ):
         return None
     return callee_datum.span
+
+
+_SLASH_POLICIES = {":model": "model", ":effort": "effort", ":timeout-sec": "timeout_sec"}
+
+
+def _has_provider_slash_policy(datum, command, available_names) -> bool:
+    """Only a keyword call needs the slash shape before its operator is typed."""
+    return (command is not None and command.display_name.startswith("/") and command.display_name != "/"
+        and command.resolved_name not in available_names
+        and command.resolved_name.split(".", 1)[0] not in available_names
+        and any(isinstance(item, SyntaxKeyword) for item in datum.items[2:]))
+
+
+def _elaborate_provider_slash_call(
+    datum: SyntaxList,
+    head: SyntaxIdentifier,
+    command: SyntaxIdentifier,
+    *,
+    form_path: tuple[str, ...],
+    bound_names: frozenset[str],
+    procedure_names: frozenset[str],
+    session_state: ElaborationSessionState,
+) -> ProviderResultExpr:
+    def refuse(code, message, node):
+        _raise_error(message, code=code, span=node.span, form_path=form_path,
+                     expansion_stack=node.expansion_stack)
+
+    def elaborate(item):
+        return _elaborate(item, form_path=form_path, bound_names=bound_names,
+                          procedure_names=procedure_names, session_state=session_state)
+
+    if not is_provider_slash_command(command.display_name):
+        refuse("provider_slash_command_invalid", f"invalid provider slash command `{command.display_name}`", command)
+    items = datum.items[2:]
+    inputs = items[:1] if items and not isinstance(items[0], SyntaxKeyword) else ()
+    remaining = items[len(inputs):]
+    if remaining and not isinstance(remaining[0], SyntaxKeyword):
+        refuse("provider_slash_arity_invalid", "a provider slash command takes at most one String argument", remaining[0])
+    for keyword in remaining[::2]:
+        if isinstance(keyword, SyntaxKeyword) and keyword.value not in _SLASH_POLICIES:
+            refuse("provider_slash_keyword_invalid",
+                   f"a provider slash command does not accept `{keyword.value}`", keyword)
+    policy = _keyword_sections(remaining, form_path=form_path, label="a provider slash command")
+    return ProviderResultExpr(
+        provider=NameExpr(name=head.resolved_name, span=head.span, form_path=form_path,
+                          expansion_stack=head.expansion_stack),
+        prompt=ProviderSlashCommand(command.display_name, command.span, form_path, command.expansion_stack),
+        inputs=tuple(elaborate(item) for item in inputs),
+        span=datum.span,
+        form_path=form_path,
+        expansion_stack=datum.expansion_stack,
+        returns_type_name="String",
+        **{_SLASH_POLICIES[key]: elaborate(value) for key, value in policy.items()},
+    )
 
 
 def _elaborate_with_phase(

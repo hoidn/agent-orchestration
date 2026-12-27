@@ -311,7 +311,9 @@ def _provider_effect_core(builder, perform, d, env, inputs):
     payload = perform.operation_payload
     owner_config = builder.configuration_for(d.source_program, d.owner)
     prompt_application = payload.get("prompt_application")
-    if prompt_application is None:
+    if "slash_command" in payload:
+        prompt_payload = {"slash_command": payload["slash_command"]}
+    elif prompt_application is None:
         prompt = owner_config["prompts"].get(perform.prompt_name)
         if not isinstance(prompt, Mapping):
             raise ValueError(f"prompt extern {perform.prompt_name!r} is missing from its owner")

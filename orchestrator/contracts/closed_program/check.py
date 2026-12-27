@@ -14,6 +14,7 @@ from itertools import product
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any
 
+from orchestrator.contracts.provider_slash import is_provider_slash_command
 from orchestrator.workflow.pure_expr import (
     PureExprEvaluationError,
     _coerce_value,
@@ -123,6 +124,7 @@ _VALUE_KEYS = {
 }
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 _GENERATED_RESULT_RE = re.compile(r"RunRefResult\$[0-9a-f]{16}\Z")
+_STRING_DESCRIPTOR = {"kind": "primitive", "name": "String"}
 
 _RESULT_CONTRACT_METADATA_KEYS = frozenset(
     {
@@ -4525,6 +4527,19 @@ class _Checker:
         if not literal and not inline:
             self.fail("effect_shape", "provider timeout must be a positive Int literal, or a name or a field of a composed call", node)
 
+    def _check_provider_slash_shape(self, node, prompt, rows) -> None:
+        if set(prompt) != {"slash_command"} or not is_provider_slash_command(prompt["slash_command"]):
+            self.fail("effect_shape", "provider slash command prompt is malformed", node)
+        if node["class"] != "provider" or node["result"] != _STRING_DESCRIPTOR:
+            self.fail("effect_shape", "a slash command requires an ordinary provider with a String result", node)
+        if not self._same(node["contract"], self._checked_effect_result_contract(_STRING_DESCRIPTOR)):
+            self.fail("effect_contract", "a slash command requires a plain String result contract", node)
+        if node["dependencies"] is not None or len(rows) > 1:
+            self.fail("effect_shape", "a slash command takes at most one String input and no dependencies", node)
+        policy = node["policy"]
+        if not isinstance(policy, Mapping) or set(policy) - {"model", "effort", "timeout_sec"}:
+            self.fail("effect_shape", "a slash command accepts only model, effort and timeout policies", node)
+
     def _check_effect_node(
         self,
         node: Mapping[str, Any],
@@ -4579,12 +4594,18 @@ class _Checker:
             rows = node.get("inputs", [])
             if not isinstance(rows, list):
                 self.fail("effect_shape", "provider inputs must be an array", node)
+            prompt = node.get("prompt")
+            slash = isinstance(prompt, Mapping) and "slash_command" in prompt
+            if slash:
+                self._check_provider_slash_shape(node, prompt, rows)
             names: set[str] = set()
             for row in rows:
                 if not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], str) or not row[0] or row[0] in names:
                     self.fail("effect_shape", "provider input row is malformed or duplicated", node)
                 names.add(row[0])
                 actual = self._value(row[2], env, owner=owner, loops=loops, scope=scope, allow_effect=False, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
+                if slash and (row[1] != "canonical-json" or actual != _STRING_DESCRIPTOR):
+                    self.fail("effect_shape", "a slash command input requires a String value", node)
                 self._provider_input_renderer(row[1], row[2], actual, node)
             dependencies = node.get("dependencies")
             if dependencies is not None:
@@ -4656,6 +4677,8 @@ class _Checker:
                     self.fail("effect_shape", "materialization attempts require the phased provider class", node)
             elif effect_class == "provider_phased":
                 self.fail("effect_shape", "phased provider requires a literal policy", node)
+            if slash:
+                return
             if effect_class == "provider_phased":
                 if self.tree["target"] not in {"2.39", "2.40"}:
                     self.fail("effect_class", "phased provider requires target 2.39", node)
