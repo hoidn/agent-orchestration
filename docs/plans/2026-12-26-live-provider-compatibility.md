@@ -560,3 +560,32 @@ Native input and attachment need separate evidence.
 Through this check there were 27 dispatches, 26 metered for
 USD 0.01114745 in priced tokens plus one interrupted dispatch of
 unknown cost.
+
+### Historical Codex forks
+
+Codex 0.180.0 exported `thread/fork` with `lastTurnId`. On the host the
+two earlier synthetic skill turns were complete. The pinned digest of the
+first prefix and the digest of the entire rollout both matched. The first
+seven checks allowed only inspection, configuration and fork messages.
+None started a model turn.
+
+Two requests that disabled `excludeTurns` were refused. With it, three
+ephemeral forks were idle and named distinct IDs and the right parent.
+The server refused `thread/turns/list` and `thread/read` with turns
+(`-32600`). It did not expose `thread/items/list` (`-32601`). Two
+additional checks used a fresh, signed-out store containing a byte copy
+of the original rollout. The server found the correct file and ID and
+reported zero turns, so the check stopped before forking. None changed
+the original. An ID and an idle status alone do not prove the context.
+
+An eighth check used [a saved fork](https://learn.chatgpt.com/docs/app-server)
+of the same synthetic source under its original subscription. An
+independent idle ID in a new file identified the right parent. Paging
+its turns showed exactly the first completed ID, with equal items, and
+no second turn. The page and the source read represented the enclosing
+row differently. Neither item order nor content changed. The check
+deleted only its own temporary copy and proved the original unchanged.
+It never started or steered a turn. All eight checks together added
+zero dispatches and USD 0. This establishes a local clone operation.
+ORC still needs a completion-bound checkpoint, consent, isolation and a
+live exercise before offering it to users.

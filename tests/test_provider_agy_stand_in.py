@@ -307,7 +307,8 @@ def test_no_sequence_without_the_variable(pane):
     p = pane("ok", status_on=False)
     cid = p.conversation()
     p.wait(lambda: REPLY in p.labels(cid), "the reply")
-    time.sleep(0.5)
+    p.wait(lambda: DONE in p.own_statuses(), "stand-in settlement")
+    time.sleep(0.5)  # Allow queued output through pipe-pane before checking for absent sequences.
     assert (p.statuses(), p.own_statuses()[-1:]) == ([], [DONE])
 
 
