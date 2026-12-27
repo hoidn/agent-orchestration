@@ -202,6 +202,8 @@ def check_turn(reducer, row):
     checked = reducer.site_classes.authority
     match = monitor(checked, row['activation'])
     if not match:
+        if row.get("profile") == RestrictedProfile.CODEX_SKILL_V1:
+            raise _inconsistent("checker profile requires the final checked skill turn")
         for identity, period in reducer.deadlines.timers.items():
             timer = checked.timers[period.opened.data['site']]
             if any(agent == row['agent'] for _, agent in timer.monitor_turns(identity, 1)):

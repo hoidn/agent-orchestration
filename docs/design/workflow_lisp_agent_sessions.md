@@ -208,7 +208,8 @@ cannot replace an adapter receipt.
 | --- | --- |
 | Allocation committed; no delivery intent | First use may start a fresh native session |
 | Attempt reserved but demonstrably not dispatched | Preserve its evidence; ordinary next-attempt allocation is allowed |
-| Intact delivery-intent receipt, but unknown locator or append/completion outcome | Unknown locator is uncertainty, not missing receipt authority; reconcile without resending, then bootstrap before the first committed turn or refuse `agent_turn_unresolved` |
+| Existing pending attempt directory without a receipt, or a live binding without its directory | Refuse `agent_turn_unresolved` and preserve the pending attempt. An absent attempt directory with no live binding is the pre-creation crash window. |
+| Intact delivery-intent receipt, but unknown locator or append/completion outcome | Reconcile without resending, then bootstrap before the first committed turn or refuse `agent_turn_unresolved` |
 | Adapter proves no dispatch/advance and unchanged predecessor | An explicit resume may allocate the next attempt; never infer this from missing stdout or a nonzero exit |
 | Completed native turn; missing/invalid typed result | Record validation failure and advance evidence; explicit bootstrap may replace a first-turn candidate, but later turns refuse `agent_turn_result_invalid` |
 | Native completion and valid result; interrupted before prepared proof | Recover only from adapter-confirmed exact completion and bound intact result evidence; otherwise apply bootstrap or refuse as unresolved |

@@ -107,20 +107,21 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
     pending = snapshot.pending_starts[identity]
     try:
         files = authority.run_files.subroot(Path(pending.data["result_path"]).parent)
-    except FileNotFoundError:       # killed between the `started` append and `mkdir_exclusive`: no receipt, no launch
+    except FileNotFoundError:       # killed between the `started` append and `mkdir_exclusive`
+        if (identity, pending.data["attempt"]) in snapshot.live.bindings:
+            return PendingTurn("unresolved", None, None, "bound turn lacks its attempt directory")
         return PendingTurn("not_dispatched", None, None, "attempt directory never created", quiescent=True)
     try:
         receipt = read_receipt(files)
-        if receipt is None and resolved.restricted_profile == RestrictedProfile.CODEX_SKILL_V1 and files.exists("prompt.txt"):
-            return PendingTurn("unresolved", None, None, "checker input exists without its keyed receipt")
-        result_present = receipt is not None and receipt.schema not in KEYED_RECEIPT_SCHEMAS and files.exists("result.json")
+        if receipt is None:
+            return PendingTurn("unresolved", None, None, "attempt directory exists without a receipt")
+        result_present = receipt.schema not in KEYED_RECEIPT_SCHEMAS and files.exists("result.json")
     finally:
         files.close()
-    if receipt is not None and (receipt.turn, receipt.attempt, receipt.input_digest) != (
+    if (receipt.turn, receipt.attempt, receipt.input_digest) != (
             identity, pending.data["attempt"], pending.data["input_digest"]):
         raise MemoError("memo_inconsistent", f"receipt of {identity} disagrees with its started reservation")
-    if receipt is not None:
-        _verify_pending_binding(authority, resolved, receipt)
+    _verify_pending_binding(authority, resolved, receipt)
     undispatched = _undispatched(receipt)
     if undispatched is not None:
         return PendingTurn("not_dispatched", receipt, None, undispatched, quiescent=True)
@@ -222,9 +223,9 @@ def _verify_pending_binding(authority, resolved, receipt: Receipt) -> None:
         raise MemoError("memo_inconsistent", "agent receipt differs from the committed native predecessor")
 
 
-def _undispatched(receipt: Receipt | None) -> str | None:
+def _undispatched(receipt: Receipt) -> str | None:
     """Non-dispatch the receipt alone proves: no child was ever bound, or an earlier resume already proved it."""
-    if receipt is None or receipt.completion == "intent":
+    if receipt.completion == "intent":
         return "no child bound (no `launching` receipt)"
     return "receipt records proven non-dispatch" if receipt.completion == "not_dispatched" else None
 

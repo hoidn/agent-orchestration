@@ -578,6 +578,29 @@ def test_correlated_resume_commits_one_inline_result(tmp_path, monkeypatch, stop
     assert json.loads(stray.read_text()) == "stray bundle"
 
 
+@pytest.mark.parametrize("keyed", [False, True])
+def test_missing_pending_receipt_cannot_authorize_redispatch(tmp_path, monkeypatch, keyed):
+    if keyed:
+        _install(tmp_path, monkeypatch, _CORRELATED_PLAN)
+        _stop_correlated(tmp_path, "proof")
+    else:
+        _install(tmp_path, monkeypatch)
+        _stopped(tmp_path, STOP_AFTER_RECEIPT, {"STOP_AT_COMPLETION": "completed", "STOP_TURN": "/ a2"},
+                 "run", *fixture(tmp_path))
+    run_root, _, _, before = memo_of(tmp_path)
+    pending, = before.pending_starts.values()
+    attempt = (run_root / pending.data["result_path"]).parent
+    (attempt / "receipt.json").unlink()
+    (attempt / "prompt.txt").unlink()
+    assert (attempt / "stdout.txt").stat().st_size
+    requests = shim_requests(tmp_path)
+    memo_bytes = (run_root / "memo.jsonl").read_bytes()
+    resume = _correlated_resume(tmp_path, run_root.name) if keyed else _cli(tmp_path, "resume", run_root.name)
+    assert resume.returncode != 0 and "agent_turn_unresolved" in resume.stderr
+    assert shim_requests(tmp_path) == requests
+    assert (run_root / "memo.jsonl").read_bytes() == memo_bytes
+
+
 @pytest.mark.parametrize("field", ["request_key", "generation", "position_before", "position_after", "attempt", "result_digest"])
 def test_crossed_pending_correlated_receipts_refuse_without_appending(tmp_path, monkeypatch, field) -> None:
     _install(tmp_path, monkeypatch, _CORRELATED_PLAN)

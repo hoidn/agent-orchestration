@@ -529,7 +529,10 @@ and an empty directory when it failed before its child; an agent allocation
 `prompt.txt`, `receipt.json` (`agent_turn_receipt.v1`, written before
 dispatch and updated monotonically), then `result.json` when the provider
 wrote one, `stdout.txt`, `stderr.txt`, and `abandoned.json` when a bootstrap
-resume abandoned the candidate. The `stdout.txt` and `stderr.txt` of a command,
+resume abandoned the candidate. A pending agent turn with an existing
+attempt directory must have its receipt before recovery can retire the
+attempt or read native completion. An absent directory with no live binding
+is the pre-creation crash window. The `stdout.txt` and `stderr.txt` of a command,
 a provider call and an agent turn are created, exclusively, when the call is
 launched (a provider's before its invocation is prepared) and grow as the
 runtime reads the child's pipes; when the call ends they hold exactly the
@@ -2491,9 +2494,9 @@ part pins the SHA-256 digest of the selected file, and `live_profile` and
 must retain that digest. The writer verifies the exact native successor,
 the user key and input, a distinct body message in that turn and the
 terminal reply before commit. Recovery of a pending checker must prove
-the same facts. A missing receipt after input preparation leaves the turn
-unresolved. Completed results replay from the journal without the file
-or the native store.
+the same facts and follows the [attempt receipt rules](#attempt-directories).
+Completed results replay from the journal without the skill file or native
+store.
 
 A command steer adds `command` to the periodic proposal and keeps the
 argument in `payload`. The reducer requires the checked timer command,

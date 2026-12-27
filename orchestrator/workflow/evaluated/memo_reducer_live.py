@@ -193,9 +193,14 @@ def _reserve(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
     _shape(row, {"record", "agent", "predecessor", "anchor"} | _KEY, {"profile", "service_input"})
     key = _reservation_key(reducer, row)
-    if getattr(getattr(reducer.site_classes, 'authority', None), 'timers', None):
+    from orchestrator.providers.types import RestrictedProfile
+
+    authority = getattr(reducer.site_classes, 'authority', None)
+    if getattr(authority, 'timers', None):
         from .memo_reducer_periodic import check_turn as check_monitor
         check_monitor(reducer, row)
+    elif row.get("profile") == RestrictedProfile.CODEX_SKILL_V1:
+        raise _inconsistent("checker profile requires a checked timer")
     if reducer.deadlines.reserved:
         from .memo_reducer_timing import check_turn
         check_turn(reducer, row)
@@ -242,8 +247,8 @@ def _check_profile_history(reducer, agent, profile):
 def _require_lead_profile(profile):
     from orchestrator.providers.types import RestrictedProfile
 
-    if profile == RestrictedProfile.CODEX_MANAGED_V1.value:
-        raise _inconsistent("the managed Codex profile cannot own a lead scope")
+    if profile in (RestrictedProfile.CODEX_MANAGED_V1.value, RestrictedProfile.CODEX_SKILL_V1.value):
+        raise _inconsistent("a Codex profile cannot own a lead scope or service")
 
 
 def _check_reservation_metadata(reducer, row, service):
