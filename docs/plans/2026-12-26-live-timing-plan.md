@@ -34,6 +34,28 @@
 
 Paths below use `E` for `orchestrator/workflow/evaluated/` (writer and replay), `F` for `orchestrator/workflow_lisp/` (source and lowering), and `C` for `orchestrator/contracts/closed_program/` (independent checks). Each commit covers only that task’s named files and hunks.
 
+### Task 0. Preserve compiler behavior while sharing live traversal
+
+**Files** — `C/{check,node_walk,sites}.py`,
+`F/{expressions,expression_traversal,conditionals,effects,live,typecheck_dispatch}.py`,
+`F/closed/{build,command_templates}.py`,
+`F/wcc/{model,analysis,anf,elaborate}.py` and the existing live compiler tests.
+
+- [ ] Establish the complexity baseline with Ruff F and C901 at limit 12
+  over the changed functions against `main`. Check the binding identity
+  annotation on `NamedBranch` against the typechecker.
+- [ ] Use the existing child and group traversals where their semantics
+  agree. Keep effect order, lexical scope, proof and capture handling,
+  independent artifact checks and source provenance intact. Preserve
+  both group versions. Resolve the new undefined name. Keep new helpers
+  at or below 12. No complexity increases over existing exceptions,
+  lint suppressions, unrelated rewrites or timing admission.
+- [ ] Run `pytest -q tests/test_workflow_lisp_{live,observer}.py`,
+  a CLI smoke and the affected closed-program, WCC, shadowing and
+  specialization cases. Review independently and compare against the
+  existing generated cases, named groups and CI differential before
+  building timing syntax on these paths.
+
 ### Task 1. Recover deadlines without occupying a worker
 
 **Files** — Create `E/timing.py`, `E/memo_reducer_timing.py` and `tests/test_live_deadlines.py`. Modify `E/{parallel,machine,runtime,memo_reducer,memo,replay,resume_prefix,rebase}.py` and `specs/state.md`. Include the invocation limit in `orchestrator/cli/{main,commands/evaluated,commands/resume,commands/run}.py` and `specs/cli.md`.
