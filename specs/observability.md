@@ -445,8 +445,9 @@ use this history even when an editable run has a private companion.
 For an editable run, the private `project` and `resolve` readers can also
 return authored expression selections from the current revision's checked
 companion. These selections share the pinned file bytes and read the selected
-range on demand. They confer no editing authority. A missing companion
-leaves recorded history and its keys available.
+range on demand. They confer no editing authority. If the companion
+is missing or the frontend is unavailable, both readers omit authored
+selections and keep recorded history and its keys available.
 
 The private full-prefix planner for an editable run binds its preview to the
 complete journal byte length and digest, the checked candidate and the C10
