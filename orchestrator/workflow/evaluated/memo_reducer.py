@@ -15,6 +15,7 @@ from orchestrator.workflow.evaluated.closure_evidence import validate_implementa
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 from .live_interaction import LiveMemo
+from .prompts import TEXT_DELIVERY_NAME
 
 if TYPE_CHECKING:
     from orchestrator.workflow.evaluated.memo_reducer_lineage import Lineage
@@ -30,6 +31,8 @@ _CLASSES = {"command", "provider", "provider_phased", "run_ref", "agent", "agent
 COORDINATOR_CLASSES = frozenset({"run_ref", "agent_turn", "provider_phased"})
 EXCHANGE_BASE_OMISSIONS = frozenset({"contract", "interaction", "transport"})
 EXCHANGE_OMISSIONS = EXCHANGE_BASE_OMISSIONS | {"prompt", "sanitized", "truncated"}
+
+_TEXT_DELIVERY_DIGEST = canonical_sha256(TEXT_DELIVERY_NAME)
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
@@ -410,6 +413,7 @@ class _Reducer:
         _finite_time(row["time"])
         if not _json_value(row["value"]):
             raise _inconsistent("committed value is not finite JSON")
+        self._check_inline_text(row, expected_class)
         self._dependencies(identity, row["depends_on"])
         if row["effect_class"] != expected_class:
             raise _inconsistent("effect class disagrees with the checked site")
@@ -434,6 +438,15 @@ class _Reducer:
         self.active[identity] = entry
         self.pending.pop(identity)
         self._record_outcome((identity, attempt), entry)
+
+    @staticmethod
+    def _check_inline_text(row, effect_class):
+        if row["input_parts"].get("delivery") != _TEXT_DELIVERY_DIGEST:
+            return
+        if effect_class not in {"provider", "agent_turn"} or not isinstance(row["value"], str):
+            raise _inconsistent("inline provider result must be a String")
+        if row["result_digest"] != canonical_sha256(row["value"]):
+            raise _inconsistent("inline provider result digest disagrees with its value")
 
     def _check_exchange(self, row, key, expected_class):
         if "exchange_digest" not in row and "exchange_omissions" not in row:

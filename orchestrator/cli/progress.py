@@ -239,12 +239,15 @@ class TerminalReporter:
     def result(self, value: Any) -> None:
         """One line of compact JSON that starts a line of its own, after streamed output that did not end one.
 
-        Characters the stream's encoding cannot write are JSON escapes, so the line stays valid JSON.
+        Terminal controls and characters the stream cannot encode are written as JSON escapes.
         """
         line = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        terminal_safe = line.isprintable()
         try:
             line.encode(getattr(self.out, "encoding", None) or "utf-8")
         except (UnicodeEncodeError, LookupError):
+            terminal_safe = False
+        if not terminal_safe:
             line = json.dumps(value, sort_keys=True, separators=(",", ":"))
         if self.out is not None and _stdout_tracker is not None:
             try:

@@ -29,9 +29,9 @@ from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.host_access import HostProviderWarnings
 from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal, forks_in_tui
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
-from .prompts import is_two_turn
+from .prompts import is_text_result, is_two_turn
 from .providers import (AGY_FORK_DELIVERY_NAME, ProviderPerformerError, provider_result, provider_transport,
-                        two_turn_capable)
+                        text_result, two_turn_capable)
 from .spend_cap import check_spend_cap
 from .snapshots import snapshot_before
 from .agent_sessions import allocation_result
@@ -42,7 +42,7 @@ from .run_ref import (
     settle_evaluated_run_ref, validate_evaluated_run_ref, reconcile_evaluated_run_ref,
     validate_evaluated_run_ref_start,
 )
-from .authority import RunAuthority, _require_retained_root, workspace_result_locator
+from .authority import RunAuthority, _require_retained_root
 from .machine import evaluate_closed_program, site_classes
 from .resume_prefix import (
     _prepare_parallel_recovery, _replay_resume_prefix, _replayed_halt_result, _resume_refusal,
@@ -596,7 +596,8 @@ def prepare_effect(
         releases=releases,
     )
     resolved, parts = _managed_provider_input(
-        authority, node, workspace, result_path, resolved, parts, commit, profile_live)
+        authority, node, workspace, result_path, resolved, parts, commit, profile_live,
+        identity=identity, executor=provider_executor, chat=chat, reviewer=observation is not None)
     if confined is not None and commit is None:  # D5 attempt snapshot of named clone files (P1, Q3, Q5)
         parts = {**parts, **confined.clone_input_parts(node, launch_cwd, operands)}
     if observer_input is not None and (node["class"] != "agent_turn" or commit is not None):
@@ -614,7 +615,7 @@ def prepare_effect(
             workspace=workspace, workspace_files=workspace_files, site_classes=site_classes, reader=reader,
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views,
             observer_input=observer_input, reserve_live=reserve_live, close_live_reservation=close_live_reservation,
-            profile_live=profile_live, live_service_input=live_service_input))
+            profile_live=profile_live, live_service_input=live_service_input, reviewer=observation is not None))
     _check_provider_delivery(provider_executor, node, identity)     # before the cap: name the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
     snapshot_before(authority, snapshot, node, identity, workspace)
@@ -647,8 +648,13 @@ def prepare_effect(
         phased_deadline=phased_deadline, chat=chat, interactive=interactive)
 
 
-def _managed_provider_input(authority, node, workspace, result_path, resolved, parts, commit, select):
-    if commit is not None or select is None or node["class"] != "provider":
+def _managed_provider_input(authority, node, workspace, result_path, resolved, parts, commit, select, *,
+                            identity, executor, chat, reviewer):
+    if commit is not None or node["class"] != "provider":
+        return resolved, parts
+    effect_inputs.check_text_dispatch(executor, node, identity, resolved.policy,
+                                      managed=select is not None, chat=chat, reviewer=reviewer)
+    if select is None:
         return resolved, parts
     return effect_inputs.managed_provider_input(
         authority, node, workspace, result_path, resolved, parts, select(node, resolved))
@@ -785,7 +791,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
                     attempt.workspace, attempt.site_classes, prepared, committed)
         return EvaluatedValue(result.value, result.descriptor,
             dependencies=(*attempt.dependencies, attempt.identity),
-            committed_result_path=workspace_result_locator(authority.header, attempt.result_path))
+            committed_result_path=effect_inputs.committed_result_locator(authority, node, attempt.result_path))
     except ViewPublicationError:
         raise
     except Exception as exc:
@@ -870,6 +876,8 @@ def _validate_attempt_outcome(attempt, outcome):
 
 
 def _provider_outcome(attempt, outcome):
+    if is_text_result(attempt.node):
+        return text_result(outcome.final_text)
     if attempt.resolved.restricted_profile is not None and outcome.terminal_json is None:
         from .live_interaction import LiveRouteError
         raise LiveRouteError("live_codex_unresolved", "managed worker lacks a checked terminal reply", keep_pending=True)

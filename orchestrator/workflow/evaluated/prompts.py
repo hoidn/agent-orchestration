@@ -32,6 +32,12 @@ from orchestrator.workflow.typed_prompt_inputs import render_typed_prompt_input_
 
 
 SLASH_DELIVERY_NAME = "slash/1"
+TEXT_DELIVERY_NAME = "text/1"
+
+
+def is_text_result(node: Mapping[str, Any]) -> bool:
+    """Ordinary inline text, distinct from the native checker sharing its result mode."""
+    return node.get("result_mode") == "text" and "slash_command" not in node.get("prompt", {})
 
 
 def _evaluated_values(
@@ -156,6 +162,8 @@ def _output_contract_prompt(
     delivery: str = "legacy",
     locator: str | None = None,
 ) -> CanonicalPromptCut:
+    if delivery == TEXT_DELIVERY_NAME:
+        return _cut(prompt.encode("utf-8"), b"")
     expected_outputs = provider_expected_outputs(fills, fill_values)
     contributions: list[tuple[str, str]] = []
     if expected_outputs:
@@ -242,7 +250,7 @@ def assemble_provider_prompt_with_cut(
 ) -> CanonicalPromptCut:
     """Assemble a prompt from one checked provider operation and captured inputs.
 
-    `delivery` selects the structured-result rendering, or `slash/1` for a native command.
+    `delivery` selects structured, ordinary text or native command rendering.
     """
 
     if checked_node.get("class") not in {"provider", "provider_phased"}:
@@ -293,7 +301,8 @@ def assemble_provider_prompt_with_cut(
         prompt = append_prompt_block(prompt, typed_block)
     locator = None
     if logical_workspace:
-        prompt, locator = _with_workspace_paths(prompt, two_turn=is_two_turn(checked_node))
+        prompt, locator = _with_workspace_paths(prompt, two_turn=is_two_turn(checked_node),
+                                               text=delivery == TEXT_DELIVERY_NAME)
     return _output_contract_prompt(
         prompt,
         checked_node,
@@ -308,10 +317,13 @@ def assemble_provider_prompt_with_cut(
 RESULT_LOCATOR = "Write the structured result to ORCHESTRATOR_OUTPUT_BUNDLE_PATH."
 
 
-def _with_workspace_paths(prompt: str, *, two_turn: bool) -> tuple[str, str | None]:
+def _with_workspace_paths(prompt: str, *, two_turn: bool, text: bool = False) -> tuple[str, str | None]:
     """The task followed by where relative paths resolve, for a call launched in its own workspace. The result
     locator ends that block for a composed call; for a two-turn call it is contract text, returned to end the
     contract suffix instead (two-turn design D3). A change here must keep both places."""
+    if text:
+        return append_prompt_block(prompt,
+            "Resolve typed workspace-relative input paths against ORCHESTRATOR_WORKSPACE_ROOT, not the process cwd."), None
     paths = ("Resolve typed workspace-relative input paths and declared relative output/artifact paths "
              "against the directory in ORCHESTRATOR_WORKSPACE_ROOT, not the process cwd. "
              "Keep those paths workspace-relative in returned values.")

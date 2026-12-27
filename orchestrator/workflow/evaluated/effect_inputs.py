@@ -36,6 +36,7 @@ from .inputs import (DocumentInputError, command_binding_frozen, command_binding
 from . import phased_providers
 from .providers import (AGY_FORK_DELIVERY_NAME, DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME,
                         SLASH_DELIVERY_NAME, check_output_slots, resolve_provider_input, ProviderTimeoutNonpositive)
+from .prompts import TEXT_DELIVERY_NAME, is_text_result
 from .run_ref import require_run_ref_root, resolve_run_ref_input, validate_evaluated_run_ref
 
 
@@ -368,7 +369,7 @@ def _resolve_turn_effect_input(authority, node, operands, identity, workspace, r
         return resolve_turn_input(authority, node, operands, identity, workspace, reader, snapshot=snapshot,
             result_path=result_path, launch_cwd=launch_cwd, committed_offset=None if commit is None else commit.offset,
             delivery_name=None if commit is None else _provider_delivery_name(node, commit, identity), observation=observation)
-    except (AgentTurnError, MemoError):
+    except (AgentTurnError, MemoError, _EffectInputDiverged):
         raise
     except Exception as exc:
         if commit is not None:
@@ -412,6 +413,8 @@ def _provider_delivery_name(node, commit, identity, fresh=None):
         return _pinned_delivery(PHASED_DELIVERY_NAME, commit, identity)
     if "slash_command" in node.get("prompt", {}):
         return _pinned_delivery(SLASH_DELIVERY_NAME, commit, identity)
+    if is_text_result(node):
+        return _pinned_delivery(TEXT_DELIVERY_NAME, commit, identity)
     if commit is None and fresh is not None:
         return fresh
     if commit is None:
@@ -421,6 +424,8 @@ def _provider_delivery_name(node, commit, identity, fresh=None):
     digest = commit.data["input_parts"].get("delivery")
     if digest is None:
         return None
+    if DELIVERY_NAMES_BY_DIGEST.get(digest) == TEXT_DELIVERY_NAME:
+        raise _EffectInputDiverged(identity, "expected a checked delivery rendering", changed_parts=("delivery",))
     if digest not in DELIVERY_NAMES_BY_DIGEST or DELIVERY_NAMES_BY_DIGEST[digest] == SLASH_DELIVERY_NAME:
         raise _EffectInputDiverged(identity, "delivery rendering unknown")
     return DELIVERY_NAMES_BY_DIGEST[digest]
@@ -428,8 +433,31 @@ def _provider_delivery_name(node, commit, identity, fresh=None):
 
 def _pinned_delivery(name, commit, identity):
     if commit is not None and commit.data["input_parts"].get("delivery") != canonical_sha256(name):
-        raise _EffectInputDiverged(identity, f"expected delivery rendering {name}")
+        raise _EffectInputDiverged(identity, f"expected delivery rendering {name}", changed_parts=("delivery",))
     return name
+
+
+def check_text_dispatch(executor, node, identity, policy, *, mode="plain", chat=False, reviewer=False, managed=False):
+    """Refuse before starting an attempt that cannot obtain an inline terminal proof."""
+    if not is_text_result(node):
+        return
+    registry, provider = executor.registry, node["provider"]
+    if managed:
+        mode = "managed"
+    elif reviewer:
+        mode = "observer_reviewer"
+    elif policy.get("fork_session") is not None:
+        mode = "fork"
+    elif policy.get("continue_session") is not None:
+        mode = "session_append"
+    elif chat and registry.opens_input(provider):
+        mode = "open_input"
+    if error := registry.final_text_capability_error(provider, mode):
+        raise _PreflightRefusal(error["type"], f"{identity}: {error['message']}", identity=identity)
+
+
+def committed_result_locator(authority, node, result_path):
+    return None if is_text_result(node) else workspace_result_locator(authority.header, result_path)
 
 
 def resolve_launch_cwd(workspace, value, *, identity=None, previous=None, recorded=False):
@@ -657,7 +685,7 @@ def _reuse_effect_commit(authority, commit, node, identity, parts, input_digest,
         row["value"],
         node["result"],
         dependencies=(*dependencies, identity),
-        committed_result_path=workspace_result_locator(authority.header, row["result_path"]),
+        committed_result_path=committed_result_locator(authority, node, row["result_path"]),
         context=f"committed {node['class']} result",
     )
 

@@ -507,22 +507,9 @@ sys.exit(main())
 
 
 def _private_text_turns():
-    from dataclasses import replace
-    from hashlib import sha256
-    from orchestrator.workflow.evaluated import agent_turns, effect_inputs
+    from tests.test_workflow_evaluated_provider_delivery import _private_result_mode
 
-    resolve = agent_turns.resolve_turn_input
-
-    def private_resolve(authority, node, operands, identity, *args, **kwargs):
-        if identity.rsplit("/ ", 1)[-1] not in {"text1", "text2"}:
-            return resolve(authority, node, operands, identity, *args, **kwargs)
-        # The compiler and public rendering are owned by later tasks. Exercise the real runtime from a private text node.
-        resolved = resolve(authority, {**node, "result_mode": "text"}, operands, identity, *args, **kwargs)
-        prompt = resolved.provider.canonical_cut.task_slice.decode("utf-8")
-        digest = "sha256:" + sha256(prompt.encode()).hexdigest()
-        return replace(resolved, input_parts={**resolved.input_parts, "prompt": digest},
-                       provider=replace(resolved.provider, prompt=prompt, digested_prompt=prompt))
-    agent_turns.resolve_turn_input = effect_inputs.resolve_turn_input = private_resolve
+    _private_result_mode({"text1", "text2"})
 
 
 def _correlated_resume(root, run_id):
@@ -547,12 +534,14 @@ def _stop_correlated(root, stop_at):
 def test_correlated_resume_commits_one_inline_result(tmp_path, monkeypatch, stop_at) -> None:
     from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
+    monkeypatch.setenv("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", str(tmp_path / "inherited.json"))
     _install(tmp_path, monkeypatch, _CORRELATED_PLAN)
     _stop_correlated(tmp_path, stop_at)
     run_root, _authority, _classes, before = memo_of(tmp_path)
     start = next(e for key, e in before.latest_starts.items() if key.endswith("/ text2"))
     receipt = _receipt(run_root, start)
     assert receipt["schema"] == "agent_turn_receipt.v2"
+    assert start.data["input_parts"]["delivery"] == canonical_sha256("text/1")
     path = run_root / start.data["result_path"]
     assert not path.exists()
     usage = json.loads(path.with_name("usage.json").read_text())
@@ -640,6 +629,17 @@ _FRESH_CORRELATED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.4
     (let* ((agent1 (agent providers.codex :model "gpt-6-luna" :effort "low"))
            (text1 (provider-result agent1 :prompt (same :task task) :timeout-sec 20)))
       text1)))'''
+
+
+def test_correlated_text_refuses_unproven_agent_before_turn_start(tmp_path, monkeypatch) -> None:
+    _install(tmp_path, monkeypatch, {})
+    source = _FRESH_CORRELATED_SOURCE.replace("agent providers.codex", "agent providers.claude")
+    run = _correlated_run(tmp_path, source)
+    assert run.returncode != 0 and "provider_final_text_unsupported" in run.stderr
+    assert "fresh_session" in run.stderr and "claude" in run.stderr
+    _run_root, _authority, classes, snapshot = memo_of(tmp_path)
+    assert not any(classes[identity] == "agent_turn" for identity in snapshot.latest_starts)
+    assert not list((tmp_path / "bin").glob(".*.calls"))
 
 
 @pytest.mark.parametrize("keeps_live_terminal", [False, True])

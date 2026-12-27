@@ -196,18 +196,33 @@ if app_server:
     finish()
     assert sys.stdin.buffer.read() == b""
     sys.exit(0)
-log_request(session)
+if "exec_text" in step:
+    log_request(session, pid=os.getpid(), attempt_prompt=os.environ.get("ORCHESTRATOR_ATTEMPT_PROMPT_PATH"),
+                has_bundle="ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in os.environ,
+                workspace=os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT"))
+else:
+    log_request(session)
 emit({"type": "thread.started", "thread_id": session})
 emit({"type": "turn.started"})
 if step.get("tool_activity"):
+    if "exec_text" in step:
+        emit({"type": "item.completed", "item": {"type": "agent_message", "id": "progress",
+                                                  "phase": "commentary", "text": "progress"}})
     emit({"type": "item.started", "item": {"type": "command_execution", "id": "shim-command", "command": "PRIVATE SHIM COMMAND"}})
     emit({"type": "item.completed", "item": {"type": "command_execution", "id": "shim-command", "exit_code": 0, "aggregated_output": "PRIVATE SHIM RESULT"}})
 if mode == "interrupted":
     os._exit(137)
 if mode == "nonzero":
     sys.exit(9)
-write_result()
-emit({"type": "item.completed", "item": {"type": "agent_message", "text": result_text if "--output-last-message" in argv else "done"}})
+if "exec_text" in step:
+    if step.get("stray_bundle"):
+        Path(os.environ["ORCHESTRATOR_ATTEMPT_PROMPT_PATH"]).with_name("result.json").write_text('"stray"')
+    if not step.get("omit_final"):
+        emit({"type": "item.completed", "item": {"type": "agent_message", "id": "final",
+                                                  "phase": "final_answer", "text": step["exec_text"]}})
+else:
+    write_result()
+    emit({"type": "item.completed", "item": {"type": "agent_message", "text": result_text if "--output-last-message" in argv else "done"}})
 usage = step.get("usage")
 usage_names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens", "cachedInputTokens": "cached_input_tokens"}
 emit({"type": "turn.completed", **({"usage": {**{target: usage[key] for key, target in usage_names.items()},

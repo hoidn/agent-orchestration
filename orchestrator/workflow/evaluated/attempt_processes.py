@@ -1,7 +1,7 @@
 """Which processes an attempt of this run started are still alive (Linux `/proc`): of any attempt, or of named ones.
 
 Each external attempt carries a locator under `<run root>/effects/` in `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`
-or, for native slash calls, `ORCHESTRATOR_ATTEMPT_PROMPT_PATH`. A descendant inherits it unless it starts
+or, for inline text and native slash calls, `ORCHESTRATOR_ATTEMPT_PROMPT_PATH`. A descendant inherits it unless it starts
 with another environment. The run id makes `/<run id>/effects/` unique to this run. Only same-user processes
 with a readable `/proc` entry are looked at.
 """

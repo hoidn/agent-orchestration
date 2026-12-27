@@ -846,7 +846,9 @@ class ProviderExecutor:
             command, stdin_prompt = slash_adapter.prepare_slash(
                 metadata_mode, command, slash_command, slash_argument, prompt_content, prepared_provider_policy,
             )
-            env_unset += ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH",)
+        env_unset += ("ORCHESTRATOR_OUTPUT_BUNDLE_PATH",) if (
+            slash_adapter is not None or (require_final_text and not keyed)
+        ) else ()
 
         # Resolve secrets and check for missing (AT-41,42,54,55)
         secrets_context = self.secrets_manager.resolve_secrets(

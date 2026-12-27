@@ -47,7 +47,8 @@ from .attempt_processes import ATTEMPT_PROMPT_PATH_ENV
 from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
-from .prompts import SLASH_DELIVERY_NAME, assemble_provider_prompt_with_cut, delivered_cut, is_two_turn, provider_expected_outputs
+from .prompts import (SLASH_DELIVERY_NAME, TEXT_DELIVERY_NAME, assemble_provider_prompt_with_cut, delivered_cut,
+                      is_text_result, is_two_turn, provider_expected_outputs)
 
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ AGY_FORK_DELIVERY_NAME = "file/2-absolute"
 FILE_DELIVERY_NAME = "file/2"  # the current file rendering for new ordinary provider rows
 PHASED_DELIVERY_NAME = "file/1"  # the phased protocol retains its separator-inclusive contract cut
 DELIVERY_SELECTORS = {"legacy": "legacy", "file/1": "file", "file/2": "file/2", AGY_FORK_DELIVERY_NAME: "file/2",
-                      SLASH_DELIVERY_NAME: SLASH_DELIVERY_NAME}
+                      SLASH_DELIVERY_NAME: SLASH_DELIVERY_NAME, TEXT_DELIVERY_NAME: TEXT_DELIVERY_NAME}
 DELIVERY_NAMES_BY_DIGEST = {canonical_sha256(name): name for name in DELIVERY_SELECTORS}
 
 
@@ -253,7 +254,7 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
             raise ValueError("phased providers require file/1 rendering in a physical workspace")
         parts["phased_protocol"] = canonical_sha256("provider_phased_protocol_frame.v1")
         parts["phased_cut"] = canonical_sha256(asdict(cut.projection))
-    if not logical_workspace or delivery_name in (None, "legacy", SLASH_DELIVERY_NAME):
+    if not logical_workspace or delivery_name in (None, "legacy", SLASH_DELIVERY_NAME, TEXT_DELIVERY_NAME):
         return ResolvedProviderInput(prompt, policy, parts, provider_expected_outputs(fills, fill_values), cut, prompt)
     sent = delivered_cut(cut, result_path, os.path.normpath(os.path.join(workspace, result_path)))
     return ResolvedProviderInput(sent.canonical_composed.decode("utf-8"), policy, parts,
@@ -284,6 +285,8 @@ def check_output_slots(node, resolved, *, workspace, result_path):
     one destination are `prompt_output_position_destination_collision`; a slot whose path leaves the workspace is
     `prompt_output_position_contract_mismatch`.
     """
+    if is_text_result(node):
+        return
     slots = {row["name"]: row["path"] for row in resolved.expected_outputs}
     clashing = sorted(set(slots) & _result_artifact_names(node["contract"]))
     if clashing:
@@ -752,6 +755,7 @@ def _provider_execution_failure(execution):
 def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None,
                                  on_progress=None, reviewer=False, restricted_profile=None):
     slash = None if node.get("timing_role") == "monitor" else node["prompt"].get("slash_command")
+    inline = is_text_result(node)
     input_file = (
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
@@ -768,9 +772,10 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         prompt_content=resolved.prompt,
         session_request=session_request,
         env=({ATTEMPT_PROMPT_PATH_ENV: str(Path(result_path).with_name("prompt.txt"))}
-             if slash or (session_request is not None and session_request.request_key is not None)
+             if slash or inline or (session_request is not None and session_request.request_key is not None)
              else {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path}),
         **({"slash_command": slash} if slash else {}),
+        **({"require_final_text": True} if inline else {}),
         secrets=None,
         timeout_sec=resolved.policy.get("timeout_sec"),
         provider_call_policy={
@@ -920,6 +925,13 @@ def _publish_terminal_result(attempt_files, result_bytes, *, recover):
     except FileExistsError:
         if not recover or attempt_files.read("result.json") != result_bytes:
             raise
+
+
+def text_result(text: str) -> tuple[EvaluatedValue, str]:
+    """Project only the protocol-verified final payload, without a bundle."""
+    if not isinstance(text, str):
+        raise ProviderPerformerError("provider_final_text_invalid", "missing verified terminal assistant text")
+    return EvaluatedValue(text, {"kind": "primitive", "name": "String"}), canonical_sha256(text)
 
 
 def provider_result(node, resolved, attempt_files, workspace_files, result_path, *, transport=None, slash_text=None,
