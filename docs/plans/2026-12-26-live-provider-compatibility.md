@@ -351,3 +351,54 @@ turn and local rejection of a stale target on a later turn. Check
 metering, native linkage for both agent turns, result carriage and
 no-dispatch replay separately. This does not exercise the CLI listener,
 Pi responder or concurrent model calls.
+
+The allocation closed at `3410bc566`. The final dry invocation refused
+to dispatch, and two closed-path rehearsals passed before the installed
+exercise. A synthetic configuration check started a local marker process
+with `mcp_servers={}` alone. An explicit per-server disable prevented
+startup. The managed adapter now reads configuration before the thread,
+disables configured servers by name and disables hooks. A thread setup
+check verified absent configuration origins and layers. These setup
+checks sent no model request.
+
+All three model calls completed. On each turn the writer received the
+ordered options from `orc_ask`, proposed a steer before the answer and
+verified both acknowledgements. It rejected both prior targets while
+a later turn was open. The direct, fresh and continued calls returned
+`"yes"`, `"no"` and `"yes"` respectively. The continuation's predecessor
+was the fresh agent commit. Three distinct selections reopened the
+corresponding exchanges. Replaying the checked run returned the same
+concatenated result and changed no journal bytes or dispatch count.
+
+| Turn | Elapsed ms | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct | 5,400 | 9,709 | 101 | 28,612 | 0 | 0.00130752 |
+| Fresh agent | 4,619 | 9,602 | 79 | 18,899 | 0 | 0.00118869 |
+| Continued agent | 4,913 | 368 | 79 | 29,202 | 0 | 0.00036832 |
+| Three of three | 14,932 | 19,679 | 259 | 76,713 | 0 | 0.00286453 |
+
+The cumulative 17 dispatches include USD 0.00523244 in observed priced
+tokens and one earlier interrupted attempt without a measured cost.
+The result applies to the explicit managed profile, synthetic questions
+and in-process operator only. Ambient configuration remains trusted.
+The controlled checks establish neither general tool isolation nor safe
+Codex lead privileges. Only the dedicated tool supplied a question.
+
+### Pi scoped lead through the evaluated writer
+
+The coordinator authorizes at most two additional Pi 1.10.0 dispatches
+on `openai-codex`, `gpt-6-luna`, low effort. Use OAuth on the host,
+no API key, no model substitution and no extensions other than the
+packaged `orc_steer` proposal tool. Limit each invocation to 120 seconds,
+including the tool cycle. Require one tool request and a final reply per
+invocation, meter all assistant messages and report deviations. Stop on
+a limit, an invalid first turn or unresolved delivery. Each dispatch
+counts, with no automatic retries. Only the coordinator may use this
+allowance. Use private scratch space and a closed-path stand-in worker.
+No live Codex worker invocation is authorized by this check.
+
+Run one fresh and one continued service turn under one lead, each
+dispatched by a different exposed worker question. Check that the new
+selection is valid for its turn, the prior selection is never reused,
+steering and reply arrive separately, all tool cycles are metered,
+and the result, session history and replay agree.
