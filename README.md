@@ -445,7 +445,7 @@ Releases are tagged. A workflow names its target in its header
 | `v0.2.0` | Targets 2.35 and 2.36; 2.37 adds parallel `list/map-effect` and 2.38 adds agent sessions and command-only confined child workflows |
 | `v0.1.0` (2026-10-13) | Targets 2.14 through 2.34 on the earlier flat runtime, and 2.35 through 2.37 |
 
-The current checkout (package version 0.4.0) compiles one target, 2.40, and
+The current checkout (package version 0.4.1) compiles one target, 2.40, and
 Python generation defaults to it; the table above records release history.
 
 Compiling a workflow checks it against the installed release without running
