@@ -53,6 +53,8 @@ class Prefix:
     fault_in_parallel: bool = False
     deadlines: set[str] = field(default_factory=set)
     checks: set[str] = field(default_factory=set)
+    timers: set[str] = field(default_factory=set)
+    visit_text: dict[tuple[str, int], str] = field(default_factory=dict)
 
 
 class _Discovery:
@@ -331,6 +333,8 @@ class _Discovery:
         return machine._named_join(node, environment, owner, activation, loops, results)
 
     def _named_branch(self, machine, branch, environment, owner, activation, loops):
+        if 'timer' in branch:
+            return self._periodic(machine, branch, environment, owner, activation, loops)
         workspace = machine._branch_workspace(branch, environment, owner, activation, loops)
         local = replace(machine, launch_workspace=workspace)
         try:
@@ -340,6 +344,43 @@ class _Discovery:
             raise
         result = local._coerce_result(result, branch['result'], branch)
         return result if workspace is None else local._add_dependencies(result, workspace.dependencies)
+
+    def _periodic(self, machine, branch, environment, owner, activation, loops):
+        from . import periodic
+        from .live_interaction import checked_site
+
+        identity = periodic.activation(machine, branch, activation, loops)
+        period = self.snapshot.deadlines.timers.get(identity)
+        if period is None:
+            raise MissingCommit(identity)
+        self.prefix.timers.add(identity)
+        self._check_barrier(period.opened)
+        self.order.map_barrier = period.opened.offset
+        descriptor = self.snapshot.lineage.tables[-1].authority.timers[checked_site(identity)]
+        for ordinal, started in period.starts.items():
+            self._check_barrier(started)
+            self.order.map_barrier = started.offset
+            before = len(self.prefix.frontiers)
+            try:
+                result = machine._body(branch['body'], environment, owner, activation, (*loops, ('visit', ordinal)))
+            except MissingCommit as exc:
+                if ordinal not in period.results:
+                    raise
+                if exc.identity in self.snapshot.pending_starts or ordinal in period.ready:
+                    raise MemoError('memo_inconsistent', 'settled visit lacks its monitor history') from exc
+                del self.prefix.frontiers[before:]
+                self.frontiers.discard(exc.identity)
+            else:
+                self.prefix.visit_text[identity, ordinal] = result.json_value()
+                ready = period.ready.get(ordinal)
+                if ready and result.json_value() != ready.data['text']:
+                    raise MemoError('memo_inconsistent', 'visit result differs from reached checked text')
+            if ordinal in period.results:
+                self.order.map_barrier = period.results[ordinal].offset
+        if not period.closed or period.closed.data['failed'] or period.active:
+            raise MissingCommit(identity)
+        self.order.map_barrier = max(self.order.map_barrier, period.closed.offset)
+        return periodic.aggregate(branch, period, self.snapshot, descriptor)
 
     def _observed_group(self, machine, node, environment, owner, activation, loops):
         from .observer import binding, records
@@ -399,6 +440,8 @@ class _Discovery:
         return reviews
 
     def finish(self):
+        if self.snapshot.deadlines.timers.keys() - self.prefix.timers:
+            raise MemoError('memo_inconsistent', 'a periodic timer is unreachable from the checked program')
         if self.snapshot.deadlines.reserved.keys() - self.prefix.checks:
             raise MemoError('memo_inconsistent', 'a predicate reservation is unreachable from the checked program')
         if self.snapshot.deadlines.settled.keys() - self.prefix.deadlines:

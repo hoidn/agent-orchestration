@@ -73,6 +73,7 @@ def _managed_attended(attempt) -> bool:
     target = asdict(attempt.managed.key)
     snapshot = read_memo(attempt.authority.memo_path, attempt.site_classes, run_files=attempt.authority.run_files)
     return any(action.disposition == "acknowledged" and action.proposed.data["scope"] is None
+               and "timer" not in action.proposed.data
                and action.proposed.data["turn"] == target for action in snapshot.live.actions.values())
 
 

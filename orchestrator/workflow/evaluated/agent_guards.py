@@ -55,11 +55,21 @@ def validate_prefix_receipts(authority, snapshot) -> None:
             if reservation.data["anchor"] is not None:
                 raise MemoError("agent_turn_result_invalid", f"managed service {key[0]} has an invalid native continuation")
         if closing is not None and closing["code"] not in DISPATCHED_FAILURE_CODES:
+            if " / visit[" in key[0]:
+                _check_monitor_failure(authority.run_files, entry.data, closing)
             continue
         row = entry.data
         problem = _receipt_disagreement(authority.run_files, row, closing, _receipt(authority.run_files, row))
         if problem is not None:
             raise MemoError("memo_inconsistent", f"agent turn {row['identity']} #{row['attempt']} {problem}")
+
+
+def _check_monitor_failure(run_files, row, failure):
+    receipt = _receipt(run_files, row)
+    if (failure["code"] != "provider_preparation_failed" or
+            receipt is not None and (receipt.completion not in _UNDISPATCHED
+                or _receipt_disagreement(run_files, row, failure, receipt))):
+        raise MemoError("memo_inconsistent", "monitor failure lacks proof of intact session history")
 
 
 def _receipt_disagreement(run_files, row, closing, receipt: Receipt | None) -> str | None:
@@ -104,4 +114,3 @@ def _receipt(run_files, row) -> Receipt | None:
         return read_receipt(files)                 # malformed or unreadable -> memo_inconsistent
     finally:
         files.close()
-

@@ -44,6 +44,42 @@ def test_operand_order(tmp_path, order, count):
     assert exercise(tmp_path, order)["h_before_release"] == count
 
 
+def test_padded_boolean_preserves_terminal_bytes(tmp_path, monkeypatch):
+    from hashlib import sha256
+    import json
+    from tests.workflow_evaluated_timing_helpers import install, source, build, _publish, call, GUARD, count, _records
+
+    boundaries = install(tmp_path, monkeypatch, [True])
+    shim = tmp_path / "bin/pi"
+    shim.write_text(shim.read_text().replace('"text": json.dumps(terminal)', '"text": "  true  "'))
+    checked = build(tmp_path, source(GUARD), providers={"pi": "pi"}, boundaries=boundaries)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, checked, inputs=inputs) as authority:
+        result, errors = call(tmp_path, authority, inputs)
+        assert errors == [] and result == (0, False)
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        commit, = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+        assert commit["result_digest"] == "sha256:" + sha256(b"  true  ").hexdigest()
+        assert commit["timing_terminal"] == "  true  "
+        assert call(tmp_path, authority, inputs, resume=True) == (result, [])
+        assert count(tmp_path, "publish") == 1
+
+
+def test_canonical_guard_history_without_terminal_field(tmp_path, monkeypatch):
+    import json
+    from tests.workflow_evaluated_timing_helpers import install, source, build, _publish, call, GUARD, _records, _replay
+
+    boundaries = install(tmp_path, monkeypatch, [True])
+    checked = build(tmp_path, source(GUARD), providers={"pi": "pi"}, boundaries=boundaries)
+    inputs = {"guide": "out/public/guide"}
+    with _publish(tmp_path, checked, inputs=inputs) as authority:
+        assert call(tmp_path, authority, inputs) == ((0, False), [])
+        rows = [json.loads(line) for line in authority.memo_path.read_text().splitlines()]
+        commit, = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
+        commit.pop("timing_terminal")
+        assert _replay(authority, rows).terminal.data["value"] is False
+
+
 def test_public_cli_and_history(tmp_path, monkeypatch):
     from tests.test_workflow_evaluated_observer_cli import cli, memo
     from tests.workflow_evaluated_timing_helpers import install, source, CHECK, captures

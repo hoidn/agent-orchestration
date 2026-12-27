@@ -201,7 +201,7 @@ def execute_pure_run(
 
 
 def _require_fresh_invocation(snapshot):
-    if snapshot.deadlines.settled:
+    if snapshot.deadlines.settled or snapshot.deadlines.timers:
         raise effect_inputs._PreflightRefusal('timing_resume_required', 'saved elapsed deadlines require resume')
     if snapshot.live.turns or snapshot.live.scopes:
         raise effect_inputs._PreflightRefusal('live_resume_required', 'saved managed interaction requires resume')
@@ -210,7 +210,7 @@ def _require_fresh_invocation(snapshot):
 def _checked_completed_run(authority, snapshot):
     value = snapshot.terminal.data["value"]
     checked = snapshot.lineage.tables[-1].authority
-    if snapshot.live.turns or snapshot.live.scopes or checked.timing_sites:
+    if snapshot.live.turns or snapshot.live.scopes or checked.timing_sites or checked.timers:
         from .replay import discover_prefix
         prefix = discover_prefix(authority, snapshot)
         if not prefix.halted or canonical_sha256(prefix.value) != canonical_sha256(value):
@@ -242,9 +242,6 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
                        confined=None, chat=False, interactive=False, public_live=False, provider_slots=3):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
-    from .machine import has_timers
-    if has_timers(authority.program):
-        raise effect_inputs._PreflightRefusal("timing_runtime_unavailable", "timing requires a qualified writer")
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
     if not has_parallel(authority.program) and not site_classes.authority.timing_sites:
@@ -392,7 +389,9 @@ def _append_failed_terminal_if_clear(
         snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files, authority=authority)
     except (MemoError, OSError, ValueError):
         return
-    if snapshot.pending_starts or snapshot.unsettled_coordinators or snapshot.deadlines.pending or snapshot.terminal is not None:
+    if (snapshot.pending_starts or snapshot.unsettled_coordinators or snapshot.deadlines.pending
+            or snapshot.terminal is not None
+            or any(timer.closed is None or timer.active for timer in snapshot.deadlines.timers.values())):
         return
     append_record(
         authority.memo_path,
@@ -650,7 +649,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
             attempt.confined.runner.check_evidence(extra_bytes=len(canonical_json_bytes(committed)) + 1)
         if node['class'] == 'provider_phased':
             phased_providers.verify_phased_precommit(prepared)
-        _attach_live_exchange(attempt, committed)
+        _attach_live_exchange(attempt, committed, outcome)
         _append_effect_commit(authority, committed, fatal_publication)
         if prepared is not None:
             if node['class'] == 'provider_phased':
@@ -691,7 +690,9 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
         attempt.attempt_files.close()
 
 
-def _attach_live_exchange(attempt, committed):
+def _attach_live_exchange(attempt, committed, outcome):
+    if attempt.node.get('timing_role') in {'predicate', 'monitor'}:
+        committed['timing_terminal'] = outcome.terminal_json.decode('utf-8')
     if attempt.node['class'] not in {'provider', 'agent_turn'} or (attempt.managed is None and not attempt.recovered):
         return
     authority = attempt.authority

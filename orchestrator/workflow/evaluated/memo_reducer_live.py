@@ -193,6 +193,9 @@ def _reserve(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
     _shape(row, {"record", "agent", "predecessor", "anchor"} | _KEY, {"profile", "service_input"})
     key = _reservation_key(reducer, row)
+    if getattr(getattr(reducer.site_classes, 'authority', None), 'timers', None):
+        from .memo_reducer_periodic import check_turn as check_monitor
+        check_monitor(reducer, row)
     if reducer.deadlines.reserved:
         from .memo_reducer_timing import check_turn
         check_turn(reducer, row)
@@ -526,6 +529,9 @@ def _check_steer(reducer: _Reducer, turn: TurnKey, row: dict) -> None:
     if row["request_id"] is not None or row["generation"] is not None:
         raise _inconsistent("steer cannot participate in question settlement")
     _text(row["payload"], "steer text")
+    if "timer" in row:
+        from .memo_reducer_periodic import check_proposal
+        return check_proposal(reducer, turn, row)
     if row["scope"] is None:
         return
     authority = getattr(reducer.site_classes, "authority", None)
@@ -537,14 +543,18 @@ def _check_steer(reducer: _Reducer, turn: TurnKey, row: dict) -> None:
 
 def _propose(reducer: _Reducer, entry: JournalEntry) -> Attempt:
     row = entry.data
-    _shape(row, {"record", "turn", "request_id", "generation", "scope", "nonce", "action", "payload"}, {"version"})
+    _shape(row, {"record", "turn", "request_id", "generation", "scope", "nonce", "action", "payload"}, {"version", "timer"})
     if "version" in row:
         _check_proposal_payload(row)
     turn = _active_turn(reducer, row["turn"])
     nonce = _text(row["nonce"], "action nonce")
     if nonce in reducer.live.actions:
         raise _inconsistent("action nonce was already consumed")
+    if "timer" not in row and any(timer.active and nonce == timer.nonce for timer in reducer.deadlines.timers.values()):
+        raise _inconsistent("action nonce belongs to a periodic visit")
     if row["action"] == "reply":
+        if "timer" in row:
+            raise _inconsistent("a timer cannot answer a question")
         _check_reply(reducer, row)
     elif row["action"] == "steer":
         _check_steer(reducer, turn, row)

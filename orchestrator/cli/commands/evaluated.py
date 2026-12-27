@@ -25,7 +25,7 @@ from orchestrator.workflow.evaluated.commands import workspace_relative_path
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow.evaluated.machine import _checked_sites, has_timers, site_classes
+from orchestrator.workflow.evaluated.machine import _checked_sites, site_classes
 from orchestrator.workflow.evaluated.memo import current_digest, read_memo, remember_tables
 from orchestrator.workflow.evaluated.runtime import execute_pure_resume, execute_pure_run
 from orchestrator.workflow.evaluated.spend_cap import pending_attempts
@@ -435,11 +435,7 @@ def run_evaluated_workflow(
     try:
         interactive = getattr(args, 'chat', False) is True
         require_enabled(built.program, interactive=interactive)
-        if has_timers(built.program):
-            if not getattr(args, "dry_run", False):
-                raise _PreflightRefusal("timing_runtime_unavailable", "timing requires a qualified writer")
-        else:
-            _preflight_managed_launch(built.program, interactive)
+        _preflight_managed_launch(built.program, interactive)
     except (ValueError, _PreflightRefusal) as exc:
         logger.error("[%s] %s", getattr(exc, 'code', 'observer_preflight_failed'), exc)
         return 2, None, None, {}
@@ -523,7 +519,7 @@ def _describe_dry_run_access(program) -> None:
                 f"{prefix} / {timer['action_site']} | at most {timer['max_visits']} visits per activation, "
                 f"every {timer['interval_ms']} ms")
     if timing:
-        say("[timing] Guards require a restricted Pi reviewer. Timers require a qualified writer. Physical retries are separate.")
+        say("[timing] Guards and monitor turns require restricted Pi. Steering requires managed Codex. Physical retries are separate.")
     providers = {node['provider'] for node in sites if node['class'] in {'provider', 'provider_phased'}}
     providers.update(name for node in sites if node['class'] == 'agent_turn' for name in node['origins'])
     if providers:

@@ -3962,6 +3962,70 @@ selects the body once and returns its value, including `false`.
 For a decision that only a person can make, use
 [host input](lisp_library_reference.md#host-replies-with-stdhost).
 
+### 17.8 Review a named branch at intervals
+
+Use `every` when a reviewer should get a chance to help while a
+particular expression runs. Choose the source by its name in the
+same `parallel` group. If the rest of the workflow must wait for a
+positive judgment, use [`when-ready`](#177-wait-for-evidence-before-starting-work).
+
+This example gives a Pi reviewer up to two chances to guide a Codex
+writer. The reviewer chooses a short instruction from a bounded
+observation of `draft`. Only that attempt can receive the text.
+The join returns the draft and a record of the visits that started.
+
+Use an empty directory with ORC installed. Check the
+[managed provider requirements](../specs/providers.md#managed-restricted-turns-target-240)
+on a trusted Linux host. The last command checks the program without
+calling either model.
+
+```bash
+printf '%s\n' '{"worker":"codex","monitor":"pi"}' > providers.json
+cat > periodic.orc <<'ORC'
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule periodic)
+  (import std/timing :only (VisitOutcome))
+  (export run)
+  (defrecord Draft (text String) (visits List[VisitOutcome]))
+  (defprompt write-guide (:fills) -> String
+    "Draft a guide to restoring an interrupted copy. Include a worked example.")
+  (defprompt advise (:fills) -> String
+    "Give the writer one short instruction for making the guide consistent.")
+  (defworkflow run () -> Draft
+    (let* ((reviewer (agent monitor :model "gpt-6-luna" :effort "low")))
+      (parallel
+        ((draft (provider-result worker :prompt (write-guide)
+                                 :model "gpt-6-luna" :effort "low" :timeout-sec 120))
+         (checks (every (ctx draft) :interval "10s" :max 2
+                   (let* ((advice (reviewer (advise) :context ctx)))
+                     (steer draft advice)))))
+        (record Draft :text draft :visits checks)))))
+ORC
+python -m orchestrator run periodic.orc --source-root . --provider-slots 2 --max-retries 0 --dry-run
+```
+
+To run the example, remove `--dry-run`. This spends provider usage.
+One slot lets the writer work while the other lets the reviewer run.
+Choose a positive integer with `ms`, `s`, `m` or `h`. For an hourly
+schedule use `:interval "1h"` and a source that can run that long.
+
+The first slot opens one interval after source entry. A quick draft may
+return an empty list. ORC skips slots during downtime, while the reviewer
+is busy or when capacity is full. It adds no final check. Each start
+counts against `:max`, even if the visit fails. The slot records the
+scheduled interval. The ordinal counts starts. `ACKNOWLEDGED` means the
+adapter accepted the instruction. It says nothing about how the writer
+used it. If the worker retries during review, the old advice expires.
+
+For feedback without intervention, replace the whole `let*` inside
+`every` with `(reviewer (advise) :context ctx)`. A successful visit
+then returns `COMPLETED` with the review text. See the
+[visit report](workflow_monitoring.md#inspect-periodic-reviews) to distinguish
+missed slots from unfinished work. This review-only action also works for a
+compound source. A steer needs a direct call. See the
+[timing contract](../specs/dsl.md#checked-timing-forms-target-240)
+for the exact restrictions.
+
 ## 18. Effects
 
 Procedural abstraction must not hide effects.

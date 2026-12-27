@@ -99,7 +99,7 @@ def provider_terminal_input(resolved, node, profile, marker):
     task = resolved.canonical_cut.task_slice.decode("utf-8")
     if resolved.wait_evidence is not None:
         if profile != WAIT_PROFILE:
-            raise _PreflightRefusal("live_profile_unsupported", "readiness requires the tool-free Pi profile")
+            raise _PreflightRefusal("live_profile_unsupported", "timing requires the tool-free Pi profile")
         task += "\n\nUntrusted evidence (JSON data):\n" + resolved.wait_evidence
     result_contract = render_terminal_contract_block(node["contract"], node["result"])
     prompt = (f"{task}\n\nReturn one JSON value as the final reply.\n"
@@ -126,6 +126,12 @@ class IntegratedManagedAdapter:
         allocations = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
         for provider in _lead_providers(sites, classes.authority):
             self.pi._require_provider(provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
+        for timer in classes.authority.timers.values():
+            if timer.target:
+                target = sites[timer.target]
+                providers = (target["provider"],) if target["class"] == "provider" else target["origins"]
+                if "steer" not in self.codex_capabilities or any(self._is_pi(name) for name in providers):
+                    raise _PreflightRefusal("live_profile_unsupported", "timer target requires exact-turn steering")
         turns = _ScopeAllocations(program).turns
         managed_agents = allocations.copy()
         for identity, node in sites.items():
@@ -138,7 +144,7 @@ class IntegratedManagedAdapter:
                 raise _PreflightRefusal("live_profile_unsupported", "managed agents require explicit model and effort")
 
     def _preflight_site(self, identity, node, managed, allocations):
-        if node.get("timing_role") == "predicate":
+        if node.get("timing_role") in {"predicate", "monitor"}:
             self.pi._require_checked_result(node)
             for name in node["origins"]:
                 self.pi._require_provider(name)
@@ -184,8 +190,10 @@ class IntegratedManagedAdapter:
             raise _PreflightRefusal("live_profile_unsupported", "managed Codex requires explicit model and effort on a checked call")
 
     def checked_profile(self, node, resolved, *, restricted):
-        if node.get("timing_role") == "predicate" and restricted:
-            raise _PreflightRefusal("live_profile_unsupported", "readiness cannot use a lead allocation")
+        if node.get("timing_role") in {"predicate", "monitor"} and not self._is_pi(resolved.agent.provider):
+            raise _PreflightRefusal("live_profile_unsupported", "timing requires the tool-free Pi profile")
+        if node.get("timing_role") in {"predicate", "monitor"} and restricted:
+            raise _PreflightRefusal("live_profile_unsupported", "timing cannot use a lead allocation")
         if node["class"] == "lead_scope":
             return RestrictedProfile.PI_SCOPED_LEAD_V1.value
         if node["class"] == "agent_turn" and self._is_pi(resolved.agent.provider):

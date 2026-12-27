@@ -2365,7 +2365,22 @@ fails the check. Only the same activation's prior checks may contribute
 session history. No user input, lead tools, document reads or delegation
 are available to this reviewer. Missing evidence consumes a check without
 dispatch. The [journal](state.md#elapsed-deadline-records) binds the actual
-prompt and snapshot to the turn.
+prompt and snapshot to the turn. The private commit preserves the actual
+terminal JSON for predicates and monitors. A valid JSON spelling can
+include surrounding whitespace or Unicode escapes. The result digest
+covers those exact bytes.
+
+For [every](dsl.md#checked-timing-forms-target-240), the same tool-free
+Pi profile carries the checked String monitor and checker turns. Each visit
+uses the saved observation as untrusted JSON data. The writer enforces the
+Agent's exclusive session, advancing native predecessor, metering, spend
+cap and a timeout of at most 600 seconds per turn. A monitor failure can
+be advisory only when the session history is intact. A malformed result
+or uncertain native append blocks continuation. Plain steering requires
+the managed Codex profile with exact-turn delivery. The writer offers
+bounded text through the checked delivery channel and waits for evidence
+of acceptance. A headless command or a tool-enabled reviewer requires
+separate admission.
 
 #### Exploratory Pi forks
 

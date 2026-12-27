@@ -99,8 +99,8 @@ def _recover_reserved(writer, reached, reservation):
     if reached is None:
         raise MemoError("memo_inconsistent", "managed reservation has no reached checked effect")
     if pending is None:
-        if reservation["anchor"] is not None:
-            _retire_unstarted_service(writer, reached, reservation, snapshot)
+        if reservation["anchor"] is not None or reached.node.get("timing_role") == "monitor":
+            _retire_unstarted_turn(writer, reached, reservation, snapshot)
         return
     if pending.data["attempt"] != ordinal:
         raise MemoError("memo_inconsistent", "managed pending start differs from its reservation")
@@ -136,7 +136,7 @@ def _settle_saved_commit(writer, snapshot, reached):
         context["workspace"], row, snapshot, context["site_classes"])
 
 
-def _retire_unstarted_service(writer, reached, reservation, snapshot):
+def _retire_unstarted_turn(writer, reached, reservation, snapshot):
     authority = writer.coordinator.authority
     context = _prepared_context(writer, reached, None)
     identity, ordinal = reached.identity, reservation["attempt"]
@@ -146,10 +146,10 @@ def _retire_unstarted_service(writer, reached, reservation, snapshot):
         None, None, None, result_path, owner=reached.owner, launch_cwd=context["launch_cwd"], snapshot=snapshot,
         releases=reached.releases)
     _, parts = agent_turns.live_turn_input(authority, context["workspace"], result_path, resolved, parts,
-        profile=reservation.get("profile"), service_input=reservation["service_input"])
+        profile=reservation.get("profile"), service_input=reservation.get("service_input"))
     writer.append(dict(record="started", identity=identity, attempt=ordinal, input_parts=parts,
         input_digest=canonical_sha256(parts), result_path=result_path, implementation_files=files, time=time.time()))
-    _record_no_dispatch(writer, reservation, "service was reserved before the start was recorded")
+    _record_no_dispatch(writer, reservation, "turn was reserved before the start was recorded")
 
 
 def _recover_agent(writer, reached, reservation, snapshot, pending):

@@ -307,14 +307,16 @@ class Routes:
         winner = live.actions[request.winner].proposed.data
         return allow_own_answer and (winner["scope"], winner["generation"]) == (scope, generation)
 
-    def offer_steer(self, target, payload, *, scope=None, grant=None):
+    def offer_steer(self, target, payload, *, scope=None, grant=None, timer=None):
         if type(payload) is not Steer or not text(payload.nonce, 128) or not text(payload.text):
             return Decision("", "invalid")
-        if scope is None and not self.writer.coordinator.context["chat"]:
+        if timer is None and scope is None and not self.writer.coordinator.context["chat"]:
             return Decision(payload.nonce, "denied")
         if not _valid_target(target):
             return Decision(payload.nonce, "invalid")
         row = self._proposal(target, payload.nonce, "steer", payload.text, None, None, scope)
+        if timer is not None:
+            row["timer"] = timer
         duplicate = self._duplicate(self.writer.snapshot().live, row)
         if duplicate is not None:
             return duplicate
@@ -402,6 +404,12 @@ class Routes:
     def _end_delivery(self, delivery, disposition, evidence=None):
         target = delivery.target
         self._record(target, delivery.nonce, disposition, evidence)
+        if disposition in {'acknowledged', 'expired', 'rejected'} and getattr(self.writer.coordinator, 'timers', None):
+            row = self.writer.snapshot().live.actions[delivery.nonce].proposed.data
+            if 'timer' in row:
+                for timer in self.writer.coordinator.timers.values():
+                    if timer.site == row['timer']:
+                        timer.delivery(disposition)
         if disposition == "uncertain":
             self.uncertain.add(target)
         elif target in self.uncertain and not self._has_uncertain(self.writer.snapshot().live, target):
