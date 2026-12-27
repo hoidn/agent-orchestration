@@ -461,3 +461,35 @@ Use the product CLI entry point with a process-local budget check that
 can refuse a dispatch. Check the actual writer and reader. No alteration
 of admission, grant or delivery logic. Verify dry-run, published
 exchanges and unchanged no-dispatch resume on each successful run.
+
+### Skill delivery protocol checks
+
+The L3 plan requires separate proof of a checker turn and of a steer.
+The installed Codex 0.180.0 schema permits a typed skill block alongside
+a text block in each call. In a private Git workspace, a metadata-only
+`skills/list` found exactly one enabled local fixture, with no plugin,
+tool dependency or scan errors. This made no model request.
+
+The coordinator authorizes at most five additional synthetic calls,
+`gpt-6-luna` at low effort, on the same Codex installation and ChatGPT
+subscription login. Limit each to 120 seconds. Count each dispatch,
+including an interrupted turn. No retry of an ambiguous action. Stop
+on a usage limit, a different policy, a contradictory native record
+or a missing usage receipt. Use a read-only sandbox with network
+disabled in the sandbox, no execution environment, no approvals, hooks,
+MCP tools, external skills or API keys. No delegation of spend.
+
+1. Test a keyed skill start. Inspect both the completed user item and
+   the native record. Require an answer containing a marker available
+   only from the body of the local skill. Reopen the same thread in a
+   new process and replay the same input with a second key only after
+   a successful match. Check the two terminal positions independently.
+2. Hold a separate worker at a synthetic `orc_ask` callback. Steer
+   with the skill and argument bound to that exact turn. Require RPC,
+   completed user item and native evidence. Verify that a stale target
+   cannot change the session.
+3. If a typed skill input fails to preserve the command, test the
+   existing Codex native mention representation separately within
+   this cap. Reject ambiguous arguments. No fallback in the product.
+   Leave unsupported modes disabled. Protocol evidence by itself does
+   not qualify an ORC adapter.
