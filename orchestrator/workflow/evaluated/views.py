@@ -422,9 +422,13 @@ def _later_invocation(row, pending) -> bool:
 def _programs(header, snapshot):
     """The run's programs in lineage order (C10): the first from the header, then one per `rebased` record."""
     records = [entry.data for entry in snapshot.entries if entry.data["record"] == "rebased"]
-    return [{"digest": header["program_digest"], "time": header["started_at"], "cut": None},
-            *({"digest": row["program_digest"], "time": _timestamp(row["time"]), "cut": row["from_offset"]}
-              for row in records)]
+    programs = [{"digest": header["program_digest"], "time": header["started_at"], "cut": None},
+                *({"digest": row["program_digest"], "time": _timestamp(row["time"]), "cut": row["from_offset"]}
+                  for row in records)]
+    if "source_revision" in header:
+        for program, row in zip(programs, (header, *records), strict=True):
+            program["source_revision"] = row["source_revision"]
+    return programs
 
 
 def _lineage_rows(rows, snapshot):

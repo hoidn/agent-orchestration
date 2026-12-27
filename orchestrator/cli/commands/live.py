@@ -7,7 +7,7 @@ import sys
 from uuid import uuid4
 
 from orchestrator._common.safe_tree import SafeTreeError
-from orchestrator.workflow.evaluated.live_control import Control, Decision, decode, report_live, submit
+from orchestrator.workflow.evaluated.live_control import Control, Decision, decode, selection_generation, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES
 from orchestrator.workflow.evaluated.views import _capture_evaluated_run
 
@@ -17,11 +17,11 @@ from .human_input import _run_root
 def _command(args, run, payload):
     nonce = args.nonce if args.nonce is not None else uuid4().hex
     with _capture_evaluated_run(run) as capture:
-        live = report_live(capture, capture.files, workspace=Path.cwd())
-    if live is None or live["generation"] is None:
+        generation = selection_generation(capture, Path.cwd())
+    if generation is None:
         return Decision(nonce, "stale")
     # The writer can replay this exact selection even after the report key rotates.
-    return submit(run, Control(live["generation"], nonce, args.live_action, args.key, payload), selection=True)
+    return submit(run, Control(generation, nonce, args.live_action, args.key, payload), selection=True)
 
 
 def live_command(args):

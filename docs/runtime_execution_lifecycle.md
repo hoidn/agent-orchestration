@@ -157,6 +157,21 @@ a run with the release tagged `v0.2.1`, or start a new run from
 [migrated source](lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
 `report`, the dashboard and the monitor still read it.
 
+For a run launched with `--editable`, step 3 below rebuilds from the
+[source revision stored with the run](../specs/state.md#run-header-runjson).
+ORC starts with the revision in the header and follows the complete
+`rebased` records in order. If you lost the connection after
+[confirming an edit](workflow_monitoring.md#edit-a-future-expression),
+resume the same run. A complete record selects the new revision.
+Without it, the previous version remains in force. ORC ignores
+unreferenced bundles. A missing or damaged bundle required by the
+history blocks recovery.
+
+Removing or editing a workflow source file in the checkout leaves the
+pinned version unchanged. ORC still checks configuration, inputs and
+external dependencies. Both forms of `--accept-changes` refuse with
+`resume_editable_acceptance`.
+
 ```text
 1) Load and validate the header (profile, schema, run id, shapes of the recipe and roots)
    without reading the program or the memo; a header without a recipe refuses
@@ -199,14 +214,17 @@ file starts over and runs them again. When `run` starts in a workspace that
 holds a failed or interrupted run of the same workflow with at least one
 committed step, it prints a `stopped` notice after its `run` line: that
 run's id, how and when it stopped, its committed steps and their recorded
-time, whether the program is unchanged since (plain `resume` continues it)
-or was edited (`resume` prints a plan of the steps it keeps and cancels,
-as in [Edit the workflow and continue](#edit-the-workflow-and-continue)),
-and the `resume` command. The new run continues. In an ordinary
-foreground launch you can press Ctrl-C and run the printed command
-to continue the old run instead. `--quiet` and
-`--log-level error` drop the notice. Which run is named, and when none is:
-[CLI, terminal lines](../specs/cli.md#evaluated-execution-target-235).
+time, and the `resume` command. For an earlier editable run, that command
+continues the saved program in force, including any confirmed switch, and
+may start work immediately even if the checkout has changed. For an earlier
+ordinary run, plain `resume` continues an unchanged program or prints a
+plan for a changed program under
+[Edit the workflow and continue](#edit-the-workflow-and-continue).
+The new run continues. In an ordinary foreground launch you can press
+Ctrl-C and run the printed command to continue the earlier run. `--quiet`
+and `--log-level error` suppress the notice. See the
+[CLI terminal contract](../specs/cli.md#evaluated-execution-target-235)
+for how the earlier run is selected.
 
 ### Interrupt a run
 
@@ -218,8 +236,12 @@ Each provider call and command runs in a process group of its own. Ctrl-C
 (SIGINT), SIGTERM or SIGHUP to a running `run` or `resume` ends every running
 call's process group, prints one `resume` line and an `ended interrupted`
 line, and exits `130` for SIGINT (`143` for SIGTERM, `129` for SIGHUP),
-without a traceback. A second signal has no effect. A third kills the
-calls' groups and exits at once.
+without a traceback. A second signal can shorten cleanup but keeps
+the first exit status. A third requests a hard kill and exits at once
+without printing recovery instructions. A [phased call](../specs/providers.md#evaluated-phased-provider-delivery-target-239)
+in an editable run may leave its client or private tmux server alive
+if the system cannot safely signal that exact process. Resume the
+same run so ORC can verify ownership and finish cleanup before retrying.
 
 An interrupted run retains its pending attempts. For ordinary repeatable
 calls, `resume` starts the next attempt after preflight. For a
@@ -292,12 +314,32 @@ to a file in the prompt manifest, `prompts.json`:
  "prompts.three": {"asset_file": "three.md"}}
 ```
 
-and refer to it from the step with `:prompt prompts.two`. A prompt written
-inline in the source, as a `defprompt` string, is part of the program:
-editing it is an edit of the workflow, which `resume` plans and you accept,
-as in [Edit the workflow and continue](#edit-the-workflow-and-continue).
+and refer to it from the step with `:prompt prompts.two`. Inline
+`defprompt` strings belong to the workflow program. On a run launched with
+`--editable`, [select a future expression](workflow_monitoring.md#edit-a-future-expression)
+while the writer is active. On an ordinary run,
+[edit the workflow and continue](#edit-the-workflow-and-continue).
 
-The examples below are copied from runs of
+For an `--editable` run, external prompt files, scripts and manifests
+still matter. Restore a missing or changed manifest before resuming.
+If ORC cannot open it, check the file type and read permissions first.
+For invalid JSON the diagnostic gives the location of the error.
+If ORC cannot prove a command left its declared files unchanged,
+check for effects from the attempt before choosing a recovery command.
+
+- If ORC offers `resume` after restoration, restore all the listed
+  files first. A committed step can share them with unfinished work.
+- If ORC offers `invalidate`, it will rerun the chosen step and every
+  later step on resume. Choosing a committed `must_not_repeat` step
+  explicitly authorizes its repeat. Another protected commitment later
+  in the run prevents this operation.
+- An unfinished `must_not_repeat` command can block resume even after
+  restoration. Starting a fresh run repeats every step. Account for
+  anything the command has already done before starting again.
+
+An editable history always rejects offline `--accept-changes` flags.
+
+The examples below show ordinary runs of
 [`tests/test_workflow_evaluated_prompt_edit_continue.py`](../tests/test_workflow_evaluated_prompt_edit_continue.py)'s
 fixture, with a stand-in `codex` on a closed `PATH` (no model is called):
 a workflow `main.orc` whose three provider steps, in a `let*`, use those
@@ -401,16 +443,14 @@ refusal says what changed and prints the new plan with a new token:
 The two commands after it, `invalidate` then `resume`, do the same in two
 steps. To undo the edit instead, restore the file's old contents and resume.
 
-**A command step failed because of its script.** The same works for the
-script of a command step: fix the script and resume. When the step failed,
-the runtime rehashed its declared files and recorded `closure: unchanged` on
-its `failed` row, so the retry runs with the fixed script and its
-`[effect_rerun]` line ends with `changed_files=<script>`. A step that was
-killed, that changed its own declared files, or that is an item of a
-parallel map is refused (`effect_input_diverged`) until you resume with
-`--accept-changes`, which the refusal prints. When the script is shared with
-a step that already committed, the refusal prints `invalidate` for that step
-and then `resume`. [`tests/test_workflow_evaluated_script_fix_retry.py`](../tests/test_workflow_evaluated_script_fix_retry.py)
+**A command step failed because of its script.** If the runtime
+recorded `closure: unchanged` on a failed serial step, fix the script
+and resume. The retry’s `[effect_rerun]` line ends with
+`changed_files=<script>`. A killed attempt, an attempt that changed
+its own files or a parallel item lacks that proof. On an ordinary run,
+check the affected steps in the refusal before using `--accept-changes`.
+If a committed step shares that script, follow the listed recovery
+commands in order. [`tests/test_workflow_evaluated_script_fix_retry.py`](../tests/test_workflow_evaluated_script_fix_retry.py)
 pins these cases.
 
 **Limits.**
@@ -428,6 +468,9 @@ cases above; the `invalidate_coordinator_committed` limit is pinned for agent tu
 [`tests/test_workflow_evaluated_agent_invalidate.py`](../tests/test_workflow_evaluated_agent_invalidate.py).
 
 ### Edit the workflow and continue
+
+This section covers ordinary launches. For a run started with `--editable`,
+use the [navigator](workflow_monitoring.md#edit-a-future-expression).
 
 An edit of the workflow source (a step added, removed or changed, an inline
 prompt, a manifest entry) changes the program. `resume` refuses with
@@ -533,7 +576,7 @@ that run is running.
 
 ### Plan an edit without changing the run
 
-Plain `resume` is the planning command: under an edit it prints the plan and
+For an ordinary run with edited source, plain `resume` prints the plan and
 writes nothing. The same plan is a library call, for scripts that compare
 edits: `orchestrator.workflow.evaluated.rebase.plan_resume(run_root,
 workspace)` returns the plan, or raises the refusal (`PlanRefusal`, or the

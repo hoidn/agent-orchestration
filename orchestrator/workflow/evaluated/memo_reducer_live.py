@@ -787,13 +787,29 @@ def _invalid_service(live, key):
             and live.turns[key].data["anchor"] is not None)
 
 
-def check_terminal(reducer: _Reducer) -> None:
+def check_terminal(reducer: _Reducer, *, allow_open=False) -> None:
     live = reducer.live
-    if live.scopes.keys() != live.scope_closes.keys() or any(
+    if (not allow_open and live.scopes.keys() != live.scope_closes.keys()) or any(
             not _turn_finished(reducer, key) for key in live.turns):
         raise _inconsistent("completed terminal leaves a live interaction obligation")
     if any(_invalid_service(live, key) for key in live.outcomes):
         raise _inconsistent("completed terminal follows an invalid native continuation")
+
+
+def check_switch(reducer: _Reducer) -> None:
+    """A source switch may retain only a dormant lexical scope."""
+    from .memo_reducer_observer import check_terminal as check_observers
+
+    if (reducer.terminal or reducer.pending or reducer.unsettled or reducer.suspensions
+            or reducer.deadlines.pending or reducer.deadlines.reserved.keys() - reducer.deadlines.decided.keys()
+            or any(timer.closed is None or timer.active for timer in reducer.deadlines.timers.values())
+            or any(action.disposition not in {"acknowledged", "rejected", "expired"}
+                   for action in reducer.live.actions.values())
+            or reducer.live.turns.keys() != reducer.live.closes.keys()
+            or reducer.live.turns.keys() != reducer.live.outcomes.keys()):
+        raise _inconsistent("source switch crosses an unfinished obligation")
+    check_terminal(reducer, allow_open=True)
+    check_observers(reducer)
 
 
 def check_cut(live: LiveMemo, active: dict[str, JournalEntry], cut: int | None, unsettled) -> None:

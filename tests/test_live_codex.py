@@ -30,8 +30,8 @@ def install_live_codex(root, monkeypatch):
     return executable
 
 
-def live_codex_program(root, *, native=False, two=False, collision=False, model="gpt-6-luna"):
-    call = f'(provider-result worker :prompt (job) :model {json.dumps(model)} :effort "low")'
+def live_codex_program(root, *, native=False, two=False, collision=False, model="gpt-6-luna", timeout=20):
+    call = f'(provider-result worker :prompt (job) :model {json.dumps(model)} :effort "low" :timeout-sec {timeout})'
     if native:
         call = '(a (job))'
     body = f'(parallel ((work (expose {call}))) work)'
@@ -50,7 +50,7 @@ def live_codex_program(root, *, native=False, two=False, collision=False, model=
 
 
 def launch(root, monkeypatch, *, plan, native=False, answer=False, steer=False,
-           capabilities=None, two=False, steer_first=False, model="gpt-6-luna", steer_text="steer input"):
+           capabilities=None, two=False, steer_first=False, model="gpt-6-luna", steer_text="steer input", timeout=20):
     install_live_codex(root, monkeypatch)
     (root / ".orc-live-codex.json").write_text(json.dumps(plan))
     run = runtime.execute_pure_run
@@ -75,7 +75,8 @@ def launch(root, monkeypatch, *, plan, native=False, answer=False, steer=False,
     factory = getattr(live_profiles, "IntegratedManagedAdapter", None)
     assert factory is not None, "the checked managed Codex adapter is missing"
     options = {} if capabilities is None else {"codex_capabilities": capabilities}
-    return _run(root, monkeypatch, live_codex_program(root, native=native, two=two, model=model), factory(**options))
+    return _run(root, monkeypatch,
+                live_codex_program(root, native=native, two=two, model=model, timeout=timeout), factory(**options))
 
 
 def requests(root):
@@ -189,6 +190,121 @@ def test_interrupted_worker_retains_observed_usage(tmp_path, monkeypatch):
     usage = read_usage(tmp_path, pending.data)
     assert usage["status"] == "reported" and usage["complete"] is False
     assert usage["rows"][0]["tokens"] == {"input": 10, "output": 3, "cache_read": 2, "cache_write": 0}
+
+
+@pytest.mark.parametrize("scenario", [
+    "limit", "crossed-error", "retrying", "null-retry", "missing", "crossed-terminal",
+    "crossed-outer", "mismatched-error", "interrupted", "completed", "embedded-item", "late",
+    "torn", "nonzero-exit", "hang", "live-descendant", "unanswered", "unacknowledged", "agent",
+    "full", "summary", "null-view", "missing-items-view", "mixed-final", "start-response-items",
+    "start-response-missing-items", "started-items", "wrong-key", "duplicate-user", "crossed-progress",
+    "duplicate-error",
+])
+def test_managed_overload_requires_terminal_and_settled_interactions(tmp_path, monkeypatch, scenario):
+    calls = {"unanswered": ["ask"], "unacknowledged": ["cleanup"]}.get(scenario, [])
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=scenario == "agent",
+        answer=scenario == "unacknowledged", timeout=2 if scenario == "hang" else 20,
+        plan={"failure": "overload" if scenario in {"agent", "unacknowledged"} else scenario, "requests": calls})
+    assert result[0] != 0
+    expected = {"agent": "agent_turn_unresolved", "unacknowledged": "live_delivery_uncertain"}
+    assert errors[0].code == expected.get(scenario, "live_codex_unresolved")
+    assert len(snapshot.pending_starts) == 1
+    assert not snapshot.live.closes
+    assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
+
+
+def test_closed_turn_cannot_drop_a_queued_question_from_overload_proof(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_interaction import ManagedChannel
+
+    open_question = ManagedChannel.open_question
+    outcomes = []
+
+    def after_close(channel, question):
+        assert channel.native_closed.wait(timeout=5)
+        decision = open_question(channel, question)
+        outcomes.append(decision.disposition)
+        return decision
+
+    monkeypatch.setattr(ManagedChannel, "open_question", after_close)
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, plan={"failure": "unanswered", "requests": ["ask"]})
+    assert outcomes == ["denied"] and not snapshot.live.requests
+    assert result[0] != 0 and errors[0].code == "live_codex_unresolved"
+    assert len(snapshot.pending_starts) == 1 and not snapshot.live.closes
+
+
+@pytest.mark.parametrize(("stage", "field", "value"), [
+    *[(stage, field, "unrelated-turn") for stage in ("response", "started", "failed")
+      for field in ("clientTurnId", "rootTurnId")],
+    ("response", "itemsView", False), ("started", "itemsView", None),
+])
+def test_managed_overload_requires_consistent_turn_lineage(tmp_path, monkeypatch, stage, field, value):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch,
+        plan={"failure": "overload", "turn_overrides": {stage: {field: value}}})
+    assert result[0] != 0 and errors[0].code == "live_codex_unresolved"
+    assert len(snapshot.pending_starts) == 1 and not snapshot.live.closes
+
+
+@pytest.mark.parametrize(("option", "fault"), [
+    *[("user_start", fault) for fault in ("wrong-text", "wrong-id", "wrong-key", "unkeyed", "duplicate")],
+    ("late_user_start", "unrelated"), ("late_user_start", "reused-key"),
+    *[("steer_start", fault) for fault in ("wrong-text", "wrong-id", "duplicate", "unfinished")],
+])
+def test_managed_overload_requires_consistent_input_start(tmp_path, monkeypatch, option, fault):
+    steer = option == "steer_start"
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, steer=steer, answer=steer,
+        plan={option: fault, "failure": "overload", "requests": ["ask"] if steer else [], "steers": int(steer)})
+    expected = "live_delivery_uncertain" if fault == "unfinished" else "live_codex_unresolved"
+    assert result[0] != 0 and errors[0].code == expected
+    pending, = snapshot.pending_starts.values()
+    assert not snapshot.live.closes
+    attempt = (tmp_path / ".state/runs/run-1" / pending.data["result_path"]).parent
+    assert not any(json.loads(line)["type"] == "orc.failed" for line in (attempt / "stdout.txt").read_text().splitlines())
+    if steer:
+        dispositions = {action.proposed.data["action"]: action.disposition for action in snapshot.live.actions.values()}
+        assert dispositions == {"reply": "acknowledged", "steer": "uncertain" if fault == "unfinished" else "acknowledged"}
+
+
+def test_managed_success_accepts_existing_user_completion_evidence(tmp_path, monkeypatch):
+    result, errors, _, _ = launch(tmp_path, monkeypatch, plan={"user_start": "wrong-text",
+        "turn_overrides": {"response": {"itemsView": None}, "started": {"rootTurnId": "unrelated-turn"}}})
+    assert result == (0, "done") and errors == []
+
+
+def test_parent_eof_cannot_prove_a_confirmed_native_failure(capsys):
+    from queue import Queue
+    from types import SimpleNamespace
+
+    from orchestrator.providers.bundled.live_codex import AppServerError, _ManagedTurn, _managed_dispatch
+
+    turn = _ManagedTurn(None, SimpleNamespace(key="key", thread=None), "thread", "turn", {})
+    turn.overload = {"codexErrorInfo": "serverOverloaded", "message": "private"}
+    turn.complete = True
+    events = Queue()
+    events.put(("parent", None))
+    _managed_dispatch(turn, events)
+    with pytest.raises(AppServerError):
+        turn.finish()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("fault", ["before-close", "duplicate", "late", "no-direct", "torn"])
+def test_managed_private_failure_capture_requires_a_single_final_frame(fault):
+    from threading import Event
+    from types import SimpleNamespace
+
+    from orchestrator.providers.control import ProviderExecutionControl
+    from orchestrator.workflow.evaluated.live_codex import ManagedCodexIO
+
+    io = ManagedCodexIO(SimpleNamespace(native_closed=Event()), direct=fault != "no-direct")
+    control = ProviderExecutionControl()
+    capture = io.capture_after(lambda _: None, control)
+    failure = b'{"type": "orc.failed", "request_key": "key", "thread": "thread", "native_turn": "turn", "code": "serverOverloaded"}\n'
+    if fault != "before-close":
+        capture(b'{"type": "orc.closed"}\n')
+    capture(failure.rstrip(b'\n') if fault == "torn" else failure)
+    if fault in {"late", "duplicate"}:
+        capture(failure if fault == "duplicate" else b'{"type": "turn.completed"}\n')
+    assert control.cancellation_requested and io.capture_failed
 
 
 @pytest.mark.parametrize("mutate", [None, "native", "capture", "capture-key", "capture-disposition", "capture-depth"])

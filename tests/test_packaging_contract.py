@@ -344,6 +344,26 @@ def _pi_run(root: Path, workspace: Path, *, closed: bool) -> dict:
     }
 
 
+def test_core_plus_pi_runs_a_managed_guard_without_bundled_adapters(
+    installed_core: Path, installed_pi: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.workflow_evaluated_timing_helpers import captures, install_public_guard
+
+    command = ["orchestrator", *install_public_guard(tmp_path, monkeypatch), "--no-chat"]
+    refused = _run(command, tmp_path, _environment(installed_core), code=2)
+    assert "[provider_adapter_missing]" in refused.stderr
+    assert not (tmp_path / ".orchestrate/runs").exists()
+    env = _environment(installed_pi, tmp_path / "bin")
+    _run([*command, "--dry-run"], tmp_path, env)
+    assert not (tmp_path / "pi-launches.jsonl").exists()
+    _run(command, tmp_path, env)
+    run, = (tmp_path / ".orchestrate/runs").iterdir()
+    before = _workspace_snapshot(run)
+    assert len(captures(tmp_path)) == 2
+    _run(["orchestrator", "resume", run.name, "--no-chat"], tmp_path, env)
+    assert _workspace_snapshot(run) == before and len(captures(tmp_path)) == 2
+
+
 @pytest.mark.parametrize("closed", [False, True], ids=["rpc", "json"])
 def test_core_plus_pi_matches_full_session_lifecycle(
     installed_pi: Path, installed_orchestrator_python: tuple[Path, Path], tmp_path: Path, closed: bool,

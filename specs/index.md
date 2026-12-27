@@ -152,10 +152,16 @@ for launch support and provider requirements. The
 [occurrence reader](observability.md#evaluated-occurrence-history) can
 inspect earlier attempts independently of live controls. The
 [navigator](cli.md#launching-and-joining-a-run) can follow a lead or
-open one occurrence from a running or completed workflow.
+open one occurrence from a running or completed workflow. On
+`--editable` runs the writer can [hold the next dispatch](cli.md#holding-an-editable-run-for-preview)
+while an operator reviews a replacement. Confirmation records a new
+[run-local revision](state.md#authority-and-run-root) only if the writer can
+reuse the entire committed history.
 [Guarded work](dsl.md#checked-timing-forms-target-240) uses a
 [recorded deadline](state.md#elapsed-deadline-records) and a
 [readiness report](observability.md#readiness-checks-target-240).
+A periodic review can steer a worker with text or start a separate
+[skill checker](providers.md#managed-restricted-turns-target-240).
 
 Public confined providers remain closed. Bounded Agent Sessions and
 command-only confined children have their own capability limits.

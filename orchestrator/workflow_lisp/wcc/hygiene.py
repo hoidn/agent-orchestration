@@ -226,7 +226,12 @@ def _spelling(target: WccNameAtom | str) -> str:
 def _renamed_atom(node: WccNameAtom, target: WccNameAtom | str) -> WccNameAtom:
     if node.metadata.binding_identity is not None:
         return replace(node, name=_spelling(target))
-    return replace(node, name=target) if isinstance(target, str) else target
+    if isinstance(target, str):
+        return replace(node, name=target)
+    if node.metadata.authored_reference is not None:
+        # Hoisting shares the generated target, but each read has its own authored occurrence.
+        return replace(target, metadata=replace(target.metadata, authored_reference=node.metadata.authored_reference))
+    return target
 
 
 def _renamed_name(name: NameExpr, renamed: Mapping[str, WccNameAtom | str]) -> NameExpr:

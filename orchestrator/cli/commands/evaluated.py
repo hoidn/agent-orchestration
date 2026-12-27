@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 import os
 import hashlib
@@ -216,8 +216,9 @@ def prepare_evaluated_resume(run_root: Path, *, workspace: Path, force_restart=F
                 "explicit run-reference root differs from the run header",
             )
     _require_matching_result_root(header, run_root, workspace)
-    recipe = header["resume_request"]
     request = _resume_build_request(header, workspace, run_files)
+    if "source_revision" in header:
+        return _prepare_editable_resume(run_root, header, request, workspace, run_files)
     fresh = prepare_closed_program_bundle(request, source_read_trace=SourceReadTrace())
     refuse_confined_run_ref_sites(fresh.program)
     if fresh.program.digest != current_digest(run_root, header["program_digest"], run_files=run_files):
@@ -228,6 +229,19 @@ def prepare_evaluated_resume(run_root: Path, *, workspace: Path, force_restart=F
     remember_tables(authority)           # read_memo, at every effect start, parses no artifact again
     provider_io = fresh.provider_io.bind(authority.program)
     return authority, inputs, provider_io
+
+
+def _prepare_editable_resume(run_root, header, request, workspace, run_files):
+    from orchestrator.workflow.evaluated.live_source import rebuild
+
+    authority = load_run_authority(run_root, header=header, run_files=run_files)
+    fresh = rebuild(request, authority.source_bundle)
+    refuse_confined_run_ref_sites(fresh.program)
+    if fresh.program.digest != authority.program.digest:
+        raise _ResumeRefusal("resume_pinned_program_changed", "pinned build differs from the program in force")
+    inputs = _checked_inputs(fresh.program, header, workspace, run_files)
+    remember_tables(authority)
+    return authority, inputs, fresh.provider_io.bind(authority.program)
 
 
 def _checked_inputs(program, header, workspace, run_files):
@@ -306,6 +320,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
                                 enabled=terminal_lines)
     token = accept_changes if isinstance(accept_changes, str) else None
     try:
+        if accept_changes and "source_revision" in load_run_header(run_root, run_files=run_files):
+            raise _ResumeRefusal("resume_editable_acceptance", "editable runs require live source confirmation")
         authority, inputs, provider_io = _prepared(run_root, workspace, token, reporter, force_restart=force_restart,
                                                    run_ref_root=run_ref_root, run_files=run_files)
         authority = replace(authority, accept_changes=bool(accept_changes), plan_accepted=token is not None)
@@ -325,12 +341,14 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
             logger.error(render_diagnostic(diagnostic))
+        if getattr(exc, "pinned_configuration_changed", False):
+            reporter.error(exc, **_stored_context(exc, run_root, run_files))
         return 2
     except (OSError, UnicodeError, ValueError, ReservedRunRootError, _PreflightRefusal) as exc:
         # a coded preflight refusal also comes from the strict pass of an acceptance (rebase.accept_plan)
         logger.error("[%s] %s", getattr(exc, "code", "resume_preflight_failed"), exc)
         plan = getattr(exc, "plan", None) or _edit_plan(exc, run_root, workspace, run_files)
-        reporter.error(exc, plan=plan, snapshot=getattr(exc, "snapshot", None),
+        reporter.error(exc, plan=plan, snapshot=getattr(exc, "snapshot", None), authority=getattr(exc, "authority", None),
                        **_stored_context(exc, run_root, run_files))
         return 2
 
@@ -371,6 +389,18 @@ def _preflight_managed_launch(program, interactive, workspace):
                           adapter=IntegratedManagedAdapter(), interactive=interactive, workspace=workspace)
 
 
+def _build_for_launch(request, source_read_trace, *, reserved, editable):
+    builder = prepare_closed_program_bundle if reserved else build_closed_program_bundle
+    with source_read_trace.scoped() if editable else nullcontext():
+        built = builder(request, source_read_trace=source_read_trace)
+    source_bundle = None
+    if editable:
+        from orchestrator.workflow.evaluated.live_source import capture
+
+        source_bundle = capture(request, built, source_read_trace)
+    return built, source_bundle
+
+
 def run_evaluated_workflow(
     args: Any,
     *,
@@ -387,11 +417,9 @@ def run_evaluated_workflow(
     reserved = expected_run_identity is not None or reserved_run_fd is not None
     request, logical, resume_request = _capture_run_request(args, workflow_path, workspace, reserved)
     try:
-        builder = prepare_closed_program_bundle if reserved else build_closed_program_bundle
-        built = builder(
-            request,
-            source_read_trace=source_read_trace,
-        )
+        editable = getattr(args, "editable", False)
+        source_read_trace = source_read_trace or SourceReadTrace()
+        built, source_bundle = _build_for_launch(request, source_read_trace, reserved=reserved, editable=editable)
         refuse_confined_run_ref_sites(built.program)
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
@@ -445,6 +473,8 @@ def run_evaluated_workflow(
                 result_root=workspace_relative_path(state_manager.workspace, state_manager.run_root),
                 workspace=workspace,
                 published=published,
+                source_bundle=source_bundle,
+                source_build=built if editable else None,
             ) as authority:
                 reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),
@@ -663,7 +693,7 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
     (resume only)."""
     def on_error(exc: Exception) -> None:
         reporter.error(exc, header=authority.header, stored_program=stored_program, snapshot=_memo_or_none(authority),
-                       plan=None if plan_for is None else plan_for(exc))
+                       plan=None if plan_for is None else plan_for(exc), authority=authority)
 
     try:
         cut_off = None if spend_cap_usd is None else _pending_at_start(authority)
@@ -692,7 +722,10 @@ def _pending_at_start(authority) -> frozenset[str] | None:
 def _memo_or_none(authority):
     """A read-only memo snapshot for recovery text, after the outcome is decided; None when it cannot be read."""
     try:
-        return read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
+        if authority.source_bundle is not None:
+            authority = load_run_authority(authority.run_root, run_files=authority.run_files)
+        return read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files,
+                         authority=authority)
     except Exception:
         return None
 

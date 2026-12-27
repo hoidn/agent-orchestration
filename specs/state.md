@@ -290,6 +290,7 @@ Under exact `result_persistence_profile: "evaluated_execution.v1"` with
 | `run.json` | Immutable run header (below): authority for identity, bound inputs, interpreter pins, rebuild recipe and roots |
 | `closed_program.json` | The checked closed program (`schema: workflow-lisp/closed-program/1`, `representation: table/1`, `target` equal to the entry source target): authority for the run's first program; never replaced. Its provenance-free digest equals the header `program_digest`; its byte content equals the canonical artifact serialization |
 | `closed_program.<digest>.json` | A program the run switched to, named by the 64 hex digits of its digest: authority for the records after the `rebased` record that names it (below). It loads, passes the checker and has that digest, else the run is `memo_inconsistent`; its bytes need not equal a fresh build's, since positions are not part of the digest. A file that no complete record names is not authority |
+| `source.<digest>.json` | For an editable run, a canonical source bundle named by the 64 hex digits of a `source_revision` in the header or a complete `rebased` record. Owner-only, published without replacement and verified on reuse and read. An unreferenced bundle carries no authority |
 | `memo.jsonl` | Append-only effect journal: the only authority for results |
 | `run.lock` | The run writer lock (`flock`); empty, and never authority |
 | `effects/<digest>/attempt-N/` | Per-attempt evidence directories (below) |
@@ -328,7 +329,7 @@ Exactly these keys and no others:
 | `result_persistence_profile` | required | `"evaluated_execution.v1"` |
 | `run_id` | required | Equals the run root's directory name |
 | `workflow_file` | required | Source locator: workspace-relative when inside the workspace, absolute otherwise |
-| `workflow_checksum` | required | `sha256:` of the entry source bytes; informational, not program identity and not compared on resume |
+| `workflow_checksum` | required | `sha256:` of the entry source bytes. Editable runs verify it against the initial bundle. Ordinary runs use it for information |
 | `started_at` | required | ISO-8601 UTC timestamp |
 | `program_digest` | required | `ClosedProgram.digest` of `closed_program.json` |
 | `input_digest` | required | Canonical sha256 of `bound_inputs` |
@@ -339,6 +340,17 @@ Exactly these keys and no others:
 | `run_ref_root` | every new publication | Canonical absolute run-reference root: the explicit `--run-ref-root`, or the default `~/.local/state/orchestrator/run-ref`, captured without creating or scanning it |
 | `result_root` | every public `run` and every evaluated path child (a direct publication that names no workspace omits it) | The run root relative to the effective workspace: `.orchestrate/runs/<run_id>`, or the normalized relative spelling of `<state-dir>/<run_id>` (for example `external-state/<run_id>`, or with leading `..` components outside the workspace); its last component equals `run_id` and it is never absolute |
 | `frozen_closures` | a host run whose program has a frozen command binding ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen closures"); absent otherwise and in a confined child | Nonempty array of `{scope, boundary, files}`, one per frozen binding of the root and imported configurations: `scope` null for the root configuration, else the import's configuration digest; `boundary` the binding's lookup name; `files` the C2 evidence map of its declared closure entries only (keys without a token position), taken before the run root is made. Rows sorted by scope (null first) and boundary, unique. Never rewritten, by `resume` or an accepted plan |
+| `source_revision` | `run --editable` only | `sha256:` of the initial canonical source bundle bytes. Requires the rebuild recipe |
+
+The source bundle records the absolute logical entry, ordered source reads,
+effective search roots including the resolved launch root of the standard
+library, resolved module and producer edges, build recipe
+digest and configuration locators with their digests. Each distinct source
+has its exact UTF-8 text, a byte digest and an editability flag. Standard
+library, typed producer graphs, generated Python snapshots and sources
+outside the workspace are read-only. Configuration contents, bound inputs
+and external assets stay outside the bundle. A missing, corrupt or
+inconsistent named bundle is `memo_inconsistent`.
 
 Every public `run` and every evaluated path child writes the fourteen keys
 above `frozen_closures`. A present malformed `frozen_closures` (a row with
@@ -387,7 +399,7 @@ truncates it, after its preflight. Exactly these record kinds and keys:
 | `invalidated` | `from_commit`, `time` | The byte offset of the first byte of an active `committed` record: cancels that commit and every later active commit in one record and reopens a terminal; no identity or dependent list |
 | `terminal` | `outcome: "completed"`, `value`; or `outcome: "failed"`, `code`, `message` | `completed` only after `halt` with every reached effect committed and every coordinator settled; `failed` only with no pending start and no unsettled coordinator |
 | `suspended` | `identity`, `attempt`, `request_id` | Target-2.40 `request_input` only; one suspension referring to the matching start's immutable payload; see [host input](#evaluated-durable-host-input-target-240) |
-| `rebased` | `program_digest`, `from_offset` (integer or `null`), `time` | Switches the run to the named program, which differs from the one in force and whose artifact `closed_program.<digest>.json` is in the run root; cancels every active commit and retires every pending start at or after `from_offset`, which is `null` or the offset of an active commit or pending start, as an `invalidated` range does, and reopens a terminal. Records before it are reduced under the earlier program. Readers accept it; no command of this build writes it |
+| `rebased` | `program_digest`, `from_offset` (integer or `null`), `time`. Editable source switches also require both `parent_source_revision` and `source_revision` | Switches the run to a different checked program whose artifact `closed_program.<digest>.json` is in the run root. Ordinary rebases cancel active commits and retire pending starts at or after a non-null `from_offset`, the offset of an active commit or pending start, as an `invalidated` range does. They may reopen a terminal. Editable source switches require a nonterminal root and `from_offset: null` |
 
 The [phased-provider extension](#evaluated-phased-provider-attempts-target-239) further defines its coordinator class and proof fields. The [host-input extension](#evaluated-durable-host-input-target-240) defines full conditional request/reply payloads and reducer rules.
 
@@ -467,6 +479,26 @@ program it reports `memo_inconsistent` saying that the run is being rebased.
 It never writes. A parent never
 accepts a run-reference child's terminal or recovery evidence whose journal
 holds a `rebased` record: those reductions use the child's one program.
+
+An editable run starts its source chain at the header's `source_revision`.
+Each `rebased` record names the preceding source revision and a different
+source revision. The reader checks both canonical SHA-256 digests, the named
+bundles, and every link from the header onward. Each new bundle binds its
+checked `program_digest` along with the build recipe, configuration digests,
+graph and read-only files. Only the source revision and program already paired
+by a legacy header may omit the bundle's program digest. A source switch
+edits one authorized file. Mixing offline rebases with editable authority
+is `memo_inconsistent`. Orphan bundles, programs and navigation companions
+carry no authority. A writer can rebuild a missing navigation companion from
+the verified current source and program after checking the retained prefix.
+
+A source switch keeps every active commit and attempt. It requires all
+admitted work, native turns, host requests, deadlines and monitors to be
+settled. A dormant lead may remain open. Reduction checks every switch by
+replaying its retained work against both adjacent programs, including reached
+scope entries, exits, bindings and predecessors. Historical turn keys bind
+the program at reservation. The live selection changes even when the source
+and program digests return to earlier values.
 
 Identities are the canonical site and activation texts of the checked
 program, for example `workflow:main::run / built`; a `[*]` site is
@@ -731,7 +763,7 @@ these keys:
 | `status` | `suspended` for an active durable host request before the writer-lock cases; `completed` or `failed` from a terminal; otherwise `settling` (a writer holds the lock and replay reaches `halt`), `running` (a writer holds the lock) or `interrupted` (no writer). Execution writers publish as active. Suspension publishes `suspended` even while its writer holds the lock; external host settlement publishes `interrupted` because it requires resume. Other `interrupted` projections use the reader's `run.lock` probe, never a heartbeat, PID or modification time |
 | `memo_offset` | Exclusive end byte offset of the complete journal prefix the view represents (`0` for an empty journal) |
 | `steps` | Object keyed by identity, one row per identity for its latest attempt, in order of first `started`. Row keys: `name` and `identity` (both the identity), `status`, `effect_class`, `attempt`, `result_path`, `started_at`; a committed attempt adds `value` and `output` (the same value), `completed_at`, `duration_ms` and `result_digest`, with status `completed`, `invalidated` (covered by a range record or a cut) or `settling` (a coordinator between `committed` and `settled`); a failed attempt adds `error: {type, code, exit_info}` with status `failed` (an `agent_turn` row's `exit_info` omits the journal's `locator`), and, while the run's status is `running`, `retry_at` (ISO time) when its `failed` record carries one and the promise is still the running invocation's: no later row is a `terminal`, an `invalidated` or a `rebased` record, a `started` row that replaces an attempt left pending, or a row whose `time` is past it; a start without an outcome has status `running`, except an active host suspension is `suspended` and a start a range or cut retired is `invalidated`; a committed `agent_turn` row adds `agent` (allocation identity), `predecessor` (turn identity or `null`), `continuation` (`initial` when `predecessor` is `null`, else `continued`) and `locator_present: true` from its proof; a committed `agent` row adds `agent` (its own identity); no locator, position, native path or tmux target ever enters the view. Only when the journal has a `rebased` record: every row adds `program`, the index in `programs` of the program in force when its latest attempt started; a row whose attempts were written under programs that make some of them provider-class (`provider`, `provider_phased`, `agent_turn`, `run_ref`) and some not adds `metered_attempts`, the ordinals of its provider-class attempts (never empty), which `report` meters instead of `1` to `attempt`; a class change that stays on one side of that split adds nothing. Rows stay for identities the current program no longer has |
-| `programs` | Present only when the journal has a `rebased` record: one `{digest, time, cut}` per program in lineage order, the first with the header's `program_digest`, `started_at` and `cut: null`, each later one with its record's `program_digest`, `time` as an ISO timestamp and `from_offset` |
+| `programs` | Present only when the journal has a `rebased` record: one `{digest, time, cut}` per program in lineage order, the first with the header's `program_digest`, `started_at` and `cut: null`, each later one with its record's `program_digest`, `time` as an ISO timestamp and `from_offset`. Editable runs include each program's `source_revision` |
 | `pending_host_input` | Present only for an active host suspension; frozen request plus `identity`, `attempt`, `result_path` and observational `deadline_elapsed`; absent otherwise |
 | `current_step` | `{name, identity, attempt, result_path}` of the latest pending start or unsettled coordinator, else `null` |
 | `next_effect` | The identity of the first uncommitted effect replay reaches when nothing is in flight, else `null` |
@@ -772,7 +804,8 @@ before any flat-route status or schema check.
 1. Run creation: create the run root and synchronize its ancestors; under the
    run writer lock create the empty `memo.jsonl`, publish `closed_program.json`
    and then `run.json` by synchronized atomic replacement, and synchronize the
-   root. Nothing is dispatched before all three exist.
+   root. An editable run publishes its source bundle before `run.json`.
+   Nothing is dispatched before the required authority files exist.
 2. Each record: validate, append one line, `fsync`; then reduce the
    synchronized prefix, replay it and atomically replace `state.json`; only
    then continue to the next dispatch. If the view replacement fails
@@ -793,6 +826,15 @@ before any flat-route status or schema check.
    however often it is repeated.
 6. A second writer on the run root and a competing run in the workspace are
    refused; the codes are in [CLI](cli.md#diagnostics).
+7. A source switch publishes its verified bundle and program without replacing
+   prior artifacts. The writer synchronizes the retained directory before
+   appending the record, including when it reuses existing artifacts. The
+   synchronized `rebased` record is the publication point.
+   An incomplete record leaves the prior revision in force. After a complete
+   record the named artifacts are required. On uncertain sync or view failure,
+   the writer reports that the change may be or is in force and stops before
+   dispatch. Otherwise it reloads authority and replays from the root under
+   the same writer lock.
 
 Snapshots and forks ([CLI](cli.md#run-fork-and-tune-prototype)) add no file and no
 field to a run root. A snapshot directory, `DIR/<run id>/<seq>/`, and its

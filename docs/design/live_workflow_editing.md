@@ -1,16 +1,17 @@
 # Editing an expression during a run
 
-**Proposed design · L4.** The [parent design](../superpowers/specs/2026-12-26-live-workflows-design.md#editing-a-running-program)
+**Editing architecture · L4.** The [parent design](../superpowers/specs/2026-12-26-live-workflows-design.md#editing-a-running-program)
 keeps completed results fixed. The [editing plan](../plans/2026-12-26-live-editing-plan.md)
 covers delivery under the [roadmap](../plans/2026-12-26-live-workflows-roadmap.md).
-Today an operator can [edit a program and resume](../runtime_execution_lifecycle.md#edit-the-workflow-and-continue).
-The proposal lets the operator do this from a running workflow without
-modifying its checkout or invalidating a single committed result.
+The [operator guide](../workflow_monitoring.md#edit-a-future-expression)
+describes pinning source, checking affected uses and applying a change in a running workflow.
+An ordinary run uses [edit and resume](../runtime_execution_lifecycle.md#edit-the-workflow-and-continue).
+Both paths preserve the history of completed work.
 
 ## What the operator sees
 
 While `draft` runs, select the literal in the next call from
-[the navigator](live_workflow_sessions.md). Choose **Edit expression**.
+[the navigator](live_workflow_sessions.md) and enter `edit`.
 The editor contains the source token including its quotes and escapes.
 Selecting the enclosing call instead opens the whole expression.
 
@@ -20,12 +21,16 @@ Selecting the enclosing call instead opens the whole expression.
 ```
 
 Changing the focus to `"Check the rollback example."` prepares a candidate
-while the author keeps working. The preview shows the diff, binding,
-other uses of the same definition, calls kept or affected, new effects,
-permission and cost implications when known, and the next dispatch.
-Only explicit **Apply to this run** can change execution. After success,
-the reviewer sees the new instruction exactly once. A steer remains the
-way to change an open turn. A timer or lead cannot edit the program.
+while the author keeps working. Enter `propose` to hold the next step.
+The final preview shows the diff, binding, other uses of the same
+definition, calls kept or affected, new effects, permissions, known costs
+and the next dispatch. Read-only evaluation can identify the next effect
+through a deterministic scope transition without extending the reuse proof.
+The preview shows pending transitions alongside known dispatches from
+other branches. When evaluation can finish without another effect, it
+reports no further dispatch. Only the operator can confirm that preview
+within 60 seconds. Use `cancel` to keep the current program. A steer remains
+the way to change an open turn. A timer or lead cannot edit the program.
 
 ## Source and revision identity
 
@@ -166,18 +171,24 @@ or another client's nonce cannot authorize a replacement.
 
 ## One publication point
 
-Store the immutable source bundle and checked program through the retained
-run directory with verified content-addressed publication before appending
-one synchronized `rebased` record. Extend that record with the new source
-revision and parent revision only on this path. The initial revision is
-pinned at creation. Keep old record shapes valid. Require that every live
-revision maintains the chain. Never infer a revision from the newest file
-or overwrite a previous program.
+Bind each source bundle to the digest of the program compiled from it.
+This lets a reader verify each pair in the journal without compiling
+untrusted history or opening the checkout. For an older initial bundle
+without that field, only the exact pair named by the header is valid.
+An edit can return to that pair.
+
+Publish the immutable bundle and program through the retained run
+directory. Verify existing artifacts on reuse. Sync their directory
+entries before appending one synchronized `rebased` record. On this
+path the record names the new source revision and its parent. An orphan
+left by a failed publication cannot select a program.
 
 Resolve historical turns against their original revision at the journal
 offset. A switch revokes outstanding live selections. Reconstruct the
 idle lead under the new revision with its proven predecessor, without
-reopening a finished call. Require a fresh selection for new input.
+reopening a finished call. Replay checks the exact parallel group
+activation even when groups share the same label. Require a fresh
+selection for new input.
 
 Before the complete record, recovery uses the previous revision and
 ignores orphan artifacts. After it, the named bundle and program are

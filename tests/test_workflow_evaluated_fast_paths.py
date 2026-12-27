@@ -157,11 +157,12 @@ class _Checks:
                 assert authority.run_files.read("state.json") == published, "started view differs from replay"
             self.views.append(published)
 
-        def checked_reduce(reducer, raw, start=0):
-            snapshot = reduce(reducer, raw, start)
+        def checked_reduce(reducer, raw, start=0, *, preview_offset=None):
+            snapshot = reduce(reducer, raw, start, preview_offset=preview_offset)
             if start:
                 self.continued += 1
-                assert snapshot == reduce(memo_reducer._Reducer(reducer.site_classes), raw), "continued fold differs"
+                fresh = memo_reducer._Reducer(reducer.site_classes)
+                assert snapshot == reduce(fresh, raw, preview_offset=preview_offset), "continued fold differs"
             else:
                 self.full += 1
             return snapshot

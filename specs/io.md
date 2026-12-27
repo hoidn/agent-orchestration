@@ -1013,3 +1013,32 @@ conventional `result_path` remains `.../result.json`; no result file is required
 or written for this inline-only effect. Both typed value and its canonical
 result digest live in the commit. Missing views do not authorize dispatch,
 settlement or recovery. Read-only pending/report/dashboard never repair files.
+
+## Private authored expression selection (target 2.40)
+
+For an editable run, the private source reader uses the pinned source
+revision and the companion for that revision and checked program. A
+selection binds the run, program and revision offset to the authored
+owner, logical file, file digest, reader child path and half-open byte
+range. The projection lists each checked use separately from the attempt
+keys reached through its owner and site. A missing or invalid companion
+leaves history available for inspection. A writer must verify the
+selected row against a fresh pinned build.
+
+The splice checks the selection, editable membership and original bytes.
+It reads strict UTF-8 with the Lisp reader's CRLF and CR normalization
+and requires one item. Only that item's original bytes enter the splice.
+Leading and trailing whitespace and comments in the replacement buffer
+are discarded. The containing file must parse with the replacement at the
+same child path and with every ancestor and sibling retaining its expected
+boundaries. A token that absorbs a neighbor fails this check. The result
+is a private source bundle. The full pinned rebuild checks lexical scope
+and the original import graph before any use in execution.
+
+The writer verifies the [source and program pair](state.md#authority-and-run-root)
+and publishes both artifacts. It syncs the retained run directory,
+including on reuse, before appending the switch to the journal.
+Only a recorded switch selects the replacement. The writer never updates
+a workflow file in the checkout. The expression index is a rebuildable
+companion for a specific source revision and program digest. It cannot
+select or authorize a switch.

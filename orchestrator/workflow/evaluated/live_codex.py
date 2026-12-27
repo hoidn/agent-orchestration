@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict
+from io import BytesIO
 import json
 from queue import Empty, Full, Queue
 from threading import Event
@@ -10,15 +11,15 @@ from time import monotonic
 from uuid import uuid4
 
 from orchestrator.providers.bundled.live_codex import (
-    AppServerConflict, captured_delivery_frames, question_arguments, reply_content, write_frame,
+    OVERLOAD_CODE, OVERLOAD_EXIT, AppServerConflict, captured_delivery_frames, question_arguments, read_frame,
+    reply_content, write_frame,
 )
-from orchestrator.providers.types import Question, QuestionItem, RestrictedProfile
+from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest, Question, QuestionItem, RestrictedProfile
 
 from .live_protocol import Delivery, DeliveryProof, MAX_BYTES
 
 
 PROFILE = RestrictedProfile.CODEX_MANAGED_V1.value
-CAPABILITIES = frozenset({"question", "reply", "steer"})
 
 
 def action_frame(delivery):
@@ -31,13 +32,18 @@ def action_frame(delivery):
 class ManagedCodexIO:
     """One input writer and a mailbox from the executor's stdout reader."""
 
-    def __init__(self, channel):
+    def __init__(self, channel, *, direct=False):
         self.channel = channel
+        self.direct = direct
         self.events = Queue(maxsize=128)
         self.eof = Event()
         self.target = self.thread = None
         self.offered = {}
         self.proofs = {}
+        self.closed_frames = 0
+        self.failure = None
+        self.capture_failed = False
+        self.unregistered_question = False
 
     def end_capture(self):
         self.channel.native_closed.set()
@@ -45,20 +51,37 @@ class ManagedCodexIO:
 
     def capture_after(self, existing, control):
         def capture(chunk):
-            existing(chunk)
-            if not chunk.startswith(b'{"type": "orc.'):
-                return
             try:
-                event = json.loads(chunk)
-                kind = event["type"]
-                if kind == "orc.closed":
-                    self.channel.native_closed.set()
-                elif kind != "orc.usage":
-                    self.events.put_nowait(event)
-            except (Full, ValueError, KeyError):
+                existing(chunk)
+            except Exception:
+                self.capture_failed = True
+                raise
+            try:
+                self._capture_frame(chunk)
+            except (Full, ValueError, KeyError, TypeError):
+                self.capture_failed = True
                 self.end_capture()
                 control.request_cancel(reason="managed_codex_capture_failure")
         return capture
+
+    def _capture_frame(self, chunk):
+        if self.failure is not None:
+            raise AppServerConflict("unexpected frame after the managed Codex failure receipt")
+        if not chunk.startswith(b'{"type": "orc.'):
+            return
+        event = read_frame(BytesIO(chunk))
+        kind = event["type"]
+        if kind == "orc.closed":
+            if event != {"type": kind}:
+                raise AppServerConflict("malformed managed Codex closure")
+            self.closed_frames += 1
+            self.channel.native_closed.set()
+        elif kind == "orc.failed":
+            if not self.direct or self.closed_frames != 1:
+                raise AppServerConflict("unbound managed Codex failure receipt")
+            self.failure = event
+        elif kind != "orc.usage":
+            self.events.put_nowait(event)
 
     def write(self, pipe, prompt_bytes, control, *, stdin_outcomes, stdin_outcome_lock, **_):
         self.thread, = control.session_snapshot.session_ids
@@ -66,7 +89,7 @@ class ManagedCodexIO:
         try:
             with closing(pipe):
                 write_frame(pipe, {"prompt": json.loads(prompt_bytes),
-                    "questions": {"question", "reply"} <= self.channel.capabilities})
+                    "questions": {"question", "reply"} <= self.channel.capabilities, "direct": self.direct})
                 self._interact(pipe, control)
         except Exception:
             failure = "managed Codex control input failed"
@@ -94,8 +117,9 @@ class ManagedCodexIO:
             self.target = self.channel.register(1, event["native_turn"])
         elif event["type"] == "orc.question":
             question = self.classify(event)
-            if question is not None:
-                self.channel.open_question(question)
+            # Capture can see closure before the writer handles this queued question.
+            if question is None or self.channel.open_question(question).disposition != "open":
+                self.unregistered_question = True
         elif event["type"] == "orc.question_closed":
             if self.target is None or event.get("native_turn") != self.target.native_turn:
                 raise AppServerConflict("managed Codex question closure identifies another turn")
@@ -141,6 +165,22 @@ class ManagedCodexIO:
         if target != self.target:
             return "unknown"
         return {"acknowledged": "delivered", "rejected": "unsent"}.get(self.proofs.get(nonce), "unknown")
+
+    def confirmed_overload(self, request, control, error):
+        proof = control.terminal_result
+        if (not self.direct or request.mode != ProviderSessionMode.FRESH or request.session_id is not None
+                or self.capture_failed or not self.eof.is_set() or not self.events.empty() or self.unregistered_question
+                or self.failure is None or self.target is None or self.target != self.channel.key or self.offered
+                or self.channel.cancelled.is_set() or self.channel.stopping.is_set() or control.cancellation_requested
+                or proof is None or proof.disposition != "natural_exit" or not proof.proof_complete
+                or proof.leader_return_code != OVERLOAD_EXIT or proof.term_sent or proof.kill_sent
+                or error.code != "provider_exit_nonzero" or (error.exit_info or {}).get("exit_code") != OVERLOAD_EXIT):
+            return False
+        identity = proof.final_session_snapshot
+        return (identity is not None and identity.status == "unique" and identity.session_ids == (self.thread,)
+                and not identity.terminal_seen and self.failure == {
+                    "type": "orc.failed", "request_key": request.request_key, "thread": self.thread,
+                    "native_turn": self.target.native_turn, "code": OVERLOAD_CODE})
 
 
 def _cancel_closed_question(writer, target, request_id):
@@ -243,8 +283,6 @@ def verify_completion(attempt, resolved, execution, before):
 
 
 def reconcile_delivery(delivery, attempt):
-    if getattr(attempt.resolved, "restricted_profile", None) != PROFILE:
-        return None
     pending = getattr(attempt.resolved, "pending", None)
     if pending is None or pending.managed_evidence is None or not pending.quiescent:
         return None
@@ -326,13 +364,14 @@ def _recovered_actions(live, target, evidence, captured):
 def perform_direct(attempt, channel):
     from orchestrator.providers.control import ProviderExecutionControl
     from orchestrator.providers.executor import verified_final_text
-    from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest
     from .agent_turns import _result_path
     from .effect_execution import ExternalOutcome
     from .live_interaction import LiveRouteError
+    from .live_recovery import _requests_acknowledged
     from .providers import ProviderPerformerError, launch_provider
 
     control = ProviderExecutionControl()
+    managed_io = ManagedCodexIO(channel, direct=True)
     channel.track_control(control)
     path = _result_path(attempt)
     session = ProviderSessionRequest(mode=ProviderSessionMode.FRESH, request_key=str(uuid4()))
@@ -342,7 +381,7 @@ def perform_direct(attempt, channel):
                 executor=attempt.provider_executor, attempt_files=attempt.attempt_files,
                 workspace_files=attempt.workspace_files, result_path=path, stream_output=attempt.stream_output,
                 launch_cwd=attempt.launch_cwd, logical_workspace_root=attempt.workspace if attempt.launch_cwd else None,
-                session_request=session, control=control, restricted_profile=PROFILE, managed=channel,
+                session_request=session, control=control, restricted_profile=PROFILE, managed_io=managed_io,
                 on_progress=attempt.on_progress)
             control.attach_execution_future(future)
             execution = future.result()
@@ -351,5 +390,9 @@ def perform_direct(attempt, channel):
             raise AppServerConflict("managed Codex terminal differs from its bound turn")
         return ExternalOutcome(result_path=path, terminal_json=verified_final_text(execution).encode("utf-8"))
     except (ProviderPerformerError, AppServerConflict) as exc:
+        if (isinstance(exc, ProviderPerformerError) and managed_io.confirmed_overload(session, control, exc)
+                and channel.call(_requests_acknowledged, channel.key)):
+            raise ProviderPerformerError("provider_exit_nonzero", "managed Codex turn failed with a server overload",
+                exit_info={"exit_code": OVERLOAD_EXIT, "error": {"type": OVERLOAD_CODE}}) from None
         raise LiveRouteError("live_codex_unresolved", f"{attempt.identity}: managed Codex transport is unsettled",
                              keep_pending=True) from exc

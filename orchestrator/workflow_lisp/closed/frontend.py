@@ -11,6 +11,7 @@ from types import MappingProxyType
 from ..command_boundaries import CertifiedAdapterBinding, ExternalToolBinding
 from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic, compiler_defect_boundary
 from ..procedures import GeneratedLocalProcedure, TypedProcedureDef, procedure_type_env_for
+from ..prompts import ResolvedPromptDef
 from ..reader import SOURCE_READ_ERRORS, SourceReadTrace, read_sexpr_file
 from ..spans import SourceSpan
 from ..syntax import (
@@ -20,6 +21,7 @@ from ..syntax import (
 )
 from ..type_env import FrontendTypeEnvironment
 from ..workflows import (
+    AuthoredDirectCall,
     ExternEnvironment,
     ProviderExtern,
     PromptExtern,
@@ -55,6 +57,10 @@ class TypedProgram:
     producer_lowering_schema: int
     compile_diagnostics: tuple[LispFrontendDiagnostic, ...] | None = field(default=None, repr=False, compare=False)
     _io_source_paths: Mapping[str, Path] = field(default_factory=dict, repr=False, compare=False)
+    _authored_direct_calls: tuple[AuthoredDirectCall, ...] = field(default=(), repr=False, compare=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True})
+    _authored_prompts: tuple[ResolvedPromptDef, ...] = field(default=(), repr=False, compare=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True})
 
     def __post_init__(self) -> None:
         from ..build import _freeze_configuration_value
@@ -142,6 +148,7 @@ class TypedProgram:
 
 def _workflow_io_reader_from_program(program, module):
     from orchestrator.workflow.evaluated.provider_io import WorkflowIOReader
+    from ..reader import active_source_trace
 
     path = program._io_source_paths.get(module)
     if path is None:
@@ -149,7 +156,7 @@ def _workflow_io_reader_from_program(program, module):
     imports = {alias: _workflow_io_reader_from_program(selected, selected.entry_module)
         for alias, selected in program.imported_programs.items()}
     return WorkflowIOReader(Path(path), MappingProxyType(imports),
-        MappingProxyType({}), program._io_source_paths)
+        MappingProxyType({}), program._io_source_paths, logical_source=active_source_trace() is not None)
 
 
 def local_definition_keys_for_module(
@@ -588,7 +595,11 @@ def compile_typed_program_with_result(
         standalone_namespace=(None if source_syntax.module_name is not None else "entry"),
         diagnostics=result.diagnostics,
     )
-    return typed_program, result.entry_result
+    calls = tuple(call for module in result.compiled_results_by_name.values()
+                  for call in module.authored_direct_calls)
+    prompts = {prompt.qualified_name: prompt for module in result.compiled_results_by_name.values()
+               for prompt in module.prompt_catalog.definitions_by_name.values()}
+    return replace(typed_program, _authored_direct_calls=calls, _authored_prompts=tuple(prompts.values())), result.entry_result
 
 
 def _select_and_finalize_typed_program(

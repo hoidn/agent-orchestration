@@ -154,30 +154,42 @@ components own overlapping paths, so switch layouts in a fresh environment.
 
 Use separate environments and fresh copies of the [frozen command runs](../tests/fixtures/release_recovery/README.md).
 This keeps the checkout off the import path and each saved original intact.
-Run this function for each candidate layout, then with a verified prior wheel
-permitted by the compatibility table. Use absolute paths. For the 2.40
-fixtures use the prior `v0.4.0` wheel. Reserve `v0.2.1` for continuing
-retired targets in a separate environment.
+Use absolute wheel paths. Give `verify_wheel` the commit containing the
+recovery tests for that wheel's target, followed by the wheels for one
+layout. For a candidate use its exact commit. A later target's tests can
+require refusal where the original build must continue the run.
+
+For the frozen 2.40 command runs, `v0.4.0` predates the test module.
+Use the tests from the last verified 2.40 checkout with that wheel.
+Passing these cases does not qualify `v0.4.0` for later 2.40 features
+such as named parallel groups and readiness checks. Keep a verified
+build that supports those forms for recovery. Use `v0.2.1` for 2.35–2.39
+in a separate environment. Record the chosen test commit with each
+result. Set `prior_tests` and `prior_wheel` to the compatible test
+commit and verified wheel before the rollback check.
 
 ```sh
 verify_wheel() (
   set -eu
+  tests_ref=$1
+  shift
   check=$(mktemp -d)
-  git archive HEAD tests/__init__.py tests/conftest.py tests/sampling.py \
+  git archive "$tests_ref" tests/__init__.py tests/conftest.py tests/sampling.py \
     tests/agent_session_shims.py tests/test_release_recovery.py \
     tests/fixtures/release_recovery | tar -x -C "$check"
   cd "$check"
   unset PYTHONPATH ORC_TEST_ALLOW_REAL_PROVIDERS
   python -m venv clean
-  clean/bin/python -m pip install "$@" pytest
+  clean/bin/python -m pip install "$@"
   clean/bin/python -m pip check
-  clean/bin/python -c 'import orchestrator; print(orchestrator.__file__)'
+  clean/bin/python -I -c 'import orchestrator; print(orchestrator.__file__)'
+  clean/bin/python -m pip install pytest
   clean/bin/python -m pytest -q tests/test_release_recovery.py
 )
-verify_wheel "$candidate"/orchestrator-*.whl
-verify_wheel "$candidate"/orchestrator_core-*.whl
-verify_wheel "$candidate"/orchestrator_core-*.whl "$candidate"/orchestrator_pi-*.whl
-verify_wheel "$prior_wheel"
+verify_wheel "$sha" "$candidate"/orchestrator-*.whl
+verify_wheel "$sha" "$candidate"/orchestrator_core-*.whl
+verify_wheel "$sha" "$candidate"/orchestrator_core-*.whl "$candidate"/orchestrator_pi-*.whl
+verify_wheel "$prior_tests" "$prior_wheel"
 ```
 
 A failed compatibility check blocks the affected migration. Preserve the

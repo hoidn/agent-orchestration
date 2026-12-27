@@ -126,7 +126,7 @@ from .procedure_specialization import (
     discover_workflow_ref_specializations as _discover_workflow_ref_specializations_owner,
     procedure_catalog_with_specializations as _procedure_catalog_with_specializations_owner,
 )
-from .reader import SourceReadTrace, _read_source_file_views, read_sexpr_file
+from .reader import SourceReadTrace, _read_source_file_views, active_source_trace, read_sexpr_file, source_path
 from .result_guidance import validate_module_result_guidance
 from .spans import SourcePosition, SourceSpan
 from .syntax import WorkflowLispSyntaxModule, SyntaxKeyword, SyntaxList, SyntaxNode, build_syntax_module, syntax_head_name, syntax_identifier, syntax_node_datum
@@ -313,6 +313,17 @@ def _builtin_stdlib_source_root() -> Path:
     return Path(__file__).resolve().parent / "stdlib_modules"
 
 
+def _stdlib_root_for_build() -> Path:
+    trace = active_source_trace()
+    if trace is None:
+        return _builtin_stdlib_source_root()
+    if trace.stdlib_root is None:
+        if trace.pinned is not None:
+            raise OSError("pinned build lacks a standard library root")
+        trace.stdlib_root = resolve_path_preserving_fd(_builtin_stdlib_source_root())
+    return trace.stdlib_root
+
+
 def _effective_source_roots(
     path: Path,
     *,
@@ -339,15 +350,19 @@ def _effective_source_roots(
         ),
         inferred_entry_root,
     )
-    ordered_roots = (entry_root, _builtin_stdlib_source_root(), *configured_roots)
+    ordered_roots = (entry_root, _stdlib_root_for_build(), *configured_roots)
     deduped_roots: list[Path] = []
     seen_roots: set[Path] = set()
-    for root in ordered_roots:
-        resolved_root = resolve_path_preserving_fd(root)
+    pinned = source_read_trace is not None and source_read_trace.pinned is not None
+    resolved_roots = tuple(root if pinned else resolve_path_preserving_fd(root) for root in ordered_roots)
+    for resolved_root in resolved_roots:
         if resolved_root in seen_roots:
             continue
         seen_roots.add(resolved_root)
         deduped_roots.append(resolved_root)
+    if source_read_trace is not None:
+        # Preserve the stdlib slot even when it also serves as the entry root.
+        source_read_trace.roots.append(resolved_roots)
     return tuple(deduped_roots)
 
 
@@ -3084,7 +3099,7 @@ def _reject_compiled_workflow_snapshot_conflicts(
         for path, revision in source_read_trace.revision_vector
     }
     for module_name, module_path in source_module_paths.items():
-        canonical_path = resolve_path_preserving_fd(module_path)
+        canonical_path = source_path(module_path, source_read_trace)
         source_digest = revisions_by_path.get(canonical_path)
         if source_digest is None:
             continue

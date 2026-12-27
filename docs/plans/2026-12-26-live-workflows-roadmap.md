@@ -37,11 +37,11 @@ is zero. A change in model quality is a separate research question.
 | L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | In progress |
 | L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | In progress |
 
-**Execution.** [Scoped interaction](2026-12-26-live-interaction-plan.md#task-7-prove-headless-operation-through-the-public-cli)
-has passed the public scenario, independent review and the local release
-checks. See [provider evidence](2026-12-26-live-provider-compatibility.md)
-before choosing an adapter. The plans record local verification separately
-from public releases.
+**Execution.** Scoped interaction, session navigation and timed work
+have passed independent review and local release checks. See the
+[provider evidence](2026-12-26-live-provider-compatibility.md) for
+installed capabilities and the limits of stand-in results. A local
+check does not publish a release.
 
 **Parallel work.** L4 depends on selection and the terminal client from
 L2 Tasks 1–4. Its [compiler work](../design/live_workflow_editing.md#from-a-source-token-to-its-uses)

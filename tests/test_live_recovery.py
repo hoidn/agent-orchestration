@@ -207,6 +207,7 @@ def test_leave_failure_uses_standard_exception_precedence(monkeypatch):
     coordinator = object.__new__(parallel.ParallelCoordinator)
     coordinator.thread = get_ident()
     coordinator.fatal = None
+    coordinator.replay_edit = None
     coordinator.live = SimpleNamespace(closing=set(), services={})
     coordinator.services = {}
 

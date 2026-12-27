@@ -517,7 +517,13 @@ shows it; the messages the row's attempts received, each with its state (O3); an
 that apply. For a row that has ended and received no message, the tab is the Activity view plus
 the continue command.
 
-**A2. The state line gives one reason when the row cannot be messaged.** The reasons are:
+For a managed step the state is `managed`. Show only the
+[navigator command](../workflow_monitoring.md#launch-and-rejoin-a-workflow)
+for the exact selection. If the selection is missing or invalid, show
+no command. This takes precedence over the ordinary message, follow,
+terminal and continuation commands below, even after the step ends.
+
+**A2. The state line gives one reason when an ordinary row cannot be messaged.** The reasons are:
 `run_without_chat`, `prompt_in_argv`, `cli_reads_prompt_once`, `agent_turn`, `phased`,
 `no_open_input`, `not_a_provider_call`, `input_closed`, `call_ended`, `no_session_id`. Each is
 shown as one sentence that says what to do when something can be done (for `run_without_chat`,

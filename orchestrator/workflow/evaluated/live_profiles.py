@@ -117,10 +117,10 @@ class IntegratedManagedAdapter:
     """Private integrated transport selector. Public admission belongs to the owner CLI."""
 
     def __init__(self, *, codex_capabilities=None):
-        from .live_codex import CAPABILITIES
+        capabilities = frozenset({"question", "reply", "steer"})
         self.pi = PiRestricted()
         self.skills = {}
-        self.codex_capabilities = CAPABILITIES if codex_capabilities is None else CAPABILITIES & codex_capabilities
+        self.codex_capabilities = capabilities if codex_capabilities is None else capabilities & codex_capabilities
 
     def preflight_program(self, program, classes, *, workspace=None):
         from .machine import _ScopeAllocations, site_nodes
@@ -159,19 +159,21 @@ class IntegratedManagedAdapter:
         return False
 
     def _preflight_skill(self, node, workspace):
-        from orchestrator.providers.bundled.live_codex import safe_skill_argument, skill_file
-
         if not self.supports_skill_start(node):
             raise _PreflightRefusal("live_profile_unsupported", "native checker skill starts are unavailable")
         for name in node["origins"]:
             self.pi._require_provider(name, RestrictedProfile.CODEX_SKILL_V1)
+        from orchestrator.providers.bundled.live_codex import safe_skill_argument, skill_file
+
         command = node["prompt"]["slash_command"]
         if node["inputs"]:
             argument = node["inputs"][0][2]
             if argument["k"] == "lit" and not safe_skill_argument(argument["v"]):
                 raise _PreflightRefusal("live_profile_unsupported", "unsafe checker skill argument")
         try:
-            self.skills[command] = skill_file(workspace, command)[2]
+            digest = skill_file(workspace, command)[2]
+            if self.skills.setdefault(command, digest) != digest:
+                raise _PreflightRefusal("live_profile_unsupported", "checker skill changed after preflight")
         except (OSError, ValueError, TypeError) as exc:
             raise _PreflightRefusal("live_profile_unsupported", "checker requires a confined local skill") from exc
 
@@ -271,6 +273,8 @@ class IntegratedManagedAdapter:
 
     @staticmethod
     def reconcile_delivery(delivery, *, attempt):
+        if getattr(attempt.resolved, "restricted_profile", None) != RestrictedProfile.CODEX_MANAGED_V1:
+            return None
         from .live_codex import reconcile_delivery
 
         return reconcile_delivery(delivery, attempt)

@@ -195,6 +195,7 @@ class LiveWriter:
         self.coordinator = coordinator
         self.scopes = {}
         self.closing = set()
+        self.edit_frozen = False
         self.agent_workspaces = {}
         self.channels = {}
         self.controls = {}
@@ -438,6 +439,20 @@ def service_effect(sites, identity, reference, prompt, result, contract, timeout
     node = {**projected, 'k': 'perform', 'contract': contract, 'result': result, 'policy': policy,
         'inputs': [], 'dependencies': None, 'prompt': {'template': text, 'fills': []}, 'repeat': 'never'}
     return node, operands
+
+
+def requires_management(checked, profiles, node, identity, operands, lead_route, *, qualified):
+    """Use the dispatch rule for both live attempts and retained ordinary turns."""
+    if node["class"] not in {"provider", "agent_turn"}:
+        return False
+    if lead_route or checked_site(identity) in checked.managed:
+        return True
+    if node["class"] != "agent_turn":
+        return False
+    agent = operands[0].json_value()["identity"]
+    if agent in profiles():
+        return True
+    return qualified and any(checked_site(agent) in candidates for candidates in checked.scope_allocations.values())
 
 
 def preflight_managed(program, *, checked_classes, adapter, interactive, workspace=None):

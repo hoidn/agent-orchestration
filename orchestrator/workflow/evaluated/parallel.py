@@ -2,12 +2,14 @@
 
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Queue, Empty
-from time import monotonic
 import re
-from threading import Event, get_ident
+from threading import Event, get_ident, main_thread
+from time import monotonic, time
+from time import monotonic as _queue_clock
 
 from orchestrator.contracts.closed_program.sites import _ast_nodes
 from orchestrator.contracts.closed_program.check_live import LiveReach, is_live_control
@@ -17,7 +19,7 @@ from orchestrator.providers.types import RestrictedProfile
 
 from . import effect_execution, effect_inputs, periodic, retry, run_ref, timing
 from .attempts import attempt_paths
-from .live_interaction import checked_site
+from .live_interaction import checked_site, requires_management
 from .machine import site_nodes
 from .memo import MemoError, read_memo
 from .values import EvaluatedValue, coerce_evaluated_value
@@ -324,6 +326,8 @@ class ParallelCoordinator:
         self.sources = {}
         self.timers = {}
         self.active = {}
+        self.serial_active = None
+        self.replay_edit = None
         self.frontiers = set(frontiers)
         self.e1_owner = None
         self.e1_lifecycle = None
@@ -357,16 +361,97 @@ class ParallelCoordinator:
             self.live = LiveWriter(self)
 
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
+        self._edit_boundary(('site', identity, ()))
+        self._require_replayed_admission(identity)
+        self.serial_active = identity
+        try:
+            return self._outer_effect(node, operands, identity, owner, reader, kwargs)
+        finally:
+            self.serial_active = None
+
+    def _outer_effect(self, node, operands, identity, owner, reader, kwargs):
         if self.managed and (node['class'] == 'command' and self.live.scopes
                              or self._must_manage(node, identity, operands, kwargs)):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(_Worker(self, self.root_token), node, operands, identity, owner, reader, **kwargs)
                 return self._wait_for([future])[0]
         kwargs.pop('lead_route', None)
+        if self.listener is not None and self.listener.hold is not None:
+            kwargs["edit_coordinator"] = self
         result = self.serial(node, operands, identity, owner, reader, **kwargs)
         if self.managed and node['class'] == 'agent':
             self.live.agent_workspaces[identity] = kwargs.get('launch_workspace')
         return result
+
+    def serial_perform(self, perform, attempt):
+        if attempt.node["class"] == "run_ref":
+            from orchestrator.workflow.run_ref.blocking import service_waits
+
+            with service_waits(self._service_serial_wait):
+                return perform(attempt)
+        phased = attempt.node["class"] == "provider_phased"
+        options = {"phased_stop": self.stopping} if phased else {}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(perform, attempt, **options)
+            try:
+                return self._wait_for([future])[0]
+            except BaseException:
+                if phased:
+                    self._close_unpublished_phase(future)
+                raise
+
+    @staticmethod
+    def _close_unpublished_phase(future):
+        if not future.done() or future.cancelled() or future.exception() is not None:
+            return
+        prepared = future.result().phased
+        if prepared is not None:
+            with suppress(Exception):
+                prepared.coordinator.close()
+                prepared.bindings.candidates.close()
+
+    def _service_serial_wait(self, delay):
+        self._pump(lambda: False, limit=delay)
+        if self.fatal is not None:
+            raise self.fatal
+
+    def serial_retry(self, when):
+        due = monotonic() + max(0, when - time())
+        while monotonic() < due and self.fatal is None:
+            self._pump(lambda: monotonic() >= due, limit=max(0, due - monotonic()))
+        if self.fatal is not None:
+            raise self.fatal
+
+    def edit_pending(self):
+        return self.listener is not None and self.listener.hold is not None and self.listener.hold.pending()
+
+    def _edit_boundary(self, admission):
+        replay = self.replay_edit
+        if replay is not None:
+            if get_ident() != self.thread or admission != replay.admission:
+                return
+            from .live_edit import _verify_idle
+            from .rebase import _in_force
+            try:
+                _verify_idle(self, self._snapshot(), replay)
+            except (ValueError, OSError) as exc:
+                raise _in_force(exc, "is") from exc
+            self.replay_edit = None
+        if self.listener is None or self.listener.hold is None or get_ident() != self.thread:
+            return
+        # Admit messages already queued before the next outer unit, with a finite batch.
+        for _ in range(self.queue.qsize()):
+            self._service(self.queue.get_nowait())
+        if self.fatal is not None:
+            raise self.fatal
+        self.listener.hold.boundary()
+        if self.fatal is not None:
+            raise self.fatal
+
+    def _require_replayed_admission(self, identity):
+        if self.replay_edit is not None and identity not in self.replay_edit.retained:
+            from .rebase import _in_force
+            raise _in_force(MemoError('memo_inconsistent', 'edit replay has not reached its checked admission'), 'is')
 
     def request(self, kind, *args):
         reply = Future()
@@ -378,6 +463,8 @@ class ParallelCoordinator:
         return reply.result()
 
     def parallel_map(self, machine, node, environment, owner, activation, loops, *, parent=None):
+        if parent is None:
+            self._edit_boundary(machine._group_admission(node, activation, loops))
         source, items = _items(machine, node, environment, owner, activation, loops,
             self.context['workspace'], parent, self.managed)
         if not items:
@@ -386,6 +473,8 @@ class ParallelCoordinator:
         return _map_result(node, source, results)
 
     def parallel_group(self, machine, node, environment, owner, activation, loops, *, parent=None):
+        if parent is None:
+            self._edit_boundary(machine._group_admission(node, activation, loops))
         if node['version'] == 2:
             items = named_items(machine, node, environment, owner, activation, loops, self.context['workspace'], parent)
             results = self._evaluate_items(items, len(items), (parent, id(node), activation, loops))
@@ -523,6 +612,8 @@ class ParallelCoordinator:
         self.timers.clear()
 
     def deadline(self, activation):
+        if self.replay_edit is not None:
+            self._edit_boundary(('site', activation, ()))
         pending = self._deadline(self.root_token, activation)
         if pending is not None:
             self._register_wake(pending, None)
@@ -597,6 +688,7 @@ class ParallelCoordinator:
 
     def _append_timing(self, row):
         from .runtime import append_record
+        self._require_replayed_admission(None)
         return append_record(self.authority.memo_path, row, run_files=self.authority.run_files,
                              checked_authority=self.authority)
 
@@ -650,6 +742,7 @@ class ParallelCoordinator:
 
     def lead_scope(self, machine, node, environment, owner, activation, loops):
         scope, reference = machine._lead_binding(node, environment, owner, activation, loops)
+        self._edit_boundary(('site', scope, ()))
         self.request('enter_scope', scope, reference, machine.lead_route, getattr(machine, 'releases', frozenset()))
         local = replace(machine, lead_route=(scope, *machine.lead_route))
         completed = parked = False
@@ -665,6 +758,8 @@ class ParallelCoordinator:
                 self._finish_scope(scope, completed)
 
     def _finish_scope(self, scope, completed):
+        if completed and self.replay_edit is not None:
+            self._edit_boundary(('close', scope, ()))
         if get_ident() == self.thread and self.fatal is None:
             self.live.closing.add(scope)
             while scope in self.services.values():
@@ -672,10 +767,14 @@ class ParallelCoordinator:
         self.request('leave_scope', scope, completed)
 
     def _enter_scope(self, scope, reference, enclosing, releases=frozenset()):
+        if self.replay_edit is not None and scope not in self._snapshot().live.scopes:
+            self._require_replayed_admission(None)
         self.live.enter_scope(scope, reference, enclosing)
         self.scope_releases[scope] = releases
 
     def _leave_scope(self, scope, completed):
+        if completed and self.replay_edit is not None and scope not in self._snapshot().live.scope_closes:
+            self._require_replayed_admission(None)
         self.live.leave_scope(scope, completed)
         self.scope_releases.pop(scope, None)
 
@@ -944,7 +1043,7 @@ class ParallelCoordinator:
         while not self.queue.empty():
             self._service(self.queue.get_nowait())
 
-    def _pump(self, done):
+    def _pump(self, done, *, limit=None):
         self._grant_deferred()
         if self.elapsed:
             # Service closures already queued before a due start. Bound the batch under continuous traffic.
@@ -956,12 +1055,28 @@ class ParallelCoordinator:
             if delay is None:
                 return
             timeout = min(delay, timeout) if timeout is not None else delay
+        if self.edit_pending():
+            timeout = .1 if timeout is None else min(.1, timeout)
+        if limit is not None:
+            timeout = limit if timeout is None else min(limit, timeout)
         if done():
             return
         try:
-            self._service(self.queue.get(timeout=timeout))
+            self._service(self._next_request(timeout))
         except Empty:
             self._grant_deferred()
+
+    def _next_request(self, timeout):
+        if get_ident() == main_thread().ident:
+            deadline = None if timeout is None else _queue_clock() + timeout
+            # Return to Python to handle signals delivered to another thread.
+            while timeout is None or timeout > .1:
+                try:
+                    return self.queue.get(timeout=.1)
+                except Empty:
+                    if deadline is not None:
+                        timeout = max(0, deadline - _queue_clock())
+        return self.queue.get(timeout=timeout)
 
     def _service(self, request):
         kind, args, reply = request
@@ -1085,7 +1200,8 @@ class ParallelCoordinator:
                     self.deferred.append(request)
                 else:
                     self._service(request)
-            if self.managed and self.fatal is None:
+            retiring = self.listener is not None and self.listener.hold is not None and self.listener.hold.retiring
+            if self.managed and self.fatal is None and self.replay_edit is None and not retiring:
                 self.live.routes.poll()
         finally:
             self.granting_deferred = False
@@ -1177,6 +1293,7 @@ class ParallelCoordinator:
         from . import runtime
         if node.get("class") == "provider_phased":
             raise MemoError('parallel_provider_boundary', 'phased provider cannot execute inside a parallel item')
+        self._require_replayed_admission(identity)
         item = self._owned_identity(token, node, identity)
         if token in self.timers and self.timers[token].closing:
             raise periodic.SourceClosed()
@@ -1254,18 +1371,10 @@ class ParallelCoordinator:
         return attempt, lifecycle
 
     def _must_manage(self, node, identity, operands, kwargs):
-        return self._uses_slot(node['class']) and (
-            bool(kwargs.get('lead_route')) or kwargs.get('live_anchor') is not None
-            or checked_site(identity) in self.context['site_classes'].authority.managed
-            or (node['class'] == 'agent_turn' and self._restricted_agent(operands[0].json_value()['identity'])))
-
-    def _restricted_agent(self, identity):
-        if identity in self._snapshot().live.profiles:
-            return True
-        if not hasattr(self.adapter, 'checked_profile'):
-            return False
-        static = checked_site(identity)
-        return any(static in candidates for candidates in self.context['site_classes'].authority.scope_allocations.values())
+        return requires_management(
+            self.context['site_classes'].authority, lambda: self._snapshot().live.profiles, node, identity,
+            operands, kwargs.get('lead_route') or kwargs.get('live_anchor'),
+            qualified=hasattr(self.adapter, 'checked_profile'))
 
     def _effect_context(self, node, identity, owner, reader, item, kwargs, managed):
         from functools import partial

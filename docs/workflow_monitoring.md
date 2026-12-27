@@ -84,17 +84,19 @@ the browser terminal.
   an accepted change), or why a file is not shown (missing, too large, or
   outside the workspace and the standard library). The step's files, inputs
   and outputs are on the other tabs.
-  Without `--write` the Chat tab sends nothing itself
-  ([the message form](#send-from-the-dashboard) is below). It shows one line that says why the
-  call cannot be messaged, when it cannot; the messages its attempts
-  received, each with its state; and the commands that apply to the step, as
-  text to copy into your own terminal: `tail -f` on a live call's stream; for
-  a call that accepts messages, the `orchestrator message` line below with
-  the run and the step filled in; a
-  read-only `tmux attach` for a live phased call; and, for an ended plain
-  call that recorded a session id, the command that continues its
-  conversation (`claude --resume <id> --fork-session`, `codex fork <id>`, or
-  `agy --conversation <id>`, which appends to the call's own conversation).
+  For a managed step, the Chat tab offers a
+  [join command](#launch-and-rejoin-a-workflow) when the exact turn can
+  be selected. Use that command in your terminal to inspect the turn or
+  see which actions are available. The dashboard cannot type into it.
+  For ordinary calls, the Chat tab lists received messages, their status
+  and any reason messaging is unavailable. The
+  [message form](#send-from-the-dashboard) requires `--write`.
+  Copy the command for the selected step into your terminal. Use `tail -f`
+  for a live stream, `orchestrator message` for an open call or a
+  read-only `tmux attach` for a live phased call. After a plain call ends,
+  a recorded session ID can offer `claude --resume <id> --fork-session`,
+  `codex fork <id>` or `agy --conversation <id>`. The last of these
+  appends to the call's own conversation.
   An agent turn has no continue command.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
@@ -231,9 +233,14 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 
 ## Launch and rejoin a workflow
 
-Use `--join` to follow the lead or switch between calls. This example
-assumes `main.orc` and `inputs.json` in the workspace and keeps state
-in a directory with a space in its name.
+Use `--join` to open ORC's navigator and follow the lead or switch
+between attempts. It shows the selected exchange and sends input through
+the workflow writer. Direct access to a managed provider's terminal is
+unavailable. For an eligible ordinary call, use
+[`--chat`](#type-into-a-live-call) to work in its native terminal.
+
+This example assumes `main.orc` and `inputs.json` in the workspace and
+keeps state in a directory with a space in its name.
 
 ```bash
 python -m orchestrator run main.orc --input-file inputs.json --state-dir 'saved runs' --join
@@ -262,6 +269,7 @@ You can also join an ordinary batch run later.
 | Steer the selected worker | Wait for `steer TEXT` on that turn. For example, `steer Check the rollback example`. A retry has a new selection. |
 | Ask the lead | Wait for the idle lead to show a predecessor and `converse TEXT`. For example, `converse Which checks remain?` adds a metered turn. Earlier results stay fixed. |
 | Explore a completed Pi turn | If the selected attempt offers `fork`, [check the context and cost](#ask-a-separate-question-after-completion) before confirming. |
+| Edit a future step | On a run launched with `--editable`, [open the expression list](#edit-a-future-expression). |
 | Leave | Use `quit`, Ctrl-D or Ctrl-C. Closing the terminal also leaves the executor running. |
 
 Help lists possible commands. Check the current selection for what
@@ -309,6 +317,68 @@ shows the verified reply and separate usage. The copy is discarded.
 The original result, session and run totals stay fixed. If the terminal
 reports an incomplete fork, check the provider's usage before trying
 again. See the [provider limits](../specs/providers.md#exploratory-pi-forks).
+
+## Edit a future expression
+
+Start with the Pi lead and Codex worker in
+[Open the lead’s conversation at launch](lisp_workflow_drafting_guide.md#176-open-the-leads-conversation-at-launch).
+Use that example’s `joined.orc` and `providers.json`. On a trusted host,
+choose your editor and check the run first. The last command opens the
+navigator and uses your provider accounts.
+
+```bash
+export VISUAL='nvim -u NONE -i NONE -n'
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --editable --dry-run
+python -m orchestrator run joined.orc --source-root . --max-retries 0 --editable --join
+```
+
+`--editable` saves the workflow sources with the run. It works independently
+of `--join`, so you can also [join later](#launch-and-rejoin-a-workflow).
+Keep the run directory private. It contains the source text, including
+comments. Even a serial workflow with no managed agents uses the
+[Linux owner socket](../specs/security.md#private-expression-preview).
+Use an account whose other processes you trust. The navigator needs an
+active writer with operator input enabled. `--no-chat` disables edits.
+
+1. While the lead is still choosing a topic, enter `expressions` and
+   locate the quoted template in `draft`. Enter `select N` with its displayed
+   number. Check the file, enclosing definition and every use. Selecting a
+   shared definition changes it for all callers.
+2. Enter `edit`. ORC opens a temporary copy of just the selected expression
+   in `$VISUAL`, then `$EDITOR` if unset, with `vi` as the fallback. Use a
+   temporary directory outside the workspace and the run. Replace the
+   whole token with `"Write two sentences about {brief}."`, keeping the
+   quotes and the fill. Save and exit.
+3. Inspect the private preview. ORC recompiles the pinned sources with
+   that single replacement. The workflow keeps running. If the edit
+   leaves the checked program unchanged, `export` displays a source diff.
+   No provider runs to prepare a preview.
+4. For a change to the checked program, enter `propose` to ask the writer
+   to hold the next step. The current call or group finishes first,
+   including its retries and reviews. A wait can take time. Use `list`
+   to answer an outstanding question. New conversations with the lead
+   pause while the proposal is pending.
+5. Check the final preview when it appears. Review the changed expression,
+   retained calls, affected uses, future work, permissions and known costs.
+   The final preview expires after 60 seconds. Use `cancel` to keep the
+   current program. Disconnecting before confirmation releases the hold.
+6. To apply the change, enter the complete `confirm edit-…` command
+   displayed with the final preview. The writer checks the program,
+   environment and execution history again before it accepts the change.
+   On success, check the retained count and the new source and program
+   identifiers. Select the worker or lead again before sending input.
+
+If the connection drops after confirmation, rejoin and inspect the run.
+If the writer stopped, use the run ID to
+[resume the same run](runtime_execution_lifecycle.md#resume).
+The last complete change in its history determines which version runs.
+Your checkout stays unchanged. Keep a separate copy of any change you
+also want for future runs.
+
+The worker may start before you finish. Once it has started, use
+[steering](#answer-a-live-question) when offered. A completed call keeps
+its original result. For a different result start a separate run.
+Use `list` to return to the execution history.
 
 ## Inspect a readiness check
 
@@ -389,6 +459,14 @@ the command. A fresh report shows `acknowledged` on a request or steer
 when the adapter confirms delivery. The lead can win while you type.
 On a handoff, a retry or a writer restart, refresh the report and check
 the destination again. Never repeat a command when delivery is unknown.
+
+Automatic retries are off by default. Even with `--max-retries`, ORC
+will not automatically repeat a managed attempt after an acknowledged
+human answer or steer. A reply from an enclosing lead does not by itself
+block retry. If the worker fails, check its status and the
+[retry rules](../specs/providers.md#retry-inside-a-run). A retry starts
+a fresh turn. Prior answers and late reviews stay with the original
+attempt.
 
 For a suggestion to the current call, copy the key from an eligible
 `run.live.turns` entry. For a separate conversation after the lead's

@@ -43,6 +43,16 @@ class ExpansionFrame:
     # module, it names this expansion in the program. Read by `typecheck_proofs.binder_origin` only.
     module: str | None = field(default=None, compare=False, repr=False,
                                metadata={"json_omit_always": True, "semantic_identity_omit": True})
+    edit_calls: tuple[SourceSpan, ...] = field(
+        default=(), compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
+    edit_names: tuple[tuple[SourceSpan, int], ...] = field(
+        default=(), compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
+    edit_argument: bool = field(default=False, compare=False, hash=False, repr=False,
+                                metadata={"json_omit_always": True, "semantic_identity_omit": True})
 
 
 @dataclass(frozen=True)
@@ -52,6 +62,14 @@ class HelperExpansionFrame:
     function_name: str
     call_span: SourceSpan
     definition_span: SourceSpan
+    edit_calls: tuple[SourceSpan, ...] = field(
+        default=(), compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
+    edit_origin: tuple[SourceSpan, tuple[str, ...], str] | None = field(
+        default=None, compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 @dataclass(frozen=True)
@@ -61,6 +79,14 @@ class ProcedureExpansionFrame:
     procedure_name: str
     call_span: SourceSpan
     definition_span: SourceSpan
+    edit_calls: tuple[SourceSpan, ...] = field(
+        default=(), compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
+    edit_origin: tuple[SourceSpan, tuple[str, ...], str] | None = field(
+        default=None, compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 ExpansionStack = tuple[object, ...]

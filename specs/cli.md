@@ -242,6 +242,10 @@ this locking rule does not retain workflow supervision or watchdog execution.
   - `orchestrate run <workflow.orc> [--context k=v ...] [--context-file path] [--input name=value ...] [--input-file path] [--clean-processed] [--archive-processed <dst>]`
     - `--dry-run` builds and binds an admitted evaluated entry without executing
       effects; retired targets refuse before publication.
+    - `--editable` pins the checked Lisp source graph for this run, independently
+      of `--join`. The run retains entry, imported module, standard library
+      and typed producer sources. An unpinnable source refuses before dispatch.
+      A dry run publishes no source revision.
     - `--join` starts the executor in a separate session and attaches a
       [navigator](#launching-and-joining-a-run).
   - `orchestrate resume <run_id>`
@@ -509,7 +513,7 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--chat | --no-chat | --join] [--snapshots DIR]
+  [--max-cost-usd USD] [--chat | --no-chat | --join] [--editable] [--snapshots DIR]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD] [--snapshots DIR]
   [--chat | --no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
@@ -700,10 +704,14 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   resolved again, and the `[effect_rerun]` line; no terminal row is written
   between the attempts, and one attempt stays one dispatch. The wait before
   retry `k` is `min(MS × 2^(k−1), max(MS, 600000))` milliseconds, with no
-  randomness. Each attempt gets the call's whole `:timeout-sec`, so the
-  timeout bounds an attempt, not the step. During a wait the invocation
-  holds the run's writer lock and the workspace lock and runs no call. The
-  budget counts the retries this invocation started for an effect: a
+  randomness. Each attempt gets the call's whole `:timeout-sec`.
+  During a wait the invocation retains
+  the writer and workspace locks. The waiting branch makes no call.
+  Other branches and an already dispatched review may continue. A retry
+  has a new destination. A review of the previous attempt cannot send
+  input to its replacement. See [managed turns](providers.md#managed-restricted-turns-target-240)
+  for the proof required to classify a failed worker.
+  The budget counts the retries this invocation started for an effect. A
   `resume` begins with the whole budget whatever the journal holds, and a run
   stopped under one value can be resumed under another. When the budget is
   used up, or the failure is not one that is retried, the run stops as it
@@ -763,13 +771,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `interrupted`, `<when>` the time of its last journal row as
   `YYYY-MM-DD HH:MM:SS UTC`, `<n> committed steps` (`1 committed step`) its
   active commits and `<time> of step time` the sum of their recorded
-  durations. The second line is `the program is unchanged; to continue that
-  run instead of starting over:` when the new run's program digest equals
-  the program in force of that run (the last `rebased` record's, else the
-  header's), and otherwise `the program was edited since; resume prints a
-  plan of the steps it keeps and cancels:` (the `resume_program_changed`
-  refusal and its plan, below); the third is the `resume` command, as on
-  the `resume` line. The runs are read with the readers of `report` and the
+  durations. For an earlier editable run, the second line explains that
+  `resume` continues its saved program in force and may start work
+  immediately. The program in force is the last `rebased` record's program
+  or the header's program. For an earlier ordinary run, the second line is
+  `the program is unchanged; to continue that run instead of starting
+  over:` when the new run's program digest equals the program in force.
+  Otherwise it is `the program was edited since; resume prints a plan of
+  the steps it keeps and cancels:` (the `resume_program_changed` refusal
+  and its plan, below). The third line is the `resume` command, as on the
+  `resume` line. The runs are read with the readers of `report` and the
   dashboard (the header, then the view of a run of the same workflow); a run
   that cannot be read is skipped. The notice is a view: it is not a prompt
   or a refusal, the new run proceeds, and it changes no exit code, digest or
@@ -1228,6 +1239,8 @@ authority, memo, attempts or views, in this order:
    id and the spelling of any present `resume_request`, `run_ref_root` and
    `result_root` (`memo_inconsistent`). A retired profile refuses with
    `workflow_execution_profile_retired`; any other pair is `memo_inconsistent`.
+   A header with `source_revision` refuses both forms of `--accept-changes`
+   with `resume_editable_acceptance` before planning.
 3. `resume_request` is present (`resume_request_missing`); a historical
    header without it stays readable and invalidatable.
 4. Not `--force-restart` (`evaluated_execution_unavailable`).
@@ -1245,8 +1258,23 @@ authority, memo, attempts or views, in this order:
 7. A fresh in-memory build from the recipe (source, ordered roots, entry and
    manifests resolved under the effective workspace; no build cache read or
    published): compile errors refuse. The run's current program is the header's, or the one named by the journal's last `rebased` record, the only records read here. `resume_program_changed` when the fresh digest differs and no plan token is given; the plan is then computed read-only and printed with the refusal, or the reason no plan can be shown. With `--accept-changes=TOKEN` the fresh program is the candidate of step 10; `resume_program_changed` when its entry, target, representation or bare interpreters do not fit the run; otherwise the plan is computed and its token compared at step 10.
-   Formatting and provenance-only changes build the same digest;
-   `workflow_checksum` is not compared.
+   For an editable run, verify the source chain starting at the header and
+   following every complete `rebased` record. Rebuild the current bundle
+   from its exact bytes and recorded import choices. The source locators are
+   logical, so removing or replacing the checkout files does not redirect
+   the build or its prompt asset bases. The absolute workspace and build
+   recipe must match the launch. Reopen the manifests and check their
+   digests. Missing or corrupt source authority or a successful rebuild
+   with different configuration refuses with `memo_inconsistent`. If a
+   manifest is missing or invalid, retain any frontend diagnostic and
+   its location. An I/O or decoding failure keeps `resume_preflight_failed`.
+   Offer restoration when the recorded reads show a change or a file
+   that can no longer be opened. Draw no conclusions about files the
+   build did not try to read. A different
+   checked program refuses with `resume_pinned_program_changed` before
+   offline planning.
+   For ordinary runs, formatting and provenance-only changes build the
+   same digest and `workflow_checksum` is informational.
 8. Fresh inputs: the recipe's `input_file` is read anew, `input_overrides`
    applied and the result bound against the fresh program; binding errors
    refuse; `resume_inputs_changed` when the digest differs.
@@ -1329,11 +1357,13 @@ calls may start another attempt after preflight. A [managed turn](state.md#live-
 first requires reconciliation of the original attempt, including any
 outstanding delivery. A call whose task turn runs in its CLI's terminal
 ([providers](providers.md#interactive-task-turns-run---chat)) is ended the same
-way: its client is hung up and its tmux server ended. A third signal kills every
-running provider call's and command's process group, and an interactive call's
-tmux server, and exits immediately with the first signal's status, without
-other cleanup or `resume` line; a run-reference child still running may then be
-left behind. A run killed by SIGKILL leaves an interactive call's client and
+way. Its client is hung up and its tmux server ended. A third signal sends
+SIGKILL to registered groups and interactive servers, then exits immediately
+with the first signal's status, without other cleanup or a `resume` line.
+A run-reference child may survive. For a [phased call under the live writer](providers.md#evaluated-phased-provider-delivery-target-239),
+emergency delivery requires a pinned, verified target and kernel support.
+Recovery checks for surviving resources before the next attempt.
+A run killed by SIGKILL leaves an interactive call's client and
 its server running: `resume` and `invalidate` then refuse
 `resume_attempt_process_alive` with its commands (below). A signal during the
 wait before a retry (Retry, above) ends the run in the same way, in a serial
@@ -1364,8 +1394,31 @@ code is unchanged. A code without a row below gets one line pointing to this
 table, except after a failed step's block, which already names the step and
 the `resume` command.
 
+The table describes ordinary launches except where an editable run is
+named. A recorded `source_revision` pins the program. Never offer either
+spelling of `--accept-changes` on that history.
+
+- For an unproved script change, restore the external files before
+  `resume` or start a fresh run from the checkout. Check unfinished
+  attempts that shared the files. Restoring them cannot authorize an
+  unfinished `must_not_repeat` attempt. In that case, offer a fresh
+  run and warn the operator to check for prior effects.
+- For a committed step, offer `invalidate` only when the suffix can be
+  invalidated and the retry is permitted. Targeting a protected commit
+  explicitly authorizes that step's repeat. It grants no such authority
+  over a later protected commit. A committed coordinator in the suffix
+  also blocks invalidation.
+- A timeout written into pinned source requires a fresh run with a
+  corrected value. Earlier steps may have supplied the value or simply
+  run before it. Check each candidate separately and offer only the
+  permitted invalidations. A blocked candidate can precede a valid one.
+  With more than three candidates, show the first permitted step in
+  journal order and explain that the source may be later.
+
 | Code | Recovery lines name | Commands printed |
 | --- | --- | --- |
+| `resume_pinned_program_changed` | the editable run's pinned build differs from the program in force | fresh `run` from the checkout, repeating every step |
+| `memo_inconsistent`, `resume_preflight_failed` or a frontend diagnostic for a changed or unreadable configuration on an editable run | affected launch configuration | `resume` after restoring the configuration, or a fresh `run` from the checkout |
 | `resume_program_changed` | each effect site added, removed or changed between the recorded and the current program, by identity (provenance ignored), or that only code between effects changed; then the plan (kept, cancelled with recorded cost, marked `≥`, `≤` or `~` as `report` marks it, the commit at the cut and what differed, asked again, unfinished steps retried, what runs first) and the command that accepts it, all before the restore line, or the reason no plan can be accepted | `resume --accept-changes=TOKEN` when a plan can be accepted; `resume` after restoring the source (not offered when the installed orchestrator differs from the one the run's run references recorded); or a fresh `run`, in which every step runs again |
 | any failure of `resume --accept-changes=TOKEN` after the program artifact is stored (window W4) or after its record is durable | that the accepted change may be, or is, in force and that nothing was dispatched | `report --run-id RUN_ID`, which lists the run's programs; `resume`, which continues under the program in force |
 | `resume_inputs_changed` | the inputs whose bound value differs | `resume` after restoring them; or a fresh `run` with the new values |
@@ -1398,6 +1451,8 @@ the `resume` command.
 | `reserved_run_root_changed` | any writer whose locked run root no longer matches its path: publication, execution, `resume` preflight, `invalidate` | publication and execution 1; `resume` preflight and `invalidate` 2 | Nothing written into the substitute root |
 | `memo_inconsistent` | `resume` preflight (including stored authority without command transport); `invalidate`; readers; during execution when evidence is unsettled at a start or at `halt` | 2 (`report`: 1; during execution 1 without a terminal) | None; readers report no outputs |
 | `resume_request_missing` | `resume` | 2 | None |
+| `resume_editable_acceptance` | either form of `resume --accept-changes` on editable history | 2 | None |
+| `resume_pinned_program_changed` | `resume` when the verified source bundle rebuilds to a different checked digest | 2 | None |
 | `workflow_execution_target_retired` | `compile`, `run`, `run --dry-run` on an entry through 2.39 (for 2.35–2.39 the message names the guide's migration section and the release tagged `v0.2.1`); old path child before child publication; flat/staged child execution (`flat_execution_retired` / `staged_execution_retired`) | 2 at public admission; reached run-reference failure follows the evaluated parent's failure contract | No build/run/child publication at admission; a reached evaluated parent retains its own attempt evidence |
 | `run_target_retired` | `resume` (with or without `--accept-changes`), `invalidate`, `input answer`/`cancel` and REPL attach on a run whose stored program's `target` is 2.35–2.39; the message names the release tagged `v0.2.1` and says that `report` still reads the run | 2 (REPL: the session continues; startup exits 2) | None; before any lock, compile or write |
 | `workflow_execution_profile_retired` | `resume` including restart/repair, `invalidate` of a retired profile; historical-profile `input answer`/`cancel`; `report` of a run with no evaluated authority (the dashboard shows the same line as a `retired` row and 404s the routes below its page) | 2 | None; before locks or writes |
@@ -2408,9 +2463,12 @@ loss detach with exit 0. The executor determines the run outcome independently.
 Use `list` to see activation paths, attempts, leads and checked source sites.
 `select N` or `select KEY` opens a node. Local numbers stay with their
 original keys. The navigator refreshes while idle. `refresh` rereads the
-selection. Sibling progress leaves focus intact. A failed or superseded
-attempt stays inspectable. `activity` reads the last 8,192 bytes of the
-selected live attempt's readable activity when available. `exchange` opens
+selection. Sibling progress leaves focus intact. When a program switch or
+lead closure removes the focused key, the navigator returns to the index
+and keeps polling an attached proposal. Select again before sending
+input. A failed or superseded attempt stays inspectable. `activity` reads
+the last 8,192 bytes of the selected live attempt's readable activity when
+available. `exchange` opens
 the selected attempt's recorded exchange, with its evidence status and
 omissions. Treat activity and exchanges as sensitive. Native terminal
 viewing and direct input are unavailable.
@@ -2449,3 +2507,48 @@ writer generation. Writer loss or `--no-chat` disables live workflow input.
 After an indeterminate submission, inspect delivery evidence before acting.
 The navigator never retries a submission. Durable host input and approvals
 keep their own authority.
+
+### Holding an editable run for preview
+
+On an active `--editable` run with owner input enabled, enter `expressions`,
+select an authored expression, and enter `edit` to prepare a private draft
+with the configured editor. A private draft allows dispatch to continue.
+For a source-only change, `export` displays the separate diff.
+
+Enter `propose` to request a dispatch hold. One attached owner client can
+hold a proposal. Already-admitted work, including group siblings, retries,
+questions and monitors, continues until the next enclosing admission.
+Use `list` and the usual `answer` command to settle a required question during
+the drain. The writer pauses new lead conversations while the proposal is
+pending. `cancel`, detaching, loss of the owner connection, or expiry
+releases the hold.
+
+At the held boundary the writer rebuilds the checked replacement and proves
+reuse of the retained prefix. The final preview shows the replacement,
+bindings and uses, retained attempts and costs, checked permissions, and
+any next effect identities reachable through deterministic scope transitions.
+If a branch's next effect is undetermined, the preview shows a pending
+transition alongside any known dispatches. If the run can finish without
+another effect, the preview shows no further dispatch. Enter `confirm TOKEN`
+with the token shown in that preview within 60 seconds. The writer
+acknowledges the request and recomputes the proof.
+Use `refresh` to read its disposition or `cancel` while it is checking.
+A conflicting or stale proposal releases the hold with a diagnostic.
+
+Successful confirmation publishes an immutable source bundle and checked
+program, then appends one synchronized `rebased` record and publishes the
+derived view. `Edit applied` shows the source and program digests and the
+number of retained commits. The checkout stays as written. The writer
+replays the checked prefix from the root before dispatching future work.
+An idle lead retains its native session and predecessor. Refresh and select
+again to converse after a switch. Earlier turns remain inspectable.
+
+If the connection drops after publication, use `report` to see the program
+in force. An uncertain journal sync or a failure after the switch stops the
+writer with the existing change-in-force diagnostic before the next
+dispatch. `resume` uses the last complete switch and verifies its artifacts.
+
+These controls use the run writer's bounded owner socket. The trusted host
+operator and unrestricted host commands have the same OS-user access
+boundary. Restricted managed roles cannot connect. Owner rights are scoped
+to the active writer and the invocation's input policy.

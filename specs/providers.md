@@ -1044,8 +1044,10 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     itself runs is ended by the executor's cleanup as the interrupt passes
     through it. A second signal raises nothing: it hard-kills the remaining
     invocations of other threads at once and lets that cleanup finish; a
-    third SIGKILLs every running invocation's group, the main thread's own
-    included, and exits the process at once (see [CLI](cli.md#diagnostics)). A
+    third sends SIGKILL to registered groups, the main thread's own
+    included, and exits the process at once (see [CLI](cli.md#diagnostics)).
+    [Phased calls under the live writer](#evaluated-phased-provider-delivery-target-239)
+    have separate cancellation and identity checks below. A
     signal the process ignores (for example under `nohup`) stays ignored. A
     caller in the same process, an in-process `main()` included, gets its
     previous handlers back when the run returns; only the command line's own
@@ -1182,6 +1184,16 @@ Composed delivery retains its optional timeout contract.
   with exact prior-attempt resource/candidate ownership checked before a fresh
   attempt. No old state allocator, checkpoint, quarantine, phase-cursor
   replay or provider transcript becomes execution authority.
+- When the live writer services controls during a phased call, the first
+  two signals request cancellation. The worker checks for a stop before
+  launch, during submission and while waiting for natural shutdown. After
+  a successful start the worker registers the client group and the private
+  tmux server separately. A third signal attempts SIGKILL only through a
+  pinned process descriptor after rechecking the recorded start time and,
+  for the group, its leader. A missing or changed identity, an unregistered
+  target or an unsupported operation can leave that target alive. Never
+  fall back to a numeric PID or group ID on this path. The writer exits
+  immediately and recovery must still prove cleanup.
 - Failed/interrupted cleanup must settle every resource-creating tmux client,
   revoke delayed provider launch, prove the owned group empty and prove the
   exact bound private server absent before candidate cleanup or redispatch.
@@ -1949,7 +1961,11 @@ an attempt's files.
 | Transient | `provider_exit_nonzero` (any exit status, a stream that ends in an error marker, a transport failure) or `provider_timeout`, on an effect of class `provider` | Retried |
 | Contract | `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection`, `provider_slash_result_invalid` | Never. A two-turn call corrects a wrong answer once inside its attempt. A phased call can correct up to `:materialization-attempts` times. |
 | Permanent | `provider_slash_unsupported` (also after launch), every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
-| Usage limit | Not told apart: it arrives as `provider_exit_nonzero`, or as `provider_result_missing` when the CLI exits 0 | The transient policy, with no longer wait; then the run stops as without retry |
+| Usage limit | An ordinary CLI can report `provider_exit_nonzero` or exit successfully without a required result. A managed Codex usage-limit event leaves the turn pending. | Apply the policy for the observed outcome. No automatic retry of a pending turn. |
+
+A [managed direct Codex failure](#managed-restricted-turns-target-240) reaches
+this table only after confirmation. Transport loss, timeout or an ambiguous
+interaction leaves the native turn unresolved and cannot schedule a new one.
 
 A code the table does not name is never retried. A transient failure is still not retried when:
 
@@ -1958,7 +1974,9 @@ A code the table does not name is never retried. A transient failure is still no
 - its `exit_info.error.type` is `provider_process_cleanup_failed`: the runtime could not show that
   the call's processes ended;
 - a person took part in the attempt: its directory holds `interactive.json` (the task turn ran in
-  the CLI's terminal) or its `messages/` holds a message, or cannot be opened or listed. Other calls
+  the CLI's terminal), its `messages/` holds a message or cannot be opened or listed, or a managed
+  turn acknowledged a human answer or steer. A lead's answer or a monitor delivery alone does
+  not count as human participation. Other calls
   of the same run are retried as usual. A known limit: under `--chat` a call whose client did not
   take the task and that then failed headless keeps its `interactive.json`, so it is not retried;
 - a process of the attempt may be alive: before the `failed` row is written, a live same-user
@@ -2508,3 +2526,28 @@ cleanup notice or successful turn alone gives no delivery proof. Recovery
 of a managed Agent checks retained native evidence against the original
 action and its reservation. An unproved action leaves the attempt
 pending. The profile does not grant a lead scope or owner control.
+
+A fresh managed direct Codex worker can settle with `provider_exit_nonzero`
+after a confirmed server overload. The bridge binds the turn-start response
+to the launched thread. The start notification, keyed user item, single
+`error` with `willRetry: false` and `codexErrorInfo: "serverOverloaded"`, and
+matching failed completion identify that same turn. The failed completion
+carries no loaded items (`items: []`, `itemsView: "notLoaded"`). The start
+response and notification carry empty items and a recognized view if supplied.
+Both starts and the failed completion have no caller-supplied turn ID. If a
+root ID is present it must equal the native turn ID. An observed user item start
+must match the authorized prompt or steer and its completed item by key, item
+ID and text. The server must close stdout without further events and exit
+successfully. The writer verifies the private receipt and distinct bridge
+exit, joined I/O and process cleanup, and acknowledged question replies.
+If the native turn closes before a queued question can open, the writer
+keeps the attempt pending even when no request made it to the journal.
+The receipt retains only binding identifiers and the allowlisted code. Observed
+usage remains partial.
+
+Ordinary [retry rules](#retry-inside-a-run) still govern a settled failure, including the
+retry budget, spend cap, process visibility and acknowledged operator input.
+An ambiguous transport, unanswered question or uncertain delivery remains
+pending. Agent, checker and responder turns do not use this overload path.
+Recovery cannot settle a direct failure from captured output. Closed stand-ins
+have exercised this path. Installed Codex overload behavior is unverified.

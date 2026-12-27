@@ -50,6 +50,17 @@ checks the caller's authority and the exact open turn before forwarding
 input on supported adapters. See the [capability matrix](capability_status_matrix.md)
 for the available controls.
 
+The [deadline service](design/live_workflow_timing.md) lets an expression
+wait for evidence without holding a provider slot. A periodic review
+uses the named branch's lifetime and addresses a specific attempt.
+On an editable run the compiler records [which calls use a source
+expression](design/live_workflow_editing.md#from-a-source-token-to-its-uses).
+The writer lets admitted work finish before checking whether the whole
+committed history can be reused. On confirmation, it publishes the
+source and checked program and records the switch in the run journal.
+[Recovery](runtime_execution_lifecycle.md#resume) follows that history.
+The workspace copy stays unchanged.
+
 ## What Is A View?
 
 Reports, markdown summaries, stdout, prompt audits, pointer files, and

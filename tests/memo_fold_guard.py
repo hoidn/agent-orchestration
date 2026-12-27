@@ -5,8 +5,8 @@ row dicts, so a consumer that edits a row in place would corrupt every later rea
 memo. The guard records each fold that becomes the cache and is not continued afterwards
 (the tip of each memo's lineage; earlier folds share the tip's rows) and, at test
 teardown, requires each tip to equal a fresh reduction of its own bytes. One fresh
-reduction per memo lineage per test, never one per reduction. A tip is re-reduced with all of
-its site tables: one per program of the run (memo_reducer_lineage), the current one last.
+reduction per memo lineage per test, never one per reduction. A tip is re-reduced with its
+checked authority and all of its site tables in program order.
 
 ``StartViewGuard``: for a ``started`` row published with ``start_reached`` (no replay),
 recompute the view with the replay and require the bytes just published.
@@ -44,7 +44,8 @@ class FoldGuard:
         if last is not None:
             self.tips[id(last[0])] = last
         for reducer, raw in self.tips.values():
-            fresh = self.memo_reducer._Reducer(reducer.tables[-1], reducer.tables[:-1]).reduce(raw)
+            fresh = self.memo_reducer._Reducer(reducer.tables[-1], reducer.tables[:-1], run=reducer.live.run,
+                                               authority=reducer.authority).reduce(raw)
             for cached, entry in zip(reducer.entries, fresh.entries):
                 assert cached == entry, (
                     f"{nodeid} left the memo fold inconsistent: the cached row at byte {entry.offset} is "
@@ -67,7 +68,7 @@ def install_start_view_guard(monkeypatch) -> None:
             return
         files = authority.run_files
         snapshot = reduce_memo(files.read(views.MEMO_FILENAME)[:entry.end], site_classes(authority.program),
-                               earlier_tables(authority))
+                               earlier_tables(authority), run=authority.run_root.name, authority=authority)
         value, next_effect, halted = views._replay(authority, snapshot)
         terminal = views._checked_terminal(snapshot, value, halted)
         view = views._view(authority, snapshot, terminal, next_effect, halted, True)

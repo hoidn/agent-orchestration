@@ -28,6 +28,9 @@ event("task", frame=frame, digest=hashlib.sha256(prompt.encode()).hexdigest())
 turns = 0
 for line in sys.stdin:
     if line.strip() == "/exit":
+        if os.environ.get("ORC_FAKE_HOLD_AFTER_CLOSE"):
+            event("close_wait")
+            signal.pause()
         event("natural_exit", returncode=0)
         raise SystemExit(0)
     try:

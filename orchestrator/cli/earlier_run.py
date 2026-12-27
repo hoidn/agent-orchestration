@@ -38,8 +38,12 @@ def earlier_run_lines(runs_root: Path, *, run_id: str, workflow_file: str, entry
     steps = f"{len(committed)} committed step" + ("" if len(committed) == 1 else "s")
     spent = duration_text(sum(row["duration_ms"] for row in committed) / 1000)
     in_force = view["programs"][-1]["digest"] if "programs" in view else header["program_digest"]
-    reason = ("the program is unchanged; to continue that run instead of starting over:" if in_force == program_digest
-              else "the program was edited since; resume prints a plan of the steps it keeps and cancels:")
+    if "source_revision" in header:
+        reason = "resume continues the saved program in force and may start work immediately."
+    elif in_force == program_digest:
+        reason = "the program is unchanged; to continue that run instead of starting over:"
+    else:
+        reason = "the program was edited since; resume prints a plan of the steps it keeps and cancels:"
     command = f"{in_workspace(workspace)}{launcher} resume {header['run_id']}{state_dir_flag(state_dir)}"
     return [f"stopped {header['run_id']}  {how}  {when}  {steps}  {spent} of step time",
             f"        {reason}", f"        {command}"]

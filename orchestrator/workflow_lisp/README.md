@@ -10,16 +10,9 @@ checked closed program (`closed/`, checked by
 targets through 2.34) was retired on 2026-10-13 and executable entries
 through 2.34 are refused. `LoweringRoute` (`wcc/route.py`) still records the
 legacy schema-1 and WCC schema-2 compile routes for typed analysis and
-persisted-run metadata; neither selects an executable backend. Evaluated
-targets are 2.35–2.40. The 2.37 parallel-map and 2.38 agent-session/command-only
-confined-run-reference extensions retain their bounded qualification; public
-confined providers remain closed. Target 2.39 adds inference-default procedure
-authoring and bounded phased delivery; paid-provider qualification for phased
-delivery remains unselected. At 2.36, source-graph selection supplies one W3
-`std/improve` API and existing generated local procedures. The [Phase 4c plan](../../docs/plans/2026-10-07-evaluated-execution-phase-4c-w3-plan.md)
-records qualification and delivery evidence.
-
-
+persisted-run metadata. Source compilation, imports and editor analysis
+use only target 2.40. See [versions and compatibility](../../README.md#versions-and-compatibility)
+for inspecting and continuing earlier runs.
 
 The former broad project/design reading list is historical routing context; use the current owners below. See the [preserved record](../../docs/reports/documentation-history/orchestrator-workflow_lisp-README-history.md#historical-operational-record-3).
 
@@ -27,14 +20,18 @@ Start with the [frontend baseline](../../docs/design/workflow_lisp_frontend_spec
 [evaluated contract](../../docs/design/workflow_lisp_evaluated_execution.md) and
 [retained middle-end](../../docs/design/workflow_lisp_core_calculus_middle_end.md).
 The [capability matrix](../../docs/capability_status_matrix.md) distinguishes
-implementation from qualification; the [design index](../../docs/design/README.md)
-routes focused current versus proposed/historical contracts.
+implementation from qualification for parallel mapping, agent sessions,
+phased delivery and command-only confined run references. The
+[design index](../../docs/design/README.md) distinguishes current designs
+from proposals and historical records. The
+[Phase 4c plan](../../docs/plans/2026-10-07-evaluated-execution-phase-4c-w3-plan.md)
+records qualification of the W3 `std/improve` workflow.
 
-The [typed Python source generator](../py/) is upstream of this package: it
-emits ordinary `.orc` at registered targets 2.35–2.40, defaulting to 2.39, then
-uses the same compiler and runtime. See the [Python guide](../../docs/python_workflow_drafting_guide.md)
+The [typed Python source generator](../py/) emits ordinary `.orc` at the
+same target and uses the same compiler and runtime. See the
+[Python guide](../../docs/python_workflow_drafting_guide.md)
 and [generation contract](../../docs/design/python_workflow_frontend.md) for its
-serial subset and trusted import/trace boundary.
+supported forms and trusted import and tracing boundary.
 
 ## Pipeline
 
@@ -92,14 +89,22 @@ not select compiler/runtime behavior or certify evaluated LSP support.
 
 ## Runtime Boundary
 
-The compiler (this package) and the runtime meet at the checked closed program.
-What runs a program never imports `orchestrator.workflow_lisp`, also not through a
-deferred import: loading, checking and evaluating an artifact, running its commands
-and providers, reading its views, and settling and reconciling run-reference
-children (`tests/test_workflow_closed_program_isolation.py` blocks the import and
-runs each of these). The CLI's `compile`, `run` and `resume` prepare through the
-compiler (resume rebuilds and compares before it executes), and so does the
-run-reference child compile entry, at its own process boundary.
+The compiler and runtime meet at the checked closed program. Loading,
+checking and executing that artifact, reading its recorded view and
+settling or reconciling a run-reference child work without importing the
+frontend. The [isolation tests](../../tests/test_workflow_closed_program_isolation.py)
+block the import while exercising those paths. The CLI prepares source
+for `compile`, `run` and `resume`. A run-reference child compiles at its own
+process boundary.
+
+[Editing a running program](../../docs/design/live_workflow_editing.md)
+adds a compiler entry point. The reader supplies original byte ranges.
+[`source_sites.py`](source_sites.py) maps an authored expression to its
+checked uses across expanded forms and procedure specializations.
+Selection can use the saved index. Confirmation rebuilds the pinned
+source graph and checks the executed prefix before the writer can
+change the program. The evaluator re-enters at the root and reuses
+verified commits.
 
 | Responsibility | Owner |
 | --- | --- |

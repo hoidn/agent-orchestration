@@ -57,6 +57,17 @@ from .agent_views import AgentViews
 logger = logging.getLogger(__name__)
 
 
+class RevisionChanged(BaseException):
+    """Discard the old evaluation stack after a durable or uncertain switch."""
+
+    def __init__(self, authority=None, *, error=None, prefix_digest=None, decisions=None, operator_nonces=None):
+        self.authority = authority
+        self.error = error
+        self.prefix_digest = prefix_digest
+        self.decisions = decisions
+        self.operator_nonces = operator_nonces
+
+
 def observation_backend():
     """`None` selects the tmux backend inside the manager; test drivers replace this attribute in-process."""
     return None
@@ -90,7 +101,8 @@ class _SerialEffects:
         self.views = AgentViews(None)
         self.warnings = HostProviderWarnings()
 
-    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, releases=frozenset()):
+    def __call__(self, node, operands, identity, owner, reader, *, launch_workspace=None, releases=frozenset(),
+                 edit_coordinator=None):
         effect = node['class']
         if effect not in {"command", "provider", "provider_phased", "run_ref", "agent", "agent_turn", "request_input"}:
             raise RuntimeError("unsupported evaluated effect class")
@@ -104,7 +116,7 @@ class _SerialEffects:
         request = {"expire_host_input": self.expire_host_input} if effect == "request_input" else {}
         return _execute_effect(self.authority, node, operands, identity, owner=owner, reader=reader,
             provider_executor=self.executor, launch_workspace=launch_workspace, views=self.views, releases=releases,
-            **self.context, **request)
+            edit_coordinator=edit_coordinator, **self.context, **request)
 
     def _needs_provider(self, effect, identity):
         return effect in {"provider", "agent_turn"} or (
@@ -146,47 +158,27 @@ def execute_pure_run(
     if authority.confined and confined is None and site_classes(authority.program):
         return _reported_refusal(ConfinedDispatchRefusal(EFFECT_UNSUPPORTED), on_error)
     workspace = Path(workspace).resolve(strict=True)
-    checked_site_classes = site_classes(authority.program)
     run_files = authority.run_files or WorkspaceFiles(authority.run_root)
     owns_run_files = authority.run_files is None
     authority = replace(authority, run_files=run_files)
     workspace_files = WorkspaceFiles(workspace)
-    serial = _SerialEffects(authority, dict(workspace=workspace, run_files=run_files, workspace_files=workspace_files,
-        site_classes=checked_site_classes, stream_output=stream_output, chat=chat, interactive=interactive,
-        confined=confined), expire_host_input)
+    context = dict(workspace=workspace, run_files=run_files, workspace_files=workspace_files,
+                   stream_output=stream_output, chat=chat, interactive=interactive, confined=confined)
+    change = None
     try:
-        _require_retained_root(run_files)
-        before = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files, authority=authority)
-        if before.terminal is not None and before.terminal.data["outcome"] == "completed":
-            return _checked_completed_run(authority, before)
-        if not expire_host_input:
-            _require_fresh_invocation(before)
-
-        handler = _execution_handler(serial, authority, inputs, run_id, workspace, provider_io,
-            checked_site_classes, run_files, workspace_files, stream_output, serial.warnings,
-            confined, chat, interactive, public_live, provider_slots)
-        try:
-            value = evaluate_closed_program(
-                authority.program,
-                inputs,
-                effect_handler=handler,
-                provider_io=provider_io,
-                run_id=run_id,
-                print_sink=sys.stdout,
-            ).json_value()
-            if confined is not None:
-                confined.finish()
-        except host_input.HostInputSuspended:
-            return 0, None
-        except Exception as exc:
-            return _execution_failed(authority, checked_site_classes, exc, on_error, confined)
-        finally:
-            close = getattr(handler, 'close', None)
-            if close is not None:
-                close()
-
-        return _persist_completed_terminal(authority, checked_site_classes, value)
+        while True:
+            try:
+                return _execute_revision(authority, inputs, run_id, provider_io, context, public_live,
+                                         provider_slots, expire_host_input, on_error, change)
+            except RevisionChanged as accepted:
+                if accepted.error is not None:
+                    return _reported_refusal(accepted.error, on_error)
+                change = accepted
+                authority, inputs, provider_io = _reload_revision(authority, accepted.authority, workspace)
+                expire_host_input = True
     except Exception as exc:
+        if getattr(exc, "change_in_force", None):
+            return _reported_refusal(exc, on_error)
         code = getattr(exc, "code", "evaluated_execution_failed")
         message = str(exc) or code
         logger.error("[%s] %s", code, message)
@@ -194,10 +186,93 @@ def execute_pure_run(
             on_error(exc)
         return 1, None
     finally:
-        serial.views.close()
         workspace_files.close()
         if owns_run_files:
             run_files.close()
+
+
+def _reload_revision(previous, accepted, workspace):
+    from orchestrator.cli.commands.evaluated import prepare_evaluated_resume
+    from .rebase import _in_force
+
+    try:
+        current, inputs, provider_io = prepare_evaluated_resume(previous.run_root, workspace=workspace,
+                                                               run_files=previous.run_files)
+        if current != accepted or current.source_bundle != accepted.source_bundle:
+            raise MemoError("memo_inconsistent", "re-entry authority differs from the accepted revision")
+        authority = replace(previous, program=current.program, earlier=current.earlier,
+                            source_bundle=current.source_bundle, source_lineage=current.source_lineage)
+        return authority, inputs, provider_io
+    except Exception as exc:
+        raise _in_force(exc, "is") from exc
+
+
+def _execute_revision(authority, inputs, run_id, provider_io, context, public_live, provider_slots,
+                      expire_host_input, on_error, change):
+    sites = site_classes(authority.program)
+    serial = _SerialEffects(authority, dict(context, site_classes=sites), expire_host_input)
+    try:
+        try:
+            _require_retained_root(authority.run_files)
+            before = read_memo(authority.memo_path, sites, run_files=authority.run_files, authority=authority)
+            if change is not None:
+                _check_reentry(authority, inputs, run_id, provider_io, context["workspace"], sites, before, change)
+            if before.terminal is not None and before.terminal.data["outcome"] == "completed":
+                return _checked_completed_run(authority, before)
+            if not expire_host_input:
+                _require_fresh_invocation(before)
+            handler = _execution_handler(serial, authority, inputs, run_id, context["workspace"], provider_io, sites,
+                authority.run_files, context["workspace_files"], context["stream_output"], serial.warnings,
+                context["confined"], context["chat"], context["interactive"], public_live, provider_slots,
+                snapshot=before, change=change)
+        except Exception as exc:
+            if change is not None:
+                from .rebase import _in_force
+                raise _in_force(exc, "is") from exc
+            raise
+        try:
+            return _evaluate_revision(authority, inputs, run_id, provider_io, sites, handler, context["confined"], on_error)
+        finally:
+            close = getattr(handler, "close", None)
+            if close is not None:
+                # Close errors during a switch must never allow the old evaluator to continue.
+                switching = isinstance(sys.exc_info()[1], RevisionChanged)
+                try:
+                    close()
+                except Exception as exc:
+                    if switching:
+                        from .rebase import _in_force
+                        raise _in_force(exc, "may") from exc
+                    raise
+    finally:
+        serial.views.close()
+
+
+def _check_reentry(authority, inputs, run_id, provider_io, workspace, sites, snapshot, change):
+    from hashlib import sha256
+    from .resume_prefix import checked_resume_prefix
+
+    offset = authority.source_lineage[-1][0]
+    if (not snapshot.entries or snapshot.entries[-1].offset != offset or snapshot.tail
+            or "sha256:" + sha256(snapshot.raw[:offset]).hexdigest() != change.prefix_digest):
+        raise MemoError("memo_inconsistent", "re-entry journal differs from the accepted prefix")
+    checked_resume_prefix(authority, inputs, run_id=run_id, workspace=workspace, provider_io=provider_io,
+                          site_classes=sites, snapshot=snapshot)
+
+
+def _evaluate_revision(authority, inputs, run_id, provider_io, sites, handler, confined, on_error):
+    try:
+        value = evaluate_closed_program(authority.program, inputs, effect_handler=handler, provider_io=provider_io,
+                                        run_id=run_id, print_sink=sys.stdout).json_value()
+        if confined is not None:
+            confined.finish()
+    except host_input.HostInputSuspended:
+        return 0, None
+    except Exception as exc:
+        if getattr(exc, "change_in_force", None):
+            raise
+        return _execution_failed(authority, sites, exc, on_error, confined)
+    return _persist_completed_terminal(authority, sites, value)
 
 
 def _require_fresh_invocation(snapshot):
@@ -238,35 +313,53 @@ def _execution_failed(authority, checked_sites, exc, on_error, confined):
     return 1, None
 
 
+def _live_adapter(authority, site_classes, workspace, *, managed, public_live, interactive):
+    if not managed:
+        return None, False
+    adapter = managed_adapter(authority)
+    if public_live:
+        from .live_profiles import IntegratedManagedAdapter
+        adapter = IntegratedManagedAdapter()
+    from .live_interaction import preflight_managed
+    return adapter, preflight_managed(authority.program, checked_classes=site_classes,
+                                      adapter=adapter, interactive=interactive, workspace=workspace)
+
+
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
-                       confined=None, chat=False, interactive=False, public_live=False, provider_slots=3):
+                       confined=None, chat=False, interactive=False, public_live=False, provider_slots=3, *,
+                       snapshot=None, change=None):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
-    if not has_parallel(authority.program) and not site_classes.authority.timing_sites:
+    parallel = has_parallel(authority.program) or bool(site_classes.authority.timing_sites)
+    editable = public_live and chat and confined is None and authority.source_bundle is not None
+    if not parallel and not editable:
         return handle
-    prefix = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
+    prefix = (_prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io,
+                                        site_classes, confined=confined) if parallel else None)
     managed = has_managed(authority.program)
-    adapter = managed_adapter(authority) if managed else None
-    if managed and public_live:
-        from .live_profiles import IntegratedManagedAdapter
-        adapter = IntegratedManagedAdapter()
-    if managed:
-        from .live_interaction import preflight_managed
-        has_transport = preflight_managed(authority.program, checked_classes=site_classes,
-                                          adapter=adapter, interactive=interactive, workspace=workspace)
+    adapter, has_transport = _live_adapter(authority, site_classes, workspace, managed=managed,
+                                         public_live=public_live, interactive=interactive)
     coordinator = ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive, provider_capacity=provider_slots),
-        frontiers=(reached.identity for reached in prefix.frontiers), host_provider_warnings=host_provider_warnings,
+        frontiers=(() if prefix is None else (reached.identity for reached in prefix.frontiers)),
+        host_provider_warnings=host_provider_warnings,
         managed=managed, adapter=adapter)
     if managed:
         from .live_recovery import recover_prefix
         recover_prefix(coordinator.live, prefix)
-        if public_live and has_transport:
-            from .live_control import Listener
-            coordinator.listener = Listener(coordinator)
+    if snapshot is not None and authority.source_lineage and snapshot.entries[-1].data["record"] == "rebased":
+        from .live_edit import replay_boundary
+        coordinator.replay_edit = replay_boundary(authority, snapshot)
+    if change is not None and managed:
+        coordinator.live.routes.operator_nonces.update(change.operator_nonces or {})
+    if editable or (public_live and has_transport):
+        from .live_control import Listener
+        coordinator.listener = Listener(coordinator, editable=editable)
+        if change is not None:
+            coordinator.listener.decisions.update(change.decisions)
     return coordinator
 
 
@@ -317,19 +410,14 @@ def execute_pure_resume(
         return refuse(exc)
     if consumed != len(commits):
         return refuse(MemoError("memo_inconsistent", "active commits remain after replay"))
+    if public_live and authority.source_bundle is not None:
+        try:
+            _restore_edit_index(authority, workspace)
+        except Exception as exc:
+            return refuse(exc)
     terminal_result = _replayed_halt_result(snapshot, value, reached_boundary, refuse)
     if terminal_result is not None:
-        if terminal_result[0] == 0:
-            from .run_ref import retry_evaluated_cleanup
-            try:
-                pending = retry_evaluated_cleanup(authority, snapshot, workspace)
-                for row in pending:
-                    logger.error('[run_ref_cleanup_pending] %s attempt=%s: %s', row['identity'], row['attempt'], row['error'])
-                if pending:
-                    return 2, terminal_result[1]
-            except Exception as exc:
-                return refuse(exc)
-        return terminal_result
+        return _after_resume(authority, workspace, terminal_result, refuse, snapshot=snapshot)
     if snapshot.tail:
         try:
             repair_torn_tail(authority.memo_path, snapshot, run_files=authority.run_files)
@@ -340,18 +428,43 @@ def execute_pure_resume(
         stream_output=stream_output, confined=confined, expire_host_input=True, on_error=on_error, chat=chat,
         interactive=interactive, public_live=public_live, provider_slots=provider_slots,
     )
-    if result[0] == 0:
-        from .run_ref import retry_evaluated_cleanup
-        try:
-            completed = read_memo(authority.memo_path, checked_site_classes, run_files=authority.run_files, authority=authority)
-            pending = retry_evaluated_cleanup(authority, completed, workspace)
-            for row in pending:
-                logger.error('[run_ref_cleanup_pending] %s attempt=%s: %s', row['identity'], row['attempt'], row['error'])
-            if pending:
-                return 2, result[1]
-        except Exception as exc:
-            return refuse(exc)
-    return result
+    return _after_resume(authority, workspace, result, refuse)
+
+
+def _after_resume(authority, workspace, result, refuse, *, snapshot=None):
+    if result[0] != 0:
+        return result
+    from .run_ref import retry_evaluated_cleanup
+    try:
+        if snapshot is None:
+            if authority.source_bundle is not None:
+                from .authority import load_run_authority
+                authority = load_run_authority(authority.run_root, run_files=authority.run_files)
+            snapshot = read_memo(authority.memo_path, site_classes(authority.program),
+                                 run_files=authority.run_files, authority=authority)
+        pending = retry_evaluated_cleanup(authority, snapshot, workspace)
+        for row in pending:
+            logger.error('[run_ref_cleanup_pending] %s attempt=%s: %s', row['identity'], row['attempt'], row['error'])
+        return (2, result[1]) if pending else result
+    except Exception as exc:
+        return refuse(exc)
+
+
+def _restore_edit_index(authority, workspace):
+    from orchestrator.cli.commands.evaluated import _resume_build_request
+    from . import live_source
+    from .live_control import _owns_lock
+    import os
+
+    files, bundle = authority.run_files, authority.source_bundle
+    if files is None or not _owns_lock(files, os.getpid()):
+        return
+    name = live_source.edit_index_name(bundle.revision, authority.program.digest)
+    if not files.exists(name):
+        built = live_source.rebuild(_resume_build_request(authority.header, workspace, files), bundle)
+        if built.program.digest != authority.program.digest:
+            raise MemoError("memo_inconsistent", "edit index rebuild differs from the current program")
+        live_source.publish_edit_index(files, bundle, built)
 
 
 def _persist_completed_terminal(
@@ -401,7 +514,7 @@ def _append_failed_terminal_if_clear(
     )
 
 
-def _execute_effect(authority, node, operands, identity, **kwargs):
+def _execute_effect(authority, node, operands, identity, *, edit_coordinator=None, **kwargs):
     """Prepare and perform the effect's attempt; after a failure that `retry.decide` admitted, wait and prepare the
     next attempt by the rule `resume` uses (design run_retry RT1). `used` is bounded by `authority.max_retries`."""
     if node['class'] == 'request_input':
@@ -412,11 +525,14 @@ def _execute_effect(authority, node, operands, identity, **kwargs):
         if isinstance(attempt, EvaluatedValue):
             return attempt
         try:
-            return _start_and_perform_effect(attempt, used)
+            return _start_and_perform_effect(attempt, used, edit_coordinator=edit_coordinator)
         except Exception as exc:
             if getattr(exc, "retry_at", None) is None:
                 raise
-            retry.wait_until(exc.retry_at)
+            if edit_coordinator is None:
+                retry.wait_until(exc.retry_at)
+            else:
+                edit_coordinator.serial_retry(exc.retry_at)
             used += 1
 
 
@@ -610,10 +726,11 @@ def _reuse_reached_commit(authority, node, identity, parts, input_digest, depend
     return result
 
 
-def _start_and_perform_effect(attempt, used=0):
+def _start_and_perform_effect(attempt, used=0, *, edit_coordinator=None):
     try:
         _require_retained_root(attempt.authority.run_files)
-        outcome = perform_external(attempt)
+        outcome = (perform_external(attempt) if edit_coordinator is None
+                   else edit_coordinator.serial_perform(perform_external, attempt))
     except Exception as exc:
         return finish_effect(attempt, error=exc, retry_at=retry.decide(attempt, exc, used))
     except BaseException:

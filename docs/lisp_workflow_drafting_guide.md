@@ -1039,13 +1039,18 @@ every effect of the three maintained programs are owned by
 
 ### Edit a workflow mid-run: what is kept
 
-After an edit, `resume RUN_ID` prints a plan and an
-`--accept-changes=plan-…` command that continues the same run under the
-edited source ([the lifecycle guide](runtime_execution_lifecycle.md#edit-the-workflow-and-continue)
-shows both). A committed step is kept while every step before it is kept
-and its identity and inputs are unchanged; from the first one that is not,
-every later commit runs again. Write the workflow so that edits keep what
-you want kept:
+If you started with `--editable`, the run uses its saved source. Open
+[the navigator](workflow_monitoring.md#edit-a-future-expression) to change
+future work while the writer is active. Editing the checkout leaves that
+run unchanged. Both forms of `resume --accept-changes` are unavailable.
+
+On an ordinary run, edit the source and try `resume RUN_ID`. If the
+change can be accepted, ORC prints a plan and the
+`--accept-changes=plan-…` command to apply it. See
+[the lifecycle guide](runtime_execution_lifecycle.md#edit-the-workflow-and-continue).
+ORC keeps the uninterrupted prefix of committed steps with matching
+identities and inputs. Later steps run again. To keep completed work
+when you edit a workflow, follow these guidelines.
 
 - **Python-built runs.** A run started from a Python workflow records the
   generated `.orc` copy, and `resume` rebuilds that copy. An edit of the
@@ -3730,13 +3735,15 @@ What to rely on:
   item from its first missing effect and dispatches no committed effect
   again; a completed resume writes nothing. A pending `must_not_repeat` command refuses with
   `lexical_restore_pending_effect_unsafe`.
-- **A script changed before resume.** A failed or killed item of a parallel
-  map whose files changed needs `resume --accept-changes`: the plain-resume
-  retry after an unchanged-script failure applies to serial steps only.
-  Without the flag `resume` refuses with `effect_input_diverged` and writes
-  nothing. A committed item whose script changed refuses the same way; use
-  the `invalidate` then `resume` that the refusal prints
-  ([resume preflight](../specs/cli.md#resume-preflight-precedence), step 10).
+- **A script changed before resume.** A failed or killed parallel item
+  with a changed script stops plain resume with `effect_input_diverged`
+  and leaves the journal intact. On an ordinary run, review the affected
+  steps before using `resume --accept-changes`. For an `--editable` run,
+  restore the script if ORC offers to resume after restoration. An
+  unfinished `must_not_repeat` attempt still blocks retry. For a committed
+  item, use `invalidate` followed by `resume` only if ORC offers that path.
+  A fresh run repeats all steps. Check for effects first. See
+  [resume preflight](../specs/cli.md#resume-preflight-precedence), step 10.
 - **Invalidate.** `invalidate` cancels the whole journal suffix from its
   anchor, across items; a committed run-reference suffix refuses.
 - **Spend cap.** Under `--max-cost-usd` each provider step needs a
@@ -3907,7 +3914,9 @@ The worker still has the original `brief`. To change its instructions
 during this attempt, select the worker and use `steer` when offered.
 The workflow can finish while you type. See
 [launch and rejoin](workflow_monitoring.md#launch-and-rejoin-a-workflow)
-for selection, detaching and reading the committed exchanges.
+for selection, detaching and reading the committed exchanges. To change
+the next call while the lead works, launch with `--editable` and
+[edit the template in `draft`](workflow_monitoring.md#edit-a-future-expression).
 
 ### 17.7 Wait for evidence before starting work
 

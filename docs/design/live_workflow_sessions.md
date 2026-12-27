@@ -42,8 +42,13 @@ Use one resolver in the evaluated runtime for the CLI, dashboard and
   target, closed scope or superseded attempt refuses with a reason and a
   refresh action. Unrelated sibling progress leaves a valid target intact.
   Selection keys convey no authority. Derive stable keys from canonical
-  node identities so independently loaded clients can match them. Refuse
-  absent or ambiguous matches without changing focus.
+  node identities so independently loaded clients can match them. An
+  invalid explicit selection leaves the current focus intact. If refresh
+  shows that a focused key disappeared after a revision switch or lead
+  closure, clear the display's authority, return to the index and keep
+  polling any attached proposal. Select again before sending input.
+  A draft keeps the binding it had when typing began and cannot retarget
+  when the key disappears.
 
 Derive parentage from checked expressions and activation paths. For live
 runs use the writer's scope, route and interaction records at the same

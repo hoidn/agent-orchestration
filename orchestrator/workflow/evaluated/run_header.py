@@ -28,7 +28,7 @@ _HEADER_FIELDS = {
 }
 
 
-_OPTIONAL_HEADER_FIELDS = {"resume_request", "run_ref_root", "result_root", "frozen_closures"}
+_OPTIONAL_HEADER_FIELDS = {"resume_request", "run_ref_root", "result_root", "frozen_closures", "source_revision"}
 
 
 class RunAuthorityError(ValueError):
@@ -165,6 +165,8 @@ def _validate_header_shape(value: object) -> dict[str, Any]:
     if "resume_request" in value:
         validate_resume_request(value["resume_request"])
         _validate_locator(value["workflow_file"])
+    if "source_revision" in value and ("resume_request" not in value or not _valid_digest(value["source_revision"])):
+        raise RunAuthorityError("invalid editable source revision")
     if "run_ref_root" in value:
         _validate_run_ref_root(value["run_ref_root"])
     if "result_root" in value:

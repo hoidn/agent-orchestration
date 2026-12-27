@@ -28,6 +28,7 @@ from .command_boundaries import (
     ViewBindingMetadata,
 )
 from .diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
+from .reader import SourceReadTrace, source_path
 from .spans import SourcePosition, SourceSpan
 from .workflows import normalize_public_prompt_extern_binding, prompt_extern_source_payload
 
@@ -109,28 +110,29 @@ class ConfigurationReadTrace:
         return record
 
 
-def _resolve_request(request: FrontendBuildRequest) -> FrontendBuildRequest:
+def _resolve_request(request: FrontendBuildRequest, trace: SourceReadTrace | None = None) -> FrontendBuildRequest:
     from .build import FrontendBuildRequest
 
     workspace_root = resolve_path_preserving_fd(
         request.workspace_root or Path.cwd()
     )
-    source_path = resolve_path_preserving_fd(request.source_path)
-    if not source_path.exists():
+    entry = source_path(request.source_path, trace)
+    pinned = trace is not None and trace.pinned is not None
+    if not pinned and not entry.exists():
         raise LispFrontendCompileError(
             (
                 _cli_request_diagnostic(
                     code="workflow_lisp_cli_input_missing",
                     message="workflow Lisp entrypoint does not exist",
-                    path=source_path,
+                    path=entry,
                 ),
             )
         )
     source_roots = tuple(
-        resolve_path_preserving_fd(root) for root in request.source_roots
+        Path(root) if pinned else resolve_path_preserving_fd(root) for root in request.source_roots
     )
     return FrontendBuildRequest(
-        source_path=source_path,
+        source_path=entry,
         source_roots=source_roots,
         entry_workflow=request.entry_workflow,
         boundary_admission_profile=request.boundary_admission_profile,

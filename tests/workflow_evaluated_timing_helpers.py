@@ -88,6 +88,18 @@ def install(root, monkeypatch, decisions):
     return boundaries
 
 
+def install_public_guard(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch, [False, True])
+    guard = CHECK.replace("((path guide))", "(guide)")
+    source_text = source(f"(when-ready {guard} false)").split("(defproc path", 1)[0]
+    source_text += f'''(defworkflow run ((guide Guide)) -> Bool
+            (let* ((reviewer {AGENT}))
+              (when-ready {guard} false))))'''
+    (tmp_path / "live.orc").write_text(source_text)
+    (tmp_path / "providers.json").write_text('{"pi":"pi"}')
+    return ("run", "live.orc", "--source-root", ".", "--input", "guide=out/public/guide", "--provider-slots", "1")
+
+
 def _publish(root, program, *, inputs, run_id=None):
     # Resume checks unfinished attempts across workspaces by run ID and effect identity.
     return _publish_lifecycle(root, program, inputs=inputs, run_id=run_id or f"timing-{uuid4().hex}")

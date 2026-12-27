@@ -161,6 +161,109 @@ def question(name):
     return {"questions": [{"id": name, "prompt": "Pick an option.", "options": ["yes", "no"], "free_text": False}]}
 
 
+@pytest.mark.parametrize("policy", ["retry", "human", "budget", "cap"])
+def test_public_retry_after_confirmed_managed_codex_failure(tmp_path, monkeypatch, policy):
+    scoped = policy == "retry"
+    setup(tmp_path, monkeypatch,
+          f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))" if scoped else DIRECT,
+          responders={"pick": {"fresh": {"terminal": answer(), "count": int(scoped)}}})
+    asked = policy in {"retry", "human"}
+    worker(tmp_path, requests=["ask"] if asked else [], steers=int(scoped),
+           user_start="paired", steer_start="paired", failure="overload", pause_terminal=True)
+    flags = ("--max-cost-usd", "1") if policy == "cap" else ()
+    with launch(tmp_path, *ARGS, "--max-retries", "0" if policy == "budget" else "1", "--retry-delay", "0",
+                *flags) as proc:
+        run = run_dir(tmp_path)
+        if policy == "human":
+            request, = poll(tmp_path, run, lambda live: live["requests"])["requests"]
+            assert send(tmp_path, run, "answer", request["key"], answer())["disposition"] == "won"
+        wait((tmp_path / "ready").is_file)
+        if asked:
+            wait(lambda: any(row.get("record") == "live_decision" and row.get("disposition") == "acknowledged"
+                             for row in rows(run)))
+        if scoped:
+            worker(tmp_path)
+        (tmp_path / "release").touch()
+        _, stderr = proc.communicate(timeout=12)
+        assert (proc.returncode == 0) == scoped, stderr
+
+    journal = rows(run)
+    wire = requests(tmp_path)
+    starts = [row for row in wire if row["method"] == "turn/start"]
+    first, = [row["turn"] for row in journal if row["record"] == "live_turn_bound"
+              and row["turn"]["native_turn"] == starts[0]["turn"]]
+    failed, = [row for row in journal if row["record"] == "failed" and row["identity"] == first["activation"]]
+    closed, = [row for row in journal if row["record"] == "live_turn_closed"
+               and (row["activation"], row["attempt"]) == (first["activation"], first["attempt"])]
+    assert failed["code"] == "provider_exit_nonzero" and journal.index(closed) < journal.index(failed)
+    assert failed["exit_info"]["error"] == {"type": "serverOverloaded"}
+    if asked:
+        _assert_managed_inputs_before_failure(journal, first, closed, scoped)
+    assert len(starts) == (2 if scoped else 1)
+    if scoped:
+        _assert_fresh_managed_retry(journal, first, failed, wire, starts)
+        replay(tmp_path, run, tmp_path)
+    else:
+        assert "retry_at" not in failed
+    _assert_managed_failure_artifacts(run, journal, failed, wire)
+
+
+def _assert_managed_inputs_before_failure(journal, first, closed, scoped):
+    acknowledged = {row["nonce"]: row for row in journal if row["record"] == "live_decision"
+                    and row["turn"] == first and row["disposition"] == "acknowledged"}
+    proposals = [row for row in journal if row["record"] == "live_proposed" and row["nonce"] in acknowledged]
+    assert sorted(row["action"] for row in proposals) == (["reply", "steer"] if scoped else ["reply"])
+    assert all((row["scope"] is not None) == scoped for row in proposals)
+    assert all(journal.index(row) < journal.index(closed) for row in acknowledged.values())
+
+
+def _assert_fresh_managed_retry(journal, first, failed, wire, starts):
+    retry, = [row for row in journal if row["record"] == "live_turn_bound"
+              and row["turn"]["activation"] == first["activation"] and row["turn"]["attempt"] == 2]
+    assert isinstance(failed["retry_at"], (float, int)) and journal.index(failed) < journal.index(retry)
+    assert retry["turn"]["native_turn"] == starts[1]["turn"] != first["native_turn"]
+    assert starts[0]["key"] != starts[1]["key"]
+    assert len({row["thread"] for row in wire if row["method"] == "thread/start"}) == 2
+    assert len([row for row in wire if row["method"] == "reply"]) == 1
+    steer, = [row for row in wire if row["method"] == "turn/steer"]
+    assert steer["expectedTurnId"] == first["native_turn"]
+
+
+def _assert_managed_failure_artifacts(run, journal, failed, wire):
+    started, = [row for row in journal if row["record"] == "started" and row["identity"] == failed["identity"]
+                and row["attempt"] == 1]
+    attempt = (run / started["result_path"]).parent
+    usage = json.loads((attempt / "usage.json").read_text())
+    assert usage["status"] == "reported" and usage["complete"] is False
+    assert usage["rows"][0]["tokens"] == {"input": 10, "output": 3, "cache_read": 2, "cache_write": 0}
+    stdout = (attempt / "stdout.txt").read_text()
+    first_thread = next(row["thread"] for row in wire if row["method"] == "thread/start")
+    first_start = next(row for row in wire if row["method"] == "turn/start")
+    receipt, = [row for line in stdout.splitlines() if (row := json.loads(line))["type"] == "orc.failed"]
+    assert receipt == {"type": "orc.failed", "request_key": first_start["key"], "thread": first_thread,
+                       "native_turn": first_start["turn"], "code": "serverOverloaded"}
+    assert "private overload detail" not in stdout
+    assert "private overload detail" not in json.dumps(failed)
+
+
+def test_resume_cannot_infer_settled_failure_from_managed_codex_capture(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"], failure="unanswered")
+    result = cli(tmp_path, *ARGS, "--max-retries", "1", "--retry-delay", "0")
+    assert result.returncode != 0 and "[live_codex_unresolved]" in result.stderr
+    run = run_dir(tmp_path)
+    records = rows(run)
+    started, = [row for row in records if row["record"] == "started"]
+    assert not any(row["record"] in {"live_turn_closed", "failed"} for row in records)
+    stdout = (run / started["result_path"]).parent / "stdout.txt"
+    assert any(json.loads(line)["type"] == "orc.failed" for line in stdout.read_bytes().splitlines())
+    before = requests(tmp_path)
+    worker(tmp_path)
+    resume = cli(tmp_path, "resume", run.name, "--max-retries", "1")
+    assert resume.returncode != 0 and "[live_recovery_pending]" in resume.stderr
+    assert requests(tmp_path) == before
+
+
 def setup_slice(root, monkeypatch):
     setup(root, monkeypatch, responders={
         "pick": {"fresh": {"wait_for": "release-draft"}},
@@ -339,7 +442,7 @@ def test_expired_queued_control_has_no_effect(tmp_path):
 
     with run_writer_lock(tmp_path), closing(WorkspaceFiles(tmp_path)) as files:
         queue = Queue()
-        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files),
+        coordinator = SimpleNamespace(authority=SimpleNamespace(run_files=files, source_bundle=None),
                                       context={"workspace": tmp_path}, queue=queue)
         listener = live_control.Listener(coordinator)
         try:
@@ -352,6 +455,25 @@ def test_expired_queued_control_has_no_effect(tmp_path):
             done.set_result({})
         finally:
             listener.close()
+
+
+def test_status_reply_completed_after_its_deadline_is_discarded(monkeypatch):
+    from types import SimpleNamespace
+
+    current_time = 0
+
+    def enqueue(request):
+        nonlocal current_time
+        _, (_, deadline, _), done = request
+        current_time = deadline + .01
+        done.set_result({"nonce": "late", "state": "draining"})
+
+    monkeypatch.setattr(live_control, "monotonic", lambda: current_time)
+    queue = SimpleNamespace(put_nowait=enqueue)
+    listener = SimpleNamespace(coordinator=SimpleNamespace(queue=queue))
+    status = live_control._EditMessage(Control("generation", "late", "status", "", ""), None)
+    with pytest.raises(TimeoutError):
+        live_control.Listener._dispatch(listener, status)
 
 
 def test_fdinfo_fallback_reads_only_run_lock_descriptors(tmp_path, monkeypatch):
@@ -635,6 +757,52 @@ def test_idle_lead_conversation(tmp_path, monkeypatch):
     replay(tmp_path, run, tmp_path)
 
 
+def test_headless_answer_survives_unrelated_journal_advance(tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from orchestrator.cli.commands.live import _command
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    setup(root, monkeypatch, DIRECT)
+    worker(root, requests=["ask"], steers=1, pause_terminal=True)
+    monkeypatch.chdir(root)
+    with launch(root, *ARGS, "--state-dir", "../runs") as proc:
+        run = run_dir(root, "../runs")
+        live = poll(root, run, lambda state: state["requests"] and state["requests"][0]["actions"])
+        question, = live["requests"]
+        frontier = (run / "memo.jsonl").stat().st_size
+        connect = live_control._connected
+
+        def advance(files):
+            monkeypatch.setattr(live_control, "_connected", connect)
+            assert send(root, run, "steer", question["target"], "Context", "earlier")["disposition"] == "proposed"
+            later = poll(root, run, lambda state: any(
+                row.get("nonce") == "earlier" and row["disposition"] == "acknowledged" for row in state["deliveries"]))
+            assert later["requests"] == live["requests"] and later["generation"] == live["generation"]
+            assert (run / "memo.jsonl").stat().st_size > frontier
+            assert live_control._exchange(files, frontier=frontier) == {}
+            return connect(files)
+
+        monkeypatch.setattr(live_control, "_connected", advance)
+        args = Namespace(nonce="headless-answer", live_action="answer", key=question["key"])
+        result = _command(args, run, answer())
+        assert result.disposition == "won"
+        wait((root / "ready").is_file)
+        assert _command(args, run, answer()) == result
+        assert _command(args, run, answer(value="no")).disposition == "rejected"
+
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        with monkeypatch.context() as different:
+            different.chdir(sibling)
+            assert _command(args, run, answer()).disposition == "stale"
+        (root / "release").touch()
+        finished(proc)
+    assert sum(row.get("nonce") == args.nonce and row["record"] == "live_proposed" for row in rows(run)) == 1
+    assert sum(row["method"] == "reply" for row in requests(root)) == 1
+
+
 @pytest.mark.parametrize("action", ["answer", "steer"])
 def test_public_retry_after_turn_closes(tmp_path, monkeypatch, action):
     setup(tmp_path, monkeypatch, f'(let* ((first {DIRECT}) (second {DIRECT})) first)')
@@ -710,6 +878,85 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps("ok"))
     before = (run / "memo.jsonl").read_bytes(), captures(tmp_path)
     assert cli(tmp_path, "resume", run.name).returncode == 0
     assert before == ((run / "memo.jsonl").read_bytes(), captures(tmp_path))
+
+
+def test_run_signal_to_other_thread_interrupts_idle_writer(tmp_path, monkeypatch):
+    from contextlib import suppress
+    import signal
+    import sys
+
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"])
+    worker_pid = tmp_path / "worker-pid"
+    shim = tmp_path / "bin/codex"
+    shim.write_text(shim.read_text().replace(
+        'def request_log(row):', 'def request_log(row):\n    Path("worker-pid").write_text(str(os.getpid()))', 1))
+    hook = """
+from pathlib import Path
+from queue import Queue
+import signal
+from threading import Event, Thread, get_ident
+from orchestrator.workflow.evaluated import live_interaction, parallel
+from tests.test_live_cli import wait
+
+scheduled = Event()
+waiting = Event()
+call_at = live_interaction.LiveWriter.call_at
+def arm(writer, *args):
+    call_at(writer, *args)
+    scheduled.set()
+live_interaction.LiveWriter.call_at = arm
+
+class ObservedQueue(Queue):
+    def __init__(self):
+        super().__init__()
+        block = self.not_empty.wait
+        def observed_wait(timeout=None):
+            if scheduled.is_set():
+                waiting.set()
+            return block(timeout)
+        self.not_empty.wait = observed_wait
+        Thread(target=self.interrupt, daemon=True).start()
+
+    def interrupt(self):
+        assert waiting.wait(10)
+        wait(Path("send-signal").is_file)
+        with self.not_empty:
+            signal.pthread_kill(get_ident(), signal.SIGTERM)
+        Path("signal-sent").touch()
+
+parallel.Queue = ObservedQueue
+from orchestrator.cli.main import entry
+entry()
+"""
+    with subprocess.Popen([sys.executable, "-c", hook, *ARGS, "--editable"], cwd=tmp_path,
+                          env=environment(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            run = run_dir(tmp_path)
+            wait(lambda: any(row["record"] == "live_request_opened" for row in rows(run)))
+            before = rows(run)
+            pid = int(worker_pid.read_text())
+            os.kill(pid, 0)
+            (tmp_path / "send-signal").touch()
+            wait(lambda: (tmp_path / "signal-sent").is_file() or proc.poll() is not None)
+            _, stderr = proc.communicate(timeout=3)
+            assert proc.returncode == 128 + signal.SIGTERM, stderr
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+            assert rows(run) == before
+            assert before[-1]["record"] == "live_request_opened"
+        finally:
+            if proc.poll() is None:
+                with suppress(OSError, ValueError):
+                    pid = int(worker_pid.read_text())
+                    argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+                    if os.fsencode(shim) in argv:
+                        os.kill(pid, signal.SIGKILL)
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                proc.communicate(timeout=5)
 
 
 @pytest.mark.parametrize("flag", ["--dry-run", "--chat"])

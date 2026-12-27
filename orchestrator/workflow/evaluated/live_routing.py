@@ -125,6 +125,8 @@ class Routes:
             if agent not in waiting:
                 waiting.add(agent)
                 self._offer_response(key, request, agent)
+        if self.writer.edit_frozen:
+            return
         for agent, pending in tuple(self.operators.items()):
             if agent not in waiting:
                 self._offer_operator(agent, *pending)
@@ -339,7 +341,7 @@ class Routes:
 
     def _duplicate(self, live, row):
         nonce = row["nonce"]
-        if nonce in self.operator_nonces:
+        if nonce in self.operator_nonces or used_operator_nonce(live, nonce):
             return Decision(nonce, "nonce_conflict")
         existing = live.actions.get(nonce)
         if existing is not None:
@@ -463,7 +465,7 @@ class Routes:
                    for action in live.actions.values())
 
     def converse(self, scope, expected_predecessor, nonce, prompt):
-        if not self.writer.coordinator.context["chat"]:
+        if not self.writer.coordinator.context["chat"] or self.writer.edit_frozen:
             return Decision(nonce, "denied")
         if not all(text(value, limit) for value, limit in ((scope, 8192), (expected_predecessor, 8192),
                 (nonce, 128), (prompt, 8192))):
@@ -480,6 +482,8 @@ class Routes:
         if previous is not None:
             initial, disposition = previous
             return Decision(nonce, disposition if initial == command else "nonce_conflict")
+        if used_operator_nonce(snapshot.live, nonce):
+            return Decision(nonce, "nonce_conflict")
         if scope not in self.writer.scopes or scope in self.writer.closing:
             return Decision(nonce, "stale")
         agent = snapshot.live.scopes[scope].data["agent"]
@@ -539,3 +543,8 @@ def _valid_target(target):
             and all(text(getattr(target, field)) for field in ("run", "revision", "site", "activation", "native_turn"))
             and type(target.attempt) is int and target.attempt > 0
             and type(target.session_generation) is int and target.session_generation > 0)
+
+
+def used_operator_nonce(live, nonce):
+    return any((entry.data.get("service_input") or {}).get("payload", {}).get("nonce") == nonce
+               for entry in live.turns.values())

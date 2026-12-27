@@ -123,7 +123,10 @@ timer cannot direct the tester.
 
 Import `VisitOutcome` from `std/timing`. This fragment assumes a Pi lead
 and a separate tool-free Pi reviewer. The author and tester use Codex
-bindings with distinct workspaces.
+bindings with distinct workspaces. Set `--provider-slots 4` on `run` and
+again on `resume` to allow the review while both workers are busy. With
+the default of three, the lead reserves the remaining slot and a review
+due at that time is skipped.
 Check [adapter support](../../capability_status_matrix.md) for each
 action. For an example without a timer, see
 [questions and steering](../../lisp_workflow_drafting_guide.md#175-questions-and-steering).
@@ -142,12 +145,15 @@ the invocation workspace. This call needs no reviewer.
 ```lisp
 (passes
   (every (ctx draft) :interval "40s" :max 12
-    (checker /skill:consistency-quality-pass "Check the edited guides.")))
+    (checker /skill:consistency-quality-pass
+      "Check these two instructions for agreement. Guide A says save first. Guide B says quit without saving.")))
 ```
 
-This starts a new turn in `checker` each time. A reviewer can also compute
-the extra text for this form. A plain message works wherever a skill
-invocation is unnecessary.
+Each visit starts a turn in `checker`. The checker sees its skill,
+argument and own session history. Give it the material to compare
+in the argument. It has no tools or access to the author’s files.
+A [reviewer can choose the argument](../../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
+from the selected worker’s public progress.
 
 ## Names, lifetimes and authority
 
@@ -308,8 +314,9 @@ shared session at its latest turn while presenting it as an earlier step.
 Use [source inspection](../../design/workflow_lisp_source_site_inspection.md)
 and [edit and continue](../../design/workflow_lisp_edit_and_continue.md).
 Steering affects one current attempt. Editing changes future evaluation.
-The [editor design](../../design/live_workflow_editing.md) proposes
-`run --editable` to retain exact source bytes, independently of joining.
+The [editor design](../../design/live_workflow_editing.md) uses
+[`run --editable`](../../workflow_monitoring.md#edit-a-future-expression)
+to retain exact source bytes, independently of joining.
 The [compiler's origin index](../../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
 connects each source expression to its uses through macro expansion,
 inlining, specialization and normalization. Edit the source once and
@@ -323,9 +330,9 @@ rebuild. A generated node's display position alone cannot select bytes.
    Require an unambiguous source origin for generated expressions.
 2. Splice one parsed expression into that snapshot and recompile the
    complete program with the same inputs and compile recipe. Work can
-   continue during editing. On apply, hold new dispatch at the next safe
-   boundary. Drain any running group first and show what the editor is
-   waiting for. A join can make this slow.
+   continue during editing. On `propose`, hold new dispatch at the next
+   safe boundary. Drain any running group first and show what the editor
+   is waiting for. A join can make this slow.
 3. Run the existing [rebase planner](../../../orchestrator/workflow/evaluated/rebase.py).
    Preview reuse and invalidation. Bind acceptance to both source bytes
    and journal frontier, rechecking both under the writer. A semantic
@@ -335,8 +342,8 @@ rebuild. A generated node's display position alone cannot select bytes.
    hold on cancellation.
 4. Persist an immutable run-local revision before committing its reference
    in the rebase record. Resume by replaying the checked revision from the
-   root. Discard old evaluator frames. Exporting edits to the checkout is
-   a separate explicit action.
+   root. Discard old evaluator frames. The checkout stays unchanged.
+   For a source-only change, `export` displays a diff to save separately.
 
 For example, editing the next prompt during drafting can preserve the
 draft. Changing a literal in a helper already used in iteration one may

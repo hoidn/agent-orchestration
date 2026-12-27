@@ -96,7 +96,12 @@ def _has_packaged_private_form_origin(head: SyntaxIdentifier) -> bool:
     if frame is None:
         return False
     try:
-        origin = Path(frame.definition_span.start.path).resolve()
+        from .reader import active_source_trace, source_path
+
+        origin = source_path(Path(frame.definition_span.start.path))
+        trace = active_source_trace()
+        if trace is not None:
+            return trace.stdlib_root is not None and origin in {trace.stdlib_root / owner for owner in owners}
         stdlib_root = Path(__file__).resolve().parent / "stdlib_modules"
         return origin in {(stdlib_root / owner).resolve() for owner in owners}
     except (OSError, RuntimeError, ValueError):
@@ -116,6 +121,10 @@ class NameExpr:
     # Where the name was written, kept when an inlined procedure's body takes its call site's span.
     authored_span: SourceSpan | None = field(default=None, compare=False, hash=False, repr=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
+    authored_reference: bool = field(
+        default=False, repr=False, compare=False, hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
     # Set by typecheck when the name denotes a provider extern or a `Provider` parameter (`prompt_values`).
     denotes_provider: bool = field(default=False, compare=False, hash=False, repr=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
@@ -130,6 +139,10 @@ class LiteralExpr:
     span: SourceSpan
     form_path: tuple[str, ...]
     expansion_stack: ExpansionStack = ()
+    authored_literal: bool = field(
+        default=False, repr=False, compare=False, hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 @dataclass(frozen=True)
@@ -1425,6 +1438,7 @@ def _elaborate(
     if isinstance(datum, SyntaxString):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="string",
             span=datum.span,
             form_path=form_path,
@@ -1433,6 +1447,7 @@ def _elaborate(
     if isinstance(datum, SyntaxInt):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="int",
             span=datum.span,
             form_path=form_path,
@@ -1441,6 +1456,7 @@ def _elaborate(
     if isinstance(datum, SyntaxBool):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="bool",
             span=datum.span,
             form_path=form_path,
@@ -1449,6 +1465,7 @@ def _elaborate(
     if isinstance(datum, SyntaxFloat):
         return LiteralExpr(
             value=datum.value,
+            authored_literal=True,
             literal_kind="float",
             span=datum.span,
             form_path=form_path,
@@ -1486,6 +1503,7 @@ def _elaborate_symbol(
     if datum.resolved_name in bound_names:
         return NameExpr(
             name=datum.resolved_name,
+            authored_reference=True,
             span=datum.span,
             form_path=form_path,
             expansion_stack=datum.expansion_stack,
@@ -1514,6 +1532,7 @@ def _elaborate_symbol(
         )
     return NameExpr(
         name=datum.resolved_name,
+        authored_reference=True,
         span=datum.span,
         form_path=form_path,
         expansion_stack=datum.expansion_stack,

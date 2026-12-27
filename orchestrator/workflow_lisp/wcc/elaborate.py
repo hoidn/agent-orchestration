@@ -3060,7 +3060,17 @@ def _elaborate_let_star(
         )
         return _wrap_prefix_lets(prefix, let_node)
 
-    return build(0, dict(value_env), scope, dict(compile_time_bindings))
+    return _remember_let_roots(expr, build(0, dict(value_env), scope, dict(compile_time_bindings)))
+
+
+def _remember_let_roots(expr, body):
+    if not isinstance(body, WccLet):
+        return body
+    origin = next((frame.edit_origin[0] for frame in reversed(expr.expansion_stack)
+                   if isinstance(frame, (HelperExpansionFrame, ProcedureExpansionFrame)) and frame.edit_origin),
+                  expr.span)
+    roots = tuple(call for frame in expr.expansion_stack for call in getattr(frame, "edit_calls", ()))
+    return replace(body, metadata=replace(body.metadata, edit_roots=(origin, *roots, *body.metadata.edit_roots)))
 
 
 def _has_runtime_value(type_ref: TypeRef | None) -> bool:
@@ -3738,7 +3748,7 @@ def _elaborate_expr_to_value(
         return (
             (),
             WccLiteralAtom(
-                metadata=scope.atom_metadata(
+                metadata=replace(scope.atom_metadata(
                     role=f"literal:{expr.literal_kind}",
                     type_ref=_infer_expr_type(
                         expr,
@@ -3750,7 +3760,7 @@ def _elaborate_expr_to_value(
                     source_span=expr.span,
                     form_path=expr.form_path,
                     expansion_stack=expr.expansion_stack,
-                ),
+                ), authored_literal=expr.authored_literal),
                 value=expr.value,
                 literal_kind=expr.literal_kind,
             ),
@@ -3801,7 +3811,7 @@ def _elaborate_expr_to_value(
         return (
             (),
             WccNameAtom(
-                metadata=scope.atom_metadata(
+                metadata=replace(scope.atom_metadata(
                     role=f"name:{expr.name}",
                     type_ref=_infer_expr_type(
                         expr,
@@ -3813,7 +3823,7 @@ def _elaborate_expr_to_value(
                     source_span=expr.span,
                     form_path=expr.form_path,
                     expansion_stack=expr.expansion_stack,
-                ),
+                ), authored_reference=(expr.authored_span or expr.span) if expr.authored_reference else None),
                 name=expr.name,
             ),
         )
@@ -6365,6 +6375,13 @@ def _provider_result_payload(expr: ProviderResultExpr) -> dict:
     return payload
 
 
+def _prompt_origin(prompt):
+    if isinstance(prompt, PromptApplicationExpr):
+        calls = tuple(call for frame in prompt.expansion_stack for call in getattr(frame, "edit_calls", ()))
+        return (prompt.span, prompt.prompt.declaration.template.span, *calls)
+    return None
+
+
 def _elaborate_effect_expr_to_binding_value(
     expr,
     *,
@@ -6661,8 +6678,8 @@ def _elaborate_effect_expr_to_binding_value(
         if agent_turn:
             operation_payload["agent_origins"] = expr.agent_origins
         return WccPerform(
-            metadata=scope.value_metadata(role=f"perform:{'agent_turn' if agent_turn else 'provider_result'}",
-                                          **metadata_kwargs),
+            metadata=replace(scope.value_metadata(role=f"perform:{'agent_turn' if agent_turn else 'provider_result'}",
+                                                  **metadata_kwargs), edit_prompt=_prompt_origin(expr.prompt)),
             perform_kind="agent_turn" if agent_turn else "provider_result",
             target_name="agent" if agent_turn else _require_name_expr(expr.provider),
             prompt_name=(
@@ -6725,7 +6742,8 @@ def _elaborate_effect_expr_to_binding_value(
                 for slot, fill in zip(application.prompt.slots, application.fills, strict=True))}
         else:
             positional = (operand(expr.question, "question"),)
-        return WccPerform(metadata=scope.value_metadata(role="perform:request_input", **metadata_kwargs),
+        return WccPerform(metadata=replace(scope.value_metadata(role="perform:request_input", **metadata_kwargs),
+                                           edit_prompt=_prompt_origin(expr.question)),
             perform_kind="request_input", target_name="request-input", prompt_name=None, positional_args=positional,
             keyword_args=(), returns_type_name=(f"std/host::HostReply[{expr.answer_type_name}]" if expr.answer_type_name else HUMAN_REPLY_TYPE_NAME),
             operation_payload=payload)

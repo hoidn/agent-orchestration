@@ -173,6 +173,131 @@ def test_nonpositive_value_from_a_step_names_both_steps_and_continues_by_invalid
     assert (len(refused_step), continued, _launches(root)) == (1, [0, 0], 3), lines
 
 
+def test_editable_timeout_from_own_never_repeat_commit_keeps_c8_invalidation(tmp_path):
+    root = _workspace(tmp_path, "x")
+    (root / "main.orc").write_text(LIMIT_FROM_A_STEP, encoding="utf-8")
+    (root / "limits.py").write_text(READ_LIMITS, encoding="utf-8")
+    (root / "sec.txt").write_text("0", encoding="utf-8")
+    (root / "commands.json").write_text(json.dumps({"read-limits": {
+        "stable_command": ["python", "limits.py"], "closure": ["limits.py"], "must_not_repeat": True}}))
+
+    refused = _orchestrator(root, "run", "main.orc", "--provider-externs-file", "providers.json",
+                            "--command-boundaries-file", "commands.json", "--input", "message=hi", "--editable")
+
+    assert refused.returncode == 1 and _launches(root) == 1, refused.stderr
+    invalidate = next(line for line in _printed(refused.stderr.splitlines(), "invalidate")
+                      if line.endswith("'workflow:main::run / limits'"))
+    resume = next(line for line in _printed(refused.stderr.splitlines(), "resume"))
+    (root / "sec.txt").write_text("5", encoding="utf-8")
+    assert _shell(root, invalidate).returncode == 0
+    continued = _shell(root, resume)
+    assert continued.returncode == 0 and _launches(root) == 3, continued.stderr
+
+
+def test_editable_timeout_checks_each_candidate_around_later_never_repeat_commit(tmp_path):
+    root = _workspace(tmp_path, "x")
+    source = LIMIT_FROM_A_STEP.replace(
+        ":returns Limits)))",
+        ':returns Limits)) (barrier (command-result gate :argv ("python" "gate.py") :returns Limits)))',
+    )
+    (root / "main.orc").write_text(source, encoding="utf-8")
+    (root / "limits.py").write_text(READ_LIMITS, encoding="utf-8")
+    (root / "gate.py").write_text(READ_LIMITS, encoding="utf-8")
+    (root / "sec.txt").write_text("0", encoding="utf-8")
+    (root / "commands.json").write_text(json.dumps({
+        "read-limits": {"stable_command": ["python", "limits.py"], "closure": ["limits.py"]},
+        "gate": {"stable_command": ["python", "gate.py"], "closure": ["gate.py"], "must_not_repeat": True},
+    }))
+    refused = _orchestrator(root, "run", "main.orc", "--provider-externs-file", "providers.json",
+                            "--command-boundaries-file", "commands.json", "--input", "message=hi", "--editable")
+
+    assert refused.returncode == 1 and _launches(root) == 1, refused.stderr
+    lines = refused.stderr.splitlines()
+    invalidations = _printed(lines, "invalidate")
+    assert len(invalidations) == 1 and "workflow:main::run / loop:#1[1] / else / #1'" in invalidations[0], lines
+    resume = next(line for line in _printed(lines, "resume"))
+    fresh = next(line for line in _printed(lines, "run"))
+    (root / "sec.txt").write_text("5", encoding="utf-8")
+    invalidated = _shell(root, invalidations[0])
+    retried = _shell(root, resume)
+    assert invalidated.returncode == 0, invalidated.stderr
+    assert retried.returncode == 1 and "[provider_timeout_nonpositive]" in retried.stderr, retried.stderr
+    rerun = _shell(root, fresh)
+    assert rerun.returncode == 0 and _launches(root) == 4, rerun.stderr
+
+
+def test_editable_timeout_from_a_coordinator_does_not_offer_c8_invalidation(tmp_path):
+    from tests.test_workflow_evaluated_run_ref import _public_fixture
+
+    root = tmp_path / "parent"
+    root.mkdir()
+    parent, _controller, refs = _public_fixture(
+        root, child_body="0", returns="Int",
+        definitions='(defrecord Answer (ok Bool)) (defprompt ask (:fills) -> Answer "Confirm.")',
+        body=lambda call: f'(let* ((limit {call}) (result (provider-result providers.review :model "m" '
+                      ':timeout-sec limit.value :prompt (ask)))) result.ok)')
+    _workspace(parent, "x")
+    refused = _orchestrator(parent, "run", "controller.orc", "--provider-externs-file", "providers.json",
+                            "--run-ref-root", str(refs), "--editable")
+
+    assert refused.returncode == 1 and _launches(parent) == 0, refused.stderr
+    lines = refused.stderr.splitlines()
+    assert not _printed(lines, "invalidate")
+    assert not _printed(lines, "resume")
+    fresh = next(line for line in _printed(lines, "run"))
+    rerun = _shell(parent, fresh)
+    assert rerun.returncode == 1 and _launches(parent) == 0, rerun.stderr
+
+
+def test_editable_timeout_scans_past_blockers_before_candidate_display_cap(tmp_path):
+    from tests.test_workflow_evaluated_run_ref import _public_fixture
+    from tests.test_workflow_evaluated_script_fix_retry import tree_bytes
+
+    root = tmp_path / "parent"
+    root.mkdir()
+    parent, _controller, refs = _public_fixture(
+        root, child_body="0", returns="Int",
+        definitions='(defrecord Answer (ok Bool)) (defprompt ask (:fills) -> Answer "Confirm.")',
+        body=lambda call: f'(let* ((limit {call}) (a (command-result read-a :argv ("python" "a.py") :returns Int)) '
+                      '(b (command-result read-b :argv ("python" "b.py") :returns Int)) '
+                      '(seconds (command-result read-limits :argv ("python" "limits.py") :returns Int)) '
+                      '(x (+ limit.value a b seconds)) (result (provider-result providers.review '
+                      ':model "m" :timeout-sec x :prompt (ask)))) result.ok)')
+    _workspace(parent, "x")
+    (parent / "sec.txt").write_text("0", encoding="utf-8")
+    read_int = (
+        'import os\nfrom pathlib import Path\n'
+        'Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(Path("sec.txt").read_text())\n'
+    )
+    for name in ("a", "b", "limits"):
+        (parent / f"{name}.py").write_text(read_int, encoding="utf-8")
+    (parent / "commands.json").write_text(json.dumps({
+        "read-a": {"stable_command": ["python", "a.py"], "closure": ["a.py"]},
+        "read-b": {"stable_command": ["python", "b.py"], "closure": ["b.py"]},
+        "read-limits": {"stable_command": ["python", "limits.py"], "closure": ["limits.py"]},
+    }), encoding="utf-8")
+
+    refused = _orchestrator(parent, "run", "controller.orc", "--provider-externs-file", "providers.json",
+                            "--run-ref-root", str(refs), "--editable", "--command-boundaries-file", "commands.json")
+
+    assert refused.returncode == 1 and _launches(parent) == 0, refused.stderr
+    state_before = tree_bytes(parent / ".orchestrate")
+    refs_before = tree_bytes(refs)
+    lines = refused.stderr.splitlines()
+    actions = _printed(lines, "invalidate")
+    assert len(actions) == 1 and actions[0].endswith("'workflow:controller::run / a'"), lines
+    resume = next(line for line in _printed(lines, "resume"))
+    (parent / "sec.txt").write_text("5", encoding="utf-8")
+
+    invalidated = _shell(parent, actions[0])
+    continued = _shell(parent, resume)
+
+    assert invalidated.returncode == 0, invalidated.stderr
+    assert continued.returncode == 0 and _launches(parent) == 1, continued.stderr
+    assert state_before != tree_bytes(parent / ".orchestrate")
+    assert refs_before == tree_bytes(refs)
+
+
 MAP_OVER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
@@ -199,6 +324,22 @@ def test_nonpositive_map_item_written_in_the_source_continues_by_the_edit(tmp_pa
 
     assert (_asserted_sources(lines), any("edit it" in line for line in lines), accepted.returncode) \
         == ([], True, 0), lines
+
+
+def test_editable_dynamic_source_timeout_requires_a_fresh_run(tmp_path):
+    root = _workspace(tmp_path, "x")
+    (root / "main.orc").write_text(MAP_OVER.replace("ITEM", "0"), encoding="utf-8")
+    refused = _orchestrator(root, "run", "main.orc", "--provider-externs-file", "providers.json",
+                            "--input", "message=hi", "--input", "limit=5", "--editable")
+    assert refused.returncode == 1 and "[provider_timeout_nonpositive]" in refused.stderr, refused.stderr
+    lines = refused.stderr.splitlines()
+    assert not any("--accept-changes" in line for line in lines)
+    fresh = next(line for line in _printed(lines, "run"))
+
+    (root / "main.orc").write_text(MAP_OVER.replace("ITEM", "6"), encoding="utf-8")
+    rerun = _shell(root, fresh)
+
+    assert rerun.returncode == 0 and _launches(root) > 0, rerun.stderr
 
 
 def test_nonpositive_map_item_from_an_input_continues_by_the_printed_run(tmp_path):

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import fcntl
 import json
 import math
@@ -13,6 +13,7 @@ import select
 import stat
 import subprocess
 import sys
+from threading import Lock
 import time
 import uuid
 
@@ -275,6 +276,54 @@ def check_leader(client):
     current = start_token(client['leader_pid'])
     if current is not None and current != str(client['leader_start_ticks']):
         raise OwnershipError('provider leader reused')
+
+
+@dataclass
+class _EmergencyProcess:
+    pid: int
+    start_ticks: int
+    fd: int | None
+    group: bool
+    _guard: Lock = field(default_factory=Lock, repr=False, compare=False)
+
+    def matches(self):
+        try:
+            return start_token(self.pid) == str(self.start_ticks) and (
+                not self.group or os.getpgid(self.pid) == self.pid)
+        except ProcessLookupError:
+            return False
+
+    def kill(self):
+        if not self._guard.acquire(blocking=False):
+            return
+        try:
+            if self.fd is not None and self.matches():
+                # Linux UAPI value for CPython versions that do not expose the flag.
+                group_flag = getattr(signal, "PIDFD_SIGNAL_PROCESS_GROUP", 1 << 2)
+                signal.pidfd_send_signal(self.fd, signal.SIGKILL, None, group_flag if self.group else 0)
+        finally:
+            self._guard.release()
+
+    def close(self):
+        with self._guard:
+            fd, self.fd = self.fd, None
+            if fd is not None:
+                os.close(fd)
+
+
+@contextmanager
+def pin_emergency_process(pid, start_ticks, *, group):
+    """Pin the checked process so the kernel cannot signal a numeric replacement."""
+    try:
+        fd = os.pidfd_open(pid)
+    except (AttributeError, OSError):
+        yield None
+        return
+    target = _EmergencyProcess(pid, start_ticks, fd, group)
+    try:
+        yield target if target.matches() else None
+    finally:
+        target.close()
 
 
 def group_empty(client):

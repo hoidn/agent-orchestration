@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from orchestrator._common.safe_tree import resolve_path_preserving_fd
 from orchestrator.workflow_lisp import syntax
 from orchestrator.workflow_lisp.diagnostics import (
     LispFrontendCompileError,
@@ -14,7 +13,7 @@ from orchestrator.workflow_lisp.diagnostics import (
 from orchestrator.contracts.closed_program.targets import (
     SUPPORTED_TARGET_DSL_VERSIONS, retired_target_migration, target_dsl_is_retired_entry, target_dsl_is_retired_label,
 )
-from orchestrator.workflow_lisp.reader import SourceReadTrace, read_sexpr_file, read_sexpr_text
+from orchestrator.workflow_lisp.reader import SourceReadTrace, read_sexpr_file, read_sexpr_text, source_path
 from orchestrator.workflow_lisp.sexpr import KeywordAtom, ListExpr, StringAtom
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 
@@ -113,7 +112,7 @@ def _entry_target_header(
     *,
     source_read_trace: SourceReadTrace | None = None,
 ) -> tuple[str, SourceSpan]:
-    path = resolve_path_preserving_fd(path)
+    path = source_path(path, source_read_trace)
     return _entry_target_header_from_tree(
         read_sexpr_file(path, source_read_trace=source_read_trace)
     )
@@ -146,7 +145,7 @@ def refuse_retired_entry_target(
     path: Path, *, source_read_trace: SourceReadTrace | None = None,
 ) -> None:
     """Admit executable entries without changing imported-module analysis."""
-    path = resolve_path_preserving_fd(path)
+    path = source_path(path, source_read_trace)
     parse_tree = read_sexpr_file(path, source_read_trace=source_read_trace)
     _refuse_retired_entry_target(parse_tree)
 

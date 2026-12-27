@@ -8,9 +8,13 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+from uuid import uuid4
 
 import pytest
 
+from orchestrator.workflow.evaluated.live_control import edit_client
+from tests.test_live_cli import wait
+from tests.test_live_edit_hold import _await_preview, _confirmation_result, _selection
 from tests.workflow_evaluated_host_input_helpers import build as build_host_input
 from tests.agent_session_shims import closed_path
 
@@ -548,6 +552,73 @@ def test_the_notice_says_resume_prints_a_plan_when_the_program_was_edited(tmp_pa
     assert planned.returncode == 2
     assert "[resume_program_changed]" in planned.stderr
     assert "--accept-changes=plan-" in planned.stderr
+
+
+@pytest.mark.parametrize("checkout_changed", [False, True])
+def test_the_notice_warns_that_editable_resume_executes_the_saved_program(tmp_path, checkout_changed):
+    write_pipeline(tmp_path)
+    (tmp_path / "fail-two").touch()
+    earlier = run_pipeline(tmp_path, "--editable")
+    assert earlier.returncode == 1, earlier.stderr
+    earlier_id = earlier.stderr.splitlines()[0].split()[1]
+    if checkout_changed:
+        (tmp_path / "main.orc").write_text(PIPELINE.replace('"three"', '"third"'))
+
+    head, reason, command = notice(run_pipeline(tmp_path).stderr)
+    assert head.startswith(f"stopped {earlier_id}  ")
+    (tmp_path / "fail-two").unlink()
+    (tmp_path / "fail-third").touch()
+    resumed = shell(tmp_path, command.strip())
+
+    assert resumed.returncode == 0, resumed.stderr
+    assert resumed.stdout.splitlines()[-1] == RESULT_LINE
+    assert effect_rows(resumed.stderr) == [
+        (kind, identity) for identity in IDENTITIES[1:] for kind in ("start", "commit")
+    ]
+    assert "saved program" in reason and "start work" in reason, reason
+
+
+def test_the_notice_continues_the_latest_saved_program_after_a_switch(tmp_path):
+    write_pipeline(tmp_path)
+    source = (PIPELINE.replace('"one" n', '"one" 1').replace('"two" a', '"two" 2')
+              .replace('"three" b', '"three" 3').replace(":total c", ":total 100"))
+    (tmp_path / "main.orc").write_text(source)
+    (tmp_path / "step.py").write_text(STEP.replace('if Path("fail-"', '''
+if name == "one":
+    import time
+    Path("ready").touch()
+    deadline = time.monotonic() + 10
+    while not Path("release").exists() and time.monotonic() < deadline:
+        time.sleep(.01)
+if Path("fail-"'''))
+    (tmp_path / "fail-two").touch()
+    with subprocess.Popen(
+        [sys.executable, "-B", "-m", "orchestrator", "run", "main.orc", "--editable",
+         "--command-boundaries-file", "commands.json", "--input", "n=1"],
+        cwd=tmp_path, env=env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as earlier:
+        try:
+            wait((tmp_path / "ready").is_file)
+            run, = (tmp_path / ".orchestrate" / "runs").iterdir()
+            generation, key = _selection(tmp_path, run, b"100")
+            with edit_client(run, generation, uuid4().hex) as edit:
+                assert edit("hold", key, "101")["state"] == "draining"
+                (tmp_path / "release").touch()
+                preview = _await_preview(edit)
+                assert edit("confirm", payload=preview["token"])["state"] == "confirming"
+                assert _confirmation_result(edit)["state"] == "applied"
+            _, error = earlier.communicate(timeout=10)
+            assert earlier.returncode == 1 and "| step two is broken" in error, error
+        finally:
+            if earlier.poll() is None:
+                earlier.kill()
+
+    head, reason, command = notice(run_pipeline(tmp_path).stderr)
+    assert head.startswith(f"stopped {run.name}  ")
+    (tmp_path / "fail-two").unlink()
+    resumed = shell(tmp_path, command.strip())
+    assert resumed.returncode == 0 and resumed.stdout.splitlines()[-1] == '{"first":2,"total":101}', resumed.stderr
+    assert "saved program" in reason and "start work" in reason, reason
 
 
 def test_the_printed_command_continues_the_earlier_run(tmp_path: Path) -> None:

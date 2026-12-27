@@ -357,7 +357,9 @@ def resolve_module_graph(
         visiting.append(resolved.module_name)
         modules_by_name[resolved.module_name] = resolved
         for imported_module_name in resolved.imports:
-            visit_module_path(_resolve_import_path(imported_module_name, source_roots=resolved_roots))
+            selected = _resolve_import_path(imported_module_name, source_roots=resolved_roots,
+                                            parent=module_path, trace=source_read_trace)
+            visit_module_path(selected)
         visiting.pop()
         topological.append(resolved.module_name)
 
@@ -850,11 +852,17 @@ def _resolve_qualified_binding(
     return None
 
 
-def _resolve_import_path(module_name: str, *, source_roots: tuple[Path, ...]) -> Path:
+def _resolve_import_path(module_name: str, *, source_roots: tuple[Path, ...],
+                         parent: Path | None = None, trace: SourceReadTrace | None = None) -> Path:
     candidates = [(source_root / Path(*module_name.split("/"))).with_suffix(".orc") for source_root in source_roots]
+    if trace is not None and trace.pinned is not None:
+        selected = trace.edge(parent, module_name)
+        if selected not in candidates:
+            raise OSError(f"pinned module {module_name!r} is outside the search roots")
+        return selected
     existing = tuple(candidate for candidate in candidates if candidate.exists())
     if len(existing) == 1:
-        return existing[0]
+        return trace.edge(parent, module_name, existing[0]) if trace is not None else existing[0]
     if len(existing) > 1:
         raise LispFrontendCompileError(
             (

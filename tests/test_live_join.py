@@ -794,7 +794,8 @@ def test_rights_omit_closed_scopes_on_wire(monkeypatch):
     targets = live_control._Targets(snapshot, SimpleNamespace(nodes=leads), "generation")
     monkeypatch.setattr(live_control, "_history", lambda *_: targets)
     writer = SimpleNamespace(coordinator=SimpleNamespace(authority=None, context={"chat": True}), scopes={})
-    listener = SimpleNamespace(generation="generation", workspace="workspace")
+    listener = SimpleNamespace(generation="generation", workspace="workspace", hold=None,
+                               coordinator=writer.coordinator)
     rights = live_control.Listener._rights(listener, writer, snapshot)
     sender, receiver = socket.socketpair()
     with sender, receiver:

@@ -314,6 +314,11 @@ class _Machine:
             raise self._error("live_runtime_unavailable", "lead scope requires a managed writer", node)
         return handler(self, node, environment, owner, activation, loops)
 
+    @staticmethod
+    def _group_admission(node, activation, loops):
+        # Switch re-entry and execution share the same checked tree in this process.
+        return "group", id(node), activation, loops
+
     def _lead_binding(self, node, environment, owner, activation, loops):
         site = self._instantiate(node["site"], loops)
         scope = self._identity((*activation, *self._segments(site)))

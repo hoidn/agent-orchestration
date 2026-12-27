@@ -1071,6 +1071,7 @@ class InteractiveTerminalTurnQueueAdapter:
         poll_interval_sec: float = 0.05,
         operation_timeout_sec: float = 5.0,
         host_provider_warnings: HostProviderWarnings | None = None,
+        natural_join_wait: Callable[[float], None] | None = None,
     ) -> None:
         if not is_finite_positive_number(poll_interval_sec):
             raise ValueError("poll_interval_sec must be positive")
@@ -1103,6 +1104,7 @@ class InteractiveTerminalTurnQueueAdapter:
         self._host_provider_warnings = host_provider_warnings or HostProviderWarnings()
         self._monotonic = monotonic
         self._wait = wait
+        self._natural_join_wait = natural_join_wait or wait
         self._poll_interval_sec = float(poll_interval_sec)
         self._operation_timeout_sec = float(operation_timeout_sec)
         self._lock = threading.RLock()
@@ -1170,10 +1172,11 @@ class InteractiveTerminalTurnQueueAdapter:
             return PhasedFailedCleanupEvidence("failed_cleanup", False, server_absent, False,
                                               "cleanup_backend_error")
 
-    def _observe_group_absence(self, reservation, files, command, client, deadline):
+    def _observe_group_absence(self, reservation, files, command, client, deadline, *, wait=None):
+        wait = self._wait if wait is None else wait
         while not lifecycle.group_empty(client):
             self._backend.request_server_reap(reservation, files, command, deadline=deadline)
-            self._wait(min(self._poll_interval_sec, lifecycle.remaining(deadline)))
+            wait(min(self._poll_interval_sec, lifecycle.remaining(deadline)))
 
     def prove_no_backend_allocation(
         self,
@@ -1467,6 +1470,7 @@ class InteractiveTerminalTurnQueueAdapter:
             if self._state != "closing":
                 raise InteractiveTerminalError("close_not_offered")
 
+            self._check_natural_join()
             while True:
                 try:
                     status = self._backend.pane_process_status(
@@ -1498,7 +1502,7 @@ class InteractiveTerminalTurnQueueAdapter:
                     raise InteractiveTerminalError(
                         "natural_shutdown_timeout"
                     )
-                self._wait(
+                self._natural_join_wait(
                     min(self._poll_interval_sec, max(0.0, deadline - now))
                 )
 
@@ -1511,11 +1515,13 @@ class InteractiveTerminalTurnQueueAdapter:
                             command = lifecycle.record(self._reservation, files, "command.json")
                             if client is None:
                                 raise lifecycle.OwnershipError("missing registered provider group")
-                            self._observe_group_absence(self._reservation, files, command, client, deadline)
+                            self._observe_group_absence(self._reservation, files, command, client, deadline,
+                                                        wait=self._natural_join_wait)
                         finally:
                             os.close(lease)
                 except Exception as exc:
                     self._state = "failed"
+                    self._check_natural_join()
                     raise InteractiveTerminalError("process_group_not_empty") from exc
                 evidence = self.recover_failed(self._reservation, deadline=deadline)
                 if not evidence.cleanup_complete:
@@ -1582,6 +1588,10 @@ class InteractiveTerminalTurnQueueAdapter:
             self._natural_proof = proof
             self._state = "terminal"
             return proof
+
+    def _check_natural_join(self):
+        if self._natural_join_wait is not self._wait:
+            self._natural_join_wait(0)
 
     def abort(
         self,
@@ -1761,6 +1771,17 @@ class InteractiveTerminalTurnQueueAdapter:
         with lifecycle.opened(self._ensure_reservation()) as files:
             server = lifecycle.record(self._reservation, files, "server.json")
         return None if server is None else server["server_pid"]
+
+    def emergency_process_identities(self):
+        """Read the reservation's checked process identities for emergency registration."""
+        reservation = self._ensure_reservation()
+        with lifecycle.opened(reservation) as files:
+            client = lifecycle.record(reservation, files, "client.json")
+            server = lifecycle.record(reservation, files, "server.json")
+        if client is not None:
+            yield client["leader_pid"], client["leader_start_ticks"], True
+        if server is not None:
+            yield server["server_pid"], server["server_start_ticks"], False
 
     def _client_record(self) -> dict | None:
         with lifecycle.opened(self._ensure_reservation()) as files:

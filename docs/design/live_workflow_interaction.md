@@ -186,8 +186,13 @@ different input. Invalidate outstanding commands when the writer changes.
 
 Record proposed, offered, acknowledged, rejected, expired and uncertain
 dispositions separately. Acknowledgement requires adapter evidence. Recheck
-liveness immediately before offer. A retry gets a new target. Reconcile a
-crash during delivery against the same native request and action nonce.
+liveness immediately before offer. A retry gets a new target. The writer
+uses the [existing retry policy](../../specs/providers.md#retry-inside-a-run)
+only after a direct worker's failure and all interactions are settled.
+An acknowledged human answer or steer prevents automatic retry. An
+enclosing lead or periodic review has its own recorded scope and costs.
+Reconcile a crash during delivery against the same native request and
+action nonce.
 An adapter must distinguish proven delivery, proven non-dispatch and
 unknown delivery. A valid native session append alone proves neither a
 reply nor a steer. Without conclusive

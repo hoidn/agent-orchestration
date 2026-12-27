@@ -422,6 +422,7 @@ Inspect a run:
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
 | Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Follow the lead, switch between attempts or inspect an earlier exchange | Add `--join` to `run`, or use `python -m orchestrator join RUN` from the same workspace. [Detach and rejoin](docs/workflow_monitoring.md#launch-and-rejoin-a-workflow) without stopping the executor. |
+| Edit a future step | Start with `--editable` and [select a source expression](docs/workflow_monitoring.md#edit-a-future-expression) in the navigator. Confirm the preview to change this run. The checkout stays unchanged. |
 | Answer a managed question, steer one attempt or talk to an idle lead | Use the [live controls](docs/workflow_monitoring.md#answer-a-live-question) in a second terminal. Check the current route and key before submitting. |
 | Message an ordinary call or reopen its conversation | Use `python -m orchestrator message <run_id> "text"` for a call with open input. The [Chat tab](docs/workflow_monitoring.md#watch-a-running-run) lists the available actions for that step. |
 | Work in an ordinary call's native terminal | Start the run with `--chat` and follow the [attachment instructions](docs/workflow_monitoring.md#type-into-a-live-call) for [eligible calls](specs/providers.md#interactive-task-turns-run---chat). |
@@ -444,7 +445,7 @@ Releases are tagged. A workflow names its target in its header
 | `v0.2.0` | Targets 2.35 and 2.36; 2.37 adds parallel `list/map-effect` and 2.38 adds agent sessions and command-only confined child workflows |
 | `v0.1.0` (2026-10-13) | Targets 2.14 through 2.34 on the earlier flat runtime, and 2.35 through 2.37 |
 
-The current checkout (package version 0.4.0) compiles one target, 2.40, and
+The current checkout (package version 0.4.1) compiles one target, 2.40, and
 Python generation defaults to it; the table above records release history.
 
 Compiling a workflow checks it against the installed release without running

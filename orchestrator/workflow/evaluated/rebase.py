@@ -16,6 +16,7 @@ are rehashed and never written. Holds no state.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import partial
 import hashlib
 import json
 import logging
@@ -23,7 +24,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.workflow.pure_expr import PureExprEvaluationError
@@ -35,6 +36,10 @@ from .machine import evaluate_closed_program, site_classes, site_nodes
 from .memo import _encode_record, earlier_tables, read_memo
 from .memo_reducer import _DYNAMIC_INDEX, JournalEntry, is_coordinator_class, reduce_memo
 from .replay import MissingCommit, _Discovery, discover_prefix
+
+if TYPE_CHECKING:
+    from .live_edit import Reuse
+    from .live_source import SourceBundle
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +86,7 @@ class Plan:
     costs: tuple[tuple[str, float | None, str], ...] = ()
     # The `_EffectInputDiverged` at the cut when a changed input is why it is there; None otherwise.
     divergence: Exception | None = field(default=None, compare=False, repr=False)
+    reuse: Reuse | None = field(default=None, compare=False, repr=False)
 
 
 class PlanRefusal(ValueError):
@@ -121,14 +127,18 @@ def _plan_with(run_root: Path, workspace: Path, run_files) -> Plan:
     return compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
 
 
-def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path, provider_io, diverged=None) -> Plan:
+def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path, provider_io, diverged=None,
+                 full_reuse=False, adapter=None, interactive=False, forecast=False) -> Plan:
     """Rule C10 for `candidate` against the run's journal, the refusals of design §5, then the strict replay on the
     journal as it will be. Raises `PlanRefusal` (or the strict pass's own coded error) when no plan can be accepted,
     `resume_preflight_failed` when nothing needs accepting.
 
+    `full_reuse`: a pinned live candidate must retain every attempt and prove the same idle boundary.
     `diverged`: the `_EffectInputDiverged` today's strict pass just raised under the run's program (`candidate` is
     that program). That pass compared, in offset order, every reached commit before the divergent one, so neither
     the cut nor the strict replay on the journal as it will be compares them again."""
+    if full_reuse:
+        return _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive, forecast)
     _refuse_child(authority)
     rebased = candidate.digest != authority.program.digest
     if rebased:
@@ -147,7 +157,54 @@ def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path
     _refuse(authority, snapshot, candidate, cut, cancelled, retired, written)
     after = _journal_after(authority, snapshot, candidate if rebased else None, cut)
     prefix = _strict_replay(planning, after, inputs, workspace, provider_io, commits_proven=diverged is not None)
+    return _plan(authority, snapshot, candidate, cut, reason, divergence, kept, cancelled, retired, after,
+                 prefix, workspace)
+
+
+def _full_reuse(authority, candidate, inputs, workspace, provider_io, diverged, adapter, interactive, forecast):
+    from .live_edit import Trace, prove_reuse, require_reuse
+    from .live_interaction import preflight_managed
+
+    trace = None
+    try:
+        _refuse_child(authority)
+        if (authority.source_bundle is None or provider_io is None or candidate.digest == authority.program.digest
+                or diverged is not None or canonical_sha256(inputs) != authority.header["input_digest"]):
+            raise PlanRefusal("live_edit_conflict", "live editing requires a changed pinned program and its checked inputs")
+        _check_candidate(authority, candidate)
+        _check_artifact(authority, candidate)
+        snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files,
+                             authority=authority)
+        if snapshot.tail:
+            raise PlanRefusal("live_edit_conflict", "live editing requires a complete journal prefix")
+        kept, cancelled, retired = _split(snapshot, None)
+        _refuse(authority, snapshot, candidate, None, cancelled, retired, None)
+        planning = _planning_authority(authority, candidate, snapshot)
+        after = _journal_after(authority, snapshot, candidate, None, preview=True)
+        preflight_managed(candidate, checked_classes=after.lineage.tables[-1], adapter=adapter,
+                          interactive=interactive, workspace=workspace)
+        trace = Trace(planning, after, adapter=adapter)
+        prefix = _strict_replay(planning, after, inputs, workspace, provider_io, trace=trace)
+        plan = _plan(authority, snapshot, candidate, None, "", None, kept, cancelled, retired, after, prefix, workspace)
+        proof = prove_reuse(authority, snapshot, planning, after, prefix, trace,
+                            _costs(authority, snapshot, kept), inputs=inputs, provider_io=provider_io, forecast=forecast)
+        plan = replace(plan, reuse=proof)
+        require_reuse(plan)
+        return plan
+    except PlanRefusal:
+        raise
+    except (ValueError, OSError, RuntimeError) as exc:
+        if isinstance(exc, RuntimeError) and not hasattr(exc, "code"):
+            raise
+        identity = getattr(exc, "identity", None) or (trace.current if trace is not None else None)
+        raise PlanRefusal(getattr(exc, "code", "live_edit_conflict"), str(exc), identity,
+                          changed_parts=getattr(exc, "changed_parts", ()),
+                          changed_files=getattr(exc, "changed_files", ())) from exc
+
+
+def _plan(authority, snapshot, candidate, cut, reason, divergence, kept, cancelled, retired, after, prefix, workspace):
     from .attempts import unproven_reason
+    rebased = candidate.digest != authority.program.digest
     asked = _of_class(snapshot, (*cancelled, *retired), "request_input")
     unproven = _unproven(after, prefix, workspace)
     record = "rebased" if rebased else "invalidated"
@@ -452,8 +509,6 @@ def declares_never(entry: JournalEntry, programs, tables: dict[str, dict]) -> bo
 
 def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
     """Decisions 3a and 3b: `must_not_repeat` read in the program that wrote the row and in the edited program."""
-    from .attempts import _retry_baseline
-
     tables: dict[str, dict] = {}
 
     def never(entry) -> bool:
@@ -463,16 +518,27 @@ def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
         if never(commit):
             raise PlanRefusal("lexical_restore_pending_effect_unsafe", f"{_id(commit)} declares that it must not be "
                               "repeated, and the plan would cancel its commit", _id(commit), committed=True)
+    if refusal := unfinished_repeat_refusal(authority, snapshot, candidate):
+        raise refusal
+
+
+def unfinished_repeat_refusal(authority, snapshot, candidate) -> PlanRefusal | None:
+    """C10's live retry protection, shared with recovery advice that must not print a blocked `resume`."""
+    from .attempts import _retry_baseline
+
+    tables: dict[str, dict] = {}
     for identity, start in snapshot.latest_starts.items():
         if identity not in snapshot.active_commits and _retry_baseline(snapshot, identity, start) is not None \
-                and never(start):
-            raise PlanRefusal("lexical_restore_pending_effect_unsafe", f"{identity} declares that it must not be "
-                              "repeated, and its last attempt did not finish", identity)
+                and declares_never(start, (authority.program_at(start.offset), candidate), tables):
+            return PlanRefusal("lexical_restore_pending_effect_unsafe",
+                               f"{identity} declares that it must not be repeated, and its last attempt did not finish",
+                               identity)
+    return None
 
 
 # ---- the journal as it will be -----------------------------------------------------------------------------------
 
-def _journal_after(authority, snapshot, candidate, cut):
+def _journal_after(authority, snapshot, candidate, cut, *, preview=False):
     """The complete journal plus the record an acceptance appends, reduced in memory (the artifact is not stored
     yet, so the tables are supplied here)."""
     raw = snapshot.raw[:snapshot.complete_bytes]
@@ -483,10 +549,11 @@ def _journal_after(authority, snapshot, candidate, cut):
     row = {"record": "rebased", "program_digest": candidate.digest, "from_offset": cut, "time": 0.0}
     return reduce_memo(raw + _encode_record(row), site_classes(candidate),
                        (*earlier_tables(authority), site_classes(authority.program)), run=authority.run_root.name,
-                       authority=_planning_authority(authority, candidate, snapshot))
+                       authority=_planning_authority(authority, candidate, snapshot),
+                       preview_offset=snapshot.complete_bytes if preview else None)
 
 
-def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_proven=False):
+def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_proven=False, trace=None):
     """Today's resume preflight, unchanged, on the journal as it will be (design §7: the planner is not trusted for
     it). The token binds the unfinished command attempts the plan lists, so their changed files are accepted here as
     the token accepts them. `commits_proven`: today's strict pass has just compared the kept commits' fresh inputs
@@ -495,7 +562,8 @@ def _strict_replay(planning, after, inputs, workspace, provider_io, *, commits_p
 
     _snapshot, prefix = checked_resume_prefix(
         replace(planning, accept_changes=True), inputs, run_id=planning.header["run_id"], workspace=workspace,
-        provider_io=provider_io, site_classes=site_classes(planning.program), snapshot=after, commits_proven=commits_proven)
+        provider_io=provider_io, site_classes=site_classes(planning.program), snapshot=after,
+        commits_proven=commits_proven, trace=trace)
     return prefix
 
 
@@ -572,28 +640,51 @@ def plan_token_argument(text: str) -> str:
 
 
 def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, workspace: Path, provider_io,
-                report=None):
+                report=None, source_bundle: SourceBundle | None = None, adapter=None, interactive=False,
+                read_proof=None, before_write=None):
     """Accept the plan `token` names, under the run writer lock the caller holds; return the authority in force.
 
     The plan is recomputed with the full strict pass and compared with the token here, at one place, before any
     write (design §6). Then the edited program is published, or a verified artifact of its digest reused; a torn
     tail is repaired; the record is appended and synchronized; the view is published under the program in force.
+    For a `source_bundle`, `read_proof` runs the full-reuse check with an independent file owner while the writer
+    services controls. `before_write` then checks the writer's boundary before publication.
     `report(plan)` runs once the record is durable. A failed sync, or any failure after the record, carries
     `change_in_force` ("may" or "is"): the caller stops, dispatches nothing and says so."""
-    from .resume_prefix import RESUME_EXEMPT, refuse_live_attempts
-    refuse_live_attempts(authority.run_root.name, read_memo(authority.memo_path, site_classes(authority.program),
-                                              run_files=authority.run_files),
-                         exempt=RESUME_EXEMPT, run_root=authority.run_root)   # design P2, before any write
-    plan = compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
+    live = source_bundle is not None
+    if live != (authority.source_bundle is not None) or live != (before_write is not None) or live != (read_proof is not None):
+        raise PlanRefusal("live_edit_conflict", "a pinned rebase requires the writer's source and boundary proof")
+    if live:
+        from .live_control import _owns_lock
+        from .live_source import check_source_transition
+        if authority.run_files is None or not _owns_lock(authority.run_files, os.getpid()):
+            raise PlanRefusal("live_edit_stale", "live publication requires the retained writer lock")
+        source_bundle.check_program(candidate.digest, legacy=source_bundle.matches_legacy_header(authority.header, candidate.digest))
+        check_source_transition(authority.source_bundle, source_bundle)
+    else:
+        from .resume_prefix import RESUME_EXEMPT, refuse_live_attempts
+        snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
+        refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
+    compute = partial(compute_plan, candidate=candidate, inputs=inputs, workspace=workspace, provider_io=provider_io,
+                      full_reuse=live, adapter=adapter, interactive=interactive)
+    plan = read_proof(lambda files: compute(replace(authority, run_files=files))) if live else compute(authority)
     changed = token_difference(token, plan.token)
     if changed:
         raise _stale(authority, candidate, plan, changed)
-    entry = _write(authority, plan)
+    if live:
+        from .live_edit import require_reuse
+        require_reuse(plan)
+        before_write(plan)
+    entry = _write(authority, plan, source_bundle=source_bundle)
     from .authority import load_run_authority
     from .memo import remember_tables
 
     try:
-        current = load_run_authority(authority.run_root, header=dict(authority.header), run_files=authority.run_files)
+        current = load_run_authority(authority.run_root, run_files=authority.run_files,
+                                     header=None if live else dict(authority.header))
+        if live and (current.header != authority.header or current.source_bundle.revision != source_bundle.revision
+                     or current.program.digest != plan.program.digest):
+            raise PlanRefusal("memo_inconsistent", "published source or program differs from the accepted revision")
         remember_tables(current)
         logger.warning("[changes_accepted] %s: record %s at journal byte %d", token, plan.record, entry.offset)
         if report is not None:
@@ -650,21 +741,37 @@ def _stale(authority, candidate, plan, changed) -> PlanRefusal:
     return error
 
 
-def _write(authority, plan) -> JournalEntry:
-    """Store the program (W1, W2), repair a torn tail (W3), append and synchronize the record (W4). Any failure
-    after the program is stored carries `change_in_force = "may"`."""
+def _write(authority, plan, *, source_bundle=None) -> JournalEntry:
+    """Store pinned source if supplied and the program before appending and syncing the record (W1–W4)."""
     from . import memo
 
     files = authority.run_files
     if files is None:
         raise ValueError("accepting a plan requires the run's retained file owner")
-    snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=files)
+    snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=files, authority=authority)
+    if source_bundle is not None:
+        from . import live_edit, live_source
+        if (snapshot.tail or snapshot.complete_bytes != plan.reuse.journal_bytes
+                or live_edit._digest(snapshot) != plan.reuse.journal_digest):
+            raise PlanRefusal("live_edit_stale", "the checked journal prefix changed before publication")
     os.close(memo._open_append(authority.memo_path, files))   # a journal that cannot take the record refuses first
+    source = {} if source_bundle is None else {
+        "parent_source_revision": authority.source_bundle.revision,
+        "source_revision": live_source.publish_source(files, source_bundle),
+    }
     if plan.record == "rebased":
         _store(authority, plan.program)
-        row = {"record": "rebased", "program_digest": plan.program.digest, "from_offset": plan.cut, "time": time.time()}
+        # A previous rename can be visible even when its directory sync failed.
+        os.fsync(files.root_fd)
+        row = {"record": "rebased", "program_digest": plan.program.digest, "from_offset": plan.cut,
+               "time": time.time(), **source}
     else:
         row = {"record": "invalidated", "from_commit": plan.cut, "time": time.time()}
+    if source_bundle is not None:
+        from .authority import _require_retained_root
+        _require_retained_root(files)
+        if files.read(authority.memo_path) != snapshot.raw:
+            raise PlanRefusal("live_edit_stale", "the checked journal prefix changed during artifact publication")
     try:
         memo.repair_torn_tail(authority.memo_path, snapshot, run_files=files)
         return memo.append_record(authority.memo_path, row, run_files=files)

@@ -1048,6 +1048,21 @@ def live_invocation(control: ProviderExecutionControl):
         _live_invocations.pop(control, None)
 
 
+def _emergency_kill(control):
+    command = getattr(control, "emergency_kill", None)
+    if command is not None:
+        try:
+            command()
+        except Exception:
+            # Failure to prove the guarded target must never delay the hard exit.
+            pass
+        return
+    try:
+        os.killpg(control._pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def _end_run(signum: int, _frame: Any) -> None:
     """First signal: latch cancellation on every invocation another thread runs and raise `RunSignal` in the main
     thread; the main thread's own invocation is ended by the executor's cleanup as the exception passes through
@@ -1062,10 +1077,7 @@ def _end_run(signum: int, _frame: Any) -> None:
         _first_signum = signum
     elif _signals_received >= 3:
         for control in list(_live_invocations):
-            try:
-                os.killpg(control._pgid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _emergency_kill(control)
         os._exit(128 + _first_signum)
     main = threading.main_thread().ident
     for control, thread in list(_live_invocations.items()):

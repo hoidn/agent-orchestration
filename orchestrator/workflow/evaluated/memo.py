@@ -25,7 +25,7 @@ from .memo_reducer import (
     is_coordinator_class,
     reduce_memo,
 )
-from .memo_reducer_lineage import current_program_digest, lineage_digests, rebased_records
+from .memo_reducer_lineage import current_program_digest, lineage_digests, rebased_entries
 
 
 def _read_bytes(path: Path, run_files: WorkspaceFiles | None = None) -> bytes:
@@ -60,11 +60,14 @@ def read_memo(path: Path, site_classes: Mapping[str, str], *, run_files: Workspa
     """
     path = Path(path)
     raw = _read_bytes(path, run_files)
-    records = rebased_records(raw, _unscanned(raw))
-    earlier = _lineage_tables(path.parent, records, site_classes, run_files) if records else ()
-    if authority is None and any(
+    records = rebased_entries(raw, _unscanned(raw))
+    earlier = ()
+    if records:
+        *earlier, site_classes = _lineage_tables(path.parent, records, site_classes, run_files)
+    source_switch = bool(records and "source_revision" in records[-1].data)
+    if authority is None and (source_switch or any(
             getattr(table, "authority", None) and (table.authority.scope_origins or table.authority.timing_sites or table.authority.timers)
-            for table in (site_classes, *earlier)):
+            for table in (site_classes, *earlier))):
         authority = _load_live_authority(path.parent, raw, site_classes, run_files)
     return reduce_memo(raw, site_classes, earlier, run=path.parent.name, authority=authority)
 
@@ -110,18 +113,33 @@ def _site_table(root: Path, digest: str, load) -> dict[str, str]:
 
 
 def _lineage_tables(root: Path, records, site_classes, run_files) -> tuple[dict[str, str], ...]:
-    """The earlier programs' tables; the last record must name the caller's program (compared by table)."""
+    """Verified lineage tables through the current program, checked against the caller's mapping."""
     from .authority import PROGRAM_FILENAME, _read_file, load_run_header, verified_program
 
-    header_digest = load_run_header(root, run_files=run_files)["program_digest"]
-    digests = lineage_digests(header_digest, [digest for _offset, digest in records])
+    header = load_run_header(root, run_files=run_files)
+    editable = "source_revision" in header
+    if any(("source_revision" in entry.data) != editable for entry in records):
+        raise _inconsistent("journal mixes ordinary rebases and pinned source authority")
+    digests = lineage_digests(header["program_digest"], [entry.data["program_digest"] for entry in records])
     read = lambda name: _read_file(root / name, run_files)  # noqa: E731
-    first = lambda: verified_program(read, header_digest, PROGRAM_FILENAME)  # noqa: E731
+    first = lambda: verified_program(read, digests[0], PROGRAM_FILENAME)  # noqa: E731
     tables = [_site_table(root, digests[0], first),
               *(_site_table(root, digest, lambda d=digest: verified_program(read, d)) for digest in digests[1:])]
-    if tables[-1] != dict(site_classes):
+    supplied = getattr(site_classes, "authority", None)
+    if tables[-1] != dict(site_classes) or _checked_revision_changed(header, tables, supplied):
         raise _inconsistent("journal's rebased records do not end at the caller's program")
-    return tuple(tables[:-1])
+    return tuple(tables)
+
+
+def _checked_revision_changed(header, tables, supplied) -> bool:
+    """A same-class ordinary reader can race a rebase when no checked control uses the revision."""
+    if supplied is None or supplied == tables[-1].authority:
+        return False
+    if "source_revision" in header:
+        return True
+    authorities = (supplied, *(table.authority for table in tables))
+    return any(any((row.exposed, row.scope_origins, row.managed, row.scope_allocations, row.timing_sites, row.timers))
+               for row in authorities)
 
 
 def remember_tables(authority) -> None:
@@ -291,11 +309,9 @@ def _refuse_never_repeat_suffix(authority, chosen: JournalEntry, suffix: list[Jo
         raise error
 
 
-def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
-                      checked_authority=None) -> dict[str, Any]:
-    """Append one C8 range after validating its active commit suffix; caller owns the lock."""
-    path = Path(path)
-    snapshot = read_memo(path, site_classes, run_files=run_files)
+def validate_invalidation_snapshot(snapshot, identity: str, *, run_files: WorkspaceFiles | None = None,
+                                   checked_authority=None, check_live_processes: bool = False) -> JournalEntry:
+    """Read-only C8 checks for one active commit suffix; the caller may use the result as advice only."""
     chosen = snapshot.active_commits.get(identity)
     if chosen is None:
         error = MemoError("invalidate_not_committed", identity)
@@ -320,6 +336,21 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
     check_snapshot_cut(snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix
     check_invalidation_suffix(snapshot, chosen, run_files)     # receipt-aware agent history, before any write
+    if check_live_processes and checked_authority is not None:
+        from .resume_prefix import refuse_live_attempts
+        refuse_live_attempts(checked_authority.run_root.name, snapshot, exempt=frozenset({"agent_turn"}),
+                             since=chosen.offset, then=("invalidate", checked_authority.run_root.name, identity),
+                             run_root=checked_authority.run_root)
+    return chosen
+
+
+def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
+                      checked_authority=None) -> dict[str, Any]:
+    """Append one C8 range after validating its active commit suffix; caller owns the lock."""
+    path = Path(path)
+    snapshot = read_memo(path, site_classes, run_files=run_files)
+    chosen = validate_invalidation_snapshot(snapshot, identity, run_files=run_files,
+                                            checked_authority=checked_authority)
     from .resume_prefix import refuse_live_attempts
     run_id = path.parent.name           # design P2: the pending attempts the range retires, before any write
     refuse_live_attempts(run_id, snapshot, exempt=frozenset({"agent_turn"}), since=chosen.offset,
