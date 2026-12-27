@@ -740,3 +740,29 @@ def test_correlated_fresh_replay_rejects_an_adapter_without_keyed_evidence(tmp_p
     resumed = _correlated_resume(tmp_path, run_root.name)
     assert resumed.returncode != 0 and "memo_inconsistent" in resumed.stderr
     assert len(shim_requests(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("opening", ["thread/start", "thread/resume"])
+@pytest.mark.parametrize("initialize_conflict", [False, True], ids=["open", "initialize"])
+def test_correlated_setup_contradiction_allows_explicit_retry(tmp_path, monkeypatch, opening, initialize_conflict) -> None:
+    fresh = opening == "thread/start"
+    failed = {"setup_contradiction": "initialize" if initialize_conflict else opening}
+    plan = [failed, {"text": "fresh reply"}] if fresh else [
+        _CORRELATED_PLAN["codex"][0], failed, *_CORRELATED_PLAN["codex"][1:],
+    ]
+    _install(tmp_path, monkeypatch, {"codex": plan})
+    run = _correlated_run(tmp_path, _FRESH_CORRELATED_SOURCE if fresh else _CORRELATED_SOURCE)
+    assert run.returncode != 0
+    run_root, _authority, classes, before = memo_of(tmp_path)
+    assert set(turns(before, classes)) == (set() if fresh else {"checked1"})
+    requests = shim_requests(tmp_path)
+    assert len(requests) == (0 if fresh else 1)
+    resumed = _correlated_resume(tmp_path, run_root.name)
+    assert resumed.returncode == 0, resumed.stderr
+    after = memo_of(tmp_path)[3]
+    assert after.terminal.data["value"] == ("fresh reply" if fresh else _CORRELATED_REPLY)
+    assert turns(after, classes)["text1"]["attempt"] == 2
+    requests = shim_requests(tmp_path)
+    assert len(requests) == (1 if fresh else 4)
+    if not fresh:
+        assert len({request["session"] for request in requests}) == 1

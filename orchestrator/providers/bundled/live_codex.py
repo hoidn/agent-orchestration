@@ -325,14 +325,17 @@ def _run(args):
             command.extend(["--disable", feature])
         command.extend(["-c", 'web_search="disabled"', "-c", "mcp_servers={}"])
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        thread_id = None
         try:
             rpc = CodexAppServer(process)
-            turn = _turn(rpc, args, _open_thread(rpc, args))
+            thread_id = _open_thread(rpc, args)
+            turn = _turn(rpc, args, thread_id)
             if process.wait() != 0:
                 raise AppServerError("Codex app-server exited unsuccessfully")
             turn.finish()
         except AppServerConflict as exc:
-            _emit("turn.failed", error={"message": str(exc)}, contradiction=True)
+            # Setup never releases prompt input. Later conflicts can accompany a native append.
+            _emit("turn.failed", error={"message": str(exc)}, contradiction=thread_id is not None)
             raise
         finally:
             if not process.stdin.closed:

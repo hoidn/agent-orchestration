@@ -84,7 +84,12 @@ def read(method):
     assert request["method"] == method, request["method"]
     return request
 def reply(request, **result):
-    emit({"id": request["id"], "result": result})
+    frame = {"id": request["id"], "result": result}
+    if request["method"] == step.get("setup_contradiction"):
+        emit({**frame, "error": {"code": -32000, "message": "Setup failure"}})
+        assert sys.stdin.buffer.read() == b""
+        sys.exit(0)
+    emit(frame)
 def notice(method, **fields):
     emit({"method": method, "params": fields})
 if app_server:
