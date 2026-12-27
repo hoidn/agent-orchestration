@@ -170,6 +170,27 @@ def test_editable_program_change_does_not_offer_offline_acceptance() -> None:
     assert any("resume r1" in line for line in lines)
 
 
+def test_pinned_program_mismatch_offers_only_a_fresh_run() -> None:
+    lines = recovery_lines(_Refusal("resume_pinned_program_changed"), run_id="r1", launcher="orchestrator",
+                           workspace="/ws", state_dir=None, header={**HEADER, "source_revision": "sha256:pin"})
+
+    commands_for_run = [line for line in lines if " run main.orc " in line]
+    assert commands_for_run and not any(" resume r1" in line or "--accept-changes" in line for line in lines)
+
+
+def test_only_marked_pinned_configuration_drift_gets_restore_advice() -> None:
+    drift = _Refusal("memo_inconsistent")
+    drift.pinned_configuration_changed = True
+    drift.paths = ("commands.json",)
+    marked = recovery_lines(drift, run_id="r1", launcher="orchestrator", workspace="/ws", state_dir=None,
+                            header={**HEADER, "source_revision": "sha256:pin"})
+    corrupt = recovery_lines(_Refusal("memo_inconsistent"), run_id="r1", launcher="orchestrator",
+                             workspace="/ws", state_dir=None, header={**HEADER, "source_revision": "sha256:pin"})
+
+    assert any(" resume r1" in line for line in marked) and any(" run main.orc " in line for line in marked)
+    assert not any(" resume r1" in line or " run main.orc " in line for line in corrupt)
+
+
 @pytest.mark.parametrize(("code", "committed"), [
     ("invalidate_coordinator_committed", False),
     ("lexical_restore_pending_effect_unsafe", True),

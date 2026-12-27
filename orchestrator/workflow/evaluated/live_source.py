@@ -31,6 +31,16 @@ if TYPE_CHECKING:
     from .live_sessions import Node
 
 
+class PinnedConfigurationChanged(RunAuthorityError):
+    """A launch manifest changed outside the pinned source graph; it is safe to restore and resume."""
+
+    pinned_configuration_changed = True
+
+    def __init__(self, paths: tuple[Path, ...]) -> None:
+        self.paths = tuple(map(str, paths))
+        super().__init__("pinned run configuration has changed: " + ", ".join(self.paths))
+
+
 def _digest(raw: bytes) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
@@ -322,10 +332,13 @@ def rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgra
     with trace.scoped():
         built = prepare_closed_program_bundle(request, source_read_trace=trace)
     observed = capture(request, built, trace)
+    if observed.configuration != bundle.configuration:
+        old, new = dict(bundle.configuration), dict(observed.configuration)
+        changed = tuple(path for path in (*old, *new) if old.get(path) != new.get(path))
+        raise PinnedConfigurationChanged(changed)
     if (tuple(dict.fromkeys(observed.reads)) != tuple(dict.fromkeys(bundle.reads))
             or observed.sources != bundle.sources or observed.editable != bundle.editable
-            or observed.edges != bundle.edges or observed.roots != bundle.roots
-            or observed.configuration != bundle.configuration):
+            or observed.edges != bundle.edges or observed.roots != bundle.roots):
         raise RunAuthorityError("pinned source graph or configuration has changed")
     return built
 

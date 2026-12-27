@@ -507,8 +507,6 @@ def declares_never(entry: JournalEntry, programs, tables: dict[str, dict]) -> bo
 
 def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
     """Decisions 3a and 3b: `must_not_repeat` read in the program that wrote the row and in the edited program."""
-    from .attempts import _retry_baseline
-
     tables: dict[str, dict] = {}
 
     def never(entry) -> bool:
@@ -518,11 +516,22 @@ def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
         if never(commit):
             raise PlanRefusal("lexical_restore_pending_effect_unsafe", f"{_id(commit)} declares that it must not be "
                               "repeated, and the plan would cancel its commit", _id(commit), committed=True)
+    if refusal := unfinished_repeat_refusal(authority, snapshot, candidate):
+        raise refusal
+
+
+def unfinished_repeat_refusal(authority, snapshot, candidate) -> PlanRefusal | None:
+    """C10's live retry protection, shared with recovery advice that must not print a blocked `resume`."""
+    from .attempts import _retry_baseline
+
+    tables: dict[str, dict] = {}
     for identity, start in snapshot.latest_starts.items():
         if identity not in snapshot.active_commits and _retry_baseline(snapshot, identity, start) is not None \
-                and never(start):
-            raise PlanRefusal("lexical_restore_pending_effect_unsafe", f"{identity} declares that it must not be "
-                              "repeated, and its last attempt did not finish", identity)
+                and declares_never(start, (authority.program_at(start.offset), candidate), tables):
+            return PlanRefusal("lexical_restore_pending_effect_unsafe",
+                               f"{identity} declares that it must not be repeated, and its last attempt did not finish",
+                               identity)
+    return None
 
 
 # ---- the journal as it will be -----------------------------------------------------------------------------------

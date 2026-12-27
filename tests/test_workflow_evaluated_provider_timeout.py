@@ -173,6 +173,77 @@ def test_nonpositive_value_from_a_step_names_both_steps_and_continues_by_invalid
     assert (len(refused_step), continued, _launches(root)) == (1, [0, 0], 3), lines
 
 
+def test_editable_timeout_from_own_never_repeat_commit_keeps_c8_invalidation(tmp_path):
+    root = _workspace(tmp_path, "x")
+    (root / "main.orc").write_text(LIMIT_FROM_A_STEP, encoding="utf-8")
+    (root / "limits.py").write_text(READ_LIMITS, encoding="utf-8")
+    (root / "sec.txt").write_text("0", encoding="utf-8")
+    (root / "commands.json").write_text(json.dumps({"read-limits": {
+        "stable_command": ["python", "limits.py"], "closure": ["limits.py"], "must_not_repeat": True}}))
+
+    refused = _orchestrator(root, "run", "main.orc", "--provider-externs-file", "providers.json",
+                            "--command-boundaries-file", "commands.json", "--input", "message=hi", "--editable")
+
+    assert refused.returncode == 1 and _launches(root) == 1, refused.stderr
+    invalidate = next(line for line in _printed(refused.stderr.splitlines(), "invalidate")
+                      if line.endswith("'workflow:main::run / limits'"))
+    resume = next(line for line in _printed(refused.stderr.splitlines(), "resume"))
+    (root / "sec.txt").write_text("5", encoding="utf-8")
+    assert _shell(root, invalidate).returncode == 0
+    continued = _shell(root, resume)
+    assert continued.returncode == 0 and _launches(root) == 3, continued.stderr
+
+
+def test_editable_timeout_c8_blocks_later_never_repeat_commit(tmp_path):
+    root = _workspace(tmp_path, "x")
+    source = LIMIT_FROM_A_STEP.replace(
+        ":returns Limits)))",
+        ':returns Limits)) (barrier (command-result gate :argv ("python" "gate.py") :returns Limits)))',
+    )
+    (root / "main.orc").write_text(source, encoding="utf-8")
+    (root / "limits.py").write_text(READ_LIMITS, encoding="utf-8")
+    (root / "gate.py").write_text(READ_LIMITS, encoding="utf-8")
+    (root / "sec.txt").write_text("0", encoding="utf-8")
+    (root / "commands.json").write_text(json.dumps({
+        "read-limits": {"stable_command": ["python", "limits.py"], "closure": ["limits.py"]},
+        "gate": {"stable_command": ["python", "gate.py"], "closure": ["gate.py"], "must_not_repeat": True},
+    }))
+    refused = _orchestrator(root, "run", "main.orc", "--provider-externs-file", "providers.json",
+                            "--command-boundaries-file", "commands.json", "--input", "message=hi", "--editable")
+
+    assert refused.returncode == 1 and _launches(root) == 1, refused.stderr
+    lines = refused.stderr.splitlines()
+    assert not _printed(lines, "invalidate")
+    assert not _printed(lines, "resume")
+    fresh = next(line for line in _printed(lines, "run"))
+    (root / "sec.txt").write_text("5", encoding="utf-8")
+    rerun = _shell(root, fresh)
+    assert rerun.returncode == 0 and _launches(root) == 3, rerun.stderr
+
+
+def test_editable_timeout_from_a_coordinator_does_not_offer_c8_invalidation(tmp_path):
+    from tests.test_workflow_evaluated_run_ref import _public_fixture
+
+    root = tmp_path / "parent"
+    root.mkdir()
+    parent, _controller, refs = _public_fixture(
+        root, child_body="0", returns="Int",
+        definitions='(defrecord Answer (ok Bool)) (defprompt ask (:fills) -> Answer "Confirm.")',
+        body=lambda call: f'(let* ((limit {call}) (result (provider-result providers.review :model "m" '
+                      ':timeout-sec limit.value :prompt (ask)))) result.ok)')
+    _workspace(parent, "x")
+    refused = _orchestrator(parent, "run", "controller.orc", "--provider-externs-file", "providers.json",
+                            "--run-ref-root", str(refs), "--editable")
+
+    assert refused.returncode == 1 and _launches(parent) == 0, refused.stderr
+    lines = refused.stderr.splitlines()
+    assert not _printed(lines, "invalidate")
+    assert not _printed(lines, "resume")
+    fresh = next(line for line in _printed(lines, "run"))
+    rerun = _shell(parent, fresh)
+    assert rerun.returncode == 1 and _launches(parent) == 0, rerun.stderr
+
+
 MAP_OVER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))

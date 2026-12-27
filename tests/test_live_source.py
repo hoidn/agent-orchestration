@@ -173,6 +173,32 @@ def test_pinned_import(tmp_path, monkeypatch):
         assert memo.read_bytes() == before
 
 
+def test_manifest_drift_refusal_offers_exercisable_restore_and_fresh_run(tmp_path):
+    from tests.test_cli_recovery_messages import commands
+    from tests.test_cli_run_output import shell
+
+    files = _sources(tmp_path)
+    run = _launch(tmp_path, "--editable")
+    manifest = files["imports"]
+    original = manifest.read_bytes()
+    before = (run / "memo.jsonl").read_bytes()
+    manifest.write_bytes(original + b" ")
+
+    refusal = _cli(tmp_path, "resume", run.name)
+
+    assert refusal.returncode == 2 and "[memo_inconsistent]" in refusal.stderr, refusal.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+    advice = commands(refusal.stderr)
+    resume = next(line for line in advice if " resume " in line)
+    fresh = next(line for line in advice if " run src/consumer/entry.orc " in line)
+    rerun = shell(tmp_path, fresh)
+    assert rerun.returncode == 0, rerun.stderr
+    manifest.write_bytes(original)
+    continued = shell(tmp_path, resume)
+    assert continued.returncode == 0, continued.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+
+
 @pytest.mark.parametrize("damage", ["missing", "corrupt"])
 def test_missing_or_corrupt_bundle_refuses_resume(tmp_path, damage):
     _sources(tmp_path)

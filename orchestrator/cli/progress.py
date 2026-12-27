@@ -196,7 +196,7 @@ class TerminalReporter:
         return [*lines, f"        stderr: {stderr_path}", *(f"        | {line}" for line in _stderr_tail(tail))]
 
     def error(self, exc: Exception, *, header: Mapping[str, Any] | None = None, stored_program: Any = None,
-              snapshot: Any = None, plan: Any = None) -> None:
+              snapshot: Any = None, plan: Any = None, authority: Any = None) -> None:
         """Recovery lines after a refusal's (or failure's) logged `[code] message` line; then the plan, if any."""
         try:
             self.error_code = getattr(exc, "code", "resume_preflight_failed")
@@ -205,7 +205,7 @@ class TerminalReporter:
             self._write("err", *recovery_lines(exc, run_id=self.run_id, launcher=self.launcher, workspace=self.workspace,
                                                state_dir=self.state_dir,
                                                header=header, stored_program=stored_program, snapshot=snapshot,
-                                               plan=plan))
+                                               plan=plan, authority=authority))
         except Exception:
             self.err = None
 

@@ -430,3 +430,63 @@ def test_editable_shared_pending_script_advice_does_not_offer_blocked_invalidati
     (tmp_path / "step.py").write_bytes(original)
     continued = shell(tmp_path, resume)
     assert continued.returncode == 0, continued.stderr
+
+
+@pytest.mark.parametrize("protect_target", [False, True])
+def test_editable_committed_change_does_not_resume_unfinished_protected_attempt(tmp_path: Path,
+                                                                                protect_target: bool) -> None:
+    from tests.test_cli_recovery_messages import commands
+
+    manifest = {"s3": {"stable_command": ["python", "s3.py"], "closure": ["s3.py"],
+                        "must_not_repeat": True}}
+    if protect_target:
+        manifest["s1"] = {"stable_command": ["python", "s1.py"], "closure": ["s1.py"],
+                          "must_not_repeat": True}
+    write_four_steps(tmp_path, {"s3": BAD}, manifest=manifest)
+    launched = cli(tmp_path, "run", "main.orc", "--command-boundaries-file", "commands.json",
+                   "--input", "n=1", "--editable")
+    assert launched.returncode == 1, launched.stderr
+    script = tmp_path / "s1.py"
+    script.write_text(script.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+
+    refusal = refuses_without_writes(tmp_path, "effect_input_diverged")
+
+    actions = commands(refusal.stderr)
+    assert not any(" invalidate " in line or " resume " in line or "--accept-changes" in line for line in actions)
+    fresh = next(line for line in actions if " run main.orc " in line)
+    fix(tmp_path, "s3")
+    rerun = shell(tmp_path, fresh)
+    assert rerun.returncode == 0, rerun.stderr
+
+
+@pytest.mark.parametrize("protected", ["target", "later"])
+def test_editable_c8_protects_only_later_never_repeat_commits(tmp_path: Path, protected: str) -> None:
+    from tests.test_cli_recovery_messages import commands
+
+    step = "s1" if protected == "target" else "s3"
+    manifest = {step: {"stable_command": ["python", f"{step}.py"], "closure": [f"{step}.py"],
+                       "must_not_repeat": True}}
+    write_four_steps(tmp_path, manifest=manifest)
+    launched = cli(tmp_path, "run", "main.orc", "--command-boundaries-file", "commands.json",
+                   "--input", "n=1", "--editable")
+    assert launched.returncode == 0, launched.stderr
+    script = tmp_path / "s1.py"
+    original = script.read_bytes()
+    script.write_bytes(original + b"# changed\n")
+
+    refusal = refuses_without_writes(tmp_path, "effect_input_diverged")
+
+    actions = commands(refusal.stderr)
+    invalidate = next((line for line in actions if " invalidate " in line), None)
+    resume = next((line for line in actions if " resume " in line), None)
+    assert (invalidate is not None) == (protected == "target")
+    if protected == "target":
+        assert resume is not None and "--accept-changes" not in resume
+        assert shell(tmp_path, invalidate).returncode == 0
+        continued = shell(tmp_path, resume)
+        assert continued.returncode == 0, continued.stderr
+    else:
+        assert resume is not None
+        script.write_bytes(original)
+        continued = shell(tmp_path, resume)
+        assert continued.returncode == 0, continued.stderr

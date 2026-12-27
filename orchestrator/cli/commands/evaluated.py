@@ -216,7 +216,6 @@ def prepare_evaluated_resume(run_root: Path, *, workspace: Path, force_restart=F
                 "explicit run-reference root differs from the run header",
             )
     _require_matching_result_root(header, run_root, workspace)
-    recipe = header["resume_request"]
     request = _resume_build_request(header, workspace, run_files)
     if "source_revision" in header:
         return _prepare_editable_resume(run_root, header, request, workspace, run_files)
@@ -347,7 +346,7 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
         # a coded preflight refusal also comes from the strict pass of an acceptance (rebase.accept_plan)
         logger.error("[%s] %s", getattr(exc, "code", "resume_preflight_failed"), exc)
         plan = getattr(exc, "plan", None) or _edit_plan(exc, run_root, workspace, run_files)
-        reporter.error(exc, plan=plan, snapshot=getattr(exc, "snapshot", None),
+        reporter.error(exc, plan=plan, snapshot=getattr(exc, "snapshot", None), authority=getattr(exc, "authority", None),
                        **_stored_context(exc, run_root, run_files))
         return 2
 
@@ -692,7 +691,7 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
     (resume only)."""
     def on_error(exc: Exception) -> None:
         reporter.error(exc, header=authority.header, stored_program=stored_program, snapshot=_memo_or_none(authority),
-                       plan=None if plan_for is None else plan_for(exc))
+                       plan=None if plan_for is None else plan_for(exc), authority=authority)
 
     try:
         cut_off = None if spend_cap_usd is None else _pending_at_start(authority)
