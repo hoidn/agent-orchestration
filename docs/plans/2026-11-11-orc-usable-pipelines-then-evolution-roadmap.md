@@ -9,6 +9,10 @@ Roadmap selection alone authorizes no spend. The
 keeps its own remaining work as [Dispositions](#dispositions) states. This
 page is not a source of copyable examples.
 
+The [live workflows roadmap](2026-12-26-live-workflows-roadmap.md) owns
+implementation of scoped interaction, session navigation, timing, editing
+and plain text results. Each feature has its own acceptance checks.
+
 See the [ORC idea backlog](../../TODO.md) for proposals to consider when selecting future work.
 
 **Goal.** Find a recurring job where using ORC changes what the operator

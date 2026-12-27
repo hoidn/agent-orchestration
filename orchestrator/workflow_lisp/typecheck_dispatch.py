@@ -16,6 +16,9 @@ from .effects import (
 )
 from .expressions import (
     BindProcExpr,
+    ExposeExpr,
+    LeadScopeExpr,
+    NamedParallelExpr,
     ObserverExpr,
     CallExpr,
     CommandResultExpr,
@@ -436,6 +439,9 @@ def _typecheck(
             session_state.proc_ref_value_env = previous_proc_ref_env
             session_state.value_expr_env = previous_value_expr_env
 
+    if isinstance(expr, (ExposeExpr, LeadScopeExpr, NamedParallelExpr)):
+        from .live import typecheck_live
+        return typecheck_live(expr, context=context, recurse=recurse, typed_factory=_typed, expected_type=expected_type)
     if isinstance(expr, ObserverExpr):
         from .observer import typecheck_observer
         return typecheck_observer(expr, context=context, recurse=recurse, typed_factory=_typed)

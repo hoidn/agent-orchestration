@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Draft, unselected.** L3 follows L1. Additive at 2.40 only with unchanged existing program meaning, identities and version 1 `watch` fixtures. Apply the roadmap’s migration rules on divergence.
+- L3 follows L1. Additive at 2.40 only with unchanged existing program meaning, identities and version 1 `watch` fixtures. Apply the roadmap’s migration rules on divergence.
 - Use a library-owned checked `Bool` prompt for literal conditions and explicit checked `String` prompts for focus independently of L5. Read timing status from the memo without requiring L2.
 - Pin concurrent writers to distinct [L1 workspace roots](../design/live_workflow_interaction.md#checked-representation). Allocate inside each branch or verify the prebound root matches. Keep evidence read-only. A judgment grants no permission or human approval.
 - Use Linux boot identity and `CLOCK_BOOTTIME`. Pending deadlines require proven continuity across restart. This limits portability.
@@ -174,7 +174,7 @@ def test_retry_during_review(tmp_path):
 
 **Files** — Modify `F/timing.py`, `C/check_timing.py`, `E/{live_interaction,agent_turns}.py`, `orchestrator/providers/types.py`, `specs/providers.md`, `tests/workflow_evaluated_timing_helpers.py` and `tests/test_live_every.py`.
 
-**Interfaces** — Tasks 1–4 ship plain actions independently. Once the syntax from `feat/provider-slash` lands, extend `Steer` and checker turns with a static command token and optional `String` argument.
+**Interfaces** — Tasks 1–4 ship plain actions independently. Extend `Steer` and checker turns with the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands), keeping the static token separate from the optional `String` argument.
 
 - [ ] Exercise stand-ins supporting just one live action and an unsafe multiline transport.
 

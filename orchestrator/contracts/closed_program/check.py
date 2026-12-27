@@ -86,6 +86,7 @@ _TOP_FIELDS = {
 }
 _BODY_KEYS = {
     "par-group": {"k", "version", "label", "source", "watch", "join", "result", "@"},
+    "lead-scope": {"k", "label", "agent", "origins", "body", "result", "site", "responder_site", "operator_site", "@"},
     "let": {"k", "name", "value", "body", "label", "@"},
     "halt": {"k", "value", "@"},
     "done": {"k", "value", "@"},
@@ -119,7 +120,7 @@ _VALUE_KEYS = {
     "perform": {
         "k", "class", "result", "repeat", "site", "@", "boundary", "command",
         "closure", "contract", "argv", "document", "argv_transport", "provider", "prompt", "inputs",
-        "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "observation", "answer", "show", "timeout_sec",
+        "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "observation", "answer", "show", "timeout_sec", "expose",
     },
 }
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
@@ -271,6 +272,7 @@ class _Checker:
         self.semantic_calls: dict[str, tuple[dict[str, Any], ...]] = {}
         self.call_argument_origins: dict[int, list[int | None]] = {}
         self.performs: dict[str, list[dict[str, Any]]] = {}
+        self.live_controls: set[str] = set()
         self.effectful: dict[str, bool] = {}
         self.call_edges: dict[str, list[str]] = {}
         self.frame_expectations: dict[int, str] = {}
@@ -297,6 +299,8 @@ class _Checker:
         raise CheckedFormError(rule, message, location=location)
 
     def run(self) -> None:
+        from .check_live import check_live_boundaries
+
         self._validate_json(self.tree)
         if not isinstance(self.tree, dict):
             self.fail("program_shape", "closed program must be a JSON object")
@@ -337,6 +341,7 @@ class _Checker:
         self._compute_effectful_definitions()
         self._check_effect_configurations()
         check_agents.check_parallel_effects(self)
+        check_live_boundaries(self.tree, self.fail)
         self._validate_run_ref_origins()
         self._check_run_ref_signatures_and_digests()
         self._check_confined_children()
@@ -423,9 +428,13 @@ class _Checker:
                 walk_body(node.get("body"))
                 walk_body(node.get("cont"))
             elif kind == "par-group":
-                walk_body(node["source"]["body"])
-                walk_body(node["watch"]["body"])
-                walk_body(node["join"])
+                for branch in self._group_shape(node):
+                    value(branch.get("workspace"))
+                    walk_body(branch["body"])
+                walk_body(node.get("join"))
+            elif kind == "lead-scope":
+                value(node.get("agent"))
+                walk_body(node.get("body"))
             elif kind == "par-map":
                 label(node)
                 value(node.get("source"))
@@ -453,7 +462,9 @@ class _Checker:
         if not isinstance(kind, str):
             self.fail("node_kind", "node kind must be a string", node if node is not None else value)
         required: dict[str, set[str]] = {
-            "par-group": {"k", "version", "label", "source", "watch", "join", "result"},
+            "par-group": {"k", "version", "label", "join", "result",
+                *({"branches"} if value.get("version") == 2 else {"source", "watch"})},
+            "lead-scope": _BODY_KEYS["lead-scope"] - {"@"},
             "let": {"k", "name", "value", "body"},
             "halt": {"k", "value"}, "done": {"k", "value"},
             "if": {"k", "cond", "then", "else"},
@@ -479,6 +490,8 @@ class _Checker:
             "perform": {"k", "class", "result", "repeat"},
         }
         req = required.get(kind)
+        if kind == "par-group" and value.get("version") == 2:
+            allowed = (allowed - {"source", "watch"}) | {"branches"}
         if kind == "loop" and "budget" not in value:
             self.fail("budget_missing", "loop is missing its execution budget", node if node is not None else value)
         if req is None or not req.issubset(value) or set(value) - allowed:
@@ -719,11 +732,19 @@ class _Checker:
                 scan_body(node["body"], owner)
                 scan_body(node["cont"], owner)
             elif kind == "par-group":
-                from .check_observer import check_group_shape
-                check_group_shape(self, node)
-                scan_body(node["source"]["body"], owner)
-                scan_body(node["watch"]["body"], owner)
+                if node["version"] == 2:
+                    self.live_controls.add(owner)
+                for branch in self._group_shape(node):
+                    if branch.get("workspace") is not None:
+                        scan_value(branch["workspace"], owner)
+                    scan_body(branch["body"], owner)
                 scan_body(node["join"], owner)
+            elif kind == "lead-scope":
+                from .check_live import check_lead_shape
+                check_lead_shape(self, node)
+                self.live_controls.add(owner)
+                scan_value(node["agent"], owner)
+                scan_body(node["body"], owner)
             elif kind == "par-map":
                 scan_value(node["source"], owner)
                 scan_value(node["workspace"], owner)
@@ -747,6 +768,17 @@ class _Checker:
                 self.fail("definition_shape", "definition must contain a body", definition)
             scan_body(definition["body"], name)
         scan_body(self.tree["body"], entry)
+
+    def _group_shape(self, node):
+        from .check_live import check_named_group_shape
+        from .check_observer import check_group_shape
+        from .node_walk import group_branches
+
+        if node.get("version") == 2:
+            check_named_group_shape(self, node)
+        else:
+            check_group_shape(self, node)
+        return group_branches(node)
 
     def _scan_capture_argument_origins(self) -> dict[int, list[int | None]]:
         """Track direct capture-parameter references through lexical scopes."""
@@ -849,9 +881,15 @@ class _Checker:
                 body(node.get("body"), dict(env), owner)
                 body(node.get("cont"), nested, owner)
             elif kind == "par-group":
-                body(node["source"]["body"], dict(env), owner)
-                body(node["watch"]["body"], dict(env), owner)
-                body(node["join"], {**env, node["source"]["name"]: None, node["watch"]["name"]: None}, owner)
+                branches = self._group_shape(node)
+                for branch in branches:
+                    if branch.get("workspace") is not None:
+                        value(branch["workspace"], env, owner)
+                    body(branch["body"], dict(env), owner)
+                body(node["join"], {**env, **{branch["name"]: None for branch in branches}}, owner)
+            elif kind == "lead-scope":
+                value(node["agent"], env, owner)
+                body(node["body"], dict(env), owner)
             elif kind == "par-map":
                 value(node.get("source"), env, owner)
                 nested = {**env, node.get("binder"): None}
@@ -1531,7 +1569,7 @@ class _Checker:
             if name in visiting:
                 self.fail("call_cycle", f"recursive call through {name!r}")
             visiting.add(name)
-            direct = bool(self.performs.get(name, []))
+            direct = bool(self.performs.get(name, [])) or name in self.live_controls
             called = False
             for callee in self.call_edges.get(name, []):
                 called = effectful(callee) or called
@@ -1644,8 +1682,17 @@ class _Checker:
                 cont = body_effect(node["cont"])
                 return body or cont
             if kind == "par-group":
-                effects = [body_effect(node["source"]["body"]), body_effect(node["watch"]["body"]), body_effect(node["join"])]
-                return any(effects)
+                effects = []
+                for branch in self._group_shape(node):
+                    if branch.get("workspace") is not None:
+                        pure_value(branch["workspace"])
+                    effects.append(body_effect(branch["body"]))
+                effects.append(body_effect(node["join"]))
+                return node["version"] == 2 or any(effects)
+            if kind == "lead-scope":
+                pure_value(node["agent"])
+                body_effect(node["body"])
+                return True
             if kind == "par-map":
                 pure_value(node["source"])
                 pure_value(node["workspace"])
@@ -1709,6 +1756,15 @@ class _Checker:
                     label = next_label(scope, param_name, body.get("label"))
                     walk_body(owner, body["body"], (*prefix, label, "body"), _SiteLabels())
                 walk_body(owner, body["cont"], prefix, scope)
+            elif kind == "par-group" and body["version"] == 2:
+                label = next_label(scope, body["label"])
+                group = (*prefix, f"par-group:{label}")
+                for branch in body["branches"]:
+                    path = (*group, f"branch:{escape(branch['label'])}")
+                    if branch["site"] != " / ".join(path):
+                        self.fail("live_group_site", "branch site differs from its lexical owner", body)
+                    walk_body(owner, branch["body"], path, _SiteLabels())
+                walk_body(owner, body["join"], (*group, "join"), _SiteLabels())
             elif kind == "par-group":
                 label = next_label(scope, body["source"]["name"], body["label"])
                 group = (*prefix, f"par-group:{label}")
@@ -1718,6 +1774,14 @@ class _Checker:
                 walk_body(owner, body["source"]["body"], (*group, "source"), _SiteLabels())
                 walk_body(owner, body["watch"]["body"], (*group, "watch[*]"), _SiteLabels())
                 walk_body(owner, body["join"], (*group, "join"), _SiteLabels())
+            elif kind == "lead-scope":
+                label = next_label(scope, body["label"])
+                lead = (*prefix, f"lead-scope:{label}")
+                expected = (" / ".join(lead), " / ".join((*lead, "responder[*]")),
+                    " / ".join((*lead, "operator[*]")))
+                if (body["site"], body["responder_site"], body["operator_site"]) != expected:
+                    self.fail("lead_scope_site", "lead service sites differ from their lexical owner", body)
+                walk_body(owner, body["body"], (*lead, "body"), _SiteLabels())
             elif kind == "par-map":
                 if body_effect(body["body"]):
                     label = next_label(scope, body["binder"], body.get("label"))
@@ -3373,6 +3437,10 @@ class _Checker:
                 observed = self._value(argument, env, owner=owner, loops=loops, scope=scope, allow_effect=False, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
                 self._require_type(observed, expected, "type_mismatch", argument)
             return (_BodyOutcome("jump", target=target),)
+        if (kind == "par-group" and node["version"] == 2) or kind == "lead-scope":
+            from .check_live import check_live_body
+            return check_live_body(self, node, env, owner=owner, scope=scope,
+                provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
         if kind == "par-group":
             from .check_observer import check_group
             return check_group(self, node, env, owner=owner, scope=scope,
@@ -4291,6 +4359,8 @@ class _Checker:
             body = self._body_has_effect(node.get("body"))
             cont = self._body_has_effect(node.get("cont"))
             return body or cont
+        if kind == "lead-scope" or kind == "par-group" and node.get("version") == 2:
+            return True
         if kind == "par-group":
             return any(self._body_has_effect(branch) for branch in
                 (node["source"]["body"], node["watch"]["body"], node["join"]))
@@ -4570,7 +4640,7 @@ class _Checker:
                 command_roots=command_roots, command_index=command_index)
             return
         if effect_class in {"provider", "provider_phased"}:
-            if set(node) - {"k", "class", "result", "repeat", "site", "@", "provider", "prompt", "inputs", "dependencies", "policy", "contract"}:
+            if set(node) - {"k", "class", "result", "repeat", "site", "@", "provider", "prompt", "inputs", "dependencies", "policy", "contract", "expose"}:
                 self.fail("effect_shape", "provider effect has class-inappropriate fields", node)
             if not {"provider", "prompt", "inputs", "dependencies", "policy", "contract", "repeat"}.issubset(node):
                 self.fail("effect_shape", "provider effect is missing a required field", node)

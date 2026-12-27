@@ -8,11 +8,11 @@
 
 **Tech Stack** — Python, Workflow Lisp, WCC, checked closed programs, native session stores, JSONL memo, pytest.
 
-**Spec** — Draft L5, case 6 of [live workflows](../superpowers/specs/2026-12-26-live-workflows-design.md#untyped-calls-return-text). Read the [results design](../design/live_workflow_results.md) alongside this plan. No implementation or release is selected here.
+**Spec** — L5, case 6 of [live workflows](../superpowers/specs/2026-12-26-live-workflows-design.md#untyped-calls-return-text). Read the [results design](../design/live_workflow_results.md) alongside this plan. The [roadmap](2026-12-26-live-workflows-roadmap.md) selects implementation. Task 5 controls release.
 
 ## Global Constraints
 
-- Tasks 1–2 can start independently of the other lanes. L3 direct agent skills require both proofs. Keep the separate work on `feat/provider-slash` out of these commits. Command dispatch and steering belong elsewhere.
+- Tasks 1–2 can start independently of the other lanes. L3 direct agent skills require both proofs. Keep [headless command dispatch](../../specs/providers.md#native-provider-commands) and live steering outside these commits.
 - Use closed-path stand-ins from `tests/agent_session_shims.py`. A simulated capability cannot enable a real adapter. No live calls or prompt wording assertions.
 - Preserve 2.40 source behavior on main. Tasks 1–2 may land as internal capability checks for L3 while text admission stays closed. Keep Tasks 3–4 private and integrate the language change only with Task 5. Never admit two source dialects or reinterpret saved runs.
 - Run from the repository root. For each test step collect the named modules with `pytest --collect-only -q` first. Apply [shared verification](2026-12-26-live-workflows-roadmap.md#verification) at integration.

@@ -82,6 +82,13 @@ def _spec(
 
 _FORM_SPECS = (
     *(
+        _spec(name, kind=FormKind.CORE_SPECIAL, owner_module="live",
+              introduced_in="workflow_lisp_live", remove_by=None, macro_bindable=True,
+              admitted_top_level=False, elaboration_route="live",
+              rationale="Lexical callables retain precedence over live interaction syntax.")
+        for name in ("with-lead", "expose")
+    ),
+    *(
         _spec(name, kind=FormKind.CORE_SPECIAL, owner_module="observer",
               introduced_in="workflow_lisp_observer", remove_by=None, macro_bindable=True,
               admitted_top_level=False, elaboration_route="observer",
@@ -704,8 +711,17 @@ FORM_TEXT: dict[str, FormText] = {
         {":every": "Positive literal duration (ms, s, m or h).", ":max": "Positive literal visit cap, including completion."},
     ),
     "parallel": FormText(
-        '(parallel ((WORK SOURCE) (REVIEWS (watch (CTX WORK) :every "5m" :max N (AGENT PROMPT :context CTX)))) JOIN)',
-        "Names the source and observer branches, then evaluates a pure join after both finish.",
+        '(parallel ((NAME [:workspace PATH] BODY) ...) JOIN)',
+        "Evaluates named branches and binds their results for a pure join. Also admits a source and watch branch.",
+        {":workspace": "Pure String or path evaluated in the enclosing environment."},
+    ),
+    "with-lead": FormText(
+        '(with-lead AGENT BODY)',
+        "Routes questions to the lexically bound Agent while evaluating BODY.",
+    ),
+    "expose": FormText(
+        '(expose CALL)',
+        "Grants the nearest enclosing lead steering authority over this direct call in a named branch.",
     ),
     "watch": FormText(
         '(watch (CTX WORK) :every "5m" :max N (AGENT PROMPT :context CTX))',

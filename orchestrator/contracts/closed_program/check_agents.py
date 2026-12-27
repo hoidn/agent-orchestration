@@ -7,9 +7,8 @@ An `agent` perform's result descriptor object is recorded by identity, so an
 alias; the checker's environment carries the same descriptor object) must list
 that perform's provider among its `origins`; any other operand (parameter, field,
 `select` result, join) must list every allocation provider in the tree
-(`agent_origin_mismatch`). No `par-map` worker may reach an agent or phased
-provider effect through any call edge (`parallel_agent_boundary` or
-`parallel_provider_boundary`).
+(`agent_origin_mismatch`). Legacy `par-map` workers cannot reach agent effects.
+All parallel map workers reject phased provider effects through call edges.
 """
 
 from __future__ import annotations
@@ -26,8 +25,8 @@ AGENT_DESCRIPTOR = {"kind": "primitive", "name": "Agent"}
 _STRING = {"kind": "primitive", "name": "String"}
 _AGENT_KEYS = {"k", "class", "result", "repeat", "site", "@", "provider", "policy"}
 _TURN_KEYS = {"k", "class", "result", "repeat", "site", "@", "agent", "origins",
-              "prompt", "inputs", "dependencies", "policy", "contract", "observation"}
-_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "observation"}
+              "prompt", "inputs", "dependencies", "policy", "contract", "observation", "expose"}
+_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "observation", "expose"}
 
 
 def check_agent_target(checker, descriptor, node=None) -> None:
@@ -114,30 +113,22 @@ def find_parallel_effect(
     including imported and specialized definitions already present in the tree.
     """
 
-    definitions = tree["definitions"]
-    reached: dict[str, Mapping[str, Any] | None] = {}
+    from .check_live import LiveReach
 
-    def reach(body):
-        for node in _ast_nodes(body):
-            if node.get("k") == "perform" and parallel_effect_class(node) in effect_classes:
-                return node
-            if node.get("k") == "call" and node.get("callee") in definitions:
-                callee = node["callee"]
-                if callee not in reached:
-                    reached[callee] = None  # cycle guard; the call graph is acyclic once checked
-                    reached[callee] = reach(definitions[callee]["body"])
-                if reached[callee] is not None:
-                    return reached[callee]
-        return None
+    reach = LiveReach(tree)
 
     for node in _tree_nodes(tree):
-        if node.get("k") == "par-map" and (found := reach(node["body"])) is not None:
-            return node, found
+        if node.get("k") != "par-map":
+            continue
+        refused = effect_classes if not reach.is_managed(node["body"]) else effect_classes - {"agent", "agent_turn"}
+        for effect in reach.nodes(node["body"]):
+            if effect.get("k") == "perform" and parallel_effect_class(effect) in refused:
+                return node, effect
     return None
 
 
 def check_parallel_effects(checker) -> None:
-    """Backstop: agent and phased provider effects cannot run in parallel workers."""
+    """Recheck parallel map restrictions across all call edges."""
 
     found = find_parallel_effect(checker.tree, PARALLEL_REFUSED)
     if found is not None:
@@ -211,7 +202,7 @@ def _check_agent(checker, node, env, walk) -> None:
     _allocated_providers(checker)[id(node["result"])] = node["provider"]
 
 
-def _check_agent_origins(checker, node) -> list[str]:
+def check_agent_origins(checker, node) -> list[str]:
     origins = node["origins"]
     if (not isinstance(origins, list) or not origins
             or not all(isinstance(origin, str) and origin.strip() for origin in origins)
@@ -226,11 +217,17 @@ def _check_agent_turn(checker, node, env, walk) -> None:
     active = vars(checker).get("_observation_turn")
     if "observation" in node and (active is not node or node["observation"] != vars(checker).get("_observation_reference")):
         checker.fail("observer_context", "observation is not owned by this direct reviewer turn", node)
-    origins = _check_agent_origins(checker, node)
+    origins = check_agent_origins(checker, node)
     if not isinstance(node["policy"], Mapping) or set(node["policy"]) - {"timeout_sec"}:
         checker.fail("effect_shape", "agent turn policy may only carry timeout_sec", node)
     if isinstance(node["prompt"], Mapping) and "slash_command" in node["prompt"]:
         checker.fail("effect_shape", "agent turns cannot use a provider slash command", node)
+    check_agent_operand(checker, node, env, origins, walk)
+    provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins", "observation"}}
+    checker._check_effect_node({**provider_view, "class": "provider", "provider": origins[0]}, env, **walk)
+
+
+def check_agent_operand(checker, node, env, origins, walk):
     agent = node["agent"]
     checker._require_type(checker._value(agent, env, allow_effect=False, **walk), AGENT_DESCRIPTOR, "type_mismatch", node)
     traced = agent.get("k") == "name" and _allocated_providers(checker).get(id(env.get(agent.get("n"))))
@@ -238,5 +235,3 @@ def _check_agent_turn(checker, node, env, walk) -> None:
     if not required <= set(origins):
         checker.fail("agent_origin_mismatch", f"agent turn origins {origins!r} omit reachable providers "
                      f"{sorted(required - set(origins))!r}", node)
-    provider_view = {key: value for key, value in node.items() if key not in {"agent", "origins", "observation"}}
-    checker._check_effect_node({**provider_view, "class": "provider", "provider": origins[0]}, env, **walk)

@@ -26,6 +26,7 @@ from .expressions import (
     FunctionCallExpr,
     GeneratedRelpathSeedExpr,
     IfExpr,
+    LeadScopeExpr,
     LetProcExpr,
     LetStarExpr,
     ListExpr,
@@ -38,6 +39,7 @@ from .expressions import (
     MatchArm,
     MatchExpr,
     NameExpr,
+    NamedParallelExpr,
     PathJoinUnderExpr,
     PhaseTargetExpr,
     ProcRefLiteralExpr,
@@ -237,6 +239,8 @@ _EFFECT_EXPRS: tuple[type, ...] = (
     ProcedureCallExpr,
 )
 
+_LIVE_SCOPE_EXPRS = (LeadScopeExpr, NamedParallelExpr)
+
 # Scope/lifecycle owners are handled by dedicated rebuilders below, never by
 # the generic effect traversal: their body/arm bindings must stay inside
 # the owner that supplies their names/lifecycle rather than hoist to the
@@ -283,7 +287,7 @@ _LEAF_EXPRS: tuple[type, ...] = (
 # Every node kind that can perform an effect. A post-expansion `and`/`or` whose
 # subtree reaches any of these must not be folded without bindings (the fold
 # would emit a raw effect condition that WCC's value consumer cannot route).
-_EFFECT_NODE_TYPES: tuple[type, ...] = _EFFECT_EXPRS + (
+_EFFECT_NODE_TYPES: tuple[type, ...] = _EFFECT_EXPRS + _LIVE_SCOPE_EXPRS + (
     WithLiveProvidersExpr,
     WithLiveProviderPeersExpr,
     LoopRecurExpr,
@@ -379,6 +383,9 @@ def _normalize_operand(
         return _normalize_with_phase(expr, path=path, closed_program=closed_program)
     if isinstance(expr, LetProcExpr):
         return _normalize_let_proc(expr, path=path, closed_program=closed_program)
+    if isinstance(expr, _LIVE_SCOPE_EXPRS):
+        name = _condition_binding_name(expr, role="value", path=path)
+        return ((name, expr),), _name_expr(name, expr)
     if isinstance(expr, _EFFECT_EXPRS):
         return _normalize_effect_operand(expr, path=path, closed_program=closed_program)
     if isinstance(expr, _COMPOSITE_VALUE_EXPRS):
@@ -679,6 +686,8 @@ def _normalize_loop_body(
             path=path,
             closed_program=True,
         )
+    if isinstance(expr, _LIVE_SCOPE_EXPRS):
+        return _normalize_operand(expr, path=path, closed_program=closed_program)
 
     if isinstance(expr, PureOpExpr) and expr.operator in {"and", "or"}:
         return _normalize_short_circuit(expr, path=path, closed_program=closed_program)

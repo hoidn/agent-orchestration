@@ -161,8 +161,8 @@ checker read-only, including during a skill invocation. A steer leaves
 the target's existing permissions unchanged. To start a separate
 checker turn replace the steer with
 `(checker /skill:consistency-quality-pass focus)`. Keep the
-bare command token from the separate `feat/provider-slash` proposal and
-optional `String` argument separate through dispatch. Reject transports
+[bare command token](workflow_lisp_frontend_specification.md#native-provider-commands)
+and optional `String` argument separate through dispatch. Reject transports
 that could reinterpret generated data as another command. Extend only
 the new group positions. Leave the [existing reviewer](../../orchestrator/workflow_lisp/observer.py)
 and its restrictions intact.

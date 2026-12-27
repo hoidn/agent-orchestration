@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 
 from .node_walk import _effect_value_children
+from .check_live import is_named_group
 
 _PURE_FIELDS = {"field": ("base",), "op": ("args",), "list": ("items",),
     "call": ("args",), "path_join": ("base", "child"),
@@ -55,6 +56,9 @@ def _control_children(node):
     kind = node["k"]
     if kind == "case":
         return [node["subject"], *(arm["body"] for arm in node["arms"])]
+    if is_named_group(node):
+        return [*(child for branch in node["branches"] for child in (branch["workspace"], branch["body"])
+            if child is not None), node["join"]]
     if kind == "select":
         children = [node["cond"]]
         for arm in (node["then"], node["else"]):
@@ -64,6 +68,7 @@ def _control_children(node):
     fields = {"let": ("value", "body"), "if": ("cond", "then", "else"),
         "join": ("body", "cont"), "loop": ("budget", "init", "body", "exhausted"),
         "par-map": ("source", "workspace", "body"),
+        "lead-scope": ("agent", "body"),
         "block": ("body",), "halt": ("value",), "done": ("value",),
         "jump": ("args",), "continue": ("args",)}.get(kind)
     if fields is None:
@@ -251,6 +256,11 @@ class _Projection:
             self.case(node, state)
         elif kind == "par-map":
             self.parallel(node, state)
+        elif is_named_group(node):
+            self.named_parallel(node, state)
+        elif kind == "lead-scope":
+            self.value(node["agent"], state)
+            self.body(node["body"], state)
         elif kind == "loop":
             self.loop(node, state)
         elif kind == "if":
@@ -266,6 +276,15 @@ class _Projection:
         else:
             for value in _control_children(node):
                 self.value(value, state)
+
+    def named_parallel(self, node, state):
+        joined = dict(state["aliases"])
+        for branch in node["branches"]:
+            if branch["workspace"] is not None:
+                self.value(branch["workspace"], state)
+            self.body(branch["body"], state)
+            joined[branch["name"]] = object()
+        self.body(node["join"], dict(state, aliases=joined))
 
     def case(self, node, state):
         bearing = any(self.contains(arm["body"]) for arm in node["arms"])

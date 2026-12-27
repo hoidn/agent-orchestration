@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Draft, unselected.** Depends on the [L1 writer](2026-12-26-live-interaction-plan.md) and [L2 resolver and navigator](2026-12-26-live-sessions-plan.md).
+- Depends on the [L1 writer](2026-12-26-live-interaction-plan.md) and [L2 resolver and navigator](2026-12-26-live-sessions-plan.md).
 - Additive at 2.40 only while existing meaning, identities and replay stay stable. Preserve ordinary launch, checkout-based resume, offline acceptance and historical bytes.
 - Only an authenticated operator can apply. Never launch providers during preview. Draining a group can delay application indefinitely. Cancellation remains available.
 - From the repository root run `pytest --collect-only -q MODULE` on each module with new tests before narrow runs. Use `closed_path(...)` from `tests/agent_session_shims.py` with stand-ins only. Follow [shared verification](2026-12-26-live-workflows-roadmap.md#verification) including the compiler differential and independent review.

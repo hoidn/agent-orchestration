@@ -14,6 +14,7 @@ from .node_walk import (  # noqa: F401  (re-exported for existing importers)
     _effect_value_children,
     _value_children,
     _value_nodes,
+    group_branches,
 )
 
 SEPARATOR = " / "
@@ -153,9 +154,14 @@ def _call_nodes(value: Any):
         for argument in value["args"]:
             yield from _value_calls(argument)
     elif kind == "par-group":
-        yield from _call_nodes(value["source"]["body"])
-        yield from _call_nodes(value["watch"]["body"])
+        for branch in group_branches(value):
+            if branch.get("workspace") is not None:
+                yield from _value_calls(branch["workspace"])
+            yield from _call_nodes(branch["body"])
         yield from _call_nodes(value["join"])
+    elif kind == "lead-scope":
+        yield from _value_calls(value["agent"])
+        yield from _call_nodes(value["body"])
     elif kind == "par-map":
         yield from _value_calls(value["source"])
         yield from _value_calls(value["workspace"])
@@ -248,9 +254,17 @@ class _SiteWalker:
             cont_effect = self._body_has_effect(node["cont"])
             return body_effect or cont_effect
         if kind == "par-group":
-            effects = [self._body_has_effect(node["source"]["body"]),
-                self._body_has_effect(node["watch"]["body"]), self._body_has_effect(node["join"])]
-            return any(effects)
+            effects = []
+            for branch in group_branches(node):
+                if branch.get("workspace") is not None:
+                    self._require_pure_value(branch["workspace"])
+                effects.append(self._body_has_effect(branch["body"]))
+            effects.append(self._body_has_effect(node["join"]))
+            return node["version"] == 2 or any(effects)
+        if kind == "lead-scope":
+            self._require_pure_value(node["agent"])
+            self._body_has_effect(node["body"])
+            return True
         if kind == "par-map":
             self._require_pure_value(node["source"])
             self._require_pure_value(node["workspace"])
@@ -371,6 +385,14 @@ class _SiteWalker:
                     _Scope(),
                 )
             self.walk_body(definition, node["cont"], prefix, scope)
+        elif kind == "par-group" and node["version"] == 2:
+            label = scope.label(node["label"])
+            group = (*prefix, f"par-group:{label}")
+            for branch in node["branches"]:
+                path = (*group, f"branch:{_escape_label(branch['label'])}")
+                branch["site"] = SEPARATOR.join(path)
+                self.walk_body(definition, branch["body"], path, _Scope())
+            self.walk_body(definition, node["join"], (*group, "join"), _Scope())
         elif kind == "par-group":
             label = scope.label(node["source"]["name"], node["label"])
             group = (*prefix, f"par-group:{label}")
@@ -382,6 +404,13 @@ class _SiteWalker:
             self.walk_body(definition, node["source"]["body"], (*group, "source"), _Scope())
             self.walk_body(definition, node["watch"]["body"], (*group, "watch[*]"), _Scope())
             self.walk_body(definition, node["join"], (*group, "join"), _Scope())
+        elif kind == "lead-scope":
+            label = scope.label(node["label"])
+            lead = (*prefix, f"lead-scope:{label}")
+            node["site"] = SEPARATOR.join(lead)
+            node["responder_site"] = SEPARATOR.join((*lead, "responder[*]"))
+            node["operator_site"] = SEPARATOR.join((*lead, "operator[*]"))
+            self.walk_body(definition, node["body"], (*lead, "body"), _Scope())
         elif kind == "par-map":
             if self._body_has_effect(node["body"]):
                 label = scope.label(node["binder"], node.get("label"))

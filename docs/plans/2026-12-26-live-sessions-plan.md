@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Draft, unselected.** Task 1 can proceed independently on 2.40. Live records and attachments depend on the [L1 writer](../design/live_workflow_interaction.md).
+- Task 1 can proceed independently on 2.40. Live records and attachments depend on the [L1 writer](../design/live_workflow_interaction.md).
 - Preserve existing reader admission, historical bytes, ordinary batch, chat, interrupt and resume semantics. Browsing never executes source, contacts a provider or repairs a run.
 - Keep dashboard navigation read-only. Selections grant no authority. Never retry unknown delivery.
 - Use stand-ins with `closed_path` from `tests/agent_session_shims.py`. Collect new tests with `pytest --collect-only -q MODULE` before each narrow run. Follow [shared verification](2026-12-26-live-workflows-roadmap.md#verification) at merge and phase gates.

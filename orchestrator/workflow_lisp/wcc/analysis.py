@@ -44,6 +44,8 @@ from .model import (
     WccRecJoin,
     WccParallelMap,
     WccParallelGroup,
+    WccLeadScope,
+    WccNamedParallel,
     WccRecordAtom,
     WccSelect,
     WccSelectArm,
@@ -325,6 +327,16 @@ def analyze_wcc_body(body: WccBody) -> WccScopeAnalysis:
         if isinstance(node, WccParallelGroup):
             walk(node.source_body)
             walk(node.watch_body)
+            walk(node.join_body)
+            return
+        if isinstance(node, WccLeadScope):
+            walk(node.body)
+            return
+        if isinstance(node, WccNamedParallel):
+            for branch in node.branches:
+                if branch.workspace is not None:
+                    walk(branch.workspace)
+                walk(branch.body)
             walk(node.join_body)
             return
         if isinstance(node, WccParallelMap):
@@ -956,6 +968,17 @@ def _free_wcc_names_in_body(
             | _free_wcc_names_in_body(body.watch_body, bound_names=bound_names)
             | _free_wcc_names_in_body(body.join_body,
                 bound_names=bound_names | {body.source_name, body.reviews_name}))
+    if isinstance(body, WccLeadScope):
+        return (_referenced_wcc_names(body.agent) - bound_names
+            | _free_wcc_names_in_body(body.body, bound_names=bound_names))
+    if isinstance(body, WccNamedParallel):
+        names = _free_wcc_names_in_body(body.join_body,
+            bound_names=bound_names | {branch.name for branch in body.branches})
+        for branch in body.branches:
+            if branch.workspace is not None:
+                names.update(_free_wcc_names_in_body(branch.workspace, bound_names=bound_names))
+            names.update(_free_wcc_names_in_body(branch.body, bound_names=bound_names))
+        return names
     if isinstance(body, WccParallelMap):
         item_names = bound_names | {body.binder_name}
         return (_referenced_wcc_names(body.source) - bound_names
@@ -1024,7 +1047,7 @@ def _disqualifying_member_control_metadata(value: object):
             body = body.body
         return (_disqualifying_member_control_metadata(body.result)
             if isinstance(body, WccHalt) else body.metadata)
-    if isinstance(value, (WccParallelGroup, WccParallelMap)):
+    if isinstance(value, (WccParallelGroup, WccParallelMap, WccLeadScope, WccNamedParallel)):
         return value.metadata
     if (
         isinstance(value, WccOpaqueFrontendValue)
@@ -1211,6 +1234,14 @@ def _proof_scopes(body: WccBody) -> tuple[object, ...]:
         if isinstance(node, WccParallelGroup):
             walk(node.source_body)
             walk(node.watch_body)
+            walk(node.join_body)
+            return
+        if isinstance(node, WccLeadScope):
+            walk(node.body)
+            return
+        if isinstance(node, WccNamedParallel):
+            for branch in node.branches:
+                walk(branch.body)
             walk(node.join_body)
             return
         if isinstance(node, WccParallelMap):

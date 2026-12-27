@@ -654,7 +654,8 @@ def _wcc_continuation_binding_demands(
             operands = (*value.positional_args, *(item for _, item in value.keyword_args),
                 *w.perform_payload_values(value.perform_kind, value.operation_payload))
             return merge(perform_demand(value), *(value_demand(item) for item in operands))
-        if isinstance(value, (WccLet, WccCase, WccIf, WccJoin, WccRecJoin, WccParallelMap, WccParallelGroup, WccHalt, WccJump, WccLoopContinue, WccLoopDone)):
+        if isinstance(value, (WccLet, WccCase, WccIf, WccJoin, WccRecJoin, WccParallelMap, WccParallelGroup,
+                w.WccLeadScope, w.WccNamedParallel, WccHalt, WccJump, WccLoopContinue, WccLoopDone)):
             return body_demand(value)
         if isinstance(value, Mapping):
             return merge(*(value_demand(item) for item in value.values()))
@@ -699,6 +700,10 @@ def _wcc_continuation_binding_demands(
             demand = merge(body_demand(body.body), body_demand(body.continuation))
         elif isinstance(body, WccParallelGroup):
             demand = merge(body_demand(body.source_body), body_demand(body.watch_body), body_demand(body.join_body))
+        elif isinstance(body, w.WccLeadScope):
+            demand = merge(value_demand(body.agent), body_demand(body.body))
+        elif isinstance(body, w.WccNamedParallel):
+            demand = merge(*(body_demand(child) for _, child in _wcc_semantic_children(body)))
         elif isinstance(body, WccParallelMap):
             demand = merge(value_demand(body.source),
                 body_demand(body.workspace_body), body_demand(body.body))
@@ -742,6 +747,7 @@ _CALL_CHILD_FIELDS = {
     w.WccRecJoin: ("budget", "initial_state", "body", "exhaustion"),
     w.WccParallelMap: ("source", "workspace_body", "body"),
     w.WccParallelGroup: ("source_body", "watch_body", "join_body"),
+    w.WccLeadScope: ("agent", "body"),
     w.WccLoopContinue: ("state_args",),
     w.WccLoopDone: ("result", "state"),
     w.WccHalt: ("result",),
@@ -764,6 +770,13 @@ _CALL_CHILD_FIELDS = {
 
 def _wcc_semantic_children(node):
     """Ordinary executable edges, with named rows and sequential arms unwrapped."""
+    if isinstance(node, w.WccNamedParallel):
+        for branch in node.branches:
+            if branch.workspace is not None:
+                yield "workspace_body", branch.workspace
+            yield "body", branch.body
+        yield "join_body", node.join_body
+        return
     if isinstance(node, w.WccCase):
         yield "subject", node.subject
         for arm in node.arms:
