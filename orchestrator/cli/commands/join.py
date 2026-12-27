@@ -1,7 +1,7 @@
 """Terminal inspection and exact, writer-mediated actions on a checked run."""
 
 from argparse import Namespace
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 import errno
@@ -636,20 +636,24 @@ def join_command(args: Namespace) -> int:
 
 
 def _attach(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None):
+    startup = recovery is not None and detached is not None
+    handler = (lambda *_: detached.set()) if startup else _detach
     try:
-        with _detach_signals(_detach):
-            return _attach_active(run, selection, finished=finished, lead=lead, recovery=recovery, detached=detached)
+        with _detach_signals(handler):
+            return _attach_active(run, selection, finished=finished, lead=lead, recovery=recovery, detached=detached,
+                                  startup=startup)
     except KeyboardInterrupt:
         _flush_output()
         return 0
 
 
-def _attach_active(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None):
+def _attach_active(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None, startup=False):
     try:
         if recovery:
             _print(recovery)
-        status = navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
-        return status if _flush_output() else 0
+        with (_detach_signals(_detach) if startup else nullcontext()):
+            status = navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
+            return status if _flush_output() else 0
     except (KeyboardInterrupt, BrokenPipeError, _TerminalDetached):
         _flush_output()
         return 0
@@ -661,9 +665,10 @@ def _attach_active(run, selection=None, *, finished=None, lead=None, recovery=No
             return 0
         error = str(exc)
     try:
-        write_stderr_line(terminal_safe_text(f"join: {error}"))
-        if recovery:
-            _print(recovery)
+        with (_detach_signals(_detach) if startup else nullcontext()):
+            write_stderr_line(terminal_safe_text(f"join: {error}"))
+            if recovery:
+                _print(recovery)
     except (KeyboardInterrupt, BrokenPipeError, _TerminalDetached):
         _flush_output()
     return 2

@@ -208,6 +208,9 @@ def pause_output(message):
         sys.stdout.write("pending terminal output")
         started.touch()
         wait(Path("release-output").is_file)
+    elif mode == "recovery" and " join " in message and not started.exists():
+        started.touch()
+        wait(Path("release-output").is_file)
     elif mode == "flush" and not started.exists():
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         sys.stdout.write("pending terminal output")
@@ -347,6 +350,31 @@ def test_joined_sigint_during_startup(tmp_path, monkeypatch, failure):
         if not failure:
             assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
             assert project(run).status == "completed"
+
+
+def test_joined_sigint_during_initial_recovery_display_keeps_rejoin(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "loss-mode").write_text("recovery")
+    with launching(tmp_path, *ARGS, launcher=[sys.executable, "-c", TERMINAL_LOSS_HOOK]) as operator:
+        try:
+            wait((tmp_path / "output-started").is_file)
+            run = run_dir(tmp_path)
+            child = executor_pid(operator)
+            logs = [os.readlink(f"/proc/{child}/fd/{fd}").encode() for fd in (1, 2)]
+            operator.process.send_signal(signal.SIGINT)
+            (tmp_path / "release-output").touch()
+            assert operator.finish() == 0
+            assert b" join " in operator.output and run.name.encode() in operator.output
+            assert all(log in operator.output for log in logs)
+            assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+        finally:
+            (tmp_path / "release-output").touch()
+            (tmp_path / "release").touch()
 
 
 @pytest.mark.parametrize(
