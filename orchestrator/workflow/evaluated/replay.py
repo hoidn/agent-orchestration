@@ -92,6 +92,8 @@ class _Discovery:
             raise MemoError('memo_inconsistent', 'effect identity is reached more than once')
         commit = self.snapshot.active_commits.get(identity)
         reached = ReachedEffect(node, operands, identity, owner, reader, commit, launch_workspace, lead_route, releases)
+        if self.trace is not None:
+            self._check_retained_starts(reached)
         if node.get('timing_role') == 'predicate' and self._missing_check(reached):
             return coerce_evaluated_value(False, node['result'])
         if commit is None:
@@ -253,13 +255,22 @@ class _Discovery:
             self._check_release(reached, pending)
             self._check_order(pending, committed=False)
 
+    def _check_retained_starts(self, reached):
+        """The successful attempt can follow a barrier that an earlier attempt crossed."""
+        current = None if reached.commit is None else reached.commit.data['attempt']
+        for attempt in self.trace.attempts.get(reached.identity, ()):
+            if attempt != current:
+                start = self.starts[reached.identity, attempt]
+                self._check_order(start, committed=False)
+                self._check_release(reached, start)
+
     def _check_order(self, entry, *, committed=True):
         key = entry.data['identity'], entry.data['attempt']
         start = self.starts[key]
         for predecessor in self.order.predecessors:
             if committed and entry.offset <= predecessor.offset:
                 raise MemoError('memo_inconsistent', 'active commits are not reachable in journal order')
-            if self.order.parallel:
+            if self.order.parallel or self.trace is not None:
                 barrier = self._settled_offset(predecessor)
                 if start.offset <= barrier:
                     raise MemoError('memo_inconsistent', 'effect starts before its structured predecessor completes')
@@ -447,7 +458,6 @@ class _Discovery:
             if key[0] == reached.identity:
                 if outcome.offset >= settled.offset:
                     self.trace.refuse(key[0], 'monitor failure follows its visit settlement')
-                self._check_order(self.starts[key], committed=False)
                 self._retain_failure(key, reached, outcome)
 
     def _observed_group(self, machine, node, environment, owner, activation, loops):

@@ -115,16 +115,27 @@ def _lineage_tables(root: Path, records, site_classes, run_files) -> tuple[dict[
     """Verified lineage tables through the current program, checked against the caller's mapping."""
     from .authority import PROGRAM_FILENAME, _read_file, load_run_header, verified_program
 
-    header_digest = load_run_header(root, run_files=run_files)["program_digest"]
-    digests = lineage_digests(header_digest, [digest for _offset, digest in records])
+    header = load_run_header(root, run_files=run_files)
+    digests = lineage_digests(header["program_digest"], [digest for _offset, digest in records])
     read = lambda name: _read_file(root / name, run_files)  # noqa: E731
-    first = lambda: verified_program(read, header_digest, PROGRAM_FILENAME)  # noqa: E731
+    first = lambda: verified_program(read, digests[0], PROGRAM_FILENAME)  # noqa: E731
     tables = [_site_table(root, digests[0], first),
               *(_site_table(root, digest, lambda d=digest: verified_program(read, d)) for digest in digests[1:])]
     supplied = getattr(site_classes, "authority", None)
-    if tables[-1] != dict(site_classes) or supplied is not None and tables[-1].authority != supplied:
+    if tables[-1] != dict(site_classes) or _checked_revision_changed(header, tables, supplied):
         raise _inconsistent("journal's rebased records do not end at the caller's program")
     return tuple(tables)
+
+
+def _checked_revision_changed(header, tables, supplied) -> bool:
+    """A same-class ordinary reader can race a rebase when no checked control uses the revision."""
+    if supplied is None or supplied == tables[-1].authority:
+        return False
+    if "source_revision" in header:
+        return True
+    authorities = (supplied, *(table.authority for table in tables))
+    return any(any((row.exposed, row.scope_origins, row.managed, row.scope_allocations, row.timing_sites, row.timers))
+               for row in authorities)
 
 
 def remember_tables(authority) -> None:

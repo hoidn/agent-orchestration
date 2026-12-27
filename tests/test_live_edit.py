@@ -16,11 +16,11 @@ from tests.test_workflow_evaluated_invalidate import _tree_bytes
 from tests.test_workflow_evaluated_prompt_edit_continue import SHIM, _fixture, _orchestrator
 
 
-def _run(root, source, *args, cli=_orchestrator):
+def _run(root, source, *args, cli=_orchestrator, expected=0):
     (root / "main.orc").write_text(source.replace("(defmodule live)", "(defmodule main)").replace("(defmodule periodic)", "(defmodule main)"))
     result = cli(root, "run", "main.orc", "--source-root", ".", "--editable",
                            "--provider-externs-file", "providers.json", "--no-chat", *args)
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == expected, result.stderr
     run, = (root / ".orchestrate/runs").iterdir()
     return run
 
@@ -492,8 +492,10 @@ def test_reuse_of_failed_responder_needs_exact_receipt(tmp_path, monkeypatch):
     assert _tree_bytes(run) == before
 
 
-def test_recorded_lead_close_follows_ordinary_body_effect(tmp_path, monkeypatch):
-    from tests.test_workflow_evaluated_edit_resume_plan import STEP
+@pytest.mark.parametrize("retry", [False, True], ids=["early-close", "late-entry"])
+def test_scope_bounds_all_ordinary_body_attempts(tmp_path, monkeypatch, retry):
+    from orchestrator.workflow.evaluated.memo import MemoError
+    from tests.test_workflow_evaluated_lineage_resume import STEP
 
     body = f"""(let* ((lead {LEAD})
                      (value (with-lead lead (command-result h :argv ("python" "h.py" "h" 1) :returns Int))))
@@ -503,23 +505,41 @@ def test_recorded_lead_close_follows_ordinary_body_effect(tmp_path, monkeypatch)
     (tmp_path / "commands.json").write_text(json.dumps({
         "h": {"stable_command": ["python", "h.py"], "closure": ["h.py"]}
     }))
+    if retry:
+        (tmp_path / "fail-h").touch()
     run = _run(tmp_path, (tmp_path / "live.orc").read_text(), "--input", "brief=guide",
-               "--command-boundaries-file", "commands.json")
+               "--command-boundaries-file", "commands.json", expected=int(retry))
+    if retry:
+        resumed = _orchestrator(tmp_path, "resume", run.name, "--no-chat")
+        assert resumed.returncode == 0, resumed.stderr
     _truncate(run, lambda row: row["record"] == "live_turn_reserved")
+    if retry:
+        with _inspection(run, tmp_path, edits=True) as (capture, view):
+            _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"',
+                                             adapter=IntegratedManagedAdapter())
+            assert plan.kept[-1].data["attempt"] == 2
     path = run / "memo.jsonl"
     lines = path.read_bytes().splitlines(keepends=True)
     rows = list(map(json.loads, lines))
     close = next(i for i, row in enumerate(rows) if row["record"] == "live_scope_closed")
-    start = next(i for i, row in enumerate(rows) if row["record"] == "started" and " / body / " in row["identity"])
-    assert start < close
-    lines.insert(start, lines.pop(close))
+    starts = [i for i, row in enumerate(rows) if row["record"] == "started" and " / body / " in row["identity"]]
+    assert starts[-1] < close
+    if retry:
+        first, second = starts
+        entered = next(i for i, row in enumerate(rows) if row["record"] == "live_scope_entered")
+        failed = next(i for i, row in enumerate(rows) if row["record"] == "failed")
+        assert entered < first < failed < second
+        lines.insert(failed, lines.pop(entered))
+    else:
+        lines.insert(starts[0], lines.pop(close))
     path.write_bytes(b"".join(lines))
-    from orchestrator.workflow.evaluated.memo import MemoError
 
-    with pytest.raises((PlanRefusal, MemoError)):
+    with pytest.raises((PlanRefusal, MemoError)) as refusal:
         with _inspection(run, tmp_path, edits=True) as (capture, view):
             live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"',
                                    adapter=IntegratedManagedAdapter())
+    if retry:
+        assert refusal.value.identity == rows[starts[0]]["identity"]
     assert path.read_bytes() == b"".join(lines)
 
 
@@ -547,3 +567,29 @@ def test_scope_barriers_keep_siblings_independent(tmp_path, monkeypatch):
                                          adapter=IntegratedManagedAdapter())
         assert len(plan.reuse.bindings) == 3 and len(plan.reuse.open_scopes) == 1
     assert path.read_bytes() == b"".join(lines)
+
+
+def test_same_classes_require_the_checked_live_revision(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.evaluated.memo import MemoError, read_memo
+    from tests import rebased_fixture as fx
+
+    setup(tmp_path, monkeypatch, f'(let* ((lead {LEAD}) (scope (with-lead lead "closed"))) "old")')
+    args = ("live.orc", "--source-root", ".", "--provider-externs-file", "providers.json",
+            "--input", "brief=guide", "--no-chat")
+    result = _orchestrator(tmp_path, "run", *args)
+    assert result.returncode == 0, result.stderr
+    run, = (tmp_path / ".orchestrate/runs").iterdir()
+    before = load_run_authority(run)
+    source = tmp_path / "live.orc"
+    source.write_text(source.read_text().replace('"old"', '"new"'))
+    fx.rebase(run, tmp_path, None, args)
+    after = load_run_authority(run)
+    old_sites, new_sites = site_classes(before.program), site_classes(after.program)
+    assert old_sites == new_sites
+    assert old_sites.authority.revision != new_sites.authority.revision
+    assert replace(old_sites.authority, revision=new_sites.authority.revision) == new_sites.authority
+    with pytest.raises(MemoError):
+        read_memo(after.memo_path, old_sites)
+    assert read_memo(after.memo_path, dict(new_sites)).lineage.tables[-1].authority == new_sites.authority
