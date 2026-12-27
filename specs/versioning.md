@@ -1218,8 +1218,12 @@ source admission set (`SUPPORTED_TARGET_DSL_VERSIONS`) are both in
 
 ### Release support and ownership
 
-Use the last tagged build (`v0.4.0`) as the release baseline. A checkout
-that still carries its package version can include unreleased changes.
+Use the latest `v*` tag (`v0.4.0`) as the release baseline. For
+recovery, first check the features used by the saved program. That tag
+cannot open every newer 2.40 run, including a named parallel group.
+Keep the exact working build for unreleased features and [rehearse
+rollback](../docs/release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback)
+on a copy before choosing another build.
 The release maintainer records the exact commit, supported inputs, changed
 identities, last compatible tag and end of support in each release note.
 Patch support lasts until the next minor release. Retained tags remain
