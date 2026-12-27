@@ -90,6 +90,14 @@ class ClaudeStreamJsonAccumulator:
         with self._lock:
             return "".join(self._text_parts)
 
+    @property
+    def last_assistant_text(self) -> str | None:
+        with self._lock:
+            result = (self._terminal or {}).get("result")
+            if isinstance(result, str):
+                return result
+            return self._text_parts[-1] if self._text_parts else None
+
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
             raise TypeError("session transport chunks must be bytes")

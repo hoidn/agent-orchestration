@@ -291,6 +291,8 @@ class CodexExecJsonlAccumulator:
         self._buffer = bytearray()
         self._session_ids: set[str] = set()
         self._text_parts: list[str] = []
+        self._latest_completed_reply: str | None = None
+        self._last_assistant_text: str | None = None
         self._terminal_seen = False
         self._resume_boundary_seen = False
         self._event_count = 0
@@ -441,6 +443,11 @@ class CodexExecJsonlAccumulator:
         with self._lock:
             return "".join(self._text_parts)
 
+    @property
+    def last_assistant_text(self) -> str | None:
+        with self._lock:
+            return self._last_assistant_text
+
     def _consume_line(self, raw_line: bytes) -> tuple[str | None, str | None]:
         if not raw_line.strip():
             return None, None
@@ -500,6 +507,7 @@ class CodexExecJsonlAccumulator:
         ):
             self._terminal_seen = True
             self._turns_completed += event_type == "turn.completed"
+            self._last_assistant_text = self._latest_completed_reply
             self._tool_items.clear()
         elif (
             event_type == _RESUME_BOUNDARY_EVENT_TYPE
@@ -519,6 +527,10 @@ class CodexExecJsonlAccumulator:
                 )
                 return None, None
             self._text_parts.append(assistant_text)
+            item = event.get("item")
+            if (event_type == "item.completed" and isinstance(item, dict)
+                    and item.get("type") == "agent_message" and isinstance(item.get("text"), str)):
+                self._latest_completed_reply = assistant_text
         tool_activity = self._tool_activity(event)
         self._collect_progress(event, tool_activity is not None)
         return assistant_text, tool_activity

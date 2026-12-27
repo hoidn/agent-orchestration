@@ -912,6 +912,7 @@ class ProviderInvocation:
         live_output: Where the call's output also goes while it runs (None: only the result)
         open_input: Keep standard input open after the prompt, closed by its rule (None: the one-shot prompt)
         on_progress: Optional scoped public observer evidence sink, separate from readable activity
+        slash_command: Native command whose final text requires successful structured output
     """
     command: List[str]
     input_mode: InputMode
@@ -935,3 +936,4 @@ class ProviderInvocation:
     live_output: Optional[LiveOutput] = None
     open_input: Optional[OpenInput] = None
     on_progress: Optional[Callable[[str, str], None]] = None
+    slash_command: Optional[str] = None

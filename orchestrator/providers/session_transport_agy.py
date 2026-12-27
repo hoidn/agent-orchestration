@@ -72,6 +72,11 @@ class AgyStreamJsonAccumulator:
         with self._lock:
             return "".join(self._text_parts)
 
+    @property
+    def last_assistant_text(self) -> str | None:
+        with self._lock:
+            return self.normalized_stdout if self._text_parts else None
+
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
             raise TypeError("session transport chunks must be bytes")
@@ -202,9 +207,9 @@ class AgyStreamJsonAccumulator:
         kind = step.get("step_type")
         if kind == "agent_response":
             text = step.get("text_delta")
-            if isinstance(text, str) and text:
+            if isinstance(text, str):
                 self._text_parts.append(text)
-                return [("text", text)]
+                return [("text", text)] if text else []
             return []
         index, name, state = step.get("step_index"), step.get("tool_name"), step.get("state")
         if kind != "tool" or type(index) is not int or not isinstance(name, str) or not name:
