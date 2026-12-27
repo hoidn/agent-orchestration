@@ -30,6 +30,9 @@ from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.typed_prompt_inputs import render_typed_prompt_input_blocks
 
 
+SLASH_DELIVERY_NAME = "slash/1"
+
+
 def _evaluated_values(
     node: Mapping[str, Any], operands: Sequence[EvaluatedValue]
 ) -> tuple[Any, ...]:
@@ -238,7 +241,7 @@ def assemble_provider_prompt_with_cut(
 ) -> CanonicalPromptCut:
     """Assemble a prompt from one checked provider operation and captured inputs.
 
-    `delivery` selects the structured-result rendering (`legacy`, `file` or `file/2`).
+    `delivery` selects the structured-result rendering, or `slash/1` for a native command.
     """
 
     if checked_node.get("class") not in {"provider", "provider_phased"}:
@@ -251,6 +254,12 @@ def assemble_provider_prompt_with_cut(
     if not isinstance(prompt_data, Mapping):
         raise ValueError("checked provider prompt shape is invalid")
     input_values = operand_values[: len(input_rows)]
+    if ("slash_command" in prompt_data) != (delivery == SLASH_DELIVERY_NAME):
+        raise ValueError("native provider commands require slash/1 delivery")
+    if "slash_command" in prompt_data:
+        argument = input_values[0] if input_values else ""
+        line = prompt_data["slash_command"] + (" " + argument if argument else "")
+        return _cut(line.encode("utf-8"), b"")
     fill_rows = prompt_data.get("fills", ())
     fill_start = len(input_rows)
     fill_values = operand_values[fill_start : fill_start + len(fill_rows)]

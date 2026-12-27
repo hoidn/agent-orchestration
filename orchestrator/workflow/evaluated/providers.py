@@ -34,7 +34,7 @@ from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import forks_in_tui
 from orchestrator.providers.observation import ActivityStream, LabelledLines, terminal_safe_line
 from orchestrator.providers.session_transport import create_session_transport_accumulator
-from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
+from orchestrator.providers.usage import MERGE_RULES, is_codex_review, merged_usage, usage_from_stdout
 from orchestrator.providers.types import (LiveOutput, OpenInput, ProviderParams, ProviderSessionMetadataMode,
                                           ProviderSessionMode, ProviderSessionRequest)
 from orchestrator.contracts.output_contract import (
@@ -46,16 +46,17 @@ from . import interactive_turns, operator_messages
 from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
-from .prompts import assemble_provider_prompt_with_cut, delivered_cut, is_two_turn, provider_expected_outputs
+from .prompts import SLASH_DELIVERY_NAME, assemble_provider_prompt_with_cut, delivered_cut, is_two_turn, provider_expected_outputs
 
 
 logger = logging.getLogger(__name__)
 # `file/2-absolute` is the `file/2` text with the result file's absolute path on its `- path:` line: an agy fork call's
 # rendering (fork design D9), since the fork's model takes the source's workspace as its place.
 AGY_FORK_DELIVERY_NAME = "file/2-absolute"
-DELIVERY_SELECTORS = {"legacy": "legacy", "file/1": "file", "file/2": "file/2", AGY_FORK_DELIVERY_NAME: "file/2"}
 FILE_DELIVERY_NAME = "file/2"  # the current file rendering for new ordinary provider rows
 PHASED_DELIVERY_NAME = "file/1"  # the phased protocol retains its separator-inclusive contract cut
+DELIVERY_SELECTORS = {"legacy": "legacy", "file/1": "file", "file/2": "file/2", AGY_FORK_DELIVERY_NAME: "file/2",
+                      SLASH_DELIVERY_NAME: SLASH_DELIVERY_NAME}
 DELIVERY_NAMES_BY_DIGEST = {canonical_sha256(name): name for name in DELIVERY_SELECTORS}
 
 
@@ -138,7 +139,7 @@ def resolve_provider_io(
 def _read_source(node, prompt, *, workspace, reader):
     source_kind = prompt.get("source_kind")
     source_path = prompt.get("path")
-    if source_kind is None and "template" in prompt:
+    if source_kind is None and ("template" in prompt or "slash_command" in prompt):
         return None, None, None, None
     if source_kind not in {"asset_file", "input_file"}:
         raise ValueError("checked provider has no prompt source")
@@ -200,7 +201,7 @@ def provider_dependency_rows(node, values):
 def resolve_provider_input(node, operands, *, workspace, reader, result_path, delivery_name, logical_workspace=False):
     """Capture a reached provider's request and all content-bound input parts.
 
-    `delivery_name` (`legacy`, `file/1` or `file/2`) selects the contract rendering and is
+    `delivery_name` selects the contract rendering or native slash dispatch and is
     recorded as the `delivery` part; None replays a row committed before the
     part existed: it renders `legacy` and records no part.
 
@@ -249,7 +250,7 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
             raise ValueError("phased providers require file/1 rendering in a physical workspace")
         parts["phased_protocol"] = canonical_sha256("provider_phased_protocol_frame.v1")
         parts["phased_cut"] = canonical_sha256(asdict(cut.projection))
-    if not logical_workspace or delivery_name in (None, "legacy"):     # legacy: no result file named (OMP, old rows)
+    if not logical_workspace or delivery_name in (None, "legacy", SLASH_DELIVERY_NAME):
         return ResolvedProviderInput(prompt, policy, parts, provider_expected_outputs(fills, fill_values), cut, prompt)
     sent = delivered_cut(cut, result_path, os.path.normpath(os.path.join(workspace, result_path)))
     return ResolvedProviderInput(sent.canonical_composed.decode("utf-8"), policy, parts,
@@ -368,10 +369,12 @@ def launch_provider(
         raise
     _close_messages(messages)
     invocation = output.launches[-1][0]
-    if (reviewer and invocation.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
+    if "slash_command" in node["prompt"]:
+        _publish_slash_result(attempt_files, execution)
+    elif (reviewer and invocation.metadata_mode == ProviderSessionMetadataMode.PI_JSON_STDOUT.value
             and execution.exit_code == 0 and execution.error is None and execution.provider_session is not None):
         attempt_files.create("result.json", execution.provider_session["last_assistant_text"].encode("utf-8"), exclusive=True)
-    if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
+    elif invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
             raise ProviderPerformerError(
                 "provider_result_missing",
@@ -379,6 +382,18 @@ def launch_provider(
             )
         attempt_files.create("result.json", execution.normalized_stdout, exclusive=True)
     return execution
+
+
+def _publish_slash_result(attempt_files, execution):
+    """The coordinator owns the String bundle. Never accept transport frames or partial text as the reply."""
+    session = execution.provider_session or {}
+    text = session.get("last_assistant_text")
+    if not execution.is_promotable or session.get("is_error") or not isinstance(text, str):
+        raise ProviderPerformerError("provider_slash_result_invalid", "native command returned no successful final text")
+    try:
+        attempt_files.create("result.json", json.dumps(text).encode("utf-8"), exclusive=True)
+    except OSError as exc:
+        raise ProviderPerformerError("provider_slash_result_invalid", f"cannot publish command result: {exc}") from exc
 
 
 def _session_source(executor, node, resolved, attempt_files: WorkspaceFiles, identity, *, cwd,
@@ -435,6 +450,8 @@ class _AttemptOutput:
         self.incomplete: str | None = None      # the reason `usage.json` is incomplete whatever the launches report
 
     def live_output(self, invocation) -> LiveOutput:
+        if is_codex_review(invocation.metadata_mode, getattr(invocation, "slash_command", None)):
+            self.incomplete = "codex_review"
         if self.activity is None:
             self.activity = _activity_stream(invocation, self.attempt_files, self.streams)
         self.launches.append([invocation, b"", b""])
@@ -478,7 +495,7 @@ def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, sess
     that `opens_input` launched without a session request, fork or continuation (a plain call, or a two-turn call,
     whose task launch is passed no request here); None for every other call."""
     policy = resolved.policy
-    if (session_request is not None or policy.get("fork_session") is not None
+    if ("slash_command" in node["prompt"] or session_request is not None or policy.get("fork_session") is not None
             or policy.get("continue_session") is not None or not executor.registry.opens_input(node["provider"])):
         return None
     messages = attempt_files.mkdir_exclusive("messages")
@@ -731,6 +748,7 @@ def _provider_execution_failure(execution):
 
 def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None,
                                  on_progress=None, reviewer=False):
+    slash = node["prompt"].get("slash_command")
     input_file = (
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
@@ -744,7 +762,8 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         context={},
         prompt_content=resolved.prompt,
         session_request=session_request,
-        env={"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path},
+        env={} if slash else {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": result_path},
+        **({"slash_command": slash} if slash else {}),
         secrets=None,
         timeout_sec=resolved.policy.get("timeout_sec"),
         provider_call_policy={

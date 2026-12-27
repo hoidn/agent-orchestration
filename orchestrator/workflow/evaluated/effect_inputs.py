@@ -35,7 +35,7 @@ from .inputs import (DocumentInputError, command_binding_frozen, command_binding
                      prepare_command_document)
 from . import phased_providers
 from .providers import (AGY_FORK_DELIVERY_NAME, DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME,
-                        check_output_slots, resolve_provider_input, ProviderTimeoutNonpositive)
+                        SLASH_DELIVERY_NAME, check_output_slots, resolve_provider_input, ProviderTimeoutNonpositive)
 from .run_ref import require_run_ref_root, resolve_run_ref_input, validate_evaluated_run_ref
 
 
@@ -376,9 +376,9 @@ def _provider_delivery_name(node, commit, identity, fresh=None):
     """The committed row's rendering on replay (None when it predates the part), else `fresh` when given, else the
     current one."""
     if node.get("class") == "provider_phased":
-        if commit is not None and commit.data["input_parts"].get("delivery") != canonical_sha256(PHASED_DELIVERY_NAME):
-            raise _EffectInputDiverged(identity, "phased delivery rendering is not file/1")
-        return PHASED_DELIVERY_NAME
+        return _pinned_delivery(PHASED_DELIVERY_NAME, commit, identity)
+    if "slash_command" in node.get("prompt", {}):
+        return _pinned_delivery(SLASH_DELIVERY_NAME, commit, identity)
     if commit is None and fresh is not None:
         return fresh
     if commit is None:
@@ -388,9 +388,15 @@ def _provider_delivery_name(node, commit, identity, fresh=None):
     digest = commit.data["input_parts"].get("delivery")
     if digest is None:
         return None
-    if digest not in DELIVERY_NAMES_BY_DIGEST:
+    if digest not in DELIVERY_NAMES_BY_DIGEST or DELIVERY_NAMES_BY_DIGEST[digest] == SLASH_DELIVERY_NAME:
         raise _EffectInputDiverged(identity, "delivery rendering unknown")
     return DELIVERY_NAMES_BY_DIGEST[digest]
+
+
+def _pinned_delivery(name, commit, identity):
+    if commit is not None and commit.data["input_parts"].get("delivery") != canonical_sha256(name):
+        raise _EffectInputDiverged(identity, f"expected delivery rendering {name}")
+    return name
 
 
 def resolve_launch_cwd(workspace, value, *, identity=None, previous=None, recorded=False):
