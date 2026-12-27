@@ -154,17 +154,31 @@ def test_pi_relaxes_only_matching_discovery_flag(executor, slash, removed):
     assert invocation.prompt == prompt
 
 
-def assistant(text):
-    return {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+def assistant(text, **fields):
+    return {"type": "item.completed", "item": {"type": "agent_message", "text": text, **fields}}
+
+
+def claude_assistant(text):
+    return {"type": "assistant", "session_id": "s", "message": {"content": [{"type": "text", "text": text}]}}
 
 
 @pytest.mark.parametrize(("provider", "rows", "expected", "exit_code"), [
-    ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("preliminary"),
+    ("codex", [{"type": "thread.started", "thread_id": "s"}, {"type": "turn.started"}, assistant("preliminary"),
                {"type": "assistant.delta", "delta": "partial"},
-               assistant("exact\nfinal "), {"type": "turn.completed"}], "exact\nfinal ", 0),
+               assistant("exact\nfinal ", phase="final_answer"), {"type": "turn.completed"}], "exact\nfinal ", 0),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant(""),
                {"type": "turn.completed"}], "", 0),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("never final")], None, 0),
+    ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("preliminary"),
+               {"type": "response.completed"}], None, 0),
+    ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("old"), {"type": "turn.completed"},
+               {"type": "turn.started"}, {"type": "turn.completed"}], None, 0),
+    ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("old"), {"type": "turn.completed"},
+               {"type": "turn.started"}], None, 0),
+    ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("old"), {"type": "turn.completed"},
+               {"type": "assistant.delta", "delta": "unfinished"}], None, 0),
+    ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("still preliminary", phase="commentary"),
+               {"type": "turn.completed"}], None, 0),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("never final"),
                {"type": "turn.completed"}], None, 7),
     ("codex", [{"type": "thread.started", "thread_id": "s"},
@@ -174,14 +188,23 @@ def assistant(text):
                 "role": "assistant", "delta": "partial"}, {"type": "turn.completed"}], None, 0),
     ("codex", [{"type": "thread.started", "thread_id": "s"}, assistant("preliminary"),
                {"type": "turn.completed"}, '{"type":"item.'], None, 0),
-    ("claude", [{"type": "assistant", "session_id": "s", "message": {"content": [
-                    {"type": "text", "text": "preliminary"}]}},
+    ("claude", [claude_assistant("preliminary"),
                 {"type": "result", "session_id": "s", "result": "exact\nfinal ", "is_error": False}],
      "exact\nfinal ", 0),
+    ("claude", [claude_assistant("preliminary"), {"type": "result", "session_id": "s", "subtype": "success"}], None, 0),
+    ("claude", [claude_assistant("preliminary"), {"type": "result", "session_id": "s", "subtype": "error_max_turns"}], None, 0),
+    ("claude", [{"type": "result", "session_id": "s", "subtype": "error_max_turns", "result": "failed"}], None, 0),
+    ("claude", [{"type": "result", "session_id": "s", "result": "unconfirmed"}], None, 0),
+    ("claude", [claude_assistant("\ud800"), {"type": "result", "session_id": "s", "result": "valid terminal"}], None, 0),
     ("claude", [{"type": "result", "session_id": "s", "result": "local text", "is_error": False}],
      "local text", 0),
     ("claude", [{"type": "result", "session_id": "s", "result": "\ud800", "is_error": False}], None, 0),
     ("claude", [{"type": "result", "session_id": "s", "result": "failed text", "is_error": True}], None, 0),
+    ("claude", [{"type": "system", "subtype": "init", "session_id": "s", "slash_commands": ["local"]},
+                {"type": "result", "session_id": "s", "result": "local text", "is_error": False}], "local text", 0),
+    ("claude", [{"type": "system", "subtype": "init", "session_id": "s", "slash_commands": ["other"]},
+                {"type": "result", "session_id": "s", "result": "ordinary model answer", "is_error": False}], None, 0),
+    ("claude", [{"type": "system", "subtype": "init", "session_id": "s", "slash_commands": ["other"]}], None, 7),
     ("agy", [{"event": "step_update", "conversation_id": "s",
               "step_update": {"step_type": "agent_response", "text_delta": "exact\n"}},
              {"event": "step_update", "conversation_id": "s",
@@ -192,6 +215,13 @@ def assistant(text):
              {"event": "result", "conversation_id": "s", "result": {"status": "SUCCESS"}}], "", 0),
     ("agy", [{"event": "result", "conversation_id": "s", "result": {"status": "SUCCESS"}}], None, 0),
     ("agy", [{"event": "result", "conversation_id": "s", "result": {"status": "FAILURE"}}], None, 0),
+    ("agy", [{"event": "step_update", "conversation_id": "s",
+              "step_update": {"step_type": "agent_response", "text_delta": "progress"}},
+             {"event": "result", "conversation_id": "s", "result": {"status": "SUCCESS", "response": "final"}}], "final", 0),
+    ("agy", [{"event": "result", "conversation_id": "s", "result": {"status": "SUCCESS", "response": ""}}], "", 0),
+    ("agy", [{"event": "result", "conversation_id": "s", "result": {"status": "SUCCESS", "response": "final"}},
+             {"event": "step_update", "conversation_id": "s",
+              "step_update": {"step_type": "agent_response", "text_delta": "late"}}], None, 0),
 ])
 def test_slash_execution_exposes_only_successful_final_text(
     executor, tmp_path, monkeypatch, provider, rows, expected, exit_code,
@@ -214,11 +244,17 @@ def test_slash_execution_exposes_only_successful_final_text(
         env={"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": "overlay"})
     assert error is None
     assert "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" in invocation.env_unset
-    result = executor.execute(invocation, execution_env_overlay={"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": "late overlay"})
+    result = executor.execute(invocation, stream_output="\\ud800" in stream,
+        execution_env_overlay={"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": "late overlay"})
     assert result.raw_stdout == stream.encode()
     if expected is None:
         assert not result.is_promotable
         assert "last_assistant_text" not in (result.provider_session or {})
+        if rows[0].get("slash_commands") == ["other"]:
+            assert result.error["type"] == "provider_slash_unsupported"
+            assert result.error["context"]["slash_command"] == "/local"
+        elif exit_code == 0:
+            assert result.error["type"] == "provider_session_transport_error"
     else:
         assert result.is_promotable
         assert result.provider_session["last_assistant_text"] == expected

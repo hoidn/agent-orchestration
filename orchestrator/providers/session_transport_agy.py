@@ -56,6 +56,7 @@ class AgyStreamJsonAccumulator:
         self._tool_states: dict[int, str] = {}
         self._user_inputs: set[Any] = set()       # the step indices of `user_input` steps
         self._terminal: dict[str, Any] | None = None
+        self._output_after_result = False
         self._event_count = 0
         self._line_number = 0
         self._invalid: dict[str, Any] | None = None
@@ -75,6 +76,12 @@ class AgyStreamJsonAccumulator:
     @property
     def last_assistant_text(self) -> str | None:
         with self._lock:
+            terminal = self._terminal or {}
+            if self._output_after_result or terminal.get("status") != "SUCCESS":
+                return None
+            if "response" in terminal:
+                response = terminal["response"]
+                return response if isinstance(response, str) else None
             return self.normalized_stdout if self._text_parts else None
 
     def feed(self, chunk: bytes) -> None:
@@ -190,6 +197,7 @@ class AgyStreamJsonAccumulator:
             if isinstance(candidate, str) and candidate:
                 self._session_ids.add(candidate)
         if event["event"] == _TERMINAL_EVENT:
+            self._output_after_result |= self._terminal is not None
             self._terminal = payload
             taken = tuple(str(ordinal) for ordinal in range(1, len(self._user_inputs) + 1))
             return [*_failure_events(payload), ("acknowledgment", taken)]
@@ -206,6 +214,7 @@ class AgyStreamJsonAccumulator:
     def _step_events(self, step: Mapping[str, Any]) -> list[tuple[str, str]]:
         kind = step.get("step_type")
         if kind == "agent_response":
+            self._output_after_result |= self._terminal is not None
             text = step.get("text_delta")
             if isinstance(text, str):
                 self._text_parts.append(text)

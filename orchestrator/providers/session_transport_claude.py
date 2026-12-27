@@ -74,6 +74,8 @@ class ClaudeStreamJsonAccumulator:
         self._text_parts: list[str] = []
         self._tool_uses: dict[str, str] = {}
         self._terminal: dict[str, Any] | None = None
+        self._slash_commands: set[str] | None = None
+        self._multiple_results = False
         self._event_count = 0
         self._line_number = 0
         self._invalid: dict[str, Any] | None = None
@@ -93,10 +95,17 @@ class ClaudeStreamJsonAccumulator:
     @property
     def last_assistant_text(self) -> str | None:
         with self._lock:
-            result = (self._terminal or {}).get("result")
-            if isinstance(result, str):
-                return result
-            return self._text_parts[-1] if self._text_parts else None
+            terminal = self._terminal or {}
+            subtype = terminal.get("subtype")
+            result = terminal.get("result")
+            success = subtype == "success" or (subtype is None and terminal.get("is_error") is False)
+            if self._multiple_results or not success:
+                return None
+            return result if isinstance(result, str) else None
+
+    def supports_slash_command(self, command: str) -> bool:
+        with self._lock:
+            return self._slash_commands is None or command.removeprefix("/") in self._slash_commands
 
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
@@ -210,7 +219,12 @@ class ClaudeStreamJsonAccumulator:
         session_id = event.get("session_id")
         if isinstance(session_id, str) and session_id:
             self._session_ids.add(session_id)
+        if event["type"] == "system" and event.get("subtype") == "init":
+            commands = event.get("slash_commands")
+            if self._slash_commands is None and isinstance(commands, list):
+                self._slash_commands = {command for command in commands if isinstance(command, str)}
         if event["type"] == _TERMINAL_TYPE:
+            self._multiple_results = self._terminal is not None
             self._terminal = event
             self._tool_uses.clear()
             return "", [*_failure_events(event), ("acknowledgment", _acknowledged(event))]

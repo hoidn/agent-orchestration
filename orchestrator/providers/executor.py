@@ -1788,6 +1788,11 @@ class ProviderExecutor:
                 expected_session_id=expected_session_id,
             ):
                 return
+            if invocation.slash_command is not None:
+                try:
+                    assistant_text.encode("utf-8")
+                except UnicodeEncodeError:
+                    return  # Finalization reports malformed command output as a transport failure.
             self._append_activity_text(invocation, assistant_text)      # first: a failed console write skips the rest
             if stream_output:
                 self._emit_session_assistant_text(assistant_text, self._console(invocation, "stdout"))
@@ -3391,20 +3396,19 @@ class ProviderExecutor:
             )
             error = dict(parse_error) if parse_error is not None else None
             if error is None and provider_session is not None:
-                normalized_stdout = accumulator.normalized_stdout.encode(
-                    "utf-8"
-                )
-                revalidation_error = self._revalidate_fresh_session(
-                    invocation, provider_session
-                )
-                if revalidation_error is not None:
-                    error = revalidation_error
-                    if exit_code == 0:
-                        exit_code = 2
+                try:
+                    normalized_stdout = accumulator.normalized_stdout.encode("utf-8")
+                except UnicodeEncodeError:
+                    if invocation.slash_command is None:
+                        raise
+                    error = {"type": "provider_session_transport_error",
+                             "message": "Native command output is not valid Unicode", "context": {}}
+                else:
+                    error = self._revalidate_fresh_session(invocation, provider_session)
 
         if invocation.slash_command is not None:
-            if error is None and exit_code == 0:
-                error = self._settle_slash_text(accumulator, provider_session)
+            error = self._settle_slash_text(invocation.slash_command, accumulator, provider_session,
+                                            error=error, exit_code=exit_code)
         elif error is not None and not transport_error_fails_call(invocation.metadata_mode, invocation.session_request):
             error = None  # a plain metered call: usage reads `unknown`, the result file decides
         if error is not None and exit_code == 0:
@@ -3422,8 +3426,17 @@ class ProviderExecutor:
         )
 
     @staticmethod
-    def _settle_slash_text(accumulator: SessionTransportAccumulator | None,
-                          session: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _settle_slash_text(command: str, accumulator: SessionTransportAccumulator | None,
+                          session: dict[str, Any] | None, *, error: dict[str, Any] | None,
+                          exit_code: int) -> dict[str, Any] | None:
+        supports_command = getattr(accumulator, "supports_slash_command", None)
+        if supports_command is not None and not supports_command(command):
+            return {"type": "provider_slash_unsupported",
+                    "message": f"Claude did not list {command!r} as a headless slash command. "
+                               "Check installed skills and plugins or select a listed command.",
+                    "context": {"slash_command": command}}
+        if error is not None or exit_code != 0:
+            return error
         if session is not None and not session.get("is_error"):
             text = getattr(accumulator, "last_assistant_text", session.get("last_assistant_text"))
             if isinstance(text, str):
