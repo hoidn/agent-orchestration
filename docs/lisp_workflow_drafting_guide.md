@@ -3763,6 +3763,57 @@ Evidence: `tests/test_workflow_evaluated_parallel_cwd_variants.py`,
 `tests/test_phase2_exit_e2e.py` (best-of-N killed, resumed and reported), and
 the `parallel` cases of `tests/test_workflow_evaluated_script_fix_retry.py`.
 
+### 17.4 Named branches
+
+Use `parallel` when the branches do different jobs and a pure expression
+combines their results. Use the [parallel map](#173-parallel-map-target-237)
+for the same job over a list.
+
+Run this Bash example with `python` in the environment where ORC is installed.
+It uses no model calls. Each command returns its own working directory name.
+
+```bash
+(
+  set -eu
+  work=$(mktemp -d)
+  cd "$work"
+  mkdir alpha beta
+  cat > alpha/check.py <<'PY'
+import json
+import os
+from pathlib import Path
+
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(Path.cwd().name))
+PY
+  cp alpha/check.py beta/check.py
+  echo '{"check":{"stable_command":["python","check.py"],"closure":[]}}' > commands.json
+  cat > main.orc <<'ORC'
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defworkflow run () -> String
+    (parallel
+      ((first :workspace "alpha"
+         (command-result check :argv ("python" "check.py") :returns String))
+       (second :workspace "beta"
+         (command-result check :argv ("python" "check.py") :returns String)))
+      (string/concat first "/" second))))
+ORC
+  python -m orchestrator run main.orc --source-root . --no-chat \
+    --command-boundaries-file commands.json
+)
+```
+
+The result is `"alpha/beta"` whichever command finishes first. Only the
+join sees the two new names. Each branch sees the enclosing environment.
+If more than one branch writes, give each writer its own existing
+workspace. Keep them disjoint even after resolving symlinks. Choosing a
+directory does not limit what a process can access.
+
+For [scoped questions and steering](../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
+check the [capability matrix](capability_status_matrix.md) before choosing
+a provider. The [observation form](#observe-a-call-or-sequential-task)
+has its own source and reviewer requirements.
+
 ## 18. Effects
 
 Procedural abstraction must not hide effects.

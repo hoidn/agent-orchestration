@@ -3050,6 +3050,16 @@ report, §6); V3 is the last review's rule.
 
 ## 11. Parallel Effects
 
+Use a [named group](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
+for different branch bodies and a pure join. The coordinator registers
+concrete branch activations, checks disjoint writer directories and owns
+publication. A branch may contain a map. Enforce each map’s item limit
+while scheduling. Starts left pending across separate interruptions
+need independent reachability checks. Their journal order alone cannot
+establish simultaneous execution. Use the [command recipe](../lisp_workflow_drafting_guide.md#174-named-branches)
+for a complete example. [Observation](../../specs/dsl.md#one-call-observation-target-240)
+uses a different group version with a continuing reviewer.
+
 The owner selected target **2.37** for Phase 5 parallel map on 2026-10-12.
 Target 2.37 registration and checked `par-map` construction/read-back are
 qualified ([bounded record](../reports/2026-10-07-evaluated-execution-phase-5-closeout.md#task-1c--checked-compilation-and-read-back)).

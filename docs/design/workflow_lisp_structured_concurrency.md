@@ -18,8 +18,9 @@ or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#o
 and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
 
 Observation of a helper-driven `execute-plan` body, effectful branches or
-loops remains proposed. The compiler handles [independent named branches](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
-in a separate version of the group. This does not broaden observer inputs. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
+loops remains proposed. [Independent named branches](../../specs/dsl.md#scoped-leads-and-named-concurrent-work-target-240)
+use a separate group version. The [command example](../lisp_workflow_drafting_guide.md#174-named-branches)
+shows how to join different jobs. Observation keeps its sequential source restriction. The [observer replay](../../experiments/consistency_decisions/README.md#replay-a-consistency-observer)
 stays runnable. Later sections describe the broader design where they exceed
 the current contract. The [capability matrix](../capability_status_matrix.md)
 tracks availability.
