@@ -466,7 +466,7 @@ def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=N
                     if live is not None:
                         projection = _with_controls(projection, live)
                     projection = _with_forks(capture, projection, workspace)
-            yield files, projection
+            yield capture, projection
             if not run_root_matches_fd(root, files.root_fd):
                 raise RunAuthorityError("run directory changed during inspection")
     except (OSError, SafeTreeError) as exc:
@@ -610,9 +610,9 @@ def resolve(run: Path, selection: str, action: str, *, workspace: Path | None = 
 
 def exchange(run: Path, selection: str, *, workspace: Path | None = None) -> Exchange:
     """Read exchange bytes through the same pinned run directory as the checked selection."""
-    with _inspection(run, workspace) as (files, projection):
+    with _inspection(run, workspace) as (capture, projection):
         node = _select(projection, selection, "inspect")
-        return _exchange_for(files, node)
+        return _exchange_for(capture.files, node)
 
 
 def _exchange_for(files: WorkspaceFiles, node: Node) -> Exchange:

@@ -127,14 +127,14 @@ class Navigator:
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
         nonce = self.conversation[1] if self.conversation and self.focus == self.conversation[0] else None
-        with _inspection(self.run, self.workspace, controls=True, operator=nonce) as (files, view):
+        with _inspection(self.run, self.workspace, controls=True, operator=nonce) as (capture, view):
             if self.lead is not None:
                 self._follow(view)
             if self.focus is None:
                 lines = self._index(view)
             else:
                 node = _select(view, self.focus, "inspect")
-                lines = self._focused(files, node, view, exchange)
+                lines = self._focused(capture.files, node, view, exchange)
             rendered = "\n".join(lines)
         if not force and select.select([self.fd], [], [], 0)[0]:
             return False
@@ -260,7 +260,7 @@ class Navigator:
             raise ValueError("invalid payload")
         control = self._command(action, payload)
         try:
-            decision = submit(self.run, control)
+            decision = submit(self.run, control, fresh=True)
         except (OSError, ValueError, TypeError, RecursionError):
             _print("Delivery unknown. Inspect the report before any further action.")
             return
