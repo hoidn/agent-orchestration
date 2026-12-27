@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from collections import defaultdict
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -15,15 +17,16 @@ from orchestrator._common.safe_tree import SafeTreeError
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import SEPARATOR
+from orchestrator.providers.observation import terminal_safe_text
 from orchestrator.run_lock import run_root_matches_fd
-from orchestrator.workflow.run_ref.contracts import canonical_sha256
+from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .attempts import attempt_result_path
 from .authority import RunAuthority, RunAuthorityError
 from .machine import site_nodes
 from .memo import JournalEntry, MemoSnapshot
-from .memo_reducer import class_in
+from .memo_reducer import EXCHANGE_BASE_OMISSIONS, class_in
 from .views import (
     _ViewCapture, _authority_sibling_present, _capture_evaluated_run, has_evaluated_authority, retired_run_refusal,
 )
@@ -31,6 +34,19 @@ from .views import (
 _CUT_FIELDS = {"invalidated": "from_commit", "rebased": "from_offset"}
 _SPAN = re.compile(r"([^\x00]+):([1-9][0-9]*):([1-9][0-9]*)")
 _REPEAT_LABEL = re.compile(r"(?<=.)#(?:[2-9]|[1-9][0-9]+)$")
+_EXCHANGE_NAME = "exchange.txt"
+_EXCHANGE_LIMIT = 64 * 1024
+_EXCHANGE_SECTION_LIMIT = (_EXCHANGE_LIMIT - len(b"Prompt\n\n\nResult\n\n")) // 2
+_PRIVATE_TEXT = re.compile(
+    r"""(?ix)
+    (?<![\w.-])[\w.-]*(?:api[_-]?key|token|password|secret|authorization)[\w.-]*["']?\s*[:=]\s*
+        (?:"(?:\\.|[^"\\])*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;}\]]+)
+    |\b(?:bearer|basic)\s+[a-z0-9_.+/-]{8,}=*
+    |\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9_-]+
+    |-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|\Z)
+    |\b[a-z][a-z0-9+.-]*://[^\s<>"']+
+    |(?<![\w./\\-])(?:[a-z]:[\\/]|[~/][\\/]|/|\.\.?[\\/]|[\w.-]+[\\/])[^\s<>"'\x00-\x1f]+
+    """)
 
 
 @dataclass(frozen=True)
@@ -66,6 +82,8 @@ class Node:
     invalidated_at: int | None = None
     result_path: str | None = None
     result_digest: str | None = None
+    exchange_digest: str | None = None
+    exchange_omissions: tuple[str, ...] = ()
     failure_code: str | None = None
     agent: str | None = None
     agent_key: str | None = None
@@ -93,6 +111,15 @@ class Projection:
     status: str
     nodes: tuple[Node, ...]
     sessions: tuple[Session, ...]
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """Read-only evidence associated with a completed attempt."""
+
+    text: str | None
+    omissions: tuple[str, ...]
+    status: str
 
 
 class SelectionError(ValueError):
@@ -249,7 +276,8 @@ class _History:
         node = attempt.node
         attempt.end = entry
         attempt.node = replace(node, status="completed", outcome="completed", outcome_offset=entry.offset,
-                               result_digest=row["result_digest"])
+                               result_digest=row["result_digest"], exchange_digest=row.get("exchange_digest"),
+                               exchange_omissions=tuple(row.get("exchange_omissions", ())))
         if node.effect_class == "agent":
             attempt.node = replace(attempt.node, agent=node.identity, agent_key=node.key)
             self.sessions[node.key] = node.identity, []
@@ -319,8 +347,8 @@ def _projection(capture: _ViewCapture, scope: tuple) -> Projection:
                       (*scopes, *attempts, *sources), sessions)
 
 
-def project(run: Path, *, workspace: Path | None = None) -> Projection:
-    """Capture one verified prefix and project its history without loading workflow source."""
+@contextmanager
+def _inspection(run: Path, workspace: Path | None):
     try:
         with closing(WorkspaceFiles(run)) as files:
             root = files.workspace
@@ -332,16 +360,21 @@ def project(run: Path, *, workspace: Path | None = None) -> Projection:
                 scope = (None if bound is None else os.fspath(bound), os.fspath(root.parent), root.name,
                          canonical_sha256(authority.header))
                 projection = _projection(capture, scope)
-                if not run_root_matches_fd(root, files.root_fd):
-                    raise RunAuthorityError("run directory changed during inspection")
-                return projection
+            yield files, projection
+            if not run_root_matches_fd(root, files.root_fd):
+                raise RunAuthorityError("run directory changed during inspection")
     except (OSError, SafeTreeError) as exc:
         raise RunAuthorityError(f"cannot open the run directory for inspection: {exc}") from exc
 
 
-def resolve(run: Path, selection: str, action: str, *, workspace: Path | None = None) -> Node:
-    """Match one opaque key. A match grants permission only to inspect this projection."""
-    matches = [node for node in project(run, workspace=workspace).nodes if node.key == selection]
+def project(run: Path, *, workspace: Path | None = None) -> Projection:
+    """Capture one verified prefix and project its history without loading workflow source."""
+    with _inspection(run, workspace) as (_, projection):
+        return projection
+
+
+def _select(projection: Projection, selection: str, action: str) -> Node:
+    matches = [node for node in projection.nodes if node.key == selection]
     if len(matches) != 1:
         raise SelectionError("selection_ambiguous" if matches else "selection_absent",
                              "selection does not identify one occurrence in this run")
@@ -349,3 +382,86 @@ def resolve(run: Path, selection: str, action: str, *, workspace: Path | None = 
     if action not in node.actions:
         raise SelectionError("action_unavailable", node.write_exclusion)
     return node
+
+
+def resolve(run: Path, selection: str, action: str, *, workspace: Path | None = None) -> Node:
+    """Match one opaque key. A match grants permission only to inspect this projection."""
+    return _select(project(run, workspace=workspace), selection, action)
+
+
+def exchange(run: Path, selection: str, *, workspace: Path | None = None) -> Exchange:
+    """Read exchange bytes through the same pinned run directory as the checked selection."""
+    with _inspection(run, workspace) as (files, projection):
+        node = _select(projection, selection, "inspect")
+        if node.kind != "attempt" or node.effect_class not in {"provider", "agent_turn"}:
+            raise SelectionError("action_unavailable", "selection is not a provider or agent attempt")
+        if node.exchange_digest is None:
+            return Exchange(None, (), "unavailable")
+        return _read_exchange(files, node)
+
+
+def _read_exchange(files: WorkspaceFiles, node: Node) -> Exchange:
+    path = Path(node.result_path).with_name(_EXCHANGE_NAME)
+    omissions = node.exchange_omissions
+    try:
+        content = _read_exchange_bytes(files, path)
+        if _exchange_digest(content) != node.exchange_digest:
+            return Exchange(None, omissions, "corrupt")
+        text = content.decode("utf-8")
+    except FileNotFoundError:
+        return Exchange(None, omissions, "missing")
+    except (OSError, UnicodeDecodeError):
+        return Exchange(None, omissions, "corrupt")
+    return Exchange(text, omissions, "truncated" if "truncated" in omissions else "verified")
+
+
+def _read_exchange_bytes(files: WorkspaceFiles, path: str | Path) -> bytes:
+    with files.open_read(path) as source:
+        info = os.fstat(source.fileno())
+        if info.st_mode & 0o077 or info.st_nlink != 1:
+            raise OSError("exchange must be private to the owner")
+        content = source.read(_EXCHANGE_LIMIT + 1)
+    if len(content) > _EXCHANGE_LIMIT:
+        raise OSError("exchange exceeds its byte limit")
+    return content
+
+
+def _freeze_exchange(attempt, committed, native_turn: str) -> dict:
+    """Publish a display projection of the resolved task and validated completion."""
+    resolved = attempt.resolved.provider if committed["effect_class"] == "agent_turn" else attempt.resolved
+    cut = resolved.canonical_cut
+    omissions = set(EXCHANGE_BASE_OMISSIONS)
+    if cut is None:
+        omissions.add("prompt")
+    prompt = "" if cut is None else cut.task_slice.decode("utf-8")
+    value = committed["value"]
+    reply = value if isinstance(value, str) else canonical_json_bytes(value).decode("utf-8")
+    private_values = (native_turn, committed.get("proof", {}).get("locator"))
+    prompt, reply = (_exchange_section(text, private_values, omissions) for text in (prompt, reply))
+    content = b"Prompt\n" + prompt + b"\n\nResult\n" + reply + b"\n"
+    try:
+        attempt.attempt_files.publish_new(_EXCHANGE_NAME, content)
+    except FileExistsError:
+        # A recovered attempt may have published this exact attachment before its commit.
+        if not attempt.recovered or _read_exchange_bytes(attempt.attempt_files, _EXCHANGE_NAME) != content:
+            raise
+    return {"exchange_digest": _exchange_digest(content), "exchange_omissions": sorted(omissions)}
+
+
+def _exchange_section(text: str, private_values: tuple, omissions: set[str]) -> bytes:
+    safe = _PRIVATE_TEXT.sub("[redacted]", text)
+    for value in private_values:
+        if value:
+            safe = safe.replace(value, "[redacted]")
+    safe = html.escape(terminal_safe_text(safe), quote=False)
+    if safe != text:
+        omissions.add("sanitized")
+    content = safe.encode("utf-8")
+    if len(content) > _EXCHANGE_SECTION_LIMIT:
+        omissions.add("truncated")
+        content = content[:_EXCHANGE_SECTION_LIMIT].decode("utf-8", errors="ignore").encode("utf-8")
+    return content
+
+
+def _exchange_digest(content: bytes) -> str:
+    return "sha256:" + sha256(content).hexdigest()
