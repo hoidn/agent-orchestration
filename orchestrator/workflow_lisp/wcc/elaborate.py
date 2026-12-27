@@ -55,6 +55,8 @@ from ..expressions import (
     ProviderResultExpr,
     ProviderSlashCommand,
     ObserverExpr,
+    LeadScopeExpr,
+    NamedParallelExpr,
     RequestInputExpr,
     RecordUpdateExpr,
     RecordExpr,
@@ -154,6 +156,8 @@ from .model import (
     WccRecJoin,
     WccParallelMap,
     WccParallelGroup,
+    WccLeadScope,
+    WccNamedParallel,
     WccRecordAtom,
     WccSelect,
     WccSelectArm,
@@ -674,6 +678,11 @@ def _close_provider_groups_in_body(
         return replace(body, source_body=_close_provider_groups_in_body(body.source_body, context=context),
             watch_body=_close_provider_groups_in_body(body.watch_body, context=context),
             join_body=_close_provider_groups_in_body(body.join_body, context=context))
+    if isinstance(body, WccLeadScope):
+        return replace(body, body=_close_provider_groups_in_body(body.body, context=context))
+    if isinstance(body, WccNamedParallel):
+        return replace(body, branches=tuple(replace(branch,
+            body=_close_provider_groups_in_body(branch.body, context=context)) for branch in body.branches))
     if isinstance(body, WccParallelMap):
         return replace(body,
             workspace_body=_close_provider_groups_in_body(body.workspace_body, context=context),
@@ -1944,6 +1953,12 @@ def _elaborate_expr_to_body(
     if isinstance(expr, ObserverExpr):
         from ..observer import elaborate_group_body
         return elaborate_group_body(expr, scope=scope, type_env=type_env, value_env=value_env,
+            workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
+            effect_summary=effect_summary, procedure_edges_by_site=procedure_edges_by_site,
+            compile_time_bindings=compile_time_bindings, active_phase_scope=active_phase_scope)
+    if isinstance(expr, (LeadScopeExpr, NamedParallelExpr)):
+        from ..live import elaborate_live_body
+        return elaborate_live_body(expr, scope=scope, type_env=type_env, value_env=value_env,
             workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
             effect_summary=effect_summary, procedure_edges_by_site=procedure_edges_by_site,
             compile_time_bindings=compile_time_bindings, active_phase_scope=active_phase_scope)
@@ -5461,7 +5476,7 @@ def _replace_halts_with_jump(
                 scope=scope.child_scope("join-cont", authored_binding_name=body.join_name),
             ),
         )
-    if isinstance(body, (WccRecJoin, WccParallelMap, WccParallelGroup)):
+    if isinstance(body, (WccRecJoin, WccParallelMap, WccParallelGroup, WccLeadScope, WccNamedParallel)):
         return body
     if isinstance(body, WccHalt):
         return WccJump(
@@ -6520,6 +6535,8 @@ def _elaborate_effect_expr_to_binding_value(
         operation_payload = {"return_spec": expr.return_spec}
         if expr.observation_source is not None:
             operation_payload["observation_source"] = expr.observation_source
+        if expr.expose:
+            operation_payload["expose"] = True
         if isinstance(expr.prompt, ProviderSlashCommand):
             operation_payload["slash_command"] = expr.prompt.command
         elif isinstance(expr.prompt, PromptApplicationExpr):
@@ -7424,7 +7441,7 @@ def _infer_expr_type(
             workflow_return_types=workflow_return_types,
             procedure_return_types=procedure_return_types,
         )
-    if isinstance(expr, ObserverExpr):
+    if isinstance(expr, (ObserverExpr, LeadScopeExpr, NamedParallelExpr)):
         return expr.result_type_ref
     if isinstance(expr, RunRefExpr):
         return resolve_unique_run_ref_site_metadata(

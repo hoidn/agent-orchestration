@@ -918,6 +918,44 @@ class ObserverExpr:
 
 
 @dataclass(frozen=True)
+class LeadScopeExpr:
+    agent: "ExprNode"
+    body: "ExprNode"
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+    result_type_ref: "TypeRef | None" = None
+    origins: tuple[str, ...] = field(default=(), metadata={"json_omit_if_none": True})
+
+
+@dataclass(frozen=True)
+class NamedBranch:
+    name: str
+    workspace: "ExprNode | None"
+    body: "ExprNode"
+    result_type_ref: "TypeRef | None" = None
+    binding_identity: "BindingIdentity | None" = None
+
+
+@dataclass(frozen=True)
+class NamedParallelExpr:
+    branches: tuple[NamedBranch, ...]
+    join_expr: "ExprNode"
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+    result_type_ref: "TypeRef | None" = None
+
+
+@dataclass(frozen=True)
+class ExposeExpr:
+    call: "ExprNode"
+    span: SourceSpan
+    form_path: tuple[str, ...]
+    expansion_stack: ExpansionStack = ()
+
+
+@dataclass(frozen=True)
 class AgentExpr:
     """One run-local agent allocation over a statically resolved provider extern."""
 
@@ -989,6 +1027,7 @@ class ProviderResultExpr:
         metadata={"json_omit_if_none": True},
     )
     observation_source: str | None = field(default=None, metadata={"json_omit_if_none": True})
+    expose: bool | None = field(default=None, metadata={"json_omit_if_none": True})
     agent_origins: tuple[str, ...] | None = field(default=None, metadata={"json_omit_if_none": True})
     return_spec: ReturnSpec | None = field(
         default=None,
@@ -1176,6 +1215,9 @@ class LoopRecurExpr:
 
 ExprNode = (
     ObserverExpr
+    | LeadScopeExpr
+    | NamedParallelExpr
+    | ExposeExpr
     | NameExpr
     | LiteralExpr
     | EnumMemberExpr
@@ -1471,17 +1513,18 @@ def _elaborate_list(
             form_path=form_path,
             expansion_stack=datum.expansion_stack,
         )
-    if (head.resolved_name in {"parallel", "with-observer", "watch"}
+    lexical_forms = {"parallel", "with-observer", "watch", "with-lead", "expose"}
+    if (head.resolved_name in lexical_forms
             and head.resolved_name not in procedure_names | session_state.function_names
             and head.resolved_name not in available_names):
-        from .observer import elaborate_observer
-        return elaborate_observer(datum, form_path=form_path, bound_names=bound_names,
+        from .live import elaborate_live
+        return elaborate_live(datum, form_path=form_path, bound_names=bound_names,
             procedure_names=procedure_names, session_state=session_state)
     form_spec = get_form_spec(
         head.resolved_name,
         target_dsl_version=session_state.target_dsl_version,
     )
-    if head.resolved_name in {"parallel", "with-observer", "watch"}:
+    if head.resolved_name in lexical_forms:
         form_spec = None  # The unshadowed forms returned above; keep existing lexical calls.
     if head.resolved_name in _PRIVATE_EXPANSION_FORM_OWNERS:
         if not _has_packaged_private_form_origin(head):
@@ -1902,9 +1945,11 @@ def _route_run_ref(
 
 def _elaboration_route_handlers() -> dict[str, _ElaborationRouteHandler]:
     from .agent_forms import _elaborate_agent
+    from .live import elaborate_live
     from .observer import elaborate_observer
 
     return {
+        "live": elaborate_live,
         "observer": elaborate_observer,
         "record": _elaborate_record,
         "pure_op": _elaborate_pure_op,

@@ -53,6 +53,8 @@ from orchestrator.workflow_lisp.wcc.model import (
     WccRecJoin,
     WccParallelMap,
     WccParallelGroup,
+    WccLeadScope,
+    WccNamedParallel,
     WccRecordAtom,
     WccSelect,
     WccProviderSupervision,
@@ -2032,6 +2034,9 @@ class Builder:
         elif isinstance(node, WccParallelGroup):
             from ..observer import build_group
             result = build_group(self, node, d, env)
+        elif isinstance(node, (WccLeadScope, WccNamedParallel)):
+            from ..live import build_live_body
+            result = build_live_body(self, node, d, env)
         elif isinstance(node, WccParallelMap):
             result = self._parallel_map(node, d, env)
         elif isinstance(node, WccRecJoin):
@@ -2261,7 +2266,10 @@ class Builder:
         if isinstance(value, WccPerform):
             if value.perform_kind == "workflow_call":
                 return self.workflow_call(value, d, env)
-            return translate_perform(self, value, d, env)
+            result = translate_perform(self, value, d, env)
+            if isinstance(value.operation_payload, Mapping) and value.operation_payload.get("expose"):
+                result["expose"] = True
+            return result
         if isinstance(value, WccCall):
             return self.call(value, d, env)
         if isinstance(value, WccProviderSupervision):
@@ -4376,6 +4384,15 @@ class Builder:
             elif isinstance(node, WccParallelGroup):
                 visit(node.source_body)
                 visit(node.watch_body)
+                visit(node.join_body)
+            elif isinstance(node, WccLeadScope):
+                visit_value(node.agent)
+                visit(node.body)
+            elif isinstance(node, WccNamedParallel):
+                for branch in node.branches:
+                    if branch.workspace is not None:
+                        visit(branch.workspace)
+                    visit(branch.body)
                 visit(node.join_body)
             elif isinstance(node, WccParallelMap):
                 self._note_parallel_map_body(node)

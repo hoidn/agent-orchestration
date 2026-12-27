@@ -83,31 +83,36 @@ def refuse_parallel_effects(tree: Mapping[str, Any]) -> None:
 
     from orchestrator.contracts.closed_program.check_agents import (
         PARALLEL_REFUSED, SESSION_APPEND, find_parallel_effect, parallel_effect_class)
-    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
-    from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
+    from orchestrator.contracts.closed_program.check_live import check_live_boundaries
 
     found = find_parallel_effect(tree, PARALLEL_REFUSED)
     if found is None:
-        return
+        return check_live_boundaries(tree, refuse_closed_live)
     worker, _effect = found
     rule = "parallel_provider_boundary" if _effect.get("class") == "provider_phased" else "parallel_agent_boundary"
     if _effect.get("class") == "request_input":
         rule = "parallel_host_input_boundary"
     if parallel_effect_class(_effect) == SESSION_APPEND:
         rule = "parallel_session_append_boundary"
-    path, line, column = worker["@"]["span"].rsplit(":", 2)
-    position = SourcePosition(path=path, line=int(line), column=int(column), offset=0)
-    raise LispFrontendCompileError((LispFrontendDiagnostic(
-        code=rule,
-        message={
+    refuse_closed_live(rule, {
             "parallel_host_input_boundary": "a parallel worker cannot reach host input",
             "parallel_provider_boundary": "a parallel worker cannot reach a phased provider effect, including "
                                           "through called helpers or workflows",
             "parallel_session_append_boundary": "a parallel worker cannot reach a `:continue-session` provider "
                                                 "call, including through called helpers or workflows",
         }.get(rule, "a parallel worker cannot allocate or turn an `Agent`, including through called helpers or "
-                    "workflows"),
+                    "workflows"), worker)
+
+
+def refuse_closed_live(rule, message, node):
+    from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
+    from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
+
+    path, line, column = node["@"]["span"].rsplit(":", 2)
+    position = SourcePosition(path=path, line=int(line), column=int(column), offset=0)
+    raise LispFrontendCompileError((LispFrontendDiagnostic(
+        code=rule, message=message,
         span=SourceSpan(start=position, end=position),
-        form_path=tuple(worker["@"]["form"]),
+        form_path=tuple(node["@"]["form"]),
         phase="lowering",
     ),))

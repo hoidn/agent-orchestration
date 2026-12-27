@@ -5,7 +5,7 @@ from hashlib import sha256
 from ..wcc import model as w
 from .command_templates import (
     _CALL_CHILD_FIELDS, _call_coordinate, command_call_occurrences, command_loop_index_name,
-    command_parallel_index_name,
+    command_parallel_index_name, _wcc_semantic_children,
 )
 from orchestrator.contracts.closed_program.program import _canonical_json
 
@@ -15,7 +15,9 @@ def command_interface_digest(interface):
 
 
 def _children(node):
-    if isinstance(node, w.WccSelectArm):
+    if isinstance(node, w.WccNamedParallel):
+        yield from (child for _, child in _wcc_semantic_children(node))
+    elif isinstance(node, w.WccSelectArm):
         yield from (binding.bound_value for binding in node.prefix)
         yield node.value
     elif isinstance(node, (tuple, list)):

@@ -36,9 +36,14 @@ def _ast_nodes(body: dict[str, Any]):
         for argument in body["args"]:
             yield from _value_nodes(argument)
     elif kind == "par-group":
-        yield from _ast_nodes(body["source"]["body"])
-        yield from _ast_nodes(body["watch"]["body"])
+        for branch in group_branches(body):
+            if branch.get("workspace") is not None:
+                yield from _value_nodes(branch["workspace"])
+            yield from _ast_nodes(branch["body"])
         yield from _ast_nodes(body["join"])
+    elif kind == "lead-scope":
+        yield from _value_nodes(body["agent"])
+        yield from _ast_nodes(body["body"])
     elif kind == "par-map":
         yield from _value_nodes(body["source"])
         yield from _value_nodes(body["workspace"])
@@ -49,6 +54,10 @@ def _ast_nodes(body: dict[str, Any]):
         yield from _ast_nodes(body["body"])
         if body.get("exhausted") is not None:
             yield from _ast_nodes(body["exhausted"])
+
+
+def group_branches(node):
+    return node["branches"] if node["version"] == 2 else (node["source"], node["watch"])
 
 
 def _bound_nodes(value: dict[str, Any]):
