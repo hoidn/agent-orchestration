@@ -269,3 +269,24 @@ The probe is closed. The twelve model attempts so far have USD 0.00224361
 in known priced tokens plus one earlier interrupted attempt without a
 usable total. None of these probes establishes safe restricted Codex
 leads or writable native terminal access.
+
+### Pi tool allowlist on a closed input channel
+
+Six local Pi 1.10.0 RPC launches ran without credentials or a model
+request. Each used an empty configuration, the restricted context flags,
+`--no-extensions --no-mcp --no-themes --offline` and one explicit,
+trusted extension registering a synthetic `orc_steer` tool. The extension
+reported the registered and active tool sets on session start. A local
+project extension would have recorded a file if discovered. That file
+remained absent. Each process answered only `get_state` and exited cleanly.
+The private copy and source bytes were unchanged after each fork.
+
+| Tool selection | Registered | Active | Checked on |
+| --- | ---: | ---: | --- |
+| `--no-tools` | 0 | 0 | Fresh and forked |
+| `--no-builtin-tools` | 9 | 1 | Fresh and forked |
+| `--tools orc_steer` | 1 | 1 | Fresh and forked |
+
+Only the third configuration confined both sets to the selected tool.
+The test established startup policy. Actual tool invocation, authority,
+delivery, continuation and recovery still need independent checks.
