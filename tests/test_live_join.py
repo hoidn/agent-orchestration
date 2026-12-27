@@ -940,6 +940,90 @@ def test_uncertain_conversation_follows_only_its_exact_nonce(tmp_path, monkeypat
             (tmp_path / "release").touch()
 
 
+def test_same_nonce_from_another_lead_does_not_change_followed_status(tmp_path, monkeypatch):
+    body = f'''(let* ((first {LEAD}) (second {LEAD}))
+        (with-lead first
+          (let* ((first-turn (first (draft-work :brief brief)))
+                 (result (with-lead second
+                   (let* ((second-turn (second (draft-work :brief brief))) (work {WORK})) second-turn))))
+            first-turn)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    (tmp_path / "drop-response").write_text("before")
+    (tmp_path / "sitecustomize.py").write_text("""
+from pathlib import Path
+from orchestrator.workflow.evaluated.live_routing import Routes
+
+offer = Routes._offer_operator
+def hold(self, agent, scope, expected, nonce, prompt):
+    marker = Path("hold-operator-nonce")
+    if marker.exists() and nonce == marker.read_text() and not Path("release-operator").exists():
+        Path("operator-held").touch()
+        return
+    return offer(self, agent, scope, expected, nonce, prompt)
+Routes._offer_operator = hold
+""")
+    path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
+    with launching(tmp_path, *ARGS, PYTHONPATH=path) as executor:
+        try:
+            executor.wait_for(b"> ")
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            live = poll(tmp_path, run, lambda state: len(state["scopes"]) == 2
+                        and all("converse" in scope["actions"] for scope in state["scopes"]))
+            first, second = live["scopes"]
+            wait(lambda: len(captures(tmp_path)) == 2)
+            with joined(tmp_path, run, first["selection"], drop_response="before") as operator:
+                operator.wait_for(b"converse TEXT\r\n> ")
+                operator.wait_for(first["selection"].encode())
+                operator.write(b"converse first lead prompt\n")
+                operator.wait_for(b"Delivery unknown. Inspect the report before any further action.", timeout=5)
+                dropped = wait(lambda: json.loads((tmp_path / "dropped-command.json").read_text())
+                                if (tmp_path / "dropped-command.json").is_file() else None)
+                nonce = dropped["nonce"]
+                assert dropped["target"] == first["key"]
+                assert dropped["predecessor"] == first["predecessor"]
+                (tmp_path / "hold-operator-nonce").write_text(nonce)
+                before = len(operator.output)
+                other = send(tmp_path, run, "converse", second["key"], "different second lead prompt", nonce)
+                assert other == {"nonce": nonce, "disposition": "queued"}
+                wait((tmp_path / "operator-held").is_file)
+                needle = f"Conversation {nonce} · unknown".encode()
+                operator.write(b"refresh\n")
+                queued = f"Conversation {nonce} · queued".encode()
+                wait(lambda: needle in operator.output[before:] or queued in operator.output[before:])
+                assert needle in operator.output[before:] and queued not in operator.output[before:]
+                (tmp_path / "release-operator").touch()
+                wait(lambda: len(captures(tmp_path)) == 3)
+                service_row = wait(lambda: next((row for row in rows(run)
+                    if row["record"] == "live_turn_reserved"
+                    and (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce), None))
+                service = next(node for node in project(run).nodes
+                               if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
+                wait(lambda: resolve(run, service.key, "inspect").status == "completed")
+                before = len(operator.output)
+                operator.write(b"refresh\n")
+                status = f"Conversation {nonce} · completed".encode()
+                wait(lambda: needle in operator.output[before:] or status in operator.output[before:])
+                assert f"Operator turn {service.key}".encode() not in operator.output[before:]
+                assert needle in operator.output[before:] and status not in operator.output[before:]
+                operator.write(b"quit\n")
+                assert operator.finish() == 0
+            (tmp_path / "release").touch()
+            assert executor.finish() == 0
+        finally:
+            (tmp_path / "release-operator").touch()
+            (tmp_path / "release").touch()
+
+
+def test_operator_fingerprint_binds_all_route_fields():
+    exact = ("scope", "predecessor", "nonce", "prompt")
+    expected = live_control.operator_fingerprint(*exact)
+    variants = (("other scope", *exact[1:]), (exact[0], "other predecessor", *exact[2:]),
+                (*exact[:2], "other nonce", exact[3]), (*exact[:3], "other prompt"))
+    assert all(live_control.operator_fingerprint(*variant) != expected for variant in variants)
+
+
 @pytest.mark.parametrize("drop_response", [False, True])
 def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch, drop_response):
     body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"

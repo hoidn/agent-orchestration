@@ -47,6 +47,10 @@ def _digest(*items):
     return canonical_sha256(items).removeprefix("sha256:")
 
 
+def operator_fingerprint(scope, predecessor, nonce, prompt):
+    return _digest("operator", scope, predecessor, nonce, prompt)
+
+
 def _run(files):
     info = os.fstat(files.root_fd)
     return _digest(str(files.workspace), info.st_dev, info.st_ino)
@@ -445,7 +449,8 @@ class Listener:
                 return {}
             rights = self._rights(writer, snapshot)
             if writer is not None and operator in writer.routes.operator_nonces:
-                rights["operator"] = writer.routes.operator_nonces[operator][1]
+                command, status = writer.routes.operator_nonces[operator]
+                rights["operator"] = dict(status=status, fingerprint=operator_fingerprint(*command))
             return rights
         if writer is None or getattr(self.coordinator, "replay_edit", None) is not None:
             return asdict(Decision(value.nonce, "denied"))
@@ -644,15 +649,23 @@ class _Targets:
                     scopes=list(self.scopes.values()), deliveries=list(self.deliveries()),
                     recovery=_recovery(self.snapshot, active))
 
-    def operator(self, nonce, disposition):
+    def operator(self, nonce, fingerprint, disposition):
         """Look up one submitted conversation at the captured frontier, even after writer loss."""
         for attempt, entry in self.live.turns.items():
             inputs = entry.data.get("service_input")
-            if inputs and inputs["payload"].get("nonce") == nonce:
-                node = self.attempts.get(attempt)
-                if node is not None:
-                    return dict(selection=node.key, scope=entry.data["anchor"]["scope"], status=node.status)
-        return dict(status=disposition or "unknown")
+            try:
+                payload = inputs["payload"]
+                scope = entry.data["anchor"]["scope"]
+                recorded = (scope, payload["expected_predecessor"], payload["nonce"], payload["prompt"])
+            except (KeyError, TypeError):
+                continue
+            if payload["nonce"] == nonce and operator_fingerprint(*recorded) == fingerprint:
+                if node := self.attempts.get(attempt):
+                    return dict(selection=node.key, scope=scope, status=node.status)
+        if (type(disposition) is dict and set(disposition) == {"status", "fingerprint"}
+                and disposition["fingerprint"] == fingerprint and text(disposition["status"], 32)):
+            return dict(status=disposition["status"])
+        return dict(status="unknown")
 
 
 def _question(item, private):
@@ -701,13 +714,14 @@ def report_live(capture, files, *, workspace=None, history=None, operator=None):
         return None
     if history is None:
         history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
+    operator_nonce, fingerprint = operator if operator is not None else (None, None)
     generation, allowed, chat, statuses = None, set(), False, {}
     disposition = None
     if capture.active:
         try:
             query = {"frontier": snapshot.complete_bytes}
-            if operator is not None:
-                query["operator"] = operator
+            if operator_nonce is not None:
+                query["operator"] = operator_nonce
             response = _exchange(files, **query)
             if workspace is not None and response["workspace"] != _digest(os.fspath(workspace.resolve(strict=True))):
                 raise ValueError("live workspace differs from the writer workspace")
@@ -722,8 +736,8 @@ def report_live(capture, files, *, workspace=None, history=None, operator=None):
             generation, allowed, chat, statuses = None, set(), False, {}
     targets = _Targets(snapshot, history, generation)
     report = targets.report(allowed, capture.active, chat, statuses)
-    if operator is not None:
-        report["operator"] = targets.operator(operator, disposition)
+    if operator_nonce is not None:
+        report["operator"] = targets.operator(operator_nonce, fingerprint, disposition)
     if snapshot.deadlines.reserved:
         from .views import _waits
         report['waits'] = _waits(snapshot)

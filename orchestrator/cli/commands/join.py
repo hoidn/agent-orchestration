@@ -22,7 +22,7 @@ from uuid import uuid4
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.sites import SEPARATOR
 from orchestrator.providers.observation import terminal_safe_line, terminal_safe_text
-from orchestrator.workflow.evaluated.live_control import Control, edit_client, submit
+from orchestrator.workflow.evaluated.live_control import Control, edit_client, operator_fingerprint, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
 from orchestrator.workflow.evaluated.live_sessions import (
     SelectionError, _exchange_for, _inspection, _redact_display, _select, checked_fork, native_actions, recent_activity,
@@ -137,8 +137,8 @@ class Navigator:
 
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
-        nonce = self.conversation[1] if self.conversation and self.focus == self.conversation[0] else None
-        with _inspection(self.run, self.workspace, controls=True, operator=nonce,
+        operator = self.conversation[1:] if self.conversation and self.focus == self.conversation[0] else None
+        with _inspection(self.run, self.workspace, controls=True, operator=operator,
                          edits=self.expressions) as (capture, view):
             owner = None
             if self.expressions:
@@ -314,15 +314,21 @@ class Navigator:
         if not text(payload, MAX_BYTES if action == "answer" else 8192) or terminal_safe_text(payload) != payload:
             raise ValueError("invalid payload")
         control = self._command(action, payload)
+        conversation = None
+        if action == "converse":
+            scope = next(row for row in self.view.controls["scopes"] if row["key"] == control.target)
+            predecessor = _select(self.view, control.predecessor, "inspect").identity
+            conversation = self.focus, control.nonce, operator_fingerprint(
+                scope["scope"], predecessor, control.nonce, control.payload)
         try:
             decision = submit(self.run, control, fresh=True)
         except (OSError, ValueError, TypeError, RecursionError):
             if action == "converse":
-                self.conversation = self.focus, control.nonce
+                self.conversation = conversation
             _print("Delivery unknown. Inspect the report before any further action.")
             return
         if action == "converse" and decision.disposition == "queued":
-            self.conversation = self.focus, decision.nonce
+            self.conversation = conversation
         _print(f"{decision.disposition} · {decision.nonce} · refresh")
 
     def _fork(self):
