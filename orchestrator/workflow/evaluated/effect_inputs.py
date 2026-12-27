@@ -296,8 +296,7 @@ def _resolve_effect_input(
         implementation_files = {}
     reservation = _recorded_live_input(snapshot, node, commit or baseline, identity, result_path)
     if reservation is not None:
-        resolved, parts = live_turn_input(authority, workspace, result_path, resolved, parts,
-            profile=reservation.data.get("profile"), service_input=reservation.data.get("service_input"))
+        resolved, parts = recorded_live_input(authority, node, workspace, result_path, resolved, parts, reservation.data)
     if launch_cwd is not None:
         parts["launch_cwd"] = _cwd_digest(workspace, launch_cwd)
     if observer_timeout is not None and node['class'] in {'provider', 'agent_turn'}:
@@ -307,10 +306,27 @@ def _resolve_effect_input(
 
 
 def _recorded_live_input(snapshot, node, record, identity, result_path):
-    if (snapshot is None or node["class"] != "agent_turn" or record is None
+    if (snapshot is None or node["class"] not in {"agent_turn", "provider"} or record is None
             or record.data["result_path"] != result_path):
         return None
     return snapshot.live.turns.get((identity, record.data["attempt"]))
+
+
+def recorded_live_input(authority, node, workspace, result_path, resolved, parts, row):
+    profile = row.get("profile")
+    if node["class"] == "provider":
+        return managed_provider_input(authority, node, workspace, result_path, resolved, parts, profile)
+    return live_turn_input(authority, workspace, result_path, resolved, parts,
+                           profile=profile, service_input=row.get("service_input"))
+
+
+def managed_provider_input(authority, node, workspace, result_path, resolved, parts, profile):
+    if profile is None:
+        return resolved, parts
+    from .live_profiles import provider_terminal_input
+    marker = workspace_relative_path(workspace, authority.run_root / result_path)
+    resolved = provider_terminal_input(resolved, node, profile, marker)
+    return resolved, {**parts, **resolved.input_parts}
 
 
 def _resolve_external_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot,

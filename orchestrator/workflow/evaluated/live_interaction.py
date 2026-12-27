@@ -270,7 +270,14 @@ class LiveWriter:
             raise _PreflightRefusal('live_profile_unsupported', 'lead allocation has prior turns outside the profile')
         self.profiles[agent] = profile
 
-    def agent_profile(self, node, resolved):
+    def effect_profile(self, node, resolved):
+        if node["class"] == "provider":
+            adapter = self.require_adapter()
+            select = getattr(adapter, "checked_profile", None)
+            if select is None:
+                return None
+            adapter.preflight(node=node, resolved=resolved)
+            return select(node, resolved, restricted=False)
         agent = resolved.agent.identity
         return self._check_profile(node, resolved, agent, restricted=agent in self.profiles)
 
@@ -280,9 +287,9 @@ class LiveWriter:
             agent = resolved.agent.identity
             if resolved.predecessor is not None:
                 predecessor = resolved.predecessor.data['identity']
-        if agent is None:
-            self.require_adapter().preflight(node=node, resolved=resolved)
         profile = getattr(resolved, 'restricted_profile', None)
+        if agent is None and profile is None:
+            self.require_adapter().preflight(node=node, resolved=resolved)
         authority = self.coordinator.authority
         row = dict(record='live_turn_reserved', activation=identity, attempt=ordinal,
             run=authority.header['run_id'], revision=authority.program.digest, site=checked_site(identity),

@@ -124,6 +124,7 @@ def _enter_scope(reducer: _Reducer, entry: JournalEntry) -> None:
     allocation = _allocation(reducer, row["agent"])
     _allocation_activation(scope, row["agent"])
     _check_scope_agent(reducer, scope, site, allocation)
+    _require_lead_profile(row.get("profile"))
     _enforce_profile(reducer, row["agent"], row.get("profile"))
     reducer.live.scopes[scope] = entry
 
@@ -232,10 +233,24 @@ def _check_profile_history(reducer, agent, profile):
                 raise _inconsistent("managed allocation has a turn outside its restricted profile")
 
 
+def _require_lead_profile(profile):
+    from orchestrator.providers.types import RestrictedProfile
+
+    if profile == RestrictedProfile.CODEX_MANAGED_V1.value:
+        raise _inconsistent("the managed Codex profile cannot own a lead scope")
+
+
 def _check_reservation_metadata(reducer, row, service):
-    if row.get("profile") is not None and row["agent"] is None:
-        raise _inconsistent("restricted profile requires a checked allocation")
-    _enforce_profile(reducer, row["agent"], row.get("profile"))
+    from orchestrator.providers.types import RestrictedProfile
+
+    profile = row.get("profile")
+    if service is not None:
+        _require_lead_profile(profile)
+    if row["agent"] is None:
+        if profile not in (None, RestrictedProfile.CODEX_MANAGED_V1.value):
+            raise _inconsistent("restricted profile requires a checked allocation")
+    else:
+        _enforce_profile(reducer, row["agent"], profile)
     if "service_input" in row:
         if service is None:
             raise _inconsistent("ordinary turn carries service inputs")
@@ -649,8 +664,10 @@ def check_start(reducer: _Reducer, row: dict, kind: str) -> None:
             raise _inconsistent("managed start lacks its checked turn reservation")
         if kind == "agent_turn":
             _check_unreserved_agent(reducer, row["input_parts"].get("agent"))
-    elif kind == "agent_turn":
-        _check_agent_input(reducer, row, reservation.data)
+    else:
+        _check_profile_input(row["input_parts"], reservation.data)
+        if kind == "agent_turn":
+            _check_agent_input(reducer, row, reservation.data)
 
 
 def _needs_reservation(reducer: _Reducer, identity: str) -> bool:
@@ -675,6 +692,13 @@ def _overlaps_managed_agent(reducer: _Reducer, agent_digest: str | None) -> bool
                for key, entry in reducer.live.turns.items() if entry.data["agent"] is not None)
 
 
+def _check_profile_input(parts, reserved):
+    profile = reserved.get("profile")
+    expected = None if profile is None else "sha256:" + sha256(profile.encode()).hexdigest()
+    if parts.get("live_profile") != expected:
+        raise _inconsistent("managed start does not bind its restricted profile")
+
+
 def _check_agent_input(reducer: _Reducer, row: dict, reserved: dict) -> None:
     allocation = _allocation(reducer, reserved["agent"])
     predecessor = reserved["predecessor"]
@@ -684,9 +708,6 @@ def _check_agent_input(reducer: _Reducer, row: dict, reserved: dict) -> None:
     service_input = reserved.get("service_input")
     if service_input is not None and parts.get("live_service") != canonical_sha256(service_input):
         raise _inconsistent("managed start does not bind its checked service input")
-    profile = reserved.get("profile")
-    if profile is not None and parts.get("live_profile") != "sha256:" + sha256(profile.encode()).hexdigest():
-        raise _inconsistent("managed start does not bind its restricted profile")
     if (parts.get("agent") != canonical_sha256(allocation.data["value"])
             or parts.get("predecessor") != canonical_sha256(expected)
             or predecessor != latest_turn(reducer, reserved["agent"])):

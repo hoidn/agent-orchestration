@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.types import RestrictedProfile
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .authority import RunAuthority
@@ -93,6 +94,9 @@ def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
 
 def _dispatch_provider(attempt, logical_root):
     """Return the result locator and any native reply the coordinator must publish."""
+    if attempt.resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
+        from .live_codex import perform_direct
+        return perform_direct(attempt, attempt.managed)
     path = workspace_relative_path(attempt.workspace, attempt.authority.run_root / attempt.result_path)
     launch = (partial(launch_two_turn, capped=attempt.authority.spend_cap_usd is not None,
                       interactive=attempt.interactive)

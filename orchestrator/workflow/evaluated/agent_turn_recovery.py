@@ -26,10 +26,12 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator.providers.native_store import NativePosition, NativeStoreError
+from orchestrator.providers.types import RestrictedProfile
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 
 from . import agent_turns
-from .agent_sessions import Receipt, TEXT_RECEIPT_SCHEMA, read_receipt
+from .agent_sessions import (KEYED_RECEIPT_SCHEMAS, MANAGED_RECEIPT_SCHEMA, RECEIPT_SCHEMA, Receipt,
+                             TEXT_RECEIPT_SCHEMA, read_receipt)
 from .agent_turns import AgentTurnError
 from .authority import _require_retained_root
 from .commands import workspace_relative_path
@@ -50,6 +52,7 @@ class PendingTurn:
     native_text: str | None = None
     terminal_json: bytes | None = None
     quiescent: bool = False
+    managed_evidence: Any = None
 
 
 def quiesce(receipt: Receipt, *, probe_only: bool = False) -> str:
@@ -108,7 +111,7 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         return PendingTurn("not_dispatched", None, None, "attempt directory never created", quiescent=True)
     try:
         receipt = read_receipt(files)
-        result_present = receipt is not None and receipt.schema != TEXT_RECEIPT_SCHEMA and files.exists("result.json")
+        result_present = receipt is not None and receipt.schema not in KEYED_RECEIPT_SCHEMAS and files.exists("result.json")
     finally:
         files.close()
     if receipt is not None and (receipt.turn, receipt.attempt, receipt.input_digest) != (
@@ -124,16 +127,19 @@ def classify_pending_turn(authority, node, identity, snapshot, workspace, resolv
         return PendingTurn("needs_quiescence", receipt, None, "the dispatched process group is still alive; quiesce under the writer lock")
     if stopped == "unprovable":
         return PendingTurn("unresolved", receipt, None, "the dispatched process group cannot be proven stopped")
-    return replace(_classify_quiescent(authority, pending, workspace, resolved, receipt, result_present), quiescent=True)
+    return replace(_classify_quiescent(authority, pending, workspace, resolved, receipt, result_present, snapshot), quiescent=True)
 
 
-def _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present):
+def _classify_quiescent(authority, pending, workspace, resolved, receipt, result_present, snapshot):
     first_turn = resolved.predecessor is None
     if receipt.completion == "abandoned":
         return _uncertain(first_turn, receipt, None, "native candidate was abandoned")
     if receipt.completion == "conflicted":
         return PendingTurn("unresolved", receipt, None, "native and live evidence conflict")
     marker = workspace_relative_path(workspace, authority.run_root / pending.data["result_path"])
+    if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
+        from .live_codex import classify_pending
+        return classify_pending(authority, pending, snapshot, resolved, receipt)
     if resolved.restricted_profile is not None:
         return _classify_restricted(authority.run_files, pending, receipt, resolved.adapter, marker)
     try:
@@ -191,9 +197,15 @@ def _captured_live_reply(run_files, pending, receipt):
         return agent_turns.read_captured_reply(files, receipt)
 
 
+def _expected_schema(resolved):
+    if resolved.restricted_profile == RestrictedProfile.CODEX_MANAGED_V1:
+        return MANAGED_RECEIPT_SCHEMA
+    return TEXT_RECEIPT_SCHEMA if resolved.provider_node.get("result_mode") == "text" else RECEIPT_SCHEMA
+
+
 def _verify_pending_binding(authority, resolved, receipt: Receipt) -> None:
-    expected_text = resolved.provider_node.get("result_mode") == "text"
-    if (receipt.schema == TEXT_RECEIPT_SCHEMA) != expected_text:
+    expected = _expected_schema(resolved)
+    if receipt.schema != expected:
         raise MemoError("memo_inconsistent", "agent receipt delivery differs from its reservation")
     predecessor = resolved.predecessor
     expected = None if predecessor is None else predecessor.data

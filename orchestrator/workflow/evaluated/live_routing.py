@@ -254,7 +254,8 @@ class Routes:
 
     def grant_selection(self, key):
         authority = self.writer.coordinator.context["site_classes"].authority
-        if key.site not in authority.exposed or "steer" not in self._active(key).capabilities:
+        channel = self._active(key)
+        if key.site not in authority.exposed or channel is None or "steer" not in channel.capabilities:
             return
         from .memo_reducer_live import _body_ancestors
         scopes = self.writer.scopes

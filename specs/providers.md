@@ -2358,3 +2358,24 @@ A response with a valid checked result and an unknown choice advances native his
 for the next responder. An unproven terminal reply or continuation leaves the native turn pending. Service turns
 use the allocation's model, metering and cap. The writer bounds each responder's timeout by its assigned share of the
 interaction deadline, with native timeouts dispatched in whole seconds.
+
+The code-owned `codex-managed-json.v1` profile uses a keyed app-server turn
+with an explicit model and effort, ChatGPT login, read-only tool sandbox,
+network disabled in that sandbox and approval policy set to `never`. The
+process tree enters the managed socket scope. A direct worker receives a
+fresh native turn. A managed Agent keeps its profile for the session and
+must prove each native successor against the original request, attempt
+marker, predecessor and checked terminal reply. The writer alone validates
+and publishes the bounded terminal JSON.
+
+Codex question provenance comes from the reserved `orc_ask` tool and its
+checked question schema. Ordinary app-server user-input callbacks,
+approvals, credential requests and other tools receive no delegated
+answer. The writer's reply must match a successful native completion of
+the specific tool call and includes an action key in the result. A steer
+uses the active turn as `expectedTurnId`, and needs both the matching RPC
+response and a same-turn user item with the exact keyed text. A tool
+cleanup notice or successful turn alone gives no delivery proof. Recovery
+of a managed Agent checks retained native evidence against the original
+action and its reservation. An unproved action leaves the attempt
+pending. The profile does not grant a lead scope or owner control.

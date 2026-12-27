@@ -912,7 +912,7 @@ class ParallelCoordinator:
             context['reserve_live'] = partial(self.live.reserve, anchor=kwargs.get('live_anchor'),
                 service_input=kwargs.get('live_service_input'))
             context['close_live_reservation'] = self.live.close_reserved
-            context['profile_live'] = self.live.agent_profile
+            context['profile_live'] = self.live.effect_profile
             context['live_service_input'] = kwargs.get('live_service_input')
         return context
 
