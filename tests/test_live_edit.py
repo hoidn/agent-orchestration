@@ -593,3 +593,46 @@ def test_same_classes_require_the_checked_live_revision(tmp_path, monkeypatch):
     with pytest.raises(MemoError):
         read_memo(after.memo_path, old_sites)
     assert read_memo(after.memo_path, dict(new_sites)).lineage.tables[-1].authority == new_sites.authority
+
+
+def test_future_edit_after_c8_checks_only_the_replacement_execution(tmp_path):
+    from tests.test_workflow_evaluated_lineage_resume import STEP
+
+    _fixture(tmp_path)
+    shim = tmp_path / "bin/codex"
+    shim.write_text(shim.read_text().replace('{"ok": true}', '"ok"'))
+    (tmp_path / "step.py").write_text(STEP)
+    (tmp_path / "commands.json").write_text(json.dumps({
+        "step": {"stable_command": ["python", "step.py"], "closure": ["step.py"]}
+    }))
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule main) (export run)
+      (defworkflow run () -> String
+        (let* ((a (command-result step :argv ("python" "step.py" "a" 1) :returns Int))
+               (b (command-result step :argv ("python" "step.py" "b" a) :returns Int)))
+          (providers.review "future"))))"""
+    (tmp_path / "fail-a").touch()
+    run = _run(tmp_path, source, "--command-boundaries-file", "commands.json", expected=1)
+    initial = _orchestrator(tmp_path, "resume", run.name, "--no-chat")
+    assert initial.returncode == 0, initial.stderr
+    a, b = (f"workflow:main::run / {site}" for site in ("a", "b"))
+    invalidated = _orchestrator(tmp_path, "invalidate", run.name, a)
+    assert invalidated.returncode == 0, invalidated.stderr
+    (tmp_path / "fail-b").touch()
+    failed = _orchestrator(tmp_path, "resume", run.name, "--no-chat")
+    assert failed.returncode == 1, failed.stderr
+    resumed = _orchestrator(tmp_path, "resume", run.name, "--no-chat")
+    assert resumed.returncode == 0, resumed.stderr
+    starts = [row for row in map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
+              if row["record"] == "started"]
+    assert starts[-1]["identity"] not in (a, b) and starts[-1]["attempt"] == 2
+    _truncate(run, lambda row: row == starts[-1])
+    before = _tree_bytes(run)
+    launches = (tmp_path / "calls.log").read_bytes()
+    with _inspection(run, tmp_path, edits=True) as (capture, view):
+        _, plan = live_edit.preview_plan(capture, tmp_path, _select(view, b'"future"'), b'"new"')
+        assert [(commit.data["identity"], commit.data["attempt"]) for commit in plan.kept] == [(a, 3), (b, 3)]
+        trace = live_edit.Trace(capture.authority, capture.snapshot)
+        assert trace.attempts == {a: [3], b: [2, 3]}
+    assert _tree_bytes(run) == before
+    assert (tmp_path / "calls.log").read_bytes() == launches
