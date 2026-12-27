@@ -93,8 +93,9 @@ class SourceReadTrace:
     """Ordered source-read collector with fail-closed revision consistency."""
 
     def __init__(self, *, pinned: Mapping[Path, bytes] | None = None,
-                 edges: tuple[tuple[Path, str, Path], ...] = ()) -> None:
+                 edges: tuple[tuple[Path, str, Path], ...] = (), stdlib_root: Path | None = None) -> None:
         self.pinned = pinned
+        self.stdlib_root = stdlib_root
         self.expected_edges = {(parent, name): path for parent, name, path in edges}
         self.edges: dict[tuple[Path, str], Path] = {}
         self.roots: list[tuple[Path, ...]] = []

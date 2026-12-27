@@ -5,6 +5,7 @@ from contextlib import closing
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import stat
 import subprocess
@@ -17,10 +18,10 @@ from tests.agent_session_shims import closed_path
 from tests.test_workflow_lisp_closed_program_compile_cli import _write_transitive_import_workspace
 
 
-def _cli(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _cli(root: Path, *args: str, package: Path = Path(__file__).parents[1]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "orchestrator", *args], cwd=root, capture_output=True, text=True,
-        env={**os.environ, "PATH": closed_path(root / "bin"), "PYTHONPATH": str(Path(__file__).parents[1])},
+        env={**os.environ, "PATH": closed_path(root / "bin"), "PYTHONPATH": str(package)},
         timeout=60, check=False,
     )
 
@@ -50,6 +51,70 @@ def _sources(root: Path) -> dict[str, Path]:
     entry.write_text(entry.read_text().replace("(export run)", "(import consumer/local :only (step))\n  (export run)")
                      .replace("(call selected-run)", "(step (call selected-run))"))
     return files
+
+
+@pytest.mark.parametrize("vendored", [False, True])
+def test_relocated_package_keeps_the_original_stdlib_and_private_forms(tmp_path, vendored):
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+
+    package = tmp_path / "package"
+    shutil.copytree(Path(__file__).parents[1] / "orchestrator", package / "orchestrator",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    workspace = tmp_path / "workspace"
+    files = _sources(workspace)
+    library = package / "orchestrator/workflow_lisp/stdlib_modules"
+    if vendored:
+        library.rename(workspace / "vendor")
+        library.symlink_to(workspace / "vendor", target_is_directory=True)
+    local = files["module"]
+    local.write_text(local.read_text().replace("(import std/context :only (RunCtx))", ""))
+    producer = files["producer"]
+    producer.write_text(producer.read_text().replace(
+        "(import producer/helper", "(import std/context :only (PhaseCtx))\n  (import std/phase :only (with-phase))\n  (import producer/helper"
+    ).replace("(defworkflow alternate-run () -> Int (increment 8))",
+              "(defworkflow alternate-run ((ctx PhaseCtx)) -> Int (with-phase ctx implementation (increment 8)))"))
+    app = workspace / "src/app.orc"
+    app.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule app)
+        (import std/context :only (RunCtx)) (export run) (defworkflow run () -> Int 3))""")
+    launched = _cli(workspace, "run", "src/app.orc", "--source-root", "src", "--editable", package=package)
+    assert launched.returncode == 0, launched.stderr
+    (standalone,) = (workspace / ".orchestrate/runs").iterdir()
+    standalone_bundle = load_run_authority(standalone).source_bundle
+    assert standalone_bundle.editable == {app}
+    launched = _cli(workspace, "run", "src/consumer/entry.orc", "--source-root", "src",
+                    "--imported-workflow-bundles-file", "imports.json", "--editable", package=package)
+    assert launched.returncode == 0, launched.stderr
+    (run,) = set((workspace / ".orchestrate/runs").iterdir()) - {standalone}
+    bundle = load_run_authority(run).source_bundle
+    standard = library.resolve()
+    assert bundle.stdlib_root == standalone_bundle.stdlib_root == standard
+    assert {standard / "std/context.orc", standard / "std/phase.orc"} <= bundle.sources.keys()
+    assert not any(path.is_relative_to(standard) for path in bundle.editable)
+    package = package.rename(tmp_path / "moved-package")
+    if vendored:
+        standard.rename(workspace / "moved-vendor")
+    for root in (standalone, run):
+        resumed = _cli(workspace, "resume", root.name, package=package)
+        assert resumed.returncode == 0, resumed.stderr
+
+
+@pytest.mark.parametrize("replace_root", [False, True])
+def test_forged_stdlib_editability_is_refused(tmp_path, replace_root):
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.live_source import RunAuthorityError, verified_source
+
+    _sources(tmp_path)
+    bundle = load_run_authority(_launch(tmp_path, "--editable")).source_bundle
+    forged = json.loads(bundle.artifact())
+    (standard,) = (name for name in forged["files"] if name.endswith("/std/context.orc"))
+    forged["files"][standard]["editable"] = True
+    if replace_root:
+        forged["stdlib_root"] = forged["roots"][0][0]
+        for name, row in forged["files"].items():
+            row["editable"] = name == standard
+    raw = json.dumps(forged, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    with pytest.raises(RunAuthorityError):
+        verified_source(lambda name: raw, "sha256:" + hashlib.sha256(raw).hexdigest())
 
 
 def test_pinned_import(tmp_path, monkeypatch):

@@ -343,7 +343,8 @@ Exactly these keys and no others:
 | `source_revision` | `run --editable` only | `sha256:` of the canonical source bundle bytes. Requires the rebuild recipe |
 
 The source bundle records the absolute logical entry, ordered source reads,
-effective search roots, resolved module and producer edges, build recipe
+effective search roots including the resolved launch root of the standard
+library, resolved module and producer edges, build recipe
 digest and configuration locators with their digests. Each distinct source
 has its exact UTF-8 text, a byte digest and an editability flag. Standard
 library, typed producer graphs, generated Python snapshots and sources

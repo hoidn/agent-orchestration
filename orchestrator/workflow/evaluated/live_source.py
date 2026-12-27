@@ -10,7 +10,6 @@ from types import MappingProxyType
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult, prepare_closed_program_bundle
-from orchestrator.workflow_lisp.compiler import _builtin_stdlib_source_root
 from orchestrator.workflow_lisp.reader import SourceReadTrace
 
 from .run_header import RunAuthorityError, _decode_header_json, _valid_digest, _validate_locator
@@ -40,6 +39,7 @@ def _locator(value: str) -> Path:
 @dataclass(frozen=True)
 class SourceBundle:
     entry: Path
+    stdlib_root: Path
     sources: Mapping[Path, bytes]
     editable: frozenset[Path]
     reads: tuple[Path, ...]
@@ -58,9 +58,7 @@ class SourceBundle:
             raise RunAuthorityError("pinned source graph is incomplete")
         if not self.editable <= self.sources.keys() or not _valid_digest(self.recipe_digest):
             raise RunAuthorityError("invalid pinned source authority")
-        for roots in self.roots:
-            for root in roots:
-                _locator(str(root))
+        self._validate_roots()
         for path, _ in self.configuration:
             _locator(str(path))
         if any(not _valid_digest(digest) for _, digest in self.configuration):
@@ -72,9 +70,20 @@ class SourceBundle:
         if len({(parent, name) for parent, name, _ in self.edges}) != len(self.edges):
             raise RunAuthorityError("duplicate pinned import")
 
+    def _validate_roots(self) -> None:
+        _locator(str(self.stdlib_root))
+        if any(path.is_relative_to(self.stdlib_root) for path in self.editable):
+            raise RunAuthorityError("pinned standard library must be read-only")
+        if not self.roots or any(len(roots) < 2 or roots[1] != self.stdlib_root for roots in self.roots):
+            raise RunAuthorityError("pinned graph lacks its standard library root")
+        for roots in self.roots:
+            for root in roots:
+                _locator(str(root))
+
     def artifact(self) -> bytes:
         return canonical_json_bytes({
             "entry": str(self.entry),
+            "stdlib_root": str(self.stdlib_root),
             "recipe_digest": self.recipe_digest,
             "reads": list(map(str, self.reads)),
             "roots": [list(map(str, roots)) for roots in self.roots],
@@ -104,6 +113,7 @@ def verified_source(read_artifact, revision: str) -> SourceBundle:
         files = data["files"]
         bundle = SourceBundle(
             entry=_locator(data["entry"]),
+            stdlib_root=_locator(data["stdlib_root"]),
             sources={_locator(path): row["text"].encode("utf-8") for path, row in files.items()},
             editable=frozenset(_locator(path) for path, row in files.items() if row["editable"]),
             reads=tuple(map(_locator, data["reads"])),
@@ -139,7 +149,7 @@ def capture(request: FrontendBuildRequest, built: ClosedProgramBuildResult, trac
         raise RunAuthorityError("compiled module lacks an exact pinned locator")
     immutable = {path for program in built.builder._programs() if program is not built.typed_program
                  for path in program._io_source_paths.values()}
-    stdlib = _builtin_stdlib_source_root()
+    stdlib = trace.stdlib_root
     generated = workspace / ".orchestrate/python"
     editable = frozenset(path for path in snapshot.raw_bytes_by_path
                          if path.is_relative_to(workspace) and path.suffix.lower() == ".orc"
@@ -147,6 +157,7 @@ def capture(request: FrontendBuildRequest, built: ClosedProgramBuildResult, trac
                          and path not in immutable)
     return SourceBundle(
         entry=request.source_path,
+        stdlib_root=stdlib,
         sources=snapshot.raw_bytes_by_path,
         editable=editable,
         reads=tuple(record.canonical_path for record in snapshot.records),
@@ -161,7 +172,7 @@ def rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgra
     """Recompile against logical source locators and the current physical configuration."""
     if request.source_path != bundle.entry or _recipe_digest(request) != bundle.recipe_digest:
         raise RunAuthorityError("pinned build request differs from its launch recipe")
-    trace = SourceReadTrace(pinned=bundle.sources, edges=bundle.edges)
+    trace = SourceReadTrace(pinned=bundle.sources, edges=bundle.edges, stdlib_root=bundle.stdlib_root)
     with trace.scoped():
         built = prepare_closed_program_bundle(request, source_read_trace=trace)
     observed = capture(request, built, trace)
