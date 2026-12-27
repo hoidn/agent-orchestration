@@ -579,6 +579,9 @@ def test_retry_during_steer(tmp_path, monkeypatch, detached):
                 stale_refused = b"stale" in operator.output
                 operator.write(b"quit\n")
                 assert operator.finish() == 0
+                # A bound turn can accept steering before its first question arrives.
+                retry_live = poll(root, run, lambda state: any(
+                    q["target"] == retried["key"] for q in state["requests"]))
                 new_request = next(q for q in retry_live["requests"] if q["target"] == retried["key"])
                 assert send(root, run, "answer", new_request["key"], answer())["disposition"] == "won"
                 finished(retry)
