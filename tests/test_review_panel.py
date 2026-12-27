@@ -1150,11 +1150,11 @@ def test_resume_refuses_an_option_it_would_ignore(tmp_path, extra):
     assert (world / "note.review" / "report.html").read_bytes() == before
 
 
-def _start_hanging(world: Path, stdout=subprocess.PIPE, argv=("note.md",)) -> tuple[subprocess.Popen, int]:
+def _start_hanging(world: Path, stdout=subprocess.PIPE, argv=("note.md",), *, env=None) -> tuple[subprocess.Popen, int]:
     """Start a review whose gemini seat hangs; return the command and the hanging seat's pid once the others
     delivered."""
     import time
-    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", *argv], cwd=world, env=_env(world),
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", *argv], cwd=world, env=env or _env(world),
                               stdout=stdout, stderr=subprocess.PIPE, text=True)
     deadline = time.monotonic() + 60
     while not ((world / "kit" / "hanging-gemini").exists()
@@ -1224,6 +1224,59 @@ def test_ctrl_c_twice_mid_round_writes_the_report_and_the_resume_line(tmp_path):
     assert (review.returncode, "Traceback" in err, _ends(hanging)) == (130, False, True), err
     assert "orchestrator review --resume note.review" in out
     assert "CLAUDE-ASSERTED value" in _report(world)
+
+
+def test_interrupted_review_ignores_signals_through_process_shutdown(tmp_path):
+    import signal
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "hang"})
+    # Python resets callable handlers during finalization. Only SIG_IGN survives that reset.
+    (world / "sitecustomize.py").write_text("""
+import atexit, os, signal, sys
+from pathlib import Path
+
+def interrupt_at_exit():
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(sig) is signal.SIG_IGN:
+            Path(sig.name).touch()
+        os.kill(os.getpid(), sig)
+
+if sys.argv[1:2] == ["review"]:
+    atexit.register(interrupt_at_exit)
+""")
+    review, hanging = _start_hanging(world, env={**_env(world), "PYTHONPATH": f"{world}:{REPO}"})
+    review.send_signal(signal.SIGTERM)
+    out, err = review.communicate(timeout=60)
+
+    assert (review.returncode, "Traceback" in err, _ends(hanging)) == (143, False, True), err
+    assert "orchestrator review --resume note.review" in out
+    assert "CLAUDE-ASSERTED value" in _report(world)
+    assert all((world / sig.name).exists() for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+
+
+def test_review_restores_the_callers_signal_handlers(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    script = """
+import signal, sys
+from types import SimpleNamespace
+from orchestrator.cli.main import main
+
+signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+signal.signal(signal.SIGTERM, lambda *_: None)
+previous = [signal.getsignal(sig) for sig in signals]
+assert main(["review", "missing.md"]) == 2
+assert [signal.getsignal(sig) for sig in signals] == previous
+
+class InterruptedInput:
+    def read(self):
+        signal.raise_signal(signal.SIGINT)
+
+sys.stdin = SimpleNamespace(buffer=InterruptedInput())
+assert main(["review", "-"]) == 130
+assert [signal.getsignal(sig) for sig in signals] == previous
+"""
+    done = subprocess.run([sys.executable, "-c", script], cwd=world, env=_env(world), capture_output=True,
+                          text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
 
 
 def test_a_signal_while_reading_standard_input_ends_the_command_with_no_folder(tmp_path):

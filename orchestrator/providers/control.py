@@ -1023,6 +1023,14 @@ def mark_process_entry() -> None:
     _process_entry = True
 
 
+def restore_run_signals(previous: Mapping[signal.Signals, Any], *, interrupted: bool) -> bool:
+    """Keep an interrupted CLI's exit status through Python finalization, returning whether it is exiting."""
+    exiting = _process_entry and interrupted
+    for sig, handler in previous.items():
+        signal.signal(sig, signal.SIG_IGN if exiting else handler)
+    return exiting
+
+
 def _cancel(control: ProviderExecutionControl) -> None:
     control.request_cancel(reason="interrupted")
 
@@ -1087,12 +1095,8 @@ def signals_end_calls():
         yield
     finally:
         _handler_depth -= 1
-        if previous is not None:
-            exiting = _process_entry and _signals_received > 0
-            for sig, handler in previous.items():
-                signal.signal(sig, signal.SIG_IGN if exiting else handler)
-            if not exiting:
-                _signals_received = 0
+        if previous is not None and not restore_run_signals(previous, interrupted=_signals_received > 0):
+            _signals_received = 0
 
 
 __all__ = [
@@ -1101,5 +1105,6 @@ __all__ = [
     "RunSignal",
     "live_invocation",
     "mark_process_entry",
+    "restore_run_signals",
     "signals_end_calls",
 ]

@@ -202,12 +202,17 @@ run's id, how and when it stopped, its committed steps and their recorded
 time, whether the program is unchanged since (plain `resume` continues it)
 or was edited (`resume` prints a plan of the steps it keeps and cancels,
 as in [Edit the workflow and continue](#edit-the-workflow-and-continue)),
-and the `resume` command. The new run goes on; press Ctrl-C and run the
-printed command to continue the old one instead. `--quiet` and
+and the `resume` command. The new run continues. In an ordinary
+foreground launch you can press Ctrl-C and run the printed command
+to continue the old run instead. `--quiet` and
 `--log-level error` drop the notice. Which run is named, and when none is:
 [CLI, terminal lines](../specs/cli.md#evaluated-execution-target-235).
 
 ### Interrupt a run
+
+In the [navigator](workflow_monitoring.md#launch-and-rejoin-a-workflow),
+Ctrl-C detaches the terminal and leaves the executor running. The
+following interrupt rules apply to signals sent to the executor.
 
 Each provider call and command runs in a process group of its own. Ctrl-C
 (SIGINT), SIGTERM or SIGHUP to a running `run` or `resume` ends every running

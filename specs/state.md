@@ -648,6 +648,25 @@ and invalid, mismatched or unsafe bytes as corrupt. Earlier commits and
 attempts without a commit report unavailable. The result is validated and
 replayed independently of the attachment.
 
+### Optional Pi checkpoint evidence
+
+A checked `pi-restricted-json.v1` agent turn can carry
+`proof.checkpoint` alongside its native position. The reducer requires
+the matching managed reservation and Pi adapter. The object contains
+exactly `size` (1 through 4,194,304 bytes), `digest` (SHA-256 of the
+complete file) and `location` (SHA-256 of the path and the file's device,
+inode and change time). Both digests use the canonical `sha256:` form.
+The writer hashes the same stable bytes it uses to confirm the final
+reply. The checkpoint carries no native path or transcript.
+
+A closed linear history with an exact successor and no tool use can
+supply this evidence at original completion. A recovered, unpinned or
+unsupported history can still provide a normal result. Neither recovery
+nor a reader adds a checkpoint to an existing outcome. Reading or
+replaying the result never requires the native file. A historical fork
+requires the current complete file to match the checkpoint, the verified
+exchange and the result. A later row makes an earlier selection ineligible.
+
 ### Coordinator records and child runs
 
 A run reference commits as `committed` with `effect_class: "run_ref"` and

@@ -1,11 +1,15 @@
 """Read-only Pi v3 session lineage and completed-turn evidence."""
 from __future__ import annotations
 
+from contextlib import closing
+from hashlib import sha256
 import os
 import re
 from pathlib import Path
 
-from ..native_store import (NativeHead, NativeLocate, NativePosition, NativeStoreError, NativeTurn,
+from ..._common.safe_tree import SafeTreeError, walk_regular_files
+from ...workflow.workspace_files import WorkspaceFiles
+from ..native_store import (PI_CHECKPOINT_MAX_BYTES, NativeHead, NativeLocate, NativePosition, NativeStoreError, NativeTurn,
                            _has_marker, _read_jsonl, _successor, _texts, _unique_match)
 from ..types import ProviderSessionMetadataMode
 
@@ -24,8 +28,8 @@ def _identity(value) -> bool:
     return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
 
 
-def _lineage(path: Path, *, require_complete=False):
-    records = _read_jsonl(path, require_complete=require_complete)
+def _lineage(path: Path, *, require_complete=False, raw=None):
+    records = _read_jsonl(path, require_complete=require_complete, raw=raw)
     header = records[0][1]
     if header.get("type") != "session" or type(header.get("version")) is not int or header["version"] != 3 \
             or not isinstance(header.get("id"), str) or not _UUID.fullmatch(header["id"]):
@@ -182,9 +186,58 @@ class PiNativeStore:
         facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
         return None if facts is None else facts[0]
 
-    def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str):
+    def _snapshot(self, path: Path):
+        """Bind the complete bytes to the original store location and file identity."""
+        with closing(WorkspaceFiles(self.home)) as files, files.open_read(path) as source:
+            before = os.fstat(source.fileno())
+            raw = source.read(PI_CHECKPOINT_MAX_BYTES + 1)
+            after = os.fstat(source.fileno())
+            if (before.st_nlink != 1 or before.st_size != len(raw) or len(raw) > PI_CHECKPOINT_MAX_BYTES
+                    or before.st_ctime_ns != after.st_ctime_ns or not raw.endswith(b"\n")):
+                raise NativeStoreError("Pi checkpoint lacks a stable, bounded regular file")
+            location = os.fsencode(path) + f"\0{before.st_dev}:{before.st_ino}:{before.st_ctime_ns}".encode()
+            return raw, {"size": len(raw), "digest": "sha256:" + sha256(raw).hexdigest(),
+                         "location": "sha256:" + sha256(location).hexdigest()}
+
+    def checked_checkpoint(self, proof, *, after, prior_checkpoint, marker, prompt, result_digest):
+        """Recheck the whole current head. Never search for an earlier prefix."""
+        locator = proof["locator"]
+        if not _UUID.fullmatch(locator):
+            raise NativeStoreError("Pi checkpoint has an invalid locator")
+        with closing(WorkspaceFiles(self.home)) as files:
+            matches = [self.home / row.relative_path for row in walk_regular_files(files.root_fd,
+                       max_depth=8, max_entries=10000) if row.relative_path.endswith(f"_{locator}.jsonl")]
+        if len(matches) != 1:
+            raise NativeStoreError("Pi checkpoint is missing or ambiguous")
+        path = matches[0]
+        raw, checkpoint = self._snapshot(path)
+        if checkpoint != proof["checkpoint"] or not _matches_predecessor(raw, after, prior_checkpoint):
+            raise NativeStoreError("Pi checkpoint has changed")
+        facts = self._completed_successor(path, after=after, prompt_marker=marker, raw=raw,
+                                          checkpoint=checkpoint, expected_id=locator)
+        if facts is None:
+            raise NativeStoreError("Pi checkpoint has no matching successor")
+        turn, messages = facts
+        if (turn.checkpoint is None or turn.position.record() != proof["position"] or len(messages) != 2
+                or not _matches_prompt(_texts(messages[0]["content"]), prompt)
+                or _message_digest(_reply_text(messages[1])) != result_digest):
+            raise NativeStoreError("Pi checkpoint disagrees with the committed turn")
+        return raw
+
+    def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str,
+                        session_id: str | None = None, prior_checkpoint=None):
         """Return the exact final text of one tool-free, closed successor."""
-        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker)
+        raw = checkpoint = None
+        if session_id is not None:
+            try:
+                raw, checkpoint = self._snapshot(path)
+                if not _matches_predecessor(raw, after, prior_checkpoint):
+                    checkpoint = None
+            except (OSError, SafeTreeError, ValueError):
+                # Missing optional evidence must not interrupt ordinary completion.
+                pass
+        facts = self._completed_successor(path, after=after, prompt_marker=prompt_marker, raw=raw,
+                                          checkpoint=checkpoint, expected_id=session_id)
         if facts is None:
             return None
         turn, (_, *messages) = facts
@@ -203,9 +256,10 @@ class PiNativeStore:
         text = _reply_text(messages[-1])
         return None if text is None or proposals is None else (turn, text, proposals)
 
-    def _completed_successor(self, path, *, after, prompt_marker, session_id=None):
-        locator, records, active = _lineage(path, require_complete=session_id is not None)
-        if session_id is not None and locator != session_id:
+    def _completed_successor(self, path, *, after, prompt_marker, session_id=None, raw=None,
+                             checkpoint=None, expected_id=None):
+        locator, records, active = _lineage(path, require_complete=session_id is not None, raw=raw)
+        if (expected_id or session_id) and locator != (expected_id or session_id):
             return None
         completed, users, opened = _turns(active)
         target = None if opened else _successor(completed, after)
@@ -216,14 +270,53 @@ class PiNativeStore:
         if session_id is not None:
             start = 0 if after is None else after.end_line
         messages = [_message(row) for line, row in active if line > start and row["type"] == "message"]
-        return NativeTurn(target, matches[0]), messages
+        if checkpoint is not None and not _eligible_history(records, active, target):
+            checkpoint = None
+        return NativeTurn(target, matches[0], checkpoint=checkpoint), messages
+
+
+def _matches_predecessor(raw, after, checkpoint):
+    """Only certify a continuation when it preserves the prior closed bytes."""
+    if after is None:
+        return checkpoint is None
+    if checkpoint is None:
+        return False
+    prefix = raw[:checkpoint["size"]]
+    return (prefix.endswith(b"\n") and len(prefix.splitlines()) == after.end_line
+            and "sha256:" + sha256(prefix).hexdigest() == checkpoint["digest"])
+
+
+def _matches_prompt(submitted, prompt):
+    # Pi 1.10.0 can omit one final LF from the submitted user message.
+    return submitted == prompt or (prompt.endswith("\n") and submitted == prompt[:-1])
+
+
+def _message_digest(text):
+    return "sha256:" + sha256(text.encode()).hexdigest() if text else None
+
+
+def _eligible_history(records, active, target):
+    """Require the whole file to be the closed, linear, tool-free branch."""
+    if len(active) != len(records) - 1 or target.end_line != len(records):
+        return False
+    for _, row in active:
+        if row["type"] == "message":
+            message = _message(row)
+            if message["role"] == "assistant" and (message.get("stopReason") != "stop" or not _reply_text(message)):
+                return False
+            if message["role"] == "toolResult" or message.get("toolsAdded"):
+                return False
+        elif row["type"] not in {"model_change", "thinking_level_change", "session_info", "usage", "custom"}:
+            return False
+    return True
 
 
 def _reply_text(message):
     if message["role"] != "assistant":
         return None
     content = message["content"]
-    if any(block.get("type") not in ("text", "thinking") for block in content):
+    if not isinstance(content, list) or any(not isinstance(block, dict) or block.get("type") not in ("text", "thinking")
+                                            for block in content):
         return None
     parts = [block.get("text") for block in content if block.get("type") == "text"]
     return "".join(parts) if parts and all(isinstance(part, str) for part in parts) else None

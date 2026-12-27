@@ -23,7 +23,7 @@ from orchestrator.providers.observation import terminal_safe_line, terminal_safe
 from orchestrator.workflow.evaluated.live_control import Control, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
 from orchestrator.workflow.evaluated.live_sessions import (
-    SelectionError, _exchange_for, _inspection, _select, recent_activity,
+    SelectionError, _exchange_for, _inspection, _redact_display, _select, checked_fork, native_actions, recent_activity,
 )
 from .human_input import _run_root
 
@@ -31,7 +31,8 @@ from .human_input import _run_root
 HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
 steer TEXT | answer N CHOICE... | converse TEXT
 Choose one numbered option per question, or =text for free text. Quote spaces.
-Ctrl-C or Ctrl-D detaches. Native view, input and forks are unavailable."""
+Ctrl-C or Ctrl-D detaches. Native viewing and direct typing are unavailable.
+fork opens a separate, confirmed Pi conversation when the checked head is available."""
 _INTERVAL = .4
 
 
@@ -176,6 +177,10 @@ class Navigator:
             lines.extend(["Sensitive provider output · last 8192 bytes", activity])
         elif node.status in {"running", "settling"} and node.kind == "attempt":
             lines.append("Activity unavailable")
+        if node.kind == "attempt" and node.effect_class in {"provider", "agent_turn"}:
+            lines.append("Native view and direct input unavailable")
+            lines.append("fork · separate Pi conversation" if "fork" in native_actions(node)
+                         else "Fork unavailable · no verified, tool-free Pi head")
         if not live:
             return [*lines, node.write_exclusion]
         if node.kind == "lead":
@@ -239,6 +244,36 @@ class Navigator:
             return
         _print(f"{decision.disposition} · {decision.nonce} · refresh")
 
+    def _fork(self):
+        if self.focus is None or self.focus != self.displayed_focus:
+            raise ValueError("select and refresh an eligible Pi turn")
+        node = _select(self.view, self.focus, "fork")
+        raw, policy = checked_fork(self.run, self.workspace, node)
+        from orchestrator.providers.pi.fork import idle_clone
+
+        _print(f"Separate Pi fork · {policy['model']} · {policy['effort']} · one prompt, 120 seconds")
+        _print("This shares the entire conversation with the provider and spends outside the workflow budget.")
+        _print("Type confirm to authorize that context and spend.")
+        if _fresh_line(self.fd, "confirm> ") != "confirm":
+            _print("fork declined")
+            return
+
+        def recheck():
+            if checked_fork(self.run, self.workspace, node) != (raw, policy):
+                raise ValueError("the selected checkpoint changed")
+
+        recheck()
+        with idle_clone(raw, policy, self.workspace, self.run) as clone:
+            recheck()
+            prompt = _fresh_line(self.fd, "fork> ")
+            if (not text(prompt, 8192) or not prompt.strip() or prompt.lstrip().startswith(("/", "!", "@"))
+                    or not prompt.isprintable() or terminal_safe_text(prompt) != prompt):
+                raise ValueError("supply one plain text prompt")
+            reply, usage = clone.prompt(prompt, recheck)
+            recheck()
+            _print(f"Sensitive provider output · separate fork\n{_redact_display(reply, (clone.original, clone.sid))}")
+            _print("Separate usage · " + json.dumps(usage))
+
     def dispatch(self, line):
         action, _, payload = line.partition(" ")
         if action == "quit" and not payload:
@@ -253,6 +288,11 @@ class Navigator:
                 self._submit(action, payload)
             except ValueError as exc:
                 _print(f"invalid · {exc} · refresh")
+        elif action == "fork" and not payload:
+            try:
+                self._fork()
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                _print("invalid · fork refused or incomplete · check separate spend before retrying")
         elif action == "help":
             _print(HELP)
         elif action not in {"refresh", "activity", "exchange", ""}:
@@ -288,6 +328,21 @@ def _terminal(fd):
         signal.signal(signal.SIGHUP, handler)
 
 
+def _fresh_line(fd, label):
+    """Require a fresh line after the preceding display or clone check."""
+    print(label, end="", flush=True)
+    if select.select([fd], [], [], 0)[0]:
+        termios.tcflush(fd, termios.TCIFLUSH)
+        raise ValueError("queued input discarded")
+    line = _line(fd, None, None)
+    if isinstance(line, int):
+        raise KeyboardInterrupt
+    if select.select([fd], [], [], 0)[0]:
+        termios.tcflush(fd, termios.TCIFLUSH)
+        raise ValueError("queued input discarded")
+    return line
+
+
 def _line(fd, navigator, finished):
     """Freeze the displayed binding from the first typed byte until submission."""
     draft = bytearray()
@@ -295,7 +350,7 @@ def _line(fd, navigator, finished):
         if finished is not None and (status := finished()) is not None:
             return status
         if not select.select([fd], [], [], _INTERVAL)[0]:
-            if not draft and navigator.refresh():
+            if navigator is not None and not draft and navigator.refresh():
                 print("> ", end="", flush=True)
             continue
         char = os.read(fd, 1)

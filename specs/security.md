@@ -694,3 +694,12 @@ native continuation and writable attachment. A forged mailbox, a valid
 dashboard form token or a direct wrapper invocation cannot enable them.
 `dashboard --write` and `dashboard --terminal` apply only to eligible ordinary
 calls. The dashboard can display the local command but never submits it.
+
+A terminal [exploratory Pi fork](providers.md#exploratory-pi-forks)
+requires a completed run, a verified closed head and fresh confirmation.
+The provider receives the full context, including material omitted
+from the displayed exchange. The trusted host CLI reads its subscription
+state. The clone has private files, no model tools and no writer access.
+Socket isolation does not sandbox the host executable. The operator
+authorizes a separate turn and its cost. The workflow cannot observe
+its reply or use it to replace any value.

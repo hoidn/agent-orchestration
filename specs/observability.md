@@ -465,6 +465,12 @@ status without opening the current provider session. A missing attachment
 does not invalidate an otherwise verified result. Treat displayed text as
 sensitive even after redaction.
 
+The [terminal navigator](cli.md#joining-an-existing-run) distinguishes
+viewing a recorded exchange from opening a private Pi conversation.
+An offer depends on the exact verified head at selection and use.
+Browsing never starts a clone. Fork usage belongs to the terminal
+conversation and is absent from run totals, history and replay.
+
 ## Evaluated Host-Input Observation (Target 2.40)
 
 Checked program/header and memo own request/report/dashboard meaning. Pending

@@ -2397,8 +2397,20 @@ selection. Sibling progress leaves focus intact. A failed or superseded
 attempt stays inspectable. `activity` reads the last 8,192 bytes of the
 selected live attempt's readable activity when available. `exchange` opens
 the selected attempt's recorded exchange, with its evidence status and
-omissions. Treat activity and exchanges as sensitive. Native views, direct
-terminal input and historical forks are unavailable.
+omissions. Treat activity and exchanges as sensitive. Native terminal
+viewing and direct input are unavailable.
+
+After completion, a selected turn may offer a separate
+[Pi conversation](providers.md#exploratory-pi-forks). Only the exact
+verified head is eligible. Enter `fork`, read the model, effort and
+disclosure, then enter `confirm` to authorize sharing the **whole**
+conversation with the provider and spending outside the workflow cap.
+Anything else at confirmation declines. At `fork>` enter one printable
+plain text question of at most 8,192 UTF-8 bytes. A leading slash,
+exclamation mark or at sign after optional spaces refuses. The private
+session ends after this turn. Its usage appears separately. If the reply
+cannot be verified, usage might already have accrued. The navigator
+does not retry. The run and original session stay unchanged.
 
 For a managed turn, the navigator shows the route, requests, deadlines,
 delivery and available actions at the captured frontier. Use `steer TEXT`
@@ -2413,7 +2425,7 @@ before dispatch. The normal cost and tool restrictions apply.
 
 Input binds to the displayed authority when typing starts. A stale action
 leaves focus intact. Refresh before acting on a new turn, handoff or
-writer generation. Writer loss or `--no-chat` permits inspection only.
+writer generation. Writer loss or `--no-chat` disables live workflow input.
 After an indeterminate submission, inspect delivery evidence before acting.
 The navigator never retries a submission. Durable host input and approvals
 keep their own authority.
