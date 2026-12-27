@@ -104,7 +104,7 @@ passed 388 tests. The ten-percent suite passed with 3,001 passed and
 
 **Interfaces** — `join_command(args: Namespace) -> int` consumes Task 1 and L1's `E/live_control.py` operation `submit(run_root: Path, command: Control) -> Decision`.
 
-- [ ] In `test_retry_during_steer`, deliver one operator steer, pause the next submission, commit a sibling, then retry the target. In `test_managed_routes`, forge a Chat POST and invoke the terminal wrapper directly.
+- [x] In `test_retry_during_steer`, deliver one operator steer, pause the next submission, commit a sibling, then retry the target. In `test_managed_routes`, forge a Chat POST and invoke the terminal wrapper directly.
 
 ```python
 assert sibling_progress_key == selected.key == dashboard_key
@@ -113,12 +113,29 @@ assert stale_refused and writes_to_retry == []
 assert not posted_messages and not launched_terminals
 ```
 
-- [ ] Run `pytest -q tests/test_live_join.py`. Expect unrecognized command.
-- [ ] Register `join RUN [--state-dir DIR] [--select KEY]` for terminals only. Open the navigator or exact node without starting work. Show bounded activity, sensitive-output warnings, exchanges, routes, request deadlines, delivery and action exclusions at one frontier. Escape terminal controls and HTML. Render a shell-quoted join command without credentials or native locators.
-- [ ] Require current launch policy, adapter support and same-owner socket authentication. Join an invocation that used `--no-chat` and require `assert can_inspect and not can_write`. Recheck on resume. Submit exact-turn steers and explicit request answers. Bind revision, site, activation, attempt, generation, native turn and applicable request or tick. Keep approvals and durable input on their existing paths.
-- [ ] Show unopened, busy and idle leads. Enable serialized conversation after the first program commit. L1 checks scope, generation and expected predecessor again after higher-priority questions. Preserve normal costs and tool restrictions. On refusal retain focus and offer refresh. On writer loss allow inspection only.
-- [ ] Suppress managed legacy message queues, continuation links, direct POST and terminal attachment. Test advanced predecessors, closed scopes, unknown delivery after reconnect and unchanged replay. Verify that JSON and Markdown reports have no writable attachment commands for managed turns. Check ordinary chat still works. Expect `pytest -q tests/test_live_join.py tests/test_operator_messages.py tests/test_dashboard_{chat_tab,write_path,terminal}.py` to pass.
-- [ ] Commit `feat: join exact occurrences through the interaction writer`.
+- [x] Run `pytest -q tests/test_live_join.py`. Expect unrecognized command.
+- [x] Register `join RUN [--state-dir DIR] [--select KEY]` for terminals only. Open the navigator or exact node without starting work. Show bounded activity, sensitive-output warnings, exchanges, routes, request deadlines, delivery and action exclusions at one frontier. Escape terminal controls and HTML. Render a shell-quoted join command without credentials or native locators.
+- [x] Require current launch policy, adapter support and same-owner socket authentication. Join an invocation that used `--no-chat` and require `assert can_inspect and not can_write`. Recheck on resume. Submit exact-turn steers and explicit request answers. Bind revision, site, activation, attempt, generation, native turn and applicable request or tick. Keep approvals and durable input on their existing paths.
+- [x] Show unopened, busy and idle leads. Enable serialized conversation after the first program commit. L1 checks scope, generation and expected predecessor again after higher-priority questions. Preserve normal costs and tool restrictions. On refusal retain focus and offer refresh. On writer loss allow inspection only.
+- [x] Suppress managed legacy message queues, continuation links, direct POST and terminal attachment. Test advanced predecessors, closed scopes, unknown delivery after reconnect and unchanged replay. Verify that JSON and Markdown reports have no writable attachment commands for managed turns. Check ordinary chat still works. Expect `pytest -q tests/test_live_join.py tests/test_operator_messages.py tests/test_dashboard_{chat_tab,write_path,terminal}.py` to pass.
+- [x] Commit `feat: join exact occurrences through the interaction writer`.
+
+**Evidence** — The unrecognized command and managed routing tests failed before
+`b27b24fd6`. The route selector passed 326 tests, including dashboard
+POST, terminal wrapper, ordinary chat and CLI owner controls. The
+146-test integration repeat passed after fixing a legacy question with
+no usable answer. Review reproduced queued drafts inheriting a new lead
+predecessor. `5fea75590` corrected capture and sibling ordering.
+`e63c204db` closed the interval during blocked terminal output. Five
+pseudoterminal cases reproduced misdelivery before those fixes.
+All 16 join tests passed on repeat and the reviewer approved.
+The coordinator also launched a checked lead in a quoted workspace,
+detached, addressed the same lead again, inspected its earlier exchange
+and replayed. Two closed-path calls used one session, and the original
+value and journal stayed unchanged. An initial dashboard test and a
+separate external-state test saw the generic control failure on an
+answer. No indeterminate submission was retried. The focused checks and
+fresh-fixture repeats passed. The dashboard scans its local workspace.
 
 ### Task 4. Separate terminal and executor lifetimes
 
