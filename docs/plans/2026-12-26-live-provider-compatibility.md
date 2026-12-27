@@ -238,3 +238,34 @@ whether the old steer could enter that turn. Compare the app-server and
 native events, with particular attention to the number, order and keys
 of user items in each turn. These checks are protocol evidence, separate
 from ORC adapter qualification.
+
+Both turns completed on the requested model and effort. A separate
+initialization check launched no turn. The worker used a persistent
+`thread/start` with `dynamicTools` and an ordinary `thread/resume` after
+restarting the app-server. Both issued the same synthetic `orc_ask`
+request. Each `item/completed` matched the tool call ID, turn, successful
+status and exact returned content. The native `DynamicToolCall` records
+held the same arguments and result. The single final answer in each
+turn matched that result.
+
+- A steer with a distinct `clientUserMessageId` and the active
+  `expectedTurnId` returned that exact turn ID. The live stream and
+  stored turn both contained two user items with the respective request
+  and steer IDs. The single-user successor proof correctly refused it.
+  A managed verifier must prove every additional item against this
+  turn's journal. Keep the ordinary single-user proof strict.
+- The second turn refused a steer with the preceding turn's ID
+  (RPC error `-32600`). Neither the stream nor the native history
+  contained the stale input. The second turn had one matching user
+  item and passed the ordinary successor proof.
+
+| Turn | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh, active steer | 5,975 | 66 | 11,747 | 0 | 0.00074797 |
+| Resume, stale steer | 105 | 35 | 11,977 | 0 | 0.00014777 |
+| Two of two | 6,080 | 101 | 23,724 | 0 | 0.00089574 |
+
+The probe is closed. The twelve model attempts so far have USD 0.00224361
+in known priced tokens plus one earlier interrupted attempt without a
+usable total. None of these probes establishes safe restricted Codex
+leads or writable native terminal access.
