@@ -16,6 +16,7 @@ historical data and cannot be imported or analyzed by the current frontend.
 | Task | Entry | Kind | Current availability |
 | --- | --- | --- | --- |
 | Bind a provider, model, effort and timeout once and call it with prompts | [Roles with `std/ask`](#roles-with-stdask) | Library API | Target 2.40; [`ask_roles.orc`](../workflows/examples/ask_roles.orc) run with stand-in providers only |
+| Wait for a reviewer to judge a document | [Guarded work with `std/timing`](lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work) | Library syntax | A dedicated Pi agent checks captured evidence. The guarded expression starts only on a positive Boolean. |
 | Ask for a durable typed decision | [Host replies with `std/host`](#host-replies-with-stdhost) | Generic union plus evaluated effect | Target 2.40 serial requests; external settlement and ordinary resume |
 | Generate independent code changes, then choose one | [Generate candidates and select](#generate-candidates-and-select) | Example workflow | Frozen 2.35 source, which this release refuses (see the section); serial, bounded, manually prepared clones |
 | Review and revise one typed candidate | [Review and revise with `std/improve`](#review-and-revise-with-stdimprove) | Library API | local-hook API at 2.40, with a maintained 2.40 caller |

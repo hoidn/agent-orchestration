@@ -298,6 +298,27 @@ The original result, session and run totals stay fixed. If the terminal
 reports an incomplete fork, check the provider's usage before trying
 again. See the [provider limits](../specs/providers.md#exploratory-pi-forks).
 
+## Inspect a readiness check
+
+For a workflow using [`when-ready`](lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work),
+run `python -m orchestrator report --run-id RUN --format json` from
+its workspace. Use your run ID and add `--runs-root DIR` for custom state.
+Read `run.waits`. Match the activation and condition before interpreting
+the one-based check number and remaining budget.
+
+| Last decision | What it means |
+| --- | --- |
+| `null` | No decision has settled yet. |
+| `missing` | One or more files were absent. No turn was sent for this check. |
+| `false` | The reviewer held the body. With checks remaining the writer captures fresh evidence after the interval. |
+| `true` | The body may run. Check the workflow result separately to see whether the body succeeded. |
+
+`deadline_ms` uses elapsed time since boot, including suspend. It is
+not a calendar timestamp. The report omits snapshot bytes. A restart
+reuses a captured check and its decision. A pending wait needs the
+same clock epoch. Use [ordinary recovery](runtime_execution_lifecycle.md)
+after interruption. See [report fields](../specs/observability.md#readiness-checks-target-240).
+
 ## Answer a live question
 
 For a [managed workflow](lisp_workflow_drafting_guide.md#175-questions-and-steering)

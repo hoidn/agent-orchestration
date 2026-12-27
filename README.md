@@ -301,6 +301,8 @@ for what works today.
   without calling a model. To let a Pi lead answer a Codex worker
   or steer a single exposed attempt, try
   [questions and steering](docs/lisp_workflow_drafting_guide.md#175-questions-and-steering).
+  To hold work until a reviewer judges a document ready, use
+  [`when-ready`](docs/lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work).
   Check [adapter support](docs/capability_status_matrix.md) and the
   [roadmap](docs/plans/2026-12-26-live-workflows-roadmap.md) for other actions.
 - **Interactive calls in more agent CLIs** (built for Claude Code, Codex and

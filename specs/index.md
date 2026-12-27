@@ -153,6 +153,9 @@ for launch support and provider requirements. The
 inspect earlier attempts independently of live controls. The
 [navigator](cli.md#launching-and-joining-a-run) can follow a lead or
 open one occurrence from a running or completed workflow.
+[Guarded work](dsl.md#checked-timing-forms-target-240) uses a
+[recorded deadline](state.md#elapsed-deadline-records) and a
+[readiness report](observability.md#readiness-checks-target-240).
 
 Public confined providers remain closed. Bounded Agent Sessions and
 command-only confined children have their own capability limits.

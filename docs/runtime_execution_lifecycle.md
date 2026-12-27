@@ -229,6 +229,12 @@ settle the original attempt. Unknown delivery blocks dependent work.
 Inspect the report before resuming. Never resend a reply or steer to
 resolve uncertainty. See the [recovery rules](../specs/state.md#live-interaction-journal-target-240).
 
+If a workflow [waits for evidence](workflow_monitoring.md#inspect-a-readiness-check),
+resume uses the recorded snapshot for a check already in progress. A
+settled positive decision stays in force if its body needs recovery.
+A pending deadline requires the same boot. Once overdue it wakes once.
+An exhausted wait cannot be extended by resuming.
+
 A two-item parallel map interrupted with Ctrl-C exited 130 in this
 stand-in run.
 
