@@ -640,7 +640,8 @@ changing its permissions or granting approval.
 
 A periodic reviewer receives the bounded observation for its checked
 sibling, with no ambient document reads, live input, lead tools or other
-session history. Its saved observation is private evidence. Steering
+session history. Its saved observation and the original terminal JSON
+of timed turns are private journal evidence. Steering
 authority comes from the checked timer and the same open native target,
 independent of operator chat and lead exposure. Generated text cannot
 select a different destination or change the target's permissions.

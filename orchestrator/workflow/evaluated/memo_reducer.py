@@ -387,7 +387,7 @@ class _Reducer:
     def committed(self, entry: JournalEntry) -> None:
         row = entry.data
         _shape(row, {"record", "identity", "attempt", "input_digest", "input_parts", "value", "result_path", "result_digest", "implementation_files", "depends_on", "effect_class", "time"},
-               {"proof", "host_reply", "exchange_digest", "exchange_omissions"})
+               {"proof", "host_reply", "exchange_digest", "exchange_omissions", "timing_terminal"})
         identity, attempt, expected_class = self.identity_attempt(row)
         started = self.pending.get(identity)
         if started is None or started.data["attempt"] != attempt:
@@ -405,6 +405,9 @@ class _Reducer:
         self._dependencies(identity, row["depends_on"])
         if row["effect_class"] != expected_class:
             raise _inconsistent("effect class disagrees with the checked site")
+        if "timing_terminal" in row or identity in self.deadlines.reserved or self.deadlines.timers:
+            from .memo_reducer_timing import check_terminal_result
+            check_terminal_result(self, row, identity)
         self._check_exchange(row, (identity, attempt), expected_class)
         self._check_host_commit(row, started, identity, expected_class)
         if expected_class == "run_ref":

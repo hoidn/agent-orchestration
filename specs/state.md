@@ -2470,10 +2470,18 @@ visit ordinal. Monitor sites instantiate `visit[*]` with that ordinal.
 | `timing_woken` | `settlement`, `at_ms` | Consume that pending settlement by byte offset once, at or after its elapsed deadline. |
 | `timing_timer_opened` | `boot`, `at_ms`, `interval_ms`, `maximum`, `source` | Anchor the checked timer at the source expression's entry. |
 | `timing_visit_started` | `ordinal`, `slot`, `at_ms`, `target`, `observation`, `digest` | Bind the next ordinal, fixed elapsed slot, complete target key or null for a checker, and bounded observation. Digest the opening and this start together, excluding the digest field itself. |
-| `timing_visit_ready` | `ordinal`, `text` | The checked visit returned its String. Every monitor commit must be settled. |
+| `timing_visit_ready` | `ordinal`, `text` | The checked visit returned its String. Every monitor commit must be settled. After interruption, replay the visit expression with the saved commits, including a literal following a monitor. |
 | `timing_visit_settled` | `ordinal`, `outcome` | Record the outcome for the active visit after any native delivery decision. |
 | `timing_timer_closed` | `failed` | Revoke new visits at source exit. Any active monitor still owes settlement. |
 | `timing_timer_resumed` | `closure` | Resume a failed source from its closure offset with its original anchor and prior visits. |
+
+Predicate and monitor commits carry private `timing_terminal` evidence.
+This String preserves the exact UTF-8 terminal JSON, including whitespace
+and escape spelling. The reducer checks the SHA-256 digest of those bytes
+against `result_digest` and the decoded Bool or String against the committed
+value. The same check applies to a late monitor commit in a cancelled visit.
+It requires only journal evidence. Earlier predicate commits without the
+field remain valid when their digest matches the canonical Boolean.
 
 For `when-ready`, the first three records use the checked snapshot site
 and concrete predicate identity. Only a nonfinal false or missing

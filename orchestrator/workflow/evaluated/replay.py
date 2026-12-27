@@ -54,6 +54,7 @@ class Prefix:
     deadlines: set[str] = field(default_factory=set)
     checks: set[str] = field(default_factory=set)
     timers: set[str] = field(default_factory=set)
+    visit_text: dict[tuple[str, int], str] = field(default_factory=dict)
 
 
 class _Discovery:
@@ -370,6 +371,7 @@ class _Discovery:
                 del self.prefix.frontiers[before:]
                 self.frontiers.discard(exc.identity)
             else:
+                self.prefix.visit_text[identity, ordinal] = result.json_value()
                 ready = period.ready.get(ordinal)
                 if ready and result.json_value() != ready.data['text']:
                     raise MemoError('memo_inconsistent', 'visit result differs from reached checked text')
