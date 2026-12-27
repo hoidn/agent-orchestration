@@ -238,8 +238,32 @@ Review found that an escaped JSON record name could avoid the checked
 scope lookup. `73da53468` selects it from verified sites and preserves
 the incremental reducer's state audit. Both regressions, 193 related
 checks and ten computed-lead probes passed. Independent review cleared
-both findings. The original 10% sample and the installed checks have
-separate evidence.
+both findings. See the [provider ledger](2026-12-26-live-provider-compatibility.md)
+for installed checks.
+
+The agent, provider, evaluated runtime, dashboard, operator and live
+modules at `bd6e4b082` returned 8,336 passes, nine skips and one failure.
+The growth probe missed serial effects after the handler moved.
+`283d91242` restored detection by handler type and 169 tests passed.
+`0510dfca3` extended the expression visitor inventory and checked
+join-only bindings. Its focused run passed 257 tests. The child slot
+regression and fix are recorded under Task 4.
+
+At `3e4640113` on Python 3.11.18 and 3.15.3, each lane collected 80
+recovery and expression cases and passed 237 focused tests.
+`python -m scripts.ci.checks commit` against `7b13da4f4` checked 34
+documentation files, all distribution layouts, 513 release-contract tests
+and 1,525 tests selected by module. A prior environment had an old source
+archive naming convention. The [local recipe](../release_runbook.md#reproduce-the-checks)
+now uses an updated, self-contained installation.
+
+The 10% sample (seed 72279) passed on Python 3.11, but the environment
+lacked `signal.pidfd_send_signal` and let timeout fixtures finish on
+their own. Both CI builds passed the two process timeout cases and 19
+packaging tests outside masked temporary directories. Repeating the
+sample with a private installation mask of `077` changed one fixture's
+mode. The fixture and the same seed passed with the normal test
+environment at `67738996e` (2,986 passed, 107 skipped, 156 seconds).
 
 ### Task 6. Prove three Codex capabilities separately
 
