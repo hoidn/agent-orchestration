@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import sys
 from urllib.parse import quote
 
 import pytest
@@ -35,11 +36,29 @@ def run_dir(root):
 
 
 @contextmanager
-def joined(root, run, selection=None):
+def joined(root, run, selection=None, *, pause_refresh=False):
     args = ["join", run.name, "--state-dir", str(run.parent)]
     if selection is not None:
         args.extend(["--select", selection])
-    operator = Pty(command(root, *args), cwd=root, env=environment(root))
+    argv = command(root, *args)
+    if pause_refresh:
+        # Pause the actual CLI between checking for input and capturing its next view.
+        argv = [sys.executable, "-c", """
+from pathlib import Path
+from tests.test_live_cli import wait
+from orchestrator.cli.commands import join
+from orchestrator.cli.main import entry
+
+inspect = join._inspection
+def paused(*args, **kwargs):
+    if Path("pause-refresh").exists():
+        Path("refresh-started").touch()
+        wait(Path("release-refresh").is_file)
+    return inspect(*args, **kwargs)
+join._inspection = paused
+entry()
+""", *args]
+    operator = Pty(argv, cwd=root, env=environment(root))
     try:
         yield operator
     finally:
@@ -98,14 +117,14 @@ def test_retry_during_steer(tmp_path, monkeypatch):
             operator.wait_for(selected.key.encode())
             operator.write(b"steer first\n")
             wait(lambda: any(r.get("disposition") == "acknowledged" for r in rows(run)))
-            (checks / "release").touch()
-            wait(lambda: any(r.get("value") == "sibling" for r in rows(run)))
-            sibling_progress_key = resolve(run, selected.key, "inspect").key
-            assert sibling_progress_key == selected.key == dashboard_key
             wait(lambda: b"steer TEXT" in operator.output.rsplit(selected.key.encode(), 1)[-1]
                  and b"acknowledged" in operator.output.rsplit(selected.key.encode(), 1)[-1])
             operator.write(b"steer second")
             operator.wait_for(b"steer second")
+            (checks / "release").touch()
+            wait(lambda: any(r.get("value") == "sibling" for r in rows(run)))
+            sibling_progress_key = resolve(run, selected.key, "steer").key
+            assert sibling_progress_key == selected.key == dashboard_key
             assert send(root, run, "answer", request_row["key"], answer())["disposition"] == "won"
             _, stderr = proc.communicate(timeout=12)
             assert proc.returncode != 0, stderr
@@ -331,6 +350,39 @@ def test_handoff_does_not_retarget_an_answer(tmp_path, monkeypatch):
             assert operator.finish() == 0
     reply, = [r for r in requests(tmp_path) if r["method"] == "reply"]
     assert json.loads(reply["result"]["contentItems"][0]["text"])["answers"] == answer()["answers"]
+
+
+@pytest.mark.parametrize("queued", [b"", b"refresh\n", b"refresh\nconverse discarded\n"])
+def test_draft_queued_during_refresh(tmp_path, monkeypatch, queued):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief))) (result {WORK})) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "ready").is_file)
+        live = poll(tmp_path, run, lambda state: state["scopes"] and state["scopes"][0]["actions"])
+        scope, = live["scopes"]
+        with joined(tmp_path, run, scope["selection"], pause_refresh=True) as operator:
+            operator.wait_for(scope["predecessor"].encode())
+            (tmp_path / "pause-refresh").touch()
+            operator.write(queued)
+            wait((tmp_path / "refresh-started").is_file)
+            if not queued.endswith(b"discarded\n"):
+                operator.write(b"converse discarded")
+            operator.wait_for(b"converse discarded")
+            assert send(tmp_path, run, "converse", scope["key"], "advance")["disposition"] == "queued"
+            advanced = poll(tmp_path, run, lambda state: state["scopes"][0]["predecessor"] != scope["predecessor"])
+            (tmp_path / "release-refresh").touch()
+            if not queued.endswith(b"discarded\n"):
+                operator.write(b"\n")
+            operator.wait_for(b"stale", timeout=5)
+            operator.wait_for(advanced["scopes"][0]["predecessor"].encode())
+            operator.write(b"quit\n")
+            assert operator.finish() == 0
+        (tmp_path / "release").touch()
+        finished(proc)
+    assert len(captures(tmp_path)) == 2
 
 
 def test_lead_and_earlier_exchange(tmp_path, monkeypatch):

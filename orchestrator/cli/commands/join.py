@@ -101,8 +101,10 @@ def _details(node):
 class Navigator:
     """A local number names one stable key for the entire attachment."""
 
-    def __init__(self, run, workspace, selection):
+    def __init__(self, run, workspace, selection, fd):
         self.run, self.workspace, self.focus = run, workspace, selection
+        self.fd = fd
+        self.displayed_focus = None
         self.numbers = {}
         self.requests = {}
         self.view = None
@@ -111,13 +113,18 @@ class Navigator:
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
         with _inspection(self.run, self.workspace, controls=True) as (files, view):
-            self.view = view
             if self.focus is None:
-                lines = self._index()
+                lines = self._index(view)
             else:
                 node = _select(view, self.focus, "inspect")
-                lines = self._focused(files, node, exchange)
+                lines = self._focused(files, node, view.controls, exchange)
             rendered = "\n".join(lines)
+        # Input may have arrived during capture or while rendering the candidate
+        # view. Keep the last displayed authority until the terminal queue drains.
+        if self.view is not None and select.select([self.fd], [], [], 0)[0]:
+            return False
+        self.view = view
+        self.displayed_focus = self.focus
         if force or rendered != self.last:
             self.last = rendered
             _print(f"{self.run.name} · {view.status} · frontier {view.frontier}\n{rendered}")
@@ -127,16 +134,16 @@ class Navigator:
             return False
         return True
 
-    def _index(self):
+    def _index(self, view):
         lines = []
-        for node in self.view.nodes:
+        for node in view.nodes:
             if node.kind == "source" and not node.sites:
                 continue
             number = self.numbers.setdefault(node.key, len(self.numbers) + 1)
             lines.append(f"{number} {_summary(node)}")
         return lines or ["Waiting for the first occurrence."]
 
-    def _focused(self, files, node, exchange):
+    def _focused(self, files, node, live, exchange):
         lines = _details(node)
         if exchange:
             evidence = _exchange_for(files, node)
@@ -146,7 +153,6 @@ class Navigator:
             lines.extend(["Sensitive provider output · last 8192 bytes", activity])
         elif node.status in {"running", "settling"} and node.kind == "attempt":
             lines.append("Activity unavailable")
-        live = self.view.controls
         if not live:
             return [*lines, node.write_exclusion]
         if node.kind == "lead":
@@ -179,6 +185,8 @@ class Navigator:
     def _command(self, action, payload):
         if self.focus is None:
             raise ValueError("select an occurrence first")
+        if self.focus != self.displayed_focus:
+            raise ValueError("refresh the selection before submitting")
         node = _select(self.view, self.focus, action)
         live = self.view.controls
         nonce = uuid4().hex
@@ -283,8 +291,8 @@ def _line(fd, navigator, finished):
 
 def navigate(run, workspace, selection=None, *, finished=None):
     """Attach to an existing run. An optional executor status belongs to run --join."""
-    navigator = Navigator(run, workspace, selection)
     fd = sys.stdin.fileno()
+    navigator = Navigator(run, workspace, selection, fd)
     with _terminal(fd):
         _print(HELP)
         navigator.refresh(force=True)
