@@ -37,15 +37,15 @@ _REPEAT_LABEL = re.compile(r"(?<=.)#(?:[2-9]|[1-9][0-9]+)$")
 _EXCHANGE_NAME = "exchange.txt"
 _EXCHANGE_LIMIT = 64 * 1024
 _EXCHANGE_SECTION_LIMIT = (_EXCHANGE_LIMIT - len(b"Prompt\n\n\nResult\n\n")) // 2
+_CREDENTIAL_ASSIGNMENT = re.compile(r"""(?<![\w.-])([\w.-]++)["']?\s*+[:=]""")
+_CREDENTIAL_KEY = re.compile(r"api[_-]?key|token|password|secret|authorization", re.I)
 _PRIVATE_TEXT = re.compile(
     r"""(?ix)
-    (?<![\w.-])[\w.-]*(?:api[_-]?key|token|password|secret|authorization)[\w.-]*["']?\s*[:=]\s*
-        (?:"(?:\\.|[^"\\])*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;}\]]+)
-    |\b(?:bearer|basic)\s+[a-z0-9_.+/-]{8,}=*
+    \b(?:bearer|basic)\s++[a-z0-9_.+/-]{8,}=*
     |\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9_-]+
-    |-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|\Z)
-    |\b[a-z][a-z0-9+.-]*://[^\s<>"']+
-    |(?<![\w./\\-])(?:[a-z]:[\\/]|[~/][\\/]|/|\.\.?[\\/]|[\w.-]+[\\/])[^\s<>"'\x00-\x1f]+
+    |-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|\Z)
+    |(?<![\w+.-])[a-z][a-z0-9+.-]*+://[^\s<>"']+
+    |(?<![\w./\\-])(?:[a-z]:[\\/]|[~/][\\/]|/|\.\.?[\\/]|[\w.-]++[\\/])[^\s<>"'\x00-\x1f]+
     """)
 
 
@@ -404,7 +404,8 @@ def _read_exchange(files: WorkspaceFiles, node: Node) -> Exchange:
     path = Path(node.result_path).with_name(_EXCHANGE_NAME)
     omissions = node.exchange_omissions
     try:
-        content = _read_exchange_bytes(files, path)
+        with files.open_read(path) as source:
+            content = _read_exchange_bytes(source)
         if _exchange_digest(content) != node.exchange_digest:
             return Exchange(None, omissions, "corrupt")
         text = content.decode("utf-8")
@@ -415,12 +416,11 @@ def _read_exchange(files: WorkspaceFiles, node: Node) -> Exchange:
     return Exchange(text, omissions, "truncated" if "truncated" in omissions else "verified")
 
 
-def _read_exchange_bytes(files: WorkspaceFiles, path: str | Path) -> bytes:
-    with files.open_read(path) as source:
-        info = os.fstat(source.fileno())
-        if info.st_mode & 0o077 or info.st_nlink != 1:
-            raise OSError("exchange must be private to the owner")
-        content = source.read(_EXCHANGE_LIMIT + 1)
+def _read_exchange_bytes(source) -> bytes:
+    info = os.fstat(source.fileno())
+    if info.st_mode & 0o077 or info.st_nlink != 1:
+        raise OSError("exchange must be private to the owner")
+    content = source.read(_EXCHANGE_LIMIT + 1)
     if len(content) > _EXCHANGE_LIMIT:
         raise OSError("exchange exceeds its byte limit")
     return content
@@ -433,34 +433,73 @@ def _freeze_exchange(attempt, committed, native_turn: str) -> dict:
     omissions = set(EXCHANGE_BASE_OMISSIONS)
     if cut is None:
         omissions.add("prompt")
-    prompt = "" if cut is None else cut.task_slice.decode("utf-8")
+    prompt = b"" if cut is None else cut.task_slice
     value = committed["value"]
-    reply = value if isinstance(value, str) else canonical_json_bytes(value).decode("utf-8")
+    reply = value if isinstance(value, str) else _bounded_exchange_json(value)
     private_values = (native_turn, committed.get("proof", {}).get("locator"))
     prompt, reply = (_exchange_section(text, private_values, omissions) for text in (prompt, reply))
     content = b"Prompt\n" + prompt + b"\n\nResult\n" + reply + b"\n"
     try:
         attempt.attempt_files.publish_new(_EXCHANGE_NAME, content)
     except FileExistsError:
-        # A recovered attempt may have published this exact attachment before its commit.
-        if not attempt.recovered or _read_exchange_bytes(attempt.attempt_files, _EXCHANGE_NAME) != content:
+        if not attempt.recovered:
             raise
+        with attempt.attempt_files.open_read(_EXCHANGE_NAME) as staged:
+            if _read_exchange_bytes(staged) != content:
+                raise
+            # The first writer may have stopped between rename and directory sync.
+            os.fsync(staged.fileno())
+            os.fsync(attempt.attempt_files.root_fd)
     return {"exchange_digest": _exchange_digest(content), "exchange_omissions": sorted(omissions)}
 
 
-def _exchange_section(text: str, private_values: tuple, omissions: set[str]) -> bytes:
+def _bounded_exchange_json(value) -> bytes | None:
+    """Bound traversal and scalar sizes before handing a display result to the JSON encoder."""
+    remaining = _EXCHANGE_SECTION_LIMIT - 1
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (dict, list)):
+            mapping = isinstance(item, dict)
+            remaining -= len(item) * (2 if mapping else 1)
+            if remaining < 0:
+                return None
+            pending.extend(item)
+            if mapping:
+                pending.extend(item.values())
+        elif isinstance(item, str):
+            remaining -= len(item)
+        elif isinstance(item, int):
+            remaining -= item.bit_length() // 3
+        elif isinstance(item, float):
+            remaining -= 24
+        if remaining < 0:
+            return None
+    return canonical_json_bytes(value)
+
+
+def _exchange_section(text: str | bytes | None, private_values: tuple, omissions: set[str]) -> bytes:
+    if text is not None and len(text) <= _EXCHANGE_SECTION_LIMIT:
+        decoded = text.decode("utf-8") if isinstance(text, bytes) else text
+        safe = _redact_exchange(decoded, private_values)
+        if safe != decoded:
+            omissions.add("sanitized")
+        content = safe.encode("utf-8")
+        if len(content) <= _EXCHANGE_SECTION_LIMIT:
+            return content
+    # Dropping the whole section avoids displaying a prefix of a credential or path.
+    omissions.add("truncated")
+    return b"[omitted: size limit]"
+
+
+def _redact_exchange(text: str, private_values: tuple) -> str:
+    if any(_CREDENTIAL_KEY.search(key[1]) for key in _CREDENTIAL_ASSIGNMENT.finditer(text)):
+        return "[redacted: credential assignment]"
     safe = _PRIVATE_TEXT.sub("[redacted]", text)
     for value in private_values:
         if value:
             safe = safe.replace(value, "[redacted]")
-    safe = html.escape(terminal_safe_text(safe), quote=False)
-    if safe != text:
-        omissions.add("sanitized")
-    content = safe.encode("utf-8")
-    if len(content) > _EXCHANGE_SECTION_LIMIT:
-        omissions.add("truncated")
-        content = content[:_EXCHANGE_SECTION_LIMIT].decode("utf-8", errors="ignore").encode("utf-8")
-    return content
+    return html.escape(terminal_safe_text(safe), quote=False)
 
 
 def _exchange_digest(content: bytes) -> str:

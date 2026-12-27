@@ -631,12 +631,15 @@ omissions include `contract` for generated output instructions,
 `interaction` for other messages, and `transport` for transport and
 native store data. The list also records `prompt` when the resolved task
 has no separate task slice, `sanitized` when escape or redaction changes
-the text, and `truncated` when either section exceeds its budget. Treat
-the remaining authored and provider text as sensitive. It is historical
+the text, and `truncated` when either section exceeds its budget and is
+omitted in full. Treat the remaining authored and provider text as
+sensitive. It is historical
 display evidence, with any native action requiring a separate proof.
 
-Verified recovery of a pending turn can reuse an identical staged file or
-publish it from the revalidated task input and completion of that ordinal.
+Verified recovery of a pending turn can reuse an identical staged file after
+synchronizing the file and attempt directory, or publish it from the
+revalidated task input and completion of that ordinal. A publication failure
+leaves the attempt pending.
 Readers use the checked occurrence's committed row and the fixed file name
 under its descriptor-rooted attempt directory. A completed occurrence with
 both fields can report verified or truncated text, absent bytes as missing,

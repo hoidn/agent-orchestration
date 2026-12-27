@@ -601,7 +601,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
             attempt.confined.runner.check_evidence(extra_bytes=len(canonical_json_bytes(committed)) + 1)
         if node['class'] == 'provider_phased':
             phased_providers.verify_phased_precommit(prepared)
-        _attach_live_exchange(attempt, committed, fatal_publication)
+        _attach_live_exchange(attempt, committed)
         _append_effect_commit(authority, committed, fatal_publication)
         if prepared is not None:
             if node['class'] == 'provider_phased':
@@ -642,8 +642,8 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
         attempt.attempt_files.close()
 
 
-def _attach_live_exchange(attempt, committed, fatal_publication):
-    if attempt.node['class'] not in {'provider', 'agent_turn'}:
+def _attach_live_exchange(attempt, committed):
+    if attempt.node['class'] not in {'provider', 'agent_turn'} or (attempt.managed is None and not attempt.recovered):
         return
     authority = attempt.authority
     try:
@@ -654,8 +654,8 @@ def _attach_live_exchange(attempt, committed, fatal_publication):
             from .live_sessions import _freeze_exchange
             committed.update(_freeze_exchange(attempt, committed, turn.native_turn))
     except Exception as exc:
-        _raise_if_publication_fatal(exc, fatal_publication)
-        raise
+        from .parallel import ParallelPublicationError
+        raise ParallelPublicationError(exc) from exc
 
 
 def _keeps_start_unfailed(exc, fatal_publication):

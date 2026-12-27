@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -52,15 +54,17 @@ def turns(memo, classes):
 
 
 @contextmanager
-def _managed_four_turns(root, monkeypatch, *, task="t"):
+def _managed_four_turns(root, monkeypatch, *, task="t", managed=True):
     from orchestrator.workflow.evaluated import runtime
     from tests.test_live_scheduler import _Adapter
     from tests.test_provider_observation import _FakeObservationBackend
     from tests.test_workflow_evaluated_command_lifecycle import _publish
     from tests.workflow_lisp_closed_program_helpers import build
 
-    source = SOURCE.replace("(a1 (provider-result", "(answer (with-lead designer (let* ((a1 (provider-result")
-    source = source.replace("      b2)))", "      b2))))\n      answer)))")
+    source = SOURCE
+    if managed:
+        source = source.replace("(a1 (provider-result", "(answer (with-lead designer (let* ((a1 (provider-result")
+        source = source.replace("      b2)))", "      b2))))\n      answer)))")
     fixture(root, source)
     plan = {**PLAN, "claude": [{**PLAN["claude"][0], "tool_activity": True}, PLAN["claude"][1]]}
     install_agent_shims(root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude", plan=plan)
@@ -133,18 +137,21 @@ def test_historical_exchange(tmp_path, monkeypatch):
     assert len(shim_requests(tmp_path)) == 4
 
 
-def test_historical_exchange_marks_sanitized_and_truncated_content(tmp_path, monkeypatch):
+@pytest.mark.parametrize("oversized", [False, True])
+def test_historical_exchange_marks_sanitized_and_truncated_content(tmp_path, monkeypatch, oversized):
     from orchestrator.workflow.evaluated import live_sessions
 
     secret = "sk-test-should-never-appear"
-    task = f"\x1b[2J <b>read</b> /home/example/private.txt API_KEY={secret} " + "ó" * 40_000
+    task = f"\x1b[2J <b>read</b> /home/example/private.txt {secret} "
+    if oversized:
+        task += "ó" * 40_000
     with _managed_four_turns(tmp_path, monkeypatch, task=task) as (authority, _program):
         _run_managed(authority, tmp_path, task)
         run = authority.run_root
     first = next(node for node in live_sessions.project(run).nodes if node.kind == "attempt" and node.label == "a1")
     exchange = live_sessions.exchange(run, first.key)
-    assert exchange.status == "truncated"
-    assert {"sanitized", "truncated"} <= set(exchange.omissions)
+    assert exchange.status == ("truncated" if oversized else "verified")
+    assert ("truncated" if oversized else "sanitized") in exchange.omissions
     assert exchange.text.endswith('Result\n{"text":"d1"}\n')
     assert all(text not in exchange.text for text in ("\x1b", "<b>", "/home/example/private.txt", secret))
     assert len(exchange.text.encode()) <= 64 * 1024
@@ -154,18 +161,20 @@ def test_historical_exchange_marks_sanitized_and_truncated_content(tmp_path, mon
 def test_historical_exchange_survives_pending_turn_recovery(tmp_path, monkeypatch, remove_attachment):
     from orchestrator.workflow.evaluated import effect_execution, live_sessions, runtime
     from orchestrator.workflow.evaluated.replay import discover_prefix
+    from orchestrator.workflow import workspace_files as files_module
     from orchestrator.workflow.workspace_files import WorkspaceFiles
 
     append = runtime._append_effect_commit
+    rename = files_module.rename_noreplace_at
 
-    def interrupt(authority, committed, fatal_publication):
-        if committed["identity"].endswith("/ a1"):
+    def interrupt(source_fd, source, target_fd, target):
+        rename(source_fd, source, target_fd, target)
+        if target == "exchange.txt":
             raise KeyboardInterrupt
-        append(authority, committed, fatal_publication)
 
     with _managed_four_turns(tmp_path, monkeypatch) as (authority, program):
         with monkeypatch.context() as interrupted:
-            interrupted.setattr(runtime, "_append_effect_commit", interrupt)
+            interrupted.setattr(files_module, "rename_noreplace_at", interrupt)
             with pytest.raises(KeyboardInterrupt):
                 _run_managed(authority, tmp_path, "t")
         sites = site_classes(program)
@@ -173,13 +182,41 @@ def test_historical_exchange_survives_pending_turn_recovery(tmp_path, monkeypatc
         reached, = discover_prefix(authority, snapshot).frontiers
         pending = snapshot.pending_starts[reached.identity].data
         attachment = (authority.run_root / pending["result_path"]).with_name("exchange.txt")
-        assert attachment.exists(), "exchange must be durable before its commit"
+        assert attachment.exists(), "the staged rename must precede the commit"
         first = next(node for node in live_sessions.project(authority.run_root).nodes if node.identity == reached.identity)
         assert live_sessions.exchange(authority.run_root, first.key).status == "unavailable"
         frozen = attachment.read_bytes()
         inode = attachment.stat().st_ino
         if remove_attachment:
             attachment.unlink()
+        else:
+            directory_inode = attachment.parent.stat().st_ino
+            fsync = os.fsync
+            publish = WorkspaceFiles.publish_new
+            reused = False
+            synced = set()
+
+            def publish_collision(files, path, content):
+                nonlocal reused
+                try:
+                    publish(files, path, content)
+                except FileExistsError:
+                    if path == "exchange.txt":
+                        reused = True
+                    raise
+
+            def record_sync(fd):
+                if reused:
+                    synced.add(os.fstat(fd).st_ino)
+                fsync(fd)
+
+            def check_sync(authority, committed, fatal_publication):
+                assert {inode, directory_inode} <= synced
+                append(authority, committed, fatal_publication)
+
+            monkeypatch.setattr(WorkspaceFiles, "publish_new", publish_collision)
+            monkeypatch.setattr(os, "fsync", record_sync)
+            monkeypatch.setattr(runtime, "_append_effect_commit", check_sync)
 
         with closing(WorkspaceFiles(tmp_path)) as workspace_files:
             attempt = runtime.prepare_effect(authority, reached.node, reached.operands, reached.identity,
@@ -195,6 +232,117 @@ def test_historical_exchange_survives_pending_turn_recovery(tmp_path, monkeypatc
         assert first.attempt == pending["attempt"] and first.status == "completed"
         assert live_sessions.exchange(authority.run_root, first.key).status == "verified"
     assert len(shim_requests(tmp_path)) == 1
+
+
+def test_historical_exchange_bounds_work_before_redaction_and_json(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import live_sessions
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+    limit = live_sessions._EXCHANGE_SECTION_LIMIT
+    secret = "API_KEY=sk-private-credential"
+
+    class OversizedPrompt(bytes):
+        def decode(self, *args, **kwargs):
+            pytest.fail("oversized prompt reached the UTF-8 decoder")
+
+    prompt = OversizedPrompt((("a" * (limit - 16)) + " " + secret + ("z" * limit)).encode())
+    reply = {"value": "y" * (limit * 3)}
+    sanitize = live_sessions.terminal_safe_text
+    encode = live_sessions.canonical_json_bytes
+
+    def bounded_sanitize(text):
+        assert len(text) <= limit, "oversized content reached the sanitizer"
+        return sanitize(text)
+
+    def bounded_encode(value):
+        assert value is not reply, "oversized result reached the JSON encoder"
+        return encode(value)
+
+    monkeypatch.setattr(live_sessions, "terminal_safe_text", bounded_sanitize)
+    monkeypatch.setattr(live_sessions, "canonical_json_bytes", bounded_encode)
+    with closing(WorkspaceFiles(tmp_path)) as files:
+        resolved = SimpleNamespace(canonical_cut=SimpleNamespace(task_slice=prompt))
+        attempt = SimpleNamespace(attempt_files=files, recovered=False, resolved=resolved)
+        proof = live_sessions._freeze_exchange(attempt, {"effect_class": "provider", "value": reply}, "turn-1")
+        text = files.read("exchange.txt").decode()
+    assert "truncated" in proof["exchange_omissions"]
+    assert "API_KEY" not in text and "sk-private" not in text
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_historical_exchange_ordinary_completion_skips_journal_read(tmp_path, monkeypatch, direct):
+    from orchestrator.workflow.evaluated import runtime
+    from tests.test_live_scheduler import _program
+    from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+    finish = runtime.finish_effect
+    read = runtime.read_memo
+    counts = []
+
+    def track(attempt, *args, **kwargs):
+        if attempt.node["class"] not in {"provider", "agent_turn"}:
+            return finish(attempt, *args, **kwargs)
+        with monkeypatch.context() as tracking:
+            calls = []
+
+            def count(*args, **kwargs):
+                calls.append(args[0])
+                return read(*args, **kwargs)
+
+            tracking.setattr(runtime, "read_memo", count)
+            result = finish(attempt, *args, **kwargs)
+        counts.append(len(calls))
+        return result
+
+    monkeypatch.setattr(runtime, "finish_effect", track)
+    if direct:
+        install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+            claude_home=tmp_path / "claude", plan={"codex": [{"result": "done"}]})
+        with _publish(tmp_path, _program(tmp_path, "(provider (job))")) as authority:
+            assert runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=tmp_path) == (0, "done")
+        assert counts == [0]
+    else:
+        with _managed_four_turns(tmp_path, monkeypatch, managed=False) as (authority, _program):
+            _run_managed(authority, tmp_path, "t")
+        assert counts == [0, 0, 0, 0]
+
+
+def test_historical_exchange_recovered_provider_stays_pending_on_attachment_failure(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import runtime
+    from orchestrator.workflow.evaluated.parallel import ParallelPublicationError
+    from tests.test_live_scheduler import _Adapter, _program
+    from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+    program = _program(tmp_path, "(parallel ((work (provider (job)))) work)")
+    adapter = _Adapter(2)
+    monkeypatch.setattr(runtime, "managed_adapter", lambda authority: adapter)
+    original = runtime.finish_effect
+    completions = []
+
+    def retain(attempt, outcome, **kwargs):
+        completions.append((attempt, outcome))
+        return original(attempt, outcome, **kwargs)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    with _publish(tmp_path, program) as authority:
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(runtime, "finish_effect", retain)
+            interrupted.setattr(runtime, "_append_effect_commit", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                runtime.execute_pure_run(authority, {}, run_id="run-1", workspace=tmp_path)
+        (attempt, outcome), = completions
+        directory = Path(attempt.result_path).parent
+        with closing(authority.run_files.subroot(directory)) as files:
+            files.write_atomic("exchange.txt", b"substituted")
+            recovered = replace(attempt, attempt_files=files, managed=None, recovered=True)
+            with pytest.raises(ParallelPublicationError):
+                original(recovered, outcome)
+        snapshot = read_memo(authority.memo_path, attempt.site_classes, run_files=authority.run_files)
+        assert set(snapshot.pending_starts) == {attempt.identity}
+        assert attempt.identity not in snapshot.active_commits
+    assert adapter.started == [attempt.identity]
 
 
 def test_historical_exchange_selects_checked_service_occurrence(tmp_path, monkeypatch):
