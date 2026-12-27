@@ -97,17 +97,17 @@ def callable_provider_application(expr: ProcedureCallExpr, *, context) -> Provid
 def _check_callable_slash(
     expr: ProcedureCallExpr, slash: ProviderSlashCommand, *, is_agent: bool,
 ) -> tuple[ProviderSlashCommand, ReturnSpec]:
-    def refuse(code, message, span):
-        raise_error(message, code=code, span=span, form_path=expr.form_path, expansion_stack=expr.expansion_stack)
+    def refuse(code, message, source, *, span=None):
+        raise_error(message, code=code, span=span or source.span, form_path=source.form_path,
+                    expansion_stack=source.expansion_stack)
 
     if not is_provider_slash_command(slash.command):
-        refuse("provider_slash_command_invalid", f"invalid provider slash command `{slash.command}`", slash.span)
+        refuse("provider_slash_command_invalid", f"invalid provider slash command `{slash.command}`", slash)
     if is_agent:
-        refuse("provider_slash_provider_invalid", "a slash command requires a Provider operator",
-               expr.authored_callee_span or expr.span)
+        refuse("provider_slash_provider_invalid", "a slash command requires a Provider operator", expr,
+               span=expr.authored_callee_span)
     if len(expr.args) > 2:
-        refuse("provider_slash_arity_invalid", "a provider slash command takes at most one String argument",
-               expr.args[2].span)
+        refuse("provider_slash_arity_invalid", "a provider slash command takes at most one String argument", expr.args[2])
     return slash, ReturnSpec(type_name="String", guidance=None, span=expr.span)
 
 

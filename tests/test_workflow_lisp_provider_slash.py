@@ -66,6 +66,22 @@ def test_invalid_command_is_diagnosed_at_the_token(tmp_path, call):
     assert diagnostic.span.start.column == 22
 
 
+@pytest.mark.parametrize("policy", ["", ' :model "gpt-6"'])
+@pytest.mark.parametrize(("operands", "expansion", "code"), [
+    ("(expand) focus", "/Invalid//command", "provider_slash_command_invalid"),
+    ("/review focus (expand)", '"extra"', "provider_slash_arity_invalid"),
+])
+def test_slash_diagnostic_retains_macro_operand_provenance(tmp_path, policy, operands, expansion, code):
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        compile_call(tmp_path, f"(providers.codex {operands}{policy})",
+                     declarations=f"(defmacro expand () {expansion})")
+    (diagnostic,) = stopped.value.diagnostics
+    assert diagnostic.code == code
+    source = (tmp_path / "slash.orc").read_text(encoding="utf-8")
+    assert source[diagnostic.span.start.offset:diagnostic.span.end.offset] == expansion
+    assert [frame.macro_name for frame in diagnostic.expansion_stack] == ["expand"]
+
+
 @pytest.mark.parametrize(("call", "code"), [
     ("(providers.codex /review 1)", "provider_slash_input_type_invalid"),
     ("(providers.codex /review focus focus)", "provider_slash_arity_invalid"),
