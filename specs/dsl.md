@@ -1348,9 +1348,9 @@ their branch bodies.
 
 ## Checked timing forms (target 2.40)
 
-The compiler and artifact reader check the forms below. The execution
-writer admits `when-ready` with a restricted Pi reviewer and refuses
-programs containing `every` before dispatch.
+The compiler and artifact reader check the forms below. The writer
+admits `when-ready` and `every` with dedicated, tool-free Pi Agents.
+Steering requires a managed Codex destination.
 Dry runs show sites and per-activation limits. Plan cards refuse both
 forms, including through helpers. See [timing design](../docs/design/live_workflow_timing.md)
 and [compiler expansion rules](../docs/design/workflow_lisp_frontend_specification.md#target-239-source-admission).
@@ -1382,6 +1382,20 @@ sees `List[std/timing/VisitOutcome]`, carrying ordinal, slot and the checked
 outcome union. The reader verifies sibling identity, monitor ownership and
 the visit and action sites. The context is confined to the visit's monitor
 arguments. Slash commands require separate admission.
+
+The first slot falls one interval after the source branch enters. Slots
+remain fixed across source retries. Skip missed slots, overlapping visits,
+unavailable provider capacity and steering slots without an open target.
+Each durable start consumes one visit, including failed or cancelled work.
+The writer freezes the bounded observation and, for steering, the exact
+native target before starting the reviewer. A changed target expires the
+action. The join receives one record per started visit in ordinal order.
+`COMPLETED` carries the checker's text. `ACKNOWLEDGED` records acceptance
+of the steering input. `EXPIRED`, `FAILED` with a code, and `CANCELLED`
+record the remaining outcomes. Closing the source revokes future visits
+and cancels active reviews. A late validated turn can remain in the Agent's
+history without authorizing an action. Unknown delivery or uncertain
+native history blocks the join. See the [journal](state.md#elapsed-deadline-records).
 
 Both forms require positive literal integer caps and positive literal
 durations in `ms`, `s`, `m` or `h` within signed 64-bit milliseconds.

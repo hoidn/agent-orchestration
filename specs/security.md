@@ -638,6 +638,13 @@ The [timing journal](state.md#elapsed-deadline-records) holds private
 evidence bytes. A positive judgment releases the guarded body without
 changing its permissions or granting approval.
 
+A periodic reviewer receives the bounded observation for its checked
+sibling, with no ambient document reads, live input, lead tools or other
+session history. Its saved observation is private evidence. Steering
+authority comes from the checked timer and the same open native target,
+independent of operator chat and lead exposure. Generated text cannot
+select a different destination or change the target's permissions.
+
 Provider adapter callbacks use the writer's bound turn channel. External question text carries no authority to
 choose a sender, bind another turn or access the owner's command ingress. Scoped selection keys identify one
 attempt granted to the nearest lead scope. The scoped Pi tool returns a proposal without a socket, file access or

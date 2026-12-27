@@ -2367,6 +2367,18 @@ are available to this reviewer. Missing evidence consumes a check without
 dispatch. The [journal](state.md#elapsed-deadline-records) binds the actual
 prompt and snapshot to the turn.
 
+For [every](dsl.md#checked-timing-forms-target-240), the same tool-free
+Pi profile carries the checked String monitor and checker turns. Each visit
+uses the saved observation as untrusted JSON data. The writer enforces the
+Agent's exclusive session, advancing native predecessor, metering, spend
+cap and a timeout of at most 600 seconds per turn. A monitor failure can
+be advisory only when the session history is intact. A malformed result
+or uncertain native append blocks continuation. Plain steering requires
+the managed Codex profile with exact-turn delivery. The writer offers
+bounded text through the checked delivery channel and waits for evidence
+of acceptance. A headless command or a tool-enabled reviewer requires
+separate admission.
+
 #### Exploratory Pi forks
 
 The terminal navigator can offer a fork of the current closed head of a

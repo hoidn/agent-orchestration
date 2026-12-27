@@ -150,8 +150,30 @@ def site_classes(program: ClosedProgram) -> dict[str, str]:
         managed,
         allocations.sites if scopes else {},
         timing_sites=_deadlines(timing, allocations),
+        timers=_timers(timing, allocations),
     )
     return LiveSiteClasses({identity: node["class"] for identity, node in nodes.items()}, authority)
+
+
+def _timers(timing, allocations):
+    from .timing import TimerSite
+
+    result = {}
+    for site, (branch, activation) in timing.items():
+        if "timer" not in branch:
+            continue
+        timer = branch["timer"]
+        prefix = " / ".join(activation) + " / "
+        monitors = []
+        for node in _ast_nodes(branch["body"]):
+            if node.get("timing_role") == "monitor":
+                turn = prefix + node["site"]
+                (agent,) = allocations.turns[turn]
+                monitors.append((turn, agent))
+        target = prefix + timer["source_turn"] if "source_turn" in timer else None
+        result[site] = TimerSite(prefix + timer["source_site"], target, tuple(monitors),
+                                 timer["interval_ms"], timer["max_visits"])
+    return result
 
 
 def _deadlines(timing, allocations):
@@ -211,7 +233,8 @@ class _Machine:
 
     def evaluate(self, inputs: Mapping[str, Any]) -> EvaluatedValue:
         if has_timing(self.program):
-            if has_timers(self.program) or not hasattr(self.effect_handler, "decision"):
+            if not hasattr(self.effect_handler, "decision") or (
+                    has_timers(self.program) and not hasattr(self.effect_handler, "parallel_group")):
                 raise EvaluatedValueError("timing_runtime_unavailable", "timing requires a qualified writer")
             predicates = frozenset(identity for identity, node in site_nodes(self.program).items()
                                    if node.get("timing_role") == "predicate")

@@ -2457,7 +2457,9 @@ The [timing design](../docs/design/live_workflow_timing.md) describes
 the source forms. The writer accepts timing records only for control
 sites projected from the checked program. All records carry
 `run`, `revision`, static `site` and concrete `activation` including all
-call and loop indices. The last index identifies the one-based check.
+call and loop indices. For guards, the last index identifies the one-based
+check. A periodic timer uses its branch activation and a separate one-based
+visit ordinal. Monitor sites instantiate `visit[*]` with that ordinal.
 
 | Record | Additional fields | Rule |
 | --- | --- | --- |
@@ -2466,6 +2468,12 @@ call and loop indices. The last index identifies the one-based check.
 | `timing_decided` | `capture`, `digest`, `value`, `commit`, `receipt`, `deadline` | Reference the exact capture offset and digest. Missing evidence records null for value, commit and receipt. Otherwise bind the Bool, settled commit offset and digest of the validated inline turn proof. |
 | `timing_settled` | `boot`, `anchor_ms`, `interval_ms`, `predecessor` | One nonfinal check has settled. The predecessor names its exact committed byte offset. Coordinator commits require settlement first. |
 | `timing_woken` | `settlement`, `at_ms` | Consume that pending settlement by byte offset once, at or after its elapsed deadline. |
+| `timing_timer_opened` | `boot`, `at_ms`, `interval_ms`, `maximum`, `source` | Anchor the checked timer at the source expression's entry. |
+| `timing_visit_started` | `ordinal`, `slot`, `at_ms`, `target`, `observation`, `digest` | Bind the next ordinal, fixed elapsed slot, complete target key or null for a checker, and bounded observation. Digest the opening and this start together, excluding the digest field itself. |
+| `timing_visit_ready` | `ordinal`, `text` | The checked visit returned its String. Every monitor commit must be settled. |
+| `timing_visit_settled` | `ordinal`, `outcome` | Record the outcome for the active visit after any native delivery decision. |
+| `timing_timer_closed` | `failed` | Revoke new visits at source exit. Any active monitor still owes settlement. |
+| `timing_timer_resumed` | `closure` | Resume a failed source from its closure offset with its original anchor and prior visits. |
 
 For `when-ready`, the first three records use the checked snapshot site
 and concrete predicate identity. Only a nonfinal false or missing
@@ -2480,13 +2488,29 @@ checked dependency list. Body commits include these positive identities
 even for zero-argument calls. An unconsumed guarded result contributes
 no implicit dependency to an unrelated named join.
 
+A periodic observation uses the [observation journal](#observation-journal)
+limits, with a cursor, omitted events and a recovery gap marker. It has
+no final result. Monitor starts bind the visit digest as `visit_snapshot`.
+A timer's `live_proposed` steer carries its concrete `timer` activation,
+the visit digest as the nonce, and the exact frozen target and ready text.
+The existing delivery transitions authorize one native offer and require
+its acknowledgement before `ACKNOWLEDGED`. Recovery resolves an outstanding
+offer by its native evidence. An unknown disposition blocks continuation.
+A visit interrupted before any monitor launch can settle as
+`FAILED` with code `interrupted`. A verified late commit remains in
+the session history. The writer requires closure and ordered settlements
+before the join. A cut cannot discard recorded timer history, and a rebase
+must retain its checked schedule and destinations.
+
 The interval must equal the checked positive duration. The sum with the
 nonnegative anchor must fit a signed 64-bit millisecond count. A later
 check requires the preceding wake. Recovery reconstructs a pending
 deadline from the settlement alone. The writer requires the same Linux
 boot identity and a `CLOCK_BOOTTIME` reading at least as large as the
 anchor. An overdue wait wakes once. Completed deadlines replay from
-history without a clock check. Readers and reduction use saved evidence.
+history without a clock check. On an open timer, the writer checks clock
+continuity through its latest start and resumes at the first future slot.
+Readers and reduction use saved evidence.
 
 A pending deadline blocks terminal publication and rebase. An undecided
 reservation blocks rebase. Invalidation

@@ -583,3 +583,11 @@ decision sets `remaining` to zero. A pending deadline carries `boot` and
 The report and exchange display omit the private snapshot bytes. The
 [timing journal](state.md#elapsed-deadline-records) supplies these fields
 without reading current evidence files or consulting a clock.
+
+For each reached periodic timer, the checked JSON report includes a
+`run.timers` entry with the concrete `activation`, `source`, `interval_ms`,
+`remaining` start budget and `closed` flag. Its `visits` give each
+`ordinal`, elapsed `slot` and outcome variant, or null while settlement
+is pending. The report omits frozen observation bytes, native target keys
+and action text from this projection. Normal checked workflow results
+retain their declared fields.

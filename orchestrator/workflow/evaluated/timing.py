@@ -1,7 +1,7 @@
 """Elapsed deadlines for checked control sites. Only the writer reads the clock."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import time
 
@@ -57,6 +57,70 @@ class DeadlineSite:
         return concrete, int(indices[-1][1:-1])
 
 
+@dataclass(frozen=True, slots=True)
+class TimerSite:
+    source: str
+    target: str | None
+    monitors: tuple[tuple[str, str], ...]
+    interval_ms: int
+    maximum: int
+
+    def bind(self, activation, path, ordinal=None):
+        indices = _DYNAMIC_INDEX.findall(activation)
+        if ordinal is not None:
+            indices.append(f'[{ordinal}]')
+        for index in indices:
+            path = path.replace('[*]', index, 1)
+        if '[*]' in path:
+            raise MemoError('memo_inconsistent', 'timer lacks a concrete activation')
+        return path
+
+    def monitor_turns(self, activation, ordinal):
+        return tuple((self.bind(activation, turn, ordinal), self.bind(activation, agent))
+                     for turn, agent in self.monitors)
+
+
+@dataclass(slots=True)
+class Period:
+    opened: object
+    starts: dict = field(default_factory=dict)
+    ready: dict = field(default_factory=dict)
+    results: dict = field(default_factory=dict)
+    closed: object = None
+
+    def copy(self):
+        return replace(self, starts=self.starts.copy(), ready=self.ready.copy(), results=self.results.copy())
+
+    @property
+    def active(self):
+        ordinal = len(self.starts)
+        return self.starts[ordinal] if ordinal > len(self.results) else None
+
+    @property
+    def latest(self):
+        return self.starts[len(self.starts)] if self.starts else self.opened
+
+    @property
+    def nonce(self):
+        return self.active.data['digest']
+
+
+def monitor(checked, identity):
+    site, sep, rest = identity.partition(' / visit[')
+    if not sep:
+        return None
+    timer = checked.timers.get(_DYNAMIC_INDEX.sub('[*]', site))
+    if timer is None:
+        return None
+    index = rest.partition(']')[0]
+    if not index.isascii() or not index.isdigit() or not 1 <= int(index) <= timer.maximum:
+        raise MemoError('memo_inconsistent', 'monitor is outside its checked visit budget')
+    for turn, agent in timer.monitor_turns(site, int(index)):
+        if identity == turn:
+            return site, int(index), agent
+    raise MemoError('memo_inconsistent', 'monitor is outside its checked timer')
+
+
 def predicate(checked, identity):
     pattern = _DYNAMIC_INDEX.sub('[*]', identity)
     for site, descriptor in checked.timing_sites.items():
@@ -108,6 +172,9 @@ class ElapsedWake:
 
 
 def check_pending(snapshot):
+    for period in snapshot.deadlines.timers.values():
+        if period.closed is None or period.closed.data['failed']:
+            resume_clock(period.opened.data['boot'], period.latest.data['at_ms'])
     for entry in snapshot.deadlines.pending.values():
         resume_clock(entry.data['boot'], entry.data['anchor_ms'])
 

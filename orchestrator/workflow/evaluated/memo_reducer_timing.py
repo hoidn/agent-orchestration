@@ -32,6 +32,9 @@ def _checked(reducer, row):
 def accept(reducer, entry: JournalEntry) -> None:
     row = entry.data
     fields = {'record', 'run', 'revision', 'site', 'activation'}
+    if row['record'].startswith(('timing_timer_', 'timing_visit_')):
+        from .memo_reducer_periodic import accept as accept_periodic
+        return accept_periodic(reducer, entry, fields)
     if row['record'] == 'timing_settled':
         _shape(row, fields | {'boot', 'anchor_ms', 'interval_ms', 'predecessor'})
         identity, descriptor = _checked(reducer, row)
@@ -86,8 +89,11 @@ def _wake(reducer, entry, identity):
 
 def check_start(reducer, identity, row):
     checked = getattr(reducer.site_classes, 'authority', None)
-    if checked is None or not checked.timing_sites:
+    if checked is None:
         return
+    if checked.timers:
+        from .memo_reducer_periodic import check_start as check_monitor
+        check_monitor(reducer, identity, row)
     pattern = _DYNAMIC_INDEX.sub('[*]', identity)
     for site, descriptor in checked.timing_sites.items():
         if descriptor.predecessor != pattern:
@@ -108,6 +114,10 @@ def check_start(reducer, identity, row):
 
 
 def check_cut(deadlines, anchor):
+    if any(period.closed is None or period.active or period.closed.data['failed']
+           or anchor is not None and period.closed.offset >= anchor
+           for period in deadlines.timers.values()):
+        raise _inconsistent('cut crosses a recorded timer')
     if anchor is not None and any(entry.offset >= anchor for entry in
                                   (*deadlines.settled.values(), *deadlines.reserved.values())):
         raise _inconsistent('cut crosses a recorded deadline')
@@ -115,6 +125,9 @@ def check_cut(deadlines, anchor):
 
 def check_rebase(deadlines, old, new, anchor):
     check_cut(deadlines, anchor)
+    for site in {period.opened.data['site'] for period in deadlines.timers.values()}:
+        if getattr(new, 'authority', None) is None or new.authority.timers.get(site) != old.authority.timers[site]:
+            raise _inconsistent('rebase changes a recorded timer')
     if deadlines.pending or deadlines.reserved.keys() - deadlines.decided.keys():
         raise _inconsistent('rebase crosses a pending deadline')
     sites = {entry.data['site'] for entry in deadlines.settled.values()}
