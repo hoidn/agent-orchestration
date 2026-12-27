@@ -108,8 +108,8 @@ conditions and visits.
 
 **Interfaces** — Export the syntax `(when-ready (agent prompt :show (paths ...) :every duration :max n) body) -> T`, where `T` is the body's ordinary result type. Add `(every (ctx source) :interval duration :max n body) -> List[VisitOutcome]` to L1’s group. Provide `timing.duration_ms(text: str) -> int` and `check_timing.check_timer(node: Mapping, siblings: Mapping) -> None`.
 
-- [ ] Establish a baseline on the existing machine with the test helpers from `tests/test_workflow_evaluated_control.py`. Use fake effects and a three-iteration `loop/recur`. The true arm binds `(publish (build))` and ends with `(done result)`. Continue on false. Require `check, check, check, build, publish` when only the third check passes and just three checks on exhaustion. Make `publish` return false. This proves the branch shape only.
-- [ ] Build and round-trip the design examples with `tests/workflow_lisp_closed_program_helpers.py::build`, importing `std/timing`, using a text steer and pinning `draft` and `checks` via `:workspace draft-dir` and `:workspace test-dir`. Parameterize `mutated_artifact` over a removed guard, hoisted body operand, redirected source, escaped context and zero cap as in `tests/test_workflow_lisp_observer.py`.
+- [x] Establish a baseline on the existing machine with the test helpers from `tests/test_workflow_evaluated_control.py`. Use fake effects and a three-iteration `loop/recur`. The true arm binds `(publish (build))` and ends with `(done result)`. Continue on false. Require `check, check, check, build, publish` when only the third check passes and just three checks on exhaustion. Make `publish` return false. This proves the branch shape only.
+- [x] Build and round-trip the design examples with `tests/workflow_lisp_closed_program_helpers.py::build`, importing `std/timing`, using a text steer and pinning `draft` and `checks` via `:workspace draft-dir` and `:workspace test-dir`. Parameterize `mutated_artifact` over a removed guard, hoisted body operand, redirected source, escaped context and zero cap as in `tests/test_workflow_lisp_observer.py`.
 
 ```python
 def test_literals():
@@ -123,11 +123,30 @@ def test_forged_scope_or_proof(mutated_artifact):
         ClosedProgram.from_artifact(mutated_artifact)
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_lisp_timing.py`. Expect unsupported forms.
-- [ ] Follow `std/phase.orc`’s private expansion origin checks. Bind the condition's agent, prompt and paths once in order outside the loop. Keep the reviewer out of loop state. Check the body's type and effects without evaluating it. Put a literal condition into a text fill of the library's `-> Bool` prompt. Admit named prompts declaring `-> Bool` and reject mismatches. Test `assert literal_predicate.result == named_predicate.result == "Bool" and ordinary_literal.result == "String"`. Generate source-mapped snapshot, checked predicate and deadline sites in `loop/recur`. Check immediately and recur only after a nonfinal negative or missing check. Expand to a checked `if` before normalization. Place the whole body in the success arm and finish with `(done result)`. Leave the caller outside the loop. Reject an escaping agent and outer `continue` or `done` captured by expansion. Test lexical shadowing and preservation of body type and operand placement through normalization. Reject cycles in declared dependencies, nonliteral or nonpositive bounds and overflow for `ms|s|m|h`. Never infer a producer from a prompt or path.
-- [ ] Resolve a sibling lexically. Recheck forged bypasses, cross-group, self, timer and escaped references, aliased monitors, escaped contexts, effectful joins and steering a compound or different source. Allow compound observation, finite sequential monitor calls and one final action. Account for all generated sites and bounds in dry-run.
-- [ ] Repeat with `tests/test_workflow_lisp_observer.py` appended. Expect PASS.
-- [ ] Commit with `git commit -m "feat(lisp): check bounded waits and lexical periodic branches"`.
+- [x] Run `pytest -q tests/test_workflow_lisp_timing.py`. Expect unsupported forms.
+- [x] Follow `std/phase.orc`’s private expansion origin checks. Bind the condition's agent, prompt and paths once in order outside the loop. Keep the reviewer out of loop state. Check the body's type and effects without evaluating it. Put a literal condition into a text fill of the library's `-> Bool` prompt. Admit named prompts declaring `-> Bool` and reject mismatches. Test `assert literal_predicate.result == named_predicate.result == "Bool" and ordinary_literal.result == "String"`. Generate source-mapped snapshot, checked predicate and deadline sites in `loop/recur`. Check immediately and recur only after a nonfinal negative or missing check. Expand to a checked `if` before normalization. Place the whole body in the success arm and finish with `(done result)`. Leave the caller outside the loop. Reject an escaping agent and outer `continue` or `done` captured by expansion. Test lexical shadowing and preservation of body type and operand placement through normalization. Reject cycles in declared dependencies, nonliteral or nonpositive bounds and overflow for `ms|s|m|h`. Never infer a producer from a prompt or path.
+- [x] Resolve a sibling lexically. Recheck forged bypasses, cross-group, self, timer and escaped references, aliased monitors, escaped contexts, effectful joins and steering a compound or different source. Allow compound observation, finite sequential monitor calls and one final action. Account for all generated sites and bounds in dry-run.
+- [x] Repeat with `tests/test_workflow_lisp_observer.py` appended. Expect PASS.
+- [x] Commit with `git commit -m "feat(lisp): check bounded waits and lexical periodic branches"`.
+
+**Evidence** — At `0516ca2bf` the compiler checked the guarded body and periodic
+branches through normalization and artifact loading. Independent review
+caught reused helper allocations and changed private names on old local
+procedures. `4356015c6` restored all four sampled names and rejected the
+second use. The release compiler differential against `7b13da4f4`
+showed zero changed base outcomes. All 347 selected tests passed.
+
+A further review caught an implicit monitor inside a steering operand,
+shared monitor arguments and a compound steering source on reload.
+The coordinator reproduced the first two in generated programs. All
+four new negative cases failed before `2f52e632e`. The five focused
+and 264 related cases then passed, including the ordinary alias control.
+Independent re-review approved. The coordinator repeated the generated
+differential and checked 204 timing cases with 120 admitted and 84
+refused as expected. All four private procedure names matched again.
+No change to 2,245 frozen files, existing digests, sites, refusals or
+evaluation results. No new Ruff F or C901 findings at limit 12.
+Dry runs now expose bounds. Runtime admission awaits Tasks 3–4.
 
 ### Task 3. Commit snapshots and enter the guarded body once
 
