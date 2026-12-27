@@ -312,6 +312,8 @@ def test_pure_child_runtime_exhaustion_aborts_before_release(world, monkeypatch)
 
 
 def test_holder_stop_time_is_charged_before_child_completion(world, monkeypatch):
+    # Real checkpoint subprocesses share this deadline. Only the fake stop should exhaust it.
+    wall = 10
     clock = Clock()
     monkeypatch.setattr(confined_budget, 'boottime_ns', lambda: int(clock() * 1_000_000_000))
     session_init = confined_session.ConfinedChildSession.__init__
@@ -322,15 +324,15 @@ def test_holder_stop_time_is_charged_before_child_completion(world, monkeypatch)
 
     def slow_stop(holder):
         if not holder.stopped:
-            clock.now += 2
+            clock.now += wall + 1
         stop(holder)
 
     monkeypatch.setattr(confined_session.ConfinedChildSession, '__init__', init)
     monkeypatch.setattr(child.FakeHolder, 'stop', slow_stop)
-    status, (_, memo) = child._run(world, wall=1)
+    status, (_, memo) = child._run(world, wall=wall)
     value = child._site(memo)['value']
     assert (status, value['variant'], value.get('code'), value['accounting']['elapsed_ms']) == (
-        0, 'FAILED', 'run_ref_budget_exhausted', 2000)
+        0, 'FAILED', 'run_ref_budget_exhausted', (wall + 1) * 1000)
 
 
 @pytest.mark.parametrize('kind', ['directory', 'file', 'symlink', 'absent'])
