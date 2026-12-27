@@ -182,7 +182,7 @@ also passed. Native access is separate.
 
 **Interfaces** — `native_actions(node: Node) -> frozenset[str]` in `E/live_sessions.py` returns independently evidenced actions.
 
-- [ ] Parameterize `test_native_actions` over stand-ins, including a closed Pi file with later turns, a missing checkpoint, an agy continuation and a synthetic adapter proving an exact clone.
+- [x] Parameterize `test_native_actions` over stand-ins, including a closed Pi file with later turns, a missing checkpoint, an agy continuation and a synthetic adapter proving an exact clone.
 
 ```python
 assert native_actions(unverified) == frozenset()
@@ -191,9 +191,15 @@ assert "fork" in native_actions(verified_clone)
 assert buffered_after_revocation == []
 ```
 
-- [ ] Run `pytest -q tests/test_live_session_capabilities.py`. Expect missing capability checks.
-- [ ] Require verified attempt and turn for viewing. Require observable boundaries and exclusive writer-mediated input for typing. Revoke and discard on handoff, disconnect, retry, turn end or writer restart. Test two clients and no completion hold. Fall back to transcript or read-only viewing.
-- [ ] Test an altered Pi history with matching identifiers. Before offering a fork, compare the checked source bytes with a digest recorded at completion and require an exact closed checkpoint. A missing proof, changed header, symlink or ambiguous session must refuse. Verify the clone is idle, has a new identity and retains the selected context before accepting any text. Keep confirmed input and spend separate from navigation.
-- [ ] Require confirmation and an exact-position clone into a distinct conversation with isolated or disabled writes for exploratory forks. Prove unchanged original, workflow outputs and replay. Record exclusions per adapter wherever proof is absent.
-- [ ] Require `pytest -q tests/test_live_session_capabilities.py tests/test_provider_fork_session.py tests/test_workflow_evaluated_interactive_turn.py` to pass. Stand-ins establish no live-provider qualification. Leave native entry, writable access and historical fork open individually until each has a positive installed-adapter demonstration.
-- [ ] Commit `feat: gate native session actions on adapter evidence`.
+- [x] Run `pytest -q tests/test_live_session_capabilities.py`. Expect missing capability checks.
+- [x] Require verified attempt and turn for viewing. Require observable boundaries and exclusive writer-mediated input for typing. Revoke and discard on handoff, disconnect, retry, turn end or writer restart. Test two clients and no completion hold. Fall back to transcript or read-only viewing.
+- [x] Test an altered Pi history with matching identifiers. Before offering a fork, compare the checked source bytes with a digest recorded at completion and require an exact closed checkpoint. A missing proof, changed header, symlink or ambiguous session must refuse. Verify the clone is idle, has a new identity and retains the selected context before accepting any text. Keep confirmed input and spend separate from navigation.
+- [x] Require confirmation and an exact-position clone into a distinct conversation with isolated or disabled writes for exploratory forks. Prove unchanged original, workflow outputs and replay. Record exclusions per adapter wherever proof is absent.
+- [x] Require `pytest -q tests/test_live_session_capabilities.py tests/test_provider_fork_session.py tests/test_workflow_evaluated_interactive_turn.py` to pass. Stand-ins establish no live-provider qualification. Leave native entry, writable access and historical fork open individually until each has a positive installed-adapter demonstration.
+- [x] Commit `feat: gate native session actions on adapter evidence`.
+
+**Evidence** — The initial native selection tests failed on absent capability checks. `f3fce623c` and `479f0ef9d` added independent gates. Two failures in the larger check exposed early input and a timeout. After `822507dbc`, `b28883b23` and the interrupt fixes, 522 checks passed and one skipped across the three named modules, join, projection and invalidation smoke. Independent task review approved. The [installed check](2026-12-26-live-provider-compatibility.md#pi-fork-through-the-join-terminal) exercised decline and confirmation of a separate tool-free Pi 1.10.0 fork. The verified managed head, original result, worktree and replay stayed fixed. No other provider, earlier head, native view or exclusive native typing is qualified here. Recorded exchanges remain available without native access.
+
+Independent whole-plan review found launcher checkout drift, interrupted launch and fork cleanup, stale predecessor display, missing conversation outcomes and unbounded scope history. `27de89bbe` addressed them. An isolated checkout launch and a two-turn lead under a pseudoterminal passed. The first sample exposed an uncertain reply after handoff and passed on unchanged repeat. A dropped-response test then reproduced it deterministically. `d6ae79dee` refuses an obsolete draft before transmission. The next ten-percent sample (seed 583396) passed 3,135 and skipped 99. An integration run also exposed a race in the invalid-responder test. `6bb7bf7a8` drives both valid orders, preserving the distinct receipts, refusal and no-resend checks. All 31 recovery tests passed. Re-review approved both fixes.
+
+On Linux with Python 3.11.18, `python -m scripts.ci.checks release` at `6bb7bf7a8` passed all six distribution builds and clean installs, ten frozen release cases and the unsampled suite (30,604 passed, 1,022 skipped and two expected failures). The suite used stand-ins. See the [compatibility ledger](2026-12-26-live-provider-compatibility.md) for installed versions, failed attempts, limits and usage. This is a local verification record.
