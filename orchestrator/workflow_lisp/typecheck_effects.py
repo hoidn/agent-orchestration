@@ -725,7 +725,7 @@ def typecheck_provider_result_expr(
             form_path=expr.form_path,
             expansion_stack=expr.expansion_stack,
         )
-    from .typecheck_agents import require_no_agent, typecheck_agent_turn
+    from .typecheck_agents import typecheck_agent_turn
     slash = isinstance(expr.prompt, ProviderSlashCommand)
     if slash:
         _check_slash_operator(expr, context)
