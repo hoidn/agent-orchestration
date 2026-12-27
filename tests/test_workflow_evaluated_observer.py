@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import threading
 import time
+from uuid import uuid4
 
 import pytest
 
@@ -12,7 +13,7 @@ from orchestrator.workflow.evaluated import observer, parallel, runtime
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import read_memo
 from tests.agent_session_shims import install_agent_shims, shim_requests
-from tests.test_workflow_evaluated_command_lifecycle import _publish
+from tests.test_workflow_evaluated_command_lifecycle import _publish as _publish_lifecycle
 from tests.test_workflow_lisp_observer import source, SHORT
 from tests.workflow_lisp_closed_program_helpers import build
 
@@ -46,6 +47,11 @@ if "resume" not in sys.argv:
     if not Path("early").exists() and not Path("reverse").exists():
         wait_file("review-release")
 '''
+
+
+def _publish(root, program, *, inputs=None, run_id=None):
+    return _publish_lifecycle(root, program, inputs=inputs,
+        run_id=run_id if run_id is not None else f'observer-{uuid4().hex}')
 
 
 def setup_case(tmp_path, monkeypatch, *, maximum=4, early=False, provider="codex", text=None):
@@ -86,7 +92,7 @@ def test_writer_finishes_during_review(tmp_path, monkeypatch):
         freeze(self, state, visit)
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', record_visit)
     with _publish(tmp_path, program) as authority, ThreadPoolExecutor(max_workers=1) as pool:
-        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id='run-1', workspace=tmp_path)
+        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         try:
             wait_path(tmp_path / 'review-started')
             assert committed.wait(5)
@@ -122,7 +128,7 @@ def test_early_finish_has_one_final_visit(tmp_path, monkeypatch, maximum):
         freeze(self, state, visit)
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', record_visit)
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path) == (
             0, {'value': 'saved', 'reviews': ['defer']})
     assert len(visits) == 1 and visits[0].final
 
@@ -132,7 +138,7 @@ def test_public_guard_precedes_agent_allocation(tmp_path, monkeypatch):
     monkeypatch.setattr(observer, 'ENABLED', False)
     errors = []
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path, on_error=errors.append) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path, on_error=errors.append) == (1, None)
         assert not read_memo(authority.memo_path, site_classes(program)).entries
     assert errors[0].code == 'observer_runtime_unavailable'
     assert not shim_requests(tmp_path)
@@ -192,7 +198,7 @@ def test_reviewer_finishes_first_and_pure_join_retains_barrier(tmp_path, monkeyp
             first_review.set()
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_committed', committed)
     with _publish(tmp_path, program) as authority, ThreadPoolExecutor(max_workers=1) as pool:
-        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id='run-1', workspace=tmp_path)
+        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         try:
             assert first_review.wait(5)
             assert not run.done()
@@ -220,7 +226,7 @@ def test_preflight_refuses_before_writer_launch(tmp_path, monkeypatch, reason):
         monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_preflight', limited)
     errors = []
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path, on_error=errors.append) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path, on_error=errors.append) == (1, None)
         memo = read_memo(authority.memo_path, site_classes(program))
         assert not any(row.data.get('effect_class') == 'provider' for row in memo.entries)
     assert errors[0].code == ('observer_capacity_insufficient' if reason == 'capacity' else 'observer_reviewer_unsupported')
@@ -236,7 +242,7 @@ def test_spend_stop_preserves_source_and_skips_final(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_turns, 'check_spend_cap', stop)
     errors = []
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path, on_error=errors.append) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path, on_error=errors.append) == (1, None)
         memo = read_memo(authority.memo_path, site_classes(program))
         assert [row.data['value'] for row in memo.active_commits.values() if row.data['effect_class'] == 'provider'] == ['saved']
         assert not memo.pending_starts
@@ -254,7 +260,7 @@ def test_owner_failure_drains_waiting_worker(tmp_path, monkeypatch, failure):
         raise failure('hook failure')
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_freeze', fail)
     with _publish(tmp_path, program) as authority, ThreadPoolExecutor(max_workers=1) as pool:
-        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id='run-1', workspace=tmp_path)
+        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         try:
             if failure is KeyboardInterrupt:
                 with pytest.raises(KeyboardInterrupt):
@@ -275,7 +281,7 @@ def test_observer_default_timeout_and_override(tmp_path, monkeypatch):
         save_input(self, state, visit, identity, resolved, parts)
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_input', record_input)
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)[0] == 0
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)[0] == 0
     assert inputs[0]['timeout_sec'] == observer.DEFAULT_TIMEOUT_SEC
     from orchestrator.workflow.evaluated.providers import ResolvedProviderInput
     resolved, parts = observer.bounded_input(ResolvedProviderInput('', {'timeout_sec': 7}, {} , []), {}, 600)
@@ -291,7 +297,7 @@ def test_branch_failure_preserves_source_outcome_and_skips_join(tmp_path, monkey
         monkeypatch.setenv('AGENT_SHIM_PLAN', json.dumps({'codex': [{'mode': 'invalid-result'}]}))
     errors = []
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path, on_error=errors.append) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path, on_error=errors.append) == (1, None)
         memo = read_memo(authority.memo_path, site_classes(program))
         values = [row.data['value'] for row in memo.active_commits.values() if row.data['effect_class'] == 'provider']
         assert values == ([] if failed == 'source' else ['saved'])
@@ -309,7 +315,7 @@ def test_completion_only_observer_uses_one_slot(tmp_path, monkeypatch):
         preflight(self, *args)
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_preflight', limited)
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path) == (
             0, {'value': 'saved', 'reviews': ['defer']})
 
 
@@ -349,7 +355,7 @@ def test_unresolved_interim_review_preserves_pending_turn_and_writer_commit(tmp_
     monkeypatch.setattr(parallel.ParallelCoordinator, '_observer_completed', observe_failure)
     errors = []
     with _publish(tmp_path, program) as authority, ThreadPoolExecutor(max_workers=1) as pool:
-        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id='run-1', workspace=tmp_path,
+        run = pool.submit(runtime.execute_pure_run, authority, {}, run_id=authority.header['run_id'], workspace=tmp_path,
             on_error=errors.append)
         try:
             assert failed.wait(5), 'reviewer did not reach its unresolved branch outcome'

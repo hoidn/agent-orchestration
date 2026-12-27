@@ -9,8 +9,7 @@ from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import MemoError, read_memo, reduce_memo, _encode_record, invalidate_suffix
 from orchestrator.workflow.evaluated.replay import discover_prefix
 from tests.agent_session_shims import shim_requests
-from tests.test_workflow_evaluated_command_lifecycle import _publish
-from tests.test_workflow_evaluated_observer import setup_case, ticking_clock
+from tests.test_workflow_evaluated_observer import _publish, setup_case, ticking_clock
 from tests.test_workflow_lisp_observer import source, SHORT
 
 
@@ -24,7 +23,7 @@ def snapshot(authority):
 
 def resume(authority, root):
     errors = []
-    result = runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=root, on_error=errors.append)
+    result = runtime.execute_pure_resume(authority, {}, run_id=authority.header['run_id'], workspace=root, on_error=errors.append)
     assert result[0] == 0, [(getattr(exc, 'code', ''), str(exc)) for exc in errors]
     return result
 
@@ -62,7 +61,7 @@ def test_resume_observer_at_cut(tmp_path, monkeypatch, kind, after):
             for module in (runtime, attempts, agent_turns):
                 patch.setattr(module, 'append_record', stop)
             with pytest.raises(Cut):
-                runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)
+                runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         assert stopped
         assert not [thread for thread in threading.enumerate() if thread not in workers_before
             and thread.name.startswith('ThreadPoolExecutor-')]
@@ -96,7 +95,7 @@ def test_native_append_recovered_without_second_delivery(tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(agent_turns, 'write_receipt', stop)
             with pytest.raises(Cut):
-                runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)
+                runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         pending, = snapshot(authority).pending_starts.values()
         assert len(shim_requests(tmp_path)) == 1
         assert resume(authority, tmp_path)[1]['reviews'] == ['defer']
@@ -117,7 +116,7 @@ def test_interim_pending_at_source_close_keeps_tail_and_session(tmp_path, monkey
         with monkeypatch.context() as patch:
             patch.setattr(parallel.ParallelCoordinator, 'observer_close', cut)
             with pytest.raises(Cut):
-                runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)
+                runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         before = snapshot(authority)
         closed, = [entry.data for entry in before.entries if entry.data['record'] == 'observer_closed']
         assert [event['text'] for event in closed['events'] if event['kind'] == 'progress'] == ['a', 'b']
@@ -152,7 +151,7 @@ def test_writer_advances_reviewer_session(tmp_path, monkeypatch):
     monkeypatch.setattr(parallel.ParallelCoordinator, 'observer_committed', release_writer)
     with _publish(tmp_path, program) as authority:
         errors = []
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path, on_error=errors.append) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path, on_error=errors.append) == (1, None)
         assert errors[0].code == 'agent_session_diverged'
         memo = snapshot(authority)
         assert [entry.data['value'] for entry in memo.active_commits.values()
@@ -176,7 +175,7 @@ def test_existing_reviewer_session_continues_inside_group(tmp_path, monkeypatch)
     program = setup_case(tmp_path, monkeypatch, early=True, text=text)
     restrict_probe_to_source(tmp_path, program)
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path) == (
             0, {'value': 'saved', 'reviews': ['finding']})
         turns = [entry.data for entry in snapshot(authority).active_commits.values()
             if entry.data['effect_class'] == 'agent_turn']
@@ -202,7 +201,7 @@ def test_source_pending_reviewer_committed_discovers_both_branches(tmp_path, mon
         with monkeypatch.context() as patch:
             patch.setattr(parallel.ParallelCoordinator, 'observer_committed', cut)
             with pytest.raises(Cut):
-                runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)
+                runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         prior = snapshot(authority)
         assert len(prior.pending_starts) == 1
         prefix = discover_prefix(authority, prior)
@@ -218,7 +217,7 @@ def test_source_pending_reviewer_committed_discovers_both_branches(tmp_path, mon
 def test_observer_journal_refuses_forged_links_and_inputs(tmp_path, monkeypatch, change):
     program = setup_case(tmp_path, monkeypatch, early=True)
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)[0] == 0
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)[0] == 0
         rows = [json.loads(json.dumps(entry.data)) for entry in snapshot(authority).entries]
         opened = next(row for row in rows if row['record'] == 'observer_open')
         if change == 'cap':
@@ -244,7 +243,7 @@ def test_observer_incremental_fold_and_suffix_guards(tmp_path, monkeypatch):
     from tests.workflow_lisp_closed_program_helpers import build
     program = setup_case(tmp_path, monkeypatch, early=True)
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)[0] == 0
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)[0] == 0
         complete = snapshot(authority)
         memo_reducer._LAST = None
         for entry in complete.entries:
@@ -270,7 +269,7 @@ def test_bootstrap_retry_reuses_frozen_visit_and_counts_budget_once(tmp_path, mo
     monkeypatch.setenv('AGENT_SHIM_PLAN', json.dumps({'codex': [
         {'mode': 'interrupted', 'result': 'lost'}, {'result': 'recovered'}]}))
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path) == (1, None)
         before = snapshot(authority)
         assert len(before.pending_starts) == 1
         assert resume(authority, tmp_path) == (0, {'value': 'saved', 'reviews': ['recovered']})
@@ -292,13 +291,13 @@ def test_uncertain_continuation_blocks_resume_and_preserves_source(tmp_path, mon
     monkeypatch.setenv('AGENT_SHIM_PLAN', json.dumps({'codex': [
         {'result': 'prior'}, {'mode': 'interrupted', 'result': 'uncertain'}]}))
     with _publish(tmp_path, program) as authority:
-        assert runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path) == (1, None)
+        assert runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path) == (1, None)
         before = snapshot(authority)
         assert [entry.data['value'] for entry in before.active_commits.values()
             if entry.data['effect_class'] == 'provider'] == ['saved']
         assert len(before.pending_starts) == 1 and len(shim_requests(tmp_path)) == 2
         errors = []
-        assert runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path, on_error=errors.append) == (2, None)
+        assert runtime.execute_pure_resume(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path, on_error=errors.append) == (2, None)
         assert errors[0].code == 'agent_turn_unresolved'
         assert snapshot(authority).raw == before.raw and len(shim_requests(tmp_path)) == 2
 
@@ -313,7 +312,7 @@ def test_invalidation_cannot_orphan_closed_source_without_started_review(tmp_pat
         with monkeypatch.context() as patch:
             patch.setattr(parallel.ParallelCoordinator, 'observer_close', stop)
             with pytest.raises(Cut):
-                runtime.execute_pure_run(authority, {}, run_id='run-1', workspace=tmp_path)
+                runtime.execute_pure_run(authority, {}, run_id=authority.header['run_id'], workspace=tmp_path)
         before = snapshot(authority)
         source_commit, = [entry for entry in before.active_commits.values() if entry.data['effect_class'] == 'provider']
         with pytest.raises(MemoError, match='observer'):
