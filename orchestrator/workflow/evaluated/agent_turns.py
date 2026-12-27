@@ -99,13 +99,24 @@ class AgentTurnControl(ProviderExecutionControl):
         self._attempt = attempt
         self._keyed = request.request_key is not None
         self._locator = request.session_id
+        self._locator_failed = False
 
     def publish_session_snapshot(self, snapshot) -> None:
+        if self._locator_failed:
+            return
         if self._keyed and self._locator is None and snapshot.status == "unique":
             locator, = snapshot.session_ids
-            # The app-server waits for prompt input until this native locator is durable.
-            _record_receipt(self._attempt, update_receipt, locator=locator, completion="launching")
-            self._locator = locator
+            # An unrecorded locator must never authorize prompt input.
+            try:
+                _record_receipt(self._attempt, update_receipt, locator=locator, completion="launching")
+            except Exception:
+                self._locator_failed = True
+                snapshot = replace(snapshot, status="invalid", error={
+                    "type": "agent_turn_locator_write_failed",
+                    "message": "The native session locator could not be recorded",
+                })
+            else:
+                self._locator = locator
         super().publish_session_snapshot(snapshot)
 
     def bind(self, process, pgid: int) -> None:
