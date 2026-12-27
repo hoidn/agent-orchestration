@@ -146,6 +146,8 @@ def turn(turn_id, text, complete, result_text="{}", request_key=None):
         rows.append({"type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id, "last_agent_message": result_text}})
 if mode == "overlap":
     turn("foreign-" + str(uuid.uuid4())[:8], "external operator turn", True)
+prior_turn = next((row["payload"]["turn_id"] for row in reversed(rows)
+                   if row["type"] == "event_msg" and row["payload"]["type"] == "task_complete"), None)
 turn_id = str(uuid.uuid4())
 result_text = json.dumps({"ok": "not-bool"} if mode == "invalid-result" else step.get("result", {})) \
     if "--output-last-message" in argv else "{}"
@@ -158,7 +160,11 @@ if app_server:
     log_request(session, request_key=request_key, sandbox=settings["sandbox"])
     turn_fields = {"threadId": session, "turn": {"id": turn_id, "status": "inProgress", "items": [], "error": None}}
     item_fields = {"threadId": session, "turnId": turn_id}
-    # Real apps may publish turn/started and the user item before the RPC response.
+    # Real apps may publish resumed counters, turn/started and the user item before the RPC response.
+    if step.get("prior_usage") is not None:
+        totals = step["prior_usage"]
+        notice("thread/tokenUsage/updated", threadId=session, turnId=prior_turn,
+               tokenUsage={"total": totals, "last": totals, "modelContextWindow": 10000})
     notice("turn/started", **turn_fields)
     notice("item/completed", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
            "content": [contents], "clientId": step.get("live_request_key", request_key)})

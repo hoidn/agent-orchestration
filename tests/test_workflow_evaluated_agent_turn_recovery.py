@@ -485,7 +485,7 @@ _CORRELATED_PLAN = {"codex": [
     {"result": "checked", "usage": _tokens(50, 4, 20)},
     {"text": "", "usage": _tokens(80, 7, 40)},
     {"result": "checked again", "usage": _tokens(120, 10, 60)},
-    {"text": _CORRELATED_REPLY, "usage": _tokens(150, 12, 70)},
+    {"text": _CORRELATED_REPLY, "usage": _tokens(150, 12, 70), "prior_usage": _tokens(120, 10, 60)},
 ]}
 _PRIVATE_TEXT_TURNS = """from tests.test_workflow_evaluated_agent_turn_recovery import _private_text_turns
 _private_text_turns()

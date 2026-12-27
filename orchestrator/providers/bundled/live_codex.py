@@ -122,8 +122,9 @@ def _notification(event):
 
 
 class _Turn:
-    def __init__(self, thread_id, turn_id, request_key):
+    def __init__(self, thread_id, turn_id, request_key, *, resumed):
         self.thread_id, self.turn_id, self.request_key = thread_id, turn_id, request_key
+        self.resumed = resumed
         self.started = self.user_seen = self.complete = False
         self.final = self.usage = None
         self.item_ids = set()
@@ -135,8 +136,7 @@ class _Turn:
             self._require_context(row, turn=False)
             self._boundary(method, _object(row.get("turn")))
         elif method == "thread/tokenUsage/updated":
-            self._require_context(row)
-            self.usage = _object(_object(row["tokenUsage"])["total"])
+            self._record_usage(row)
         elif method.startswith("item/"):
             self._require_context(row)
             if method in {"item/started", "item/completed"}:
@@ -147,6 +147,15 @@ class _Turn:
     def _require_context(self, row, *, turn=True):
         if row.get("threadId") != self.thread_id or (turn and row.get("turnId") != self.turn_id):
             raise AppServerError("Codex app-server event names another turn or thread")
+
+    def _record_usage(self, row):
+        self._require_context(row, turn=False)
+        observed_turn = _identity(row.get("turnId"))
+        # Resuming a thread can deliver its previous turn's counters before the new start.
+        if self.resumed and not self.started and observed_turn != self.turn_id:
+            return
+        self._require_context(row)
+        self.usage = _object(_object(row["tokenUsage"])["total"])
 
     def _boundary(self, method, turn):
         if turn.get("id") != self.turn_id or self.complete:
@@ -236,7 +245,8 @@ def _turn(rpc, args, thread_id):
     rpc.send("turn/start", {"threadId": thread_id, "clientUserMessageId": args.key, "model": args.model,
                             "effort": args.effort, "input": [{"type": "text", "text": prompt}]}, request_id=3)
     result, notices = rpc.response(3)
-    turn = _Turn(thread_id, _identity(_object(result.get("turn")).get("id")), args.key)
+    turn = _Turn(thread_id, _identity(_object(result.get("turn")).get("id")), args.key,
+                 resumed=args.thread is not None)
     for method, row in notices:
         turn.observe(method, row)
     if turn.complete:
