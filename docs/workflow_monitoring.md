@@ -344,6 +344,15 @@ comments. The navigator needs an active writer with operator input enabled.
    that single replacement. The workflow keeps running. If the edit
    leaves the checked program unchanged, `export` displays a source diff.
    No provider runs to prepare a preview.
+4. For a change to the checked program, enter `propose` to ask the writer
+   to hold the next step. The current call or group finishes first,
+   including its retries and reviews. A wait can take time. Use `list`
+   to answer an outstanding question. New conversations with the lead
+   pause while the proposal is pending.
+5. Check the final preview when it appears. Review the changed expression,
+   retained calls, affected uses, future work, permissions and known costs.
+   The final preview expires after 60 seconds. Use `cancel` to keep the
+   current program. Disconnecting before confirmation releases the hold.
 
 The worker may start before you finish. Once it has started, use
 [steering](#answer-a-live-question) when offered. A completed call keeps

@@ -324,9 +324,9 @@ rebuild. A generated node's display position alone cannot select bytes.
    Require an unambiguous source origin for generated expressions.
 2. Splice one parsed expression into that snapshot and recompile the
    complete program with the same inputs and compile recipe. Work can
-   continue during editing. On apply, hold new dispatch at the next safe
-   boundary. Drain any running group first and show what the editor is
-   waiting for. A join can make this slow.
+   continue during editing. On `propose`, hold new dispatch at the next
+   safe boundary. Drain any running group first and show what the editor
+   is waiting for. A join can make this slow.
 3. Run the existing [rebase planner](../../../orchestrator/workflow/evaluated/rebase.py).
    Preview reuse and invalidation. Bind acceptance to both source bytes
    and journal frontier, rechecking both under the writer. A semantic
@@ -336,8 +336,8 @@ rebuild. A generated node's display position alone cannot select bytes.
    hold on cancellation.
 4. Persist an immutable run-local revision before committing its reference
    in the rebase record. Resume by replaying the checked revision from the
-   root. Discard old evaluator frames. Exporting edits to the checkout is
-   a separate explicit action.
+   root. Discard old evaluator frames. The checkout stays unchanged.
+   For a source-only change, `export` displays a diff to save separately.
 
 For example, editing the next prompt during drafting can preserve the
 draft. Changing a literal in a helper already used in iteration one may

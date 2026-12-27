@@ -1,16 +1,17 @@
 # Editing an expression during a run
 
-**Proposed design · L4.** The [parent design](../superpowers/specs/2026-12-26-live-workflows-design.md#editing-a-running-program)
+**Editing architecture · L4.** The [parent design](../superpowers/specs/2026-12-26-live-workflows-design.md#editing-a-running-program)
 keeps completed results fixed. The [editing plan](../plans/2026-12-26-live-editing-plan.md)
 covers delivery under the [roadmap](../plans/2026-12-26-live-workflows-roadmap.md).
-Today an operator can [edit a program and resume](../runtime_execution_lifecycle.md#edit-the-workflow-and-continue).
-The proposal lets the operator do this from a running workflow without
-modifying its checkout or invalidating a single committed result.
+The [operator guide](../workflow_monitoring.md#edit-a-future-expression)
+describes pinning source and checking an edit in a running workflow.
+An ordinary run uses [edit and resume](../runtime_execution_lifecycle.md#edit-the-workflow-and-continue).
+Both paths preserve the history of completed work.
 
 ## What the operator sees
 
 While `draft` runs, select the literal in the next call from
-[the navigator](live_workflow_sessions.md). Choose **Edit expression**.
+[the navigator](live_workflow_sessions.md) and enter `edit`.
 The editor contains the source token including its quotes and escapes.
 Selecting the enclosing call instead opens the whole expression.
 
@@ -20,11 +21,11 @@ Selecting the enclosing call instead opens the whole expression.
 ```
 
 Changing the focus to `"Check the rollback example."` prepares a candidate
-while the author keeps working. The preview shows the diff, binding,
-other uses of the same definition, calls kept or affected, new effects,
-permission and cost implications when known, and the next dispatch.
-Only explicit **Apply to this run** can change execution. After success,
-the reviewer sees the new instruction exactly once. A steer remains the
+while the author keeps working. Enter `propose` to hold the next step.
+The final preview shows the diff, binding, other uses of the same
+definition, calls kept or affected, new effects, permissions, known costs
+and the next dispatch. Only the operator can confirm that preview within
+60 seconds. Use `cancel` to keep the current program. A steer remains the
 way to change an open turn. A timer or lead cannot edit the program.
 
 ## Source and revision identity
