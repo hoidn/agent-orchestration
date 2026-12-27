@@ -10,13 +10,12 @@ from time import monotonic, time
 
 import pytest
 
-from orchestrator.workflow.evaluated import agent_turns, effect_execution, observer, runtime
+from orchestrator.workflow.evaluated import agent_turns, effect_execution, observer, parallel, runtime
 from orchestrator.workflow.evaluated.attempts import attempt_result_path
 from orchestrator.workflow.evaluated.commands import CommandPerformerError
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import append_record, read_memo
 from orchestrator.workflow.evaluated.views import load_evaluated_view
-from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from tests.agent_session_shims import closed_path, install_agent_shims
 from tests.test_workflow_evaluated_command_lifecycle import _publish
 from tests.workflow_lisp_closed_program_helpers import build
@@ -382,8 +381,8 @@ def test_pending_legacy_watch_resumes_before_a_named_group(tmp_path, monkeypatch
     assert (status, value) == (0, {'value': 'saved', 'reviews': ['defer']})
 
 
-@pytest.mark.parametrize(('limit', 'forged'), [(1, True), (1, False), (2, True), (2, False)])
-def test_managed_map_resume_checks_proven_overlap(tmp_path, monkeypatch, limit, forged):
+@pytest.mark.parametrize('limit', [1, 2])
+def test_managed_map_recovers_pending_siblings(tmp_path, monkeypatch, limit):
     release = Event()
     calls = []
 
@@ -405,15 +404,8 @@ def test_managed_map_resume_checks_proven_overlap(tmp_path, monkeypatch, limit, 
         launches.clear()
         snapshot = read_memo(authority.memo_path, site_classes(program), run_files=authority.run_files)
         assert len(snapshot.pending_starts) == limit
-        if forged:
-            _forge_pending_map_item(authority, program, calls[0], limit)
-            before = authority.run_files.read('memo.jsonl')
-            assert runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path) == (2, None)
-            assert authority.run_files.read('memo.jsonl') == before
-            assert launches == []
-        else:
-            assert runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path) == (0, 'done')
-            assert set(launches) == {'a', 'b', 'c'}
+        assert runtime.execute_pure_resume(authority, {}, run_id='run-1', workspace=tmp_path) == (0, 'done')
+        assert set(launches) == {'a', 'b', 'c'}
 
 
 def test_managed_map_preserves_pending_work_across_earlier_item_retry(tmp_path, monkeypatch):
@@ -446,6 +438,53 @@ def test_managed_map_preserves_pending_work_across_earlier_item_retry(tmp_path, 
         assert launches == ['a', 'a', 'b', 'c']
 
 
+@pytest.mark.parametrize('missing_during_first', [False, True])
+def test_managed_map_recovers_first_attempts_after_a_preflight_fault(tmp_path, monkeypatch, missing_during_first):
+    program, launches = _managed_command_map(tmp_path, monkeypatch, 1, lambda _: None)
+    register = parallel.ParallelCoordinator._register
+    original, parked = tmp_path / 'a', tmp_path / 'parked'
+
+    def workspace_disappears_after_registration(coordinator, items):
+        tokens = register(coordinator, items)
+        if items[0].node.get('k') == 'par-map':
+            original.rename(parked)
+        return tokens
+
+    def interrupt_at(index):
+        def cut(row):
+            if row['record'] == 'started' and f'dir[{index}]' in row['identity']:
+                raise KeyboardInterrupt
+        return cut
+
+    def cut_run(run, authority, index, missing):
+        with monkeypatch.context() as patch:
+            if missing:
+                patch.setattr(parallel.ParallelCoordinator, '_register', workspace_disappears_after_registration)
+            try:
+                with pytest.raises(KeyboardInterrupt):
+                    run(replace(authority, observer=interrupt_at(index)), {}, run_id='run-1', workspace=tmp_path)
+            finally:
+                if parked.exists():
+                    parked.rename(original)
+
+    kwargs = dict(run_id='run-1', workspace=tmp_path)
+    before_index = int(missing_during_first)
+    with _publish(tmp_path, program) as authority:
+        cut_run(runtime.execute_pure_run, authority, before_index, missing_during_first)
+        sites = site_classes(program)
+        before = read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        first, = before.entries
+        assert first.data['record'] == 'started' and f'dir[{before_index}]' in first.data['identity']
+        cut_run(runtime.execute_pure_resume, authority, 1 - before_index, not missing_during_first)
+        cut = read_memo(authority.memo_path, sites, run_files=authority.run_files)
+        assert [row.data['record'] for row in cut.entries] == ['started', 'started']
+        assert ['dir[1]' in row.data['identity'] for row in cut.entries] == [missing_during_first, not missing_during_first]
+        assert [row.data['attempt'] for row in cut.entries] == [1, 1]
+        assert launches == []
+        assert runtime.execute_pure_resume(authority, {}, **kwargs) == (0, 'done')
+        assert launches == ['a', 'b', 'c']
+
+
 def _managed_command_map(tmp_path, monkeypatch, limit, before_launch):
     (tmp_path / 'probe.py').write_text('pass\n')
     for item in 'abc':
@@ -464,12 +503,3 @@ def _managed_command_map(tmp_path, monkeypatch, limit, before_launch):
 
     monkeypatch.setattr(effect_execution, 'launch_command', launch)
     return program, launches
-
-
-def _forge_pending_map_item(authority, program, existing, index):
-    static, = site_classes(program)
-    identity = static.replace('[*]', f'[{index}]')
-    parts = dict(existing['input_parts'], launch_cwd=canonical_sha256('abc'[index]))
-    row = dict(existing, identity=identity, result_path=attempt_result_path(identity, 1),
-        input_parts=parts, input_digest=canonical_sha256(parts))
-    append_record(authority.memo_path, row, run_files=authority.run_files)

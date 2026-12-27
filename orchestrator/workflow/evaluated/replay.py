@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from heapq import heappush, heapreplace
 from typing import Any
 
-from orchestrator.contracts.closed_program.check_live import LiveReach
 from orchestrator.workflow.pure_expr import PureExprEvaluationError
 
 from .authority import workspace_result_locator
@@ -41,7 +39,6 @@ class _Order:
     predecessors: tuple[JournalEntry, ...] = ()
     parallel: bool = False
     map_barrier: int | float = -1
-    managed: bool = False
 
 
 @dataclass
@@ -58,7 +55,6 @@ class _Discovery:
     def __init__(self, authority, snapshot):
         self.authority = authority
         self.snapshot = snapshot
-        self.live_reach = LiveReach(authority.program.tree)
         self.prefix = Prefix()
         self.consumed = set()
         self.frontiers = set()
@@ -151,39 +147,24 @@ class _Discovery:
         source = machine._parallel_source(node, environment, owner, activation, loops)
         outer = self.order
         commits_before = len(self.prefix.commits)
-        managed = bool(self.snapshot.pending_starts) and self._managed_map(machine, node)
-        pending_offsets = []
         tails, results, faults = [], [], []
         try:
             for index, item in enumerate(source.value):
-                self.order = _Order(outer.predecessors, True, outer.map_barrier, managed)
-                frontier = len(self.prefix.frontiers)
+                self.order = _Order(outer.predecessors, True, outer.map_barrier)
                 try:
                     result = self._item(machine, node, environment, owner, activation, loops, index, item, source)
                     results.append(result)
                 except (MissingCommit, PureExprEvaluationError) as exc:
                     faults.append(exc)
-                if managed:
-                    pending_offsets.append(self._first_pending_offset(frontier))
                 tails.extend(self.order.predecessors)
         finally:
             self.order = outer
-        _check_pending_map_capacity(pending_offsets, node['parallel'])
         self._complete_map(outer, tails, commits_before)
         if faults:
             raise faults[0]
         dependencies = source.dependencies | frozenset(d for result in results for d in result.dependencies)
         return coerce_evaluated_value([result.json_value() for result in results],
             node['result'], dependencies=dependencies, context='parallel map result')
-
-    def _managed_map(self, machine, node):
-        return self.order.managed or bool(machine.lead_route) or self.live_reach.is_managed(node['body'])
-
-    def _first_pending_offset(self, frontier):
-        revision_start = max(self.snapshot.lineage.record_offsets, default=-1)
-        return min((start.offset for reached in self.prefix.frontiers[frontier:]
-            if (start := self.snapshot.pending_starts.get(reached.identity)) is not None
-            and start.offset > revision_start), default=None)
 
     def _complete_map(self, outer, tails, commits_before):
         if len(self.prefix.commits) == commits_before:
@@ -225,7 +206,7 @@ class _Discovery:
         tails, results, faults = [], [], []
         try:
             for branch in node['branches']:
-                self.order = _Order(outer.predecessors, True, outer.map_barrier, managed=True)
+                self.order = _Order(outer.predecessors, True, outer.map_barrier)
                 try:
                     results.append(self._named_branch(machine, branch, environment, owner, activation, loops))
                 except (MissingCommit, PureExprEvaluationError) as exc:
@@ -319,20 +300,6 @@ class _Discovery:
             raise MemoError('memo_inconsistent', 'an active commit is unreachable from the evaluated program')
         if set(self.snapshot.pending_starts) - self.frontiers - self.service_turns.keys():
             raise MemoError('memo_inconsistent', 'a pending start is unreachable from the evaluated program')
-
-
-def _check_pending_map_capacity(offsets, limit):
-    """A later item could not start while every slot still belonged to unfinished earlier items."""
-    earliest = []  # Negate offsets to keep the latest of the retained earliest starts at the root.
-    for offset in offsets:
-        if offset is None:
-            continue
-        if len(earliest) < limit:
-            heappush(earliest, -offset)
-        elif offset > -earliest[0]:
-            raise MemoError('memo_inconsistent', 'managed map starts exceed its checked parallel item limit')
-        else:
-            heapreplace(earliest, -offset)
 
 
 def committed_value(authority, node, commit, identity, *, started=None, operands=None):
