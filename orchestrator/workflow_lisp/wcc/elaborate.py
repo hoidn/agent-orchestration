@@ -3667,7 +3667,8 @@ def _elaborate_control_binding_to_body(
         ),
         join_name=join_name,
         params=(WccJoinParam(name=binding_name, type_ref=binding_type),),
-        body=_replace_halts_with_jump(
+        # Guard input joins halt locally. Rewriting their halts would jump past the check.
+        body=binding_body if isinstance(binding_expr, WhenReadyExpr) else _replace_halts_with_jump(
             binding_body,
             join_name=join_name,
             result_type=binding_type,

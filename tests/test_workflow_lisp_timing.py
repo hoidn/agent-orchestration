@@ -277,6 +277,21 @@ def test_composition(tmp_path, body, result):
     assert ClosedProgram.from_artifact(program.artifact()).digest == program.digest
 
 
+@pytest.mark.parametrize("first", [True, False])
+def test_guard_operand_keeps_the_local_halt_of_a_computed_path(tmp_path, first):
+    declarations = """(defproc path ((g Guide)) -> Guide g)
+      (defproc h () -> Bool (tester (ready :q "other")))
+      (defproc f ((a Bool) (b Bool)) -> Bool a)"""
+    guard = GUARD.replace("(guide)", "((path guide))")
+    args = (guard, "(h)") if first else ("(h)", guard)
+    program = compile_timing(tmp_path, f"(f {' '.join(args)})", declarations=declarations)
+    loaded = ClosedProgram.from_artifact(program.artifact())
+    nodes = list(_ast_nodes(loaded.tree["body"]))
+    loop, = (node for node in nodes if "guard" in node)
+    other, = (node for node in nodes if node.get("callee") == "procedure:timing::h")
+    assert (nodes.index(loop) < nodes.index(other)) == first
+
+
 def test_guard_through_helper_after_effectful_instruction(tmp_path):
     declarations = """(defproc wait ((worker Agent) (g Guide)) -> Bool
         (let* ((instruction (author "instruction")))
