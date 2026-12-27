@@ -626,3 +626,25 @@ and 9 output, no cache. Priced total USD 0.00016950. There were no
 retries or quota cutoffs. The cumulative compatibility total is 29
 dispatches, 28 metered for USD 0.01131695 plus one prior interruption
 of unknown cost.
+
+### Pi fork through the join terminal
+
+The coordinator verified Pi 1.10.0 locally without a model request.
+An idle clone of a synthetic completed exchange reported the fork
+file, its new session ID, the exact original entries, no active turn,
+a private working directory and the copied source as parent. Starting
+it with a different working directory showed that Pi sets its own new
+working directory in the header. The integrated idle check at
+`479f0ef9d` accepted that private location. The closed-path terminal
+exercise verified both decline and confirmation.
+
+For a mechanical compatibility check at that revision the coordinator
+authorizes up to two additional dispatches through the openai-codex
+subscription with Pi 1.10.0, `gpt-6-luna` at low effort, synthetic
+inputs and private temporary storage. Allow one managed program turn
+with no retries and a USD 0.01 workflow cap, then one confirmed
+tool-free fork turn outside the workflow budget. Bound each to 120 s.
+Verify dry run, decline and replay make zero dispatches, confirm
+idle clone history before input, check one reply and metering, and
+compare source and run bytes. Stop on a limit, ambiguity or wrong
+source, count interruptions and never retry automatically.
