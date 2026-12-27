@@ -9,6 +9,7 @@ from typing import Any
 
 from orchestrator.workflow.pure_expr import coerce_pure_value
 from orchestrator.workflow.evaluated.provider_io import ProviderIOActivation, ProviderIOContext, WorkflowIOReader
+from orchestrator.contracts.closed_program.check_live import LiveReach, _AgentOwnership, is_named_group
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import _ast_nodes, _effect_value_children
 
@@ -33,13 +34,20 @@ _LoopActivation = tuple[str, int]
 
 def site_nodes(program: ClosedProgram) -> dict[str, Mapping[str, Any]]:
     """Map checked effect nodes through their statically checked call frames."""
+    return _checked_sites(program)[0]
+
+
+def _checked_sites(program: ClosedProgram):
     tree = program.tree
     definitions = tree["definitions"]
     sites: dict[str, Mapping[str, Any]] = {}
+    branches: set[str] = set()
 
     def visit(body: Mapping[str, Any], activation: tuple[str, ...]) -> None:
         nodes = tuple(_ast_nodes(body))
         for node in nodes:
+            if is_named_group(node):
+                branches.update(" / ".join((*activation, branch["site"])) for branch in node["branches"])
             for site in _projected_nodes(node):
                 identity = " / ".join((*activation, site["site"]))
                 previous = sites.setdefault(identity, site)
@@ -58,7 +66,7 @@ def site_nodes(program: ClosedProgram) -> dict[str, Mapping[str, Any]]:
 
     entry = tree["entry"]
     visit(tree["body"], (entry,))
-    return sites
+    return sites, branches
 
 
 def _projected_nodes(node: Mapping[str, Any]):
@@ -71,13 +79,43 @@ def _projected_nodes(node: Mapping[str, Any]):
                    "scope": node["site"], "service": kind, "agent": node["agent"], "origins": node["origins"]}
 
 
+class _ScopeAllocations(_AgentOwnership):
+    def __init__(self, program: ClosedProgram) -> None:
+        super().__init__(LiveReach(program.tree), None)
+        self.activation = (program.tree["entry"],)
+        self.sites: dict[str, frozenset[str]] = {}
+        self.body(program.tree["body"], {}, set())
+
+    def _callee(self, node, definition, args, uses):
+        previous = self.activation
+        if "frame" in node:
+            self.activation = (*previous, node["frame"])
+        try:
+            return super()._callee(node, definition, args, uses)
+        finally:
+            self.activation = previous
+
+    def _allocate(self, node):
+        return " / ".join((*self.activation, node["site"]))
+
+    def _lead(self, node, bindings, uses):
+        identity = " / ".join((*self.activation, node["site"]))
+        self.sites[identity] = frozenset(token for path, token in bindings if not path)
+
+
 def site_classes(program: ClosedProgram) -> dict[str, str]:
     """Project classes from the same checked effect and scope identity traversal."""
-    nodes = site_nodes(program)
+    nodes, branches = _checked_sites(program)
+    scopes = {identity: tuple(node["origins"]) for identity, node in nodes.items() if node["k"] == "lead-scope"}
+    managed = frozenset(identity for identity, node in nodes.items()
+                        if node["class"] in {"provider", "agent_turn"}
+                        and any(identity.startswith(f"{branch} / ") for branch in branches))
     authority = SiteAuthority(
         program.digest,
         frozenset(identity for identity, node in nodes.items() if node.get("expose")),
-        {identity: tuple(node["origins"]) for identity, node in nodes.items() if node["k"] == "lead-scope"},
+        scopes,
+        managed,
+        _ScopeAllocations(program).sites if scopes else {},
     )
     return LiveSiteClasses({identity: node["class"] for identity, node in nodes.items()}, authority)
 

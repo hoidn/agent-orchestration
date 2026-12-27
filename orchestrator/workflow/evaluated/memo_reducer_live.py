@@ -65,12 +65,31 @@ def _allocation(reducer: _Reducer, identity: Any) -> JournalEntry:
     return allocation
 
 
-def _allocation_activation(activation: str, agent: str) -> None:
+def _matches_allocation_activation(activation: str, agent: str) -> bool:
     for target_part, agent_part in zip(activation.split(" / "), agent.split(" / ")):
         if target_part != agent_part:
-            if _checked(target_part) == _checked(agent_part):
-                raise _inconsistent("agent allocation activation belongs to a different dynamic item")
-            return
+            return _checked(target_part) != _checked(agent_part)
+    return True
+
+
+def _allocation_activation(activation: str, agent: str) -> None:
+    if not _matches_allocation_activation(activation, agent):
+        raise _inconsistent("agent allocation activation belongs to a different dynamic item")
+
+
+def _check_scope_agent(reducer: _Reducer, scope: str, site: str, allocation: JournalEntry) -> None:
+    authority = getattr(reducer.site_classes, "authority", None)
+    if authority is None:
+        return
+    descriptor = _object(allocation.data["value"], "agent allocation")
+    if descriptor.get("provider") not in authority.scope_origins[site]:
+        raise _inconsistent("scope allocation does not match the checked provider origins")
+    possible = authority.scope_allocations.get(site, frozenset())
+    active = [identity for identity, commit in reducer.active.items()
+              if commit.data["effect_class"] == "agent" and _checked(identity) in possible
+              and _matches_allocation_activation(scope, identity)]
+    if active != [allocation.data["identity"]]:
+        raise _inconsistent("scope does not bind exactly one checked lexical allocation")
 
 
 def _scope_paths(reducer: _Reducer, activation: str) -> tuple[str, ...]:
@@ -103,18 +122,12 @@ def _enter_scope(reducer: _Reducer, entry: JournalEntry) -> None:
         _open_scope(reducer.live, parent)
     allocation = _allocation(reducer, row["agent"])
     _allocation_activation(scope, row["agent"])
-    authority = getattr(reducer.site_classes, "authority", None)
-    if authority is not None and _object(allocation.data["value"], "agent allocation").get("provider") not in authority.scope_origins[site]:
-        raise _inconsistent("scope allocation does not match the checked provider origins")
+    _check_scope_agent(reducer, scope, site, allocation)
     reducer.live.scopes[scope] = entry
 
 
 def _turn_finished(reducer: _Reducer, key: Attempt) -> bool:
-    start = reducer.latest.get(key[0])
-    if key not in reducer.live.closes or start is None or key in reducer.unsettled:
-        return False
-    pending = reducer.pending.get(key[0])
-    return start.data["attempt"] >= key[1] and (pending is None or pending.data["attempt"] != key[1])
+    return key in reducer.live.outcomes and key not in reducer.unsettled
 
 
 def _scope_owns(reservation: dict, scope: str) -> bool:
@@ -216,7 +229,7 @@ def _reserve_service(reducer: _Reducer, row: dict, service: re.Match[str]) -> tu
     if kind == "responder":
         route = _check_responder(reducer, row, scope)
     else:
-        _check_operator(reducer, row, scope)
+        _check_operator(reducer, row)
         route = _distinct_scopes(live, _scope_paths(reducer, scope), row["agent"])
     live.ordinals[order] = int(ordinal) + 1
     return route
@@ -232,25 +245,26 @@ def _check_responder(reducer: _Reducer, row: dict, scope: str) -> tuple[str, ...
     if request.responder != scope:
         raise _inconsistent("responder service disagrees with the current route")
     service = (*request_key, request.generation)
-    if service in live.services or any(_ahead(other, request, scope) for other in live.requests.values()):
+    if service in live.services or any(other.opened.offset < request.opened.offset
+            and _waiting_on(live, other, row["agent"]) for other in live.requests.values()):
         raise _inconsistent("responder service repeats or bypasses the journal request order")
     live.services[service] = (row["activation"], row["attempt"])
     return tuple(request.opened.data["route"][request.generation + 1:])
 
 
-def _ahead(other: RequestState, request: RequestState, scope: str) -> bool:
-    return (other.opened.offset < request.opened.offset and other.responder == scope
-            and other.winner is None and not other.cancelled)
+def _waiting_on(live: LiveMemo, request: RequestState, agent: str) -> bool:
+    scope = request.responder
+    return (scope is not None and live.scopes[scope].data["agent"] == agent
+            and request.winner is None and not request.cancelled)
 
 
-def _check_operator(reducer: _Reducer, row: dict, scope: str) -> None:
+def _check_operator(reducer: _Reducer, row: dict) -> None:
     live = reducer.live
     if not any(commit.data["effect_class"] == "agent_turn" and commit.data["proof"]["agent"] == row["agent"]
                and (identity, commit.data["attempt"]) in reducer.settlements and not _SERVICE.fullmatch(identity)
                for identity, commit in reducer.active.items()):
         raise _inconsistent("operator service requires the lead's committed program turn")
-    if any(request.responder == scope and request.winner is None and not request.cancelled
-           for request in live.requests.values()):
+    if any(_waiting_on(live, request, row["agent"]) for request in live.requests.values()):
         raise _inconsistent("operator service bypasses an open question")
 
 
@@ -481,14 +495,24 @@ def check_start(reducer: _Reducer, row: dict, kind: str) -> None:
     if kind not in {"agent_turn", "provider"}:
         return
     identity = row["identity"]
-    reservation = reducer.live.turns.get((identity, row["attempt"]))
+    live = reducer.live
+    pending = reducer.pending.get(identity)
+    if pending is not None and (identity, pending.data["attempt"]) in live.turns:
+        raise _inconsistent("retry would supersede a managed attempt without an outcome")
+    reservation = live.turns.get((identity, row["attempt"]))
     if reservation is None:
-        if _SERVICE.fullmatch(identity) or _scope_paths(reducer, identity):
+        if _needs_reservation(reducer, identity):
             raise _inconsistent("managed start lacks its checked turn reservation")
         if kind == "agent_turn" and _overlaps_managed_agent(reducer, row["input_parts"].get("agent")):
             raise _inconsistent("ordinary turn overlaps a managed agent attempt")
     elif kind == "agent_turn":
         _check_agent_input(reducer, row, reservation.data)
+
+
+def _needs_reservation(reducer: _Reducer, identity: str) -> bool:
+    authority = getattr(reducer.site_classes, "authority", None)
+    return bool(_SERVICE.fullmatch(identity) or _scope_paths(reducer, identity)
+                or (authority is not None and _checked(identity) in authority.managed))
 
 
 def _overlaps_managed_agent(reducer: _Reducer, agent_digest: str | None) -> bool:
@@ -532,11 +556,10 @@ def check_terminal(reducer: _Reducer) -> None:
         raise _inconsistent("completed terminal leaves a live interaction obligation")
 
 
-def check_cut(live: LiveMemo, active: dict[str, JournalEntry], cut: int | None, pending, unsettled) -> None:
-    if live.scopes.keys() != live.scope_closes.keys() or live.turns.keys() != live.closes.keys():
+def check_cut(live: LiveMemo, active: dict[str, JournalEntry], cut: int | None, unsettled) -> None:
+    if live.scopes.keys() != live.scope_closes.keys() or live.turns.keys() != live.outcomes.keys():
         raise _inconsistent("cut crosses an active live interaction")
-    if any(key in unsettled or (key[0] in pending and pending[key[0]].data["attempt"] == key[1])
-           for key in live.turns):
+    if any(key in unsettled for key in live.turns):
         raise _inconsistent("cut crosses an unsettled live interaction")
     if type(cut) is int and (
         any(entry.offset >= cut for entry in (*live.scope_closes.values(), *live.closes.values()))

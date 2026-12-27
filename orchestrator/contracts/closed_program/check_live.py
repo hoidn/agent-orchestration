@@ -229,12 +229,21 @@ class _AgentOwnership:
             return set()
         args = {param[0]: self.value(arg, env, uses)
             for param, arg in zip(definition["params"], node["args"], strict=True)}
+        return self._callee(node, definition, args, uses)
+
+    def _callee(self, node, definition, args, uses):
         return self.body(definition["body"], args, uses)
+
+    def _allocate(self, node):
+        self.allocation += 1
+        return self.allocation
+
+    def _lead(self, node, bindings, uses):
+        uses.update(token for _, token in bindings)
 
     def _perform(self, node, env, uses):
         if node["class"] == "agent":
-            self.allocation += 1
-            return {((), self.allocation)}
+            return {((), self._allocate(node))}
         if node["class"] == "agent_turn":
             uses.update(token for _, token in self.value(node["agent"], env, uses))
         return set()
@@ -318,7 +327,7 @@ class _AgentOwnership:
         if kind == "par-group":
             return self._group(node, env, uses)
         if kind == "lead-scope":
-            uses.update(token for _, token in self.value(node["agent"], env, uses))
+            self._lead(node, self.value(node["agent"], env, uses), uses)
             return self.body(node["body"], env, uses)
         return self._collection(node, env, uses)
 

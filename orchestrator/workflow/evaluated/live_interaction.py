@@ -73,6 +73,7 @@ class LiveMemo:
     actions: dict[str, ActionState] = field(default_factory=dict)
     histories: dict[Attempt, str] = field(default_factory=dict)
     closes: dict[Attempt, JournalEntry] = field(default_factory=dict)
+    outcomes: dict[Attempt, JournalEntry] = field(default_factory=dict)
 
     def copy(self) -> LiveMemo:
         values = ((item.name, getattr(self, item.name)) for item in fields(self))
@@ -87,9 +88,12 @@ class SiteAuthority:
     revision: str
     exposed: frozenset[str]
     scope_origins: Mapping[str, tuple[str, ...]]
+    managed: frozenset[str] = frozenset()
+    scope_allocations: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "scope_origins", MappingProxyType(dict(self.scope_origins)))
+        object.__setattr__(self, "scope_allocations", MappingProxyType(dict(self.scope_allocations)))
 
 
 class LiveSiteClasses(dict[str, str]):

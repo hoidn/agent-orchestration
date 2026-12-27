@@ -361,7 +361,12 @@ class _Reducer:
             raise _inconsistent("effect identity already has an active commit")
         self.active[identity] = entry
         self.pending.pop(identity)
-        self._record_service_outcome((identity, attempt), entry)
+        self._record_outcome((identity, attempt), entry)
+
+    def _record_outcome(self, key: tuple[str, int], entry: JournalEntry) -> None:
+        if key in self.live.turns:
+            self.live.outcomes[key] = entry
+            self._record_service_outcome(key, entry)
 
     def _record_service_outcome(self, key: tuple[str, int], entry: JournalEntry) -> None:
         if self.live.services:
@@ -457,7 +462,7 @@ class _Reducer:
         if "closure" in row and (kind != "command" or row["closure"] not in ("unchanged", "changed")):
             raise _inconsistent("closure is `unchanged` or `changed`, on a command's failure only")
         self.pending.pop(identity)
-        self._record_service_outcome((identity, attempt), entry)
+        self._record_outcome((identity, attempt), entry)
 
     def suspended(self, entry: JournalEntry) -> None:
         row = entry.data
@@ -507,7 +512,7 @@ class _Reducer:
         if any(item.offset >= anchor and is_coordinator_class(item.data["effect_class"]) for item in self.active.values()):
             raise _inconsistent("invalidation range contains a committed coordinator")
         from .memo_reducer_live import check_cut
-        check_cut(self.live, self.active, anchor, self.pending, self.unsettled)
+        check_cut(self.live, self.active, anchor, self.unsettled)
         agents.check_invalidation_cut(self, anchor)
         from .memo_reducer_observer import check_cut
         check_cut(self, anchor)
@@ -519,7 +524,7 @@ class _Reducer:
     def rebased(self, entry: JournalEntry) -> None:
         from .memo_reducer_lineage import apply_rebased
         from .memo_reducer_live import check_cut
-        check_cut(self.live, self.active, entry.data.get("from_offset"), self.pending, self.unsettled)
+        check_cut(self.live, self.active, entry.data.get("from_offset"), self.unsettled)
         apply_rebased(self, entry)
 
     def finish(self, entry: JournalEntry) -> None:

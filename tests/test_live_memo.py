@@ -291,7 +291,9 @@ def test_scope_steer_needs_exposure_and_binds_one_turn():
 
     rows = _prefix()[:8]
     steer = _proposal(request=None, generation=None, scope=LEAD, payload="use the other file")
-    admitted = LiveSiteClasses(SITES, SiteAuthority(DIGEST, frozenset({WORK}), {SCOPE: ("codex",)}))
+    admitted = LiveSiteClasses(SITES, SiteAuthority(
+        DIGEST, frozenset({WORK}), {SCOPE: ("codex",)}, scope_allocations={SCOPE: frozenset({ALLOC})},
+    ))
     refused = LiveSiteClasses(SITES, replace(admitted.authority, exposed=frozenset()))
     with pytest.raises(MemoError, match="checked exposure"):
         reduce_memo(_raw([*rows, steer]), refused)
@@ -343,3 +345,148 @@ def test_scope_rejects_an_allocation_from_another_item():
     sites = {**SITES, local_site: "agent"}
     with pytest.raises(MemoError, match="allocation activation"):
         reduce_memo(_raw(rows), sites)
+
+
+def test_retry_cannot_replace_a_managed_attempt_without_an_outcome():
+    turn = {**TURN, "site": EARLIER, "activation": EARLIER}
+    sites = {EARLIER: "provider"}
+    rows = [_reservation(turn), _started(EARLIER), _bound(turn)]
+    snapshot = _fresh(_raw(rows), sites)
+    rows.append(_row("live_turn_closed", activation=EARLIER, attempt=1,
+                     history_digest=snapshot.live.history_digest(EARLIER, 1)))
+    with pytest.raises(MemoError, match="managed attempt.*outcome"):
+        reduce_memo(_raw([*rows, _started(EARLIER, 2)]), sites)
+    rows.append(_row("failed", EARLIER, 1, code="failed", exit_info={}))
+    retry = {**turn, "attempt": 2, "native_turn": "retry"}
+    rows += [_reservation(retry), _started(EARLIER, 2), _bound(retry)]
+    snapshot = _fresh(_raw(rows), sites)
+    rows += [_row("live_turn_closed", activation=EARLIER, attempt=2,
+                  history_digest=snapshot.live.history_digest(EARLIER, 2)),
+             _committed(EARLIER, 2, effect_class="provider"),
+             _row("terminal", outcome="completed", value="done")]
+    assert reduce_memo(_raw(rows), sites).terminal
+
+
+def test_named_branch_reservation_follows_only_managed_helper_call(tmp_path):
+    program = compile_live(tmp_path, '''
+      (let* ((outside (work "one"))
+             (inside (parallel ((draft (work "two"))) draft)))
+        (string/concat outside inside))''',
+        '(defproc work ((text String)) -> String (author (write-change :brief text)))')
+    sites = site_classes(program)
+    inside = next(site for site in sites if "branch:draft" in site)
+    outside = next(site for site in sites if "outside=" in site)
+    rows = [_started(outside), _committed(outside, effect_class="provider")]
+    with pytest.raises(MemoError, match="reservation"):
+        reduce_memo(_raw([*rows, _started(inside)]), sites)
+    turn = {**TURN, "site": inside, "activation": inside, "revision": program.digest}
+    assert reduce_memo(_raw([*rows, _reservation(turn), _started(inside)]), sites).pending_starts
+
+
+@pytest.mark.parametrize("via_helper", [False, True])
+def test_scope_binds_exact_checked_operand(tmp_path, via_helper):
+    declarations = '(defproc work ((text String) (lead Agent)) -> String (with-lead lead (author (write-change :brief text))))'
+    body = '(work "hello" a)' if via_helper else '(let* ((alias a)) (with-lead alias (author "hello")))'
+    program = compile_live(tmp_path, f'(let* ((a (agent provider)) (b (agent provider))) {body})',
+                           declarations if via_helper else "")
+    sites = site_classes(program)
+    scope, = [identity for identity, kind in sites.items() if kind == "lead_scope"]
+    a, b = [site for site, kind in sites.items() if kind == "agent"]
+    rows = []
+    for identity in (a, b):
+        descriptor = {**_alloc_commit()["value"], "identity": identity, "provider": "probe-provider"}
+        rows += [_started(identity), _committed(identity, value=descriptor, effect_class="agent")]
+    reduce_memo(_raw([*rows, _row("live_scope_entered", scope=scope, agent=a)]), sites)
+    with pytest.raises(MemoError, match="checked lexical allocation"):
+        reduce_memo(_raw([*rows, _row("live_scope_entered", scope=scope, agent=b)]), sites)
+
+
+@pytest.mark.parametrize("operator", [False, True])
+def test_scope_aliases_share_one_agent_request_queue(operator):
+    ordinary = f"{LEAD} / body / speak"
+    ordinary_site = f"{SCOPE} / body / speak"
+    prog = {**TURN, "site": ordinary_site, "activation": ordinary, "native_turn": "program"}
+    inner_site = f"{SCOPE} / body / lead-scope:nested"
+    inner = inner_site.replace("[*]", "[0]")
+    second_site = f"{inner_site} / body / work"
+    second = {**TURN, "site": second_site, "activation": second_site.replace("[*]", "[0]")}
+    sites = {**SITES, ordinary_site: "agent_turn", inner_site: "lead_scope", second_site: "provider",
+             f"{inner_site} / responder[*]": "agent_turn", f"{inner_site} / operator[*]": "agent_turn"}
+    rows = _prefix()
+    rows += [_row("live_scope_entered", scope=inner, agent=ALLOC), _reservation(prog, agent=ALLOC),
+             _agent_start(ordinary), _bound(prog)]
+    snapshot = _fresh(_raw(rows), sites)
+    rows += [_row("live_turn_closed", activation=ordinary, attempt=1,
+                  history_digest=snapshot.live.history_digest(ordinary, 1)),
+             _turn_commit(ordinary, input_parts=rows[-2]["input_parts"],
+                          proof={**PROOF, "position": {**PROOF["position"], "turn_id": "program"}}),
+             _settle(ordinary)]
+    kind = "operator" if operator else "responder"
+    service = {**TURN, "site": f"{inner_site} / {kind}[*]", "activation": f"{inner} / {kind}[0]"}
+    anchor = {"scope": inner}
+    if not operator:
+        rows += [_reservation(second), _started(second["activation"]), _bound(second),
+                 _row("live_request_opened", turn=second, request_id="second", questions=[{"id": "choice"}],
+                      evidence={}, deadline=100, route=[inner])]
+        anchor.update(turn=second, request_id="second", generation=0)
+    with pytest.raises(MemoError, match="bypasses|bypass"):
+        reduce_memo(_raw([*rows, _reservation(service, agent=ALLOC, predecessor=ordinary, anchor=anchor)]), sites)
+
+
+def test_checked_append_rejects_a_managed_commit_without_close_before_write(tmp_path):
+    from orchestrator.workflow.evaluated.memo import append_record
+    from tests.test_workflow_evaluated_command_lifecycle import _publish
+
+    program = compile_live(tmp_path, '(parallel ((draft (author "work"))) draft)')
+    site, = site_classes(program)
+    with _publish(tmp_path, program) as authority:
+        turn = {**TURN, "activation": site, "site": site,
+                "revision": program.digest, "run": authority.run_root.name}
+        prefix = _raw([_reservation(turn), _started(site), _bound(turn)])
+        authority.memo_path.write_bytes(prefix)
+        with pytest.raises(MemoError, match="interaction close"):
+            append_record(authority.memo_path, _committed(site, effect_class="provider"),
+                          run_files=authority.run_files, checked_authority=authority)
+        assert authority.memo_path.read_bytes() == prefix
+
+
+def test_raw_reducer_refuses_two_active_lexical_candidates(tmp_path):
+    from tests.test_workflow_lisp_live import PROVIDERS, source
+    from tests.workflow_lisp_closed_program_helpers import build
+
+    text = source('''
+      (let* ((a (agent provider))
+             (b (agent provider))
+             (lead (if choose a b)))
+        (with-lead lead (author "work")))''')
+    program = build(tmp_path, text.replace("(defworkflow run ()", "(defworkflow run ((choose Bool))"),
+                    providers=PROVIDERS)
+    sites = site_classes(program)
+    scope, = [identity for identity, kind in sites.items() if kind == "lead_scope"]
+    a, b = [identity for identity, kind in sites.items() if kind == "agent"]
+    rows = []
+    for identity in (a, b):
+        descriptor = {**_alloc_commit()["value"], "identity": identity, "provider": "probe-provider"}
+        rows += [_started(identity), _committed(identity, value=descriptor, effect_class="agent")]
+    for identity in (a, b):
+        with pytest.raises(MemoError, match="exactly one checked lexical allocation"):
+            reduce_memo(_raw([*rows, _row("live_scope_entered", scope=scope, agent=identity)]), sites)
+
+
+def test_checked_helper_scope_resolves_each_items_own_allocation(tmp_path):
+    declaration = '(defproc use ((lead Agent)) -> String (with-lead lead (lead (scope-change))))'
+    body = """(list/map-effect ((repo (list "a" "b"))) :max 2 :parallel 2 :workspace repo
+        (let* ((local (agent provider))) (use local)))"""
+    sites = site_classes(compile_live(tmp_path, body, declaration, result="List[String]"))
+    scope, = [identity for identity, kind in sites.items() if kind == "lead_scope"]
+    allocation, = [identity for identity, kind in sites.items() if kind == "agent"]
+    rows = []
+    for index in range(2):
+        identity = allocation.replace("[*]", f"[{index}]")
+        descriptor = {**_alloc_commit()["value"], "identity": identity, "provider": "probe-provider"}
+        rows += [_started(identity), _committed(identity, value=descriptor, effect_class="agent")]
+    for index in range(2):
+        activation = scope.replace("[*]", f"[{index}]")
+        agent = allocation.replace("[*]", f"[{index}]")
+        rows.append(_row("live_scope_entered", scope=activation, agent=agent))
+    assert len(reduce_memo(_raw(rows), sites).live.scopes) == 2

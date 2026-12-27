@@ -2332,7 +2332,7 @@ keys and adapter evidence belong to the journal.
 
 | Record | Fields beyond `record` | Admission |
 | --- | --- | --- |
-| `live_scope_entered` | `scope`, `agent` | Open one concrete checked lead activation with an active allocation from its checked provider origins. Enclosing lead scopes must already be open. |
+| `live_scope_entered` | `scope`, `agent` | Open one concrete checked lead activation with its lexical Agent allocation, following aliases and checked helper arguments. The raw reducer requires exactly one active concrete allocation reachable from that operand. Enclosing lead scopes must already be open. |
 | `live_turn_reserved` | `activation`, `attempt`, `run`, `revision`, `site`, `agent`, `predecessor`, `anchor` | Reserve the next attempt before `started`. Ordinary turns carry a null anchor. Provider turns also carry null agent and predecessor. A responder anchor is `{scope, turn, request_id, generation}` of the current request route. An operator anchor is `{scope}` after the lead's first settled program turn. Service ordinals start at zero per concrete scope and kind. |
 | `live_turn_bound` | `turn` | Bind the native turn once, after its ordinary start. Managed agent starts bind the allocation and latest predecessor in their ordinary input parts. The agent commit proof must agree with the reserved allocation and predecessor and the bound native turn. |
 | `live_request_opened` | `turn`, `request_id`, `questions`, `evidence`, `route`, `deadline` | Freeze the request once for that bound turn and ID. The route lists concrete scopes in nearest-first order, omitting the caller's allocation and repeated allocations. A responder turn inherits only the remainder of the question's route. A finite positive deadline and initial route generation zero apply. |
@@ -2351,6 +2351,14 @@ ownership without reading files or clocks. The turn close is separate from
 the ordinary `started`, `committed` and `failed` rows. Their input and
 result rules still apply. Only effect identities with active commits can
 appear in ordinary result dependencies.
+
+Provider and agent turns reached within a named branch require a reservation,
+including calls through helper frames. A managed retry requires an ordinary
+outcome for the exact previous attempt. Queued responder and operator service
+use allocation identity for ordering, including when two scopes alias one
+agent. Each request or steering grant still identifies its exact scope. The
+checked writer validates ordinary appends against outstanding live obligations
+before sync.
 
 A complete reservation, native binding or offer may be the last record of
 an interrupted prefix. A successful terminal requires every managed turn

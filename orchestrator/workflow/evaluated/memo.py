@@ -166,14 +166,13 @@ def _checked_writer_context(path, run_files, authority):
         raise _inconsistent("publication authority and journal root disagree")
 
 
-def _preflight_live_append(authority, encoded: bytes) -> None:
-    from .machine import site_classes
-
+def _preflight_live_append(authority, kind: str, encoded: bytes) -> None:
     raw = _read_bytes(authority.memo_path, authority.run_files)
     if raw and not raw.endswith(b"\n"):
         raise MemoError("memo_torn_tail", "writer must repair the tail after preflight")
-    reduce_memo(raw + encoded, site_classes(authority.program), earlier_tables(authority),
-                run=authority.run_root.name)
+    sites = _site_table(authority.run_root, authority.program.digest, lambda: authority.program)
+    if kind.startswith("live_") or b"live_" in raw or sites.authority.managed or sites.authority.scope_origins:
+        reduce_memo(raw + encoded, sites, earlier_tables(authority), run=authority.run_root.name)
 
 
 def append_record(path: Path, record: Mapping[str, Any], *, run_files: WorkspaceFiles | None = None,
@@ -192,8 +191,8 @@ def append_record(path: Path, record: Mapping[str, Any], *, run_files: Workspace
         raise _inconsistent("record kind is missing or unknown")
     if kind in {"started", "committed"}:
         _implementation_files(record.get("implementation_files"))
-    if checked_authority is not None and kind.startswith("live_"):
-        _preflight_live_append(checked_authority, encoded)
+    if checked_authority is not None:
+        _preflight_live_append(checked_authority, kind, encoded)
     fd = _open_append(path, run_files)
     start = os.fstat(fd).st_size
     try:
@@ -291,8 +290,7 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
         from .run_ref import guard_confined_invalidation
         guard_confined_invalidation(checked_authority, snapshot, chosen.offset)
     from .memo_reducer_live import check_cut
-    check_cut(snapshot.live, snapshot.active_commits, chosen.offset, snapshot.pending_starts,
-              snapshot.unsettled_coordinators)
+    check_cut(snapshot.live, snapshot.active_commits, chosen.offset, snapshot.unsettled_coordinators)
     from .memo_reducer_observer import check_snapshot_cut
     check_snapshot_cut(snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix
