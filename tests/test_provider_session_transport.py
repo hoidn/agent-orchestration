@@ -165,8 +165,13 @@ def test_codex_final_text_survives_split_unicode_chunks() -> None:
           {"type": "item.completed", "item": {"type": "agent_message", "id": "final",
                                                    "phase": "final_answer", "text": "reply"}},
           {"type": "turn.completed"}, {"type": "response.completed"}), None),
+        (({"type": "thread.started", "thread_id": "thread-final"}, {"type": "turn.started"},
+          {"type": "item.completed", "item": {"type": "agent_message", "id": "final",
+                                                   "phase": "final_answer", "text": "reply"}},
+          {"type": "turn.completed", "role": "assistant", "text": "another reply"}), None),
     ),
-    ids=("unique", "ambiguous-final-messages", "missing-turn-start", "two-terminal-markers"),
+    ids=("unique", "ambiguous-final-messages", "missing-turn-start", "two-terminal-markers",
+         "completion-with-assistant-payload"),
 )
 def test_codex_final_text_requires_one_final_candidate_in_one_started_turn(rows, expected) -> None:
     accumulator = _new_accumulator()

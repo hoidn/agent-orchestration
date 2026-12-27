@@ -56,7 +56,11 @@ class _CodexFinalReply:
         elif event_type == "turn.started":
             self._state = "started" if self._state == "before" else "invalid"
         elif event_type == "turn.completed":
-            self._state = "complete" if self._state == "candidate" else "invalid"
+            self._state = (
+                "complete"
+                if self._state == "candidate" and extract_codex_assistant_text(event) is None
+                else "invalid"
+            )
         elif self._is_final_message(event):
             self._observe_final_message(event)
         elif self._state == "candidate":
