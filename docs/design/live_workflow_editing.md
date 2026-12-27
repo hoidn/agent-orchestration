@@ -167,13 +167,17 @@ or another client's nonce cannot authorize a replacement.
 
 ## One publication point
 
-Store the immutable source bundle and checked program through the retained
-run directory with verified content-addressed publication before appending
-one synchronized `rebased` record. Extend that record with the new source
-revision and parent revision only on this path. The initial revision is
-pinned at creation. Keep old record shapes valid. Require that every live
-revision maintains the chain. Never infer a revision from the newest file
-or overwrite a previous program.
+Bind each source bundle to the digest of the program compiled from it.
+This lets a reader verify each pair in the journal without compiling
+untrusted history or opening the checkout. For an older initial bundle
+without that field, only the exact pair named by the header is valid.
+An edit can return to that pair.
+
+Publish the immutable bundle and program through the retained run
+directory. Verify existing artifacts on reuse. Sync their directory
+entries before appending one synchronized `rebased` record. On this
+path the record names the new source revision and its parent. An orphan
+left by a failed publication cannot select a program.
 
 Resolve historical turns against their original revision at the journal
 offset. A switch revokes outstanding live selections. Reconstruct the

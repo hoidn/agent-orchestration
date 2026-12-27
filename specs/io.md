@@ -1035,8 +1035,9 @@ boundaries. A token that absorbs a neighbor fails this check. The result
 is a private source bundle. The full pinned rebuild checks lexical scope
 and the original import graph before any use in execution.
 
-The writer publishes the verified source bundle and checked program
-before it appends the switch to the [run journal](state.md#authority-and-run-root).
+The writer verifies the [source and program pair](state.md#authority-and-run-root)
+and publishes both artifacts. It syncs the retained run directory,
+including on reuse, before appending the switch to the journal.
 Only a recorded switch selects the replacement. The writer never updates
 a workflow file in the checkout. The expression index is a rebuildable
 companion for a specific source revision and program digest. It cannot
