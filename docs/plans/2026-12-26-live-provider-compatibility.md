@@ -656,3 +656,16 @@ only the terminal LF. The file and response digests otherwise agreed.
 This ended the exercise at one dispatch with zero fork launches.
 Cumulative usage is 30 dispatches, 29 metered for USD 0.01137725 plus
 the earlier interruption of unknown cost.
+
+At `822507dbc` the adapter verifies the original prompt file against
+the full digest and allows just the observed difference of one final
+LF. Closed-path terminal checks passed, including a second turn.
+An offline clone of the actual synthetic first checkpoint verified
+the whole native history before input and launched no model.
+
+For this corrected path the coordinator authorizes one fresh managed
+turn and one confirmed fork turn under the same models, subscription,
+limits and stop rules above. The original was copied for diagnosis.
+A copy cannot stand in for its original inode. Use a new temporary
+workspace. Count both exercises together, up to three dispatches.
+There are no retries within this check.
