@@ -1,0 +1,192 @@
+# Live Workflow Timing Implementation Plan
+
+> **For agentic workers** — Use `superpowers:subagent-driven-development` to implement this plan one task at a time. Track steps with `- [ ]`.
+
+**Goal** — Delay a specified body until a checked judgment succeeds and direct periodic work to a named sibling.
+
+**Architecture** — Extend L1’s writer with durable deadlines. Expand `(when-ready condition body)` into a bounded loop with the body solely in the success arm. Schedule `every` against a version 2 branch activation, sharing bounded observation capture with version 1 while keeping their scheduling policies separate.
+
+**Tech Stack** — Workflow Lisp, Python, the evaluated machine, memo reducer, pytest and closed-path provider stand-ins.
+
+**Spec** — [Sequencing and periodic actions](../design/live_workflow_timing.md) and [parent proposal](../superpowers/specs/2026-12-26-live-workflows-design.md).
+
+## Global Constraints
+
+- **Draft, unselected.** L3 follows L1. Additive at 2.40 only with unchanged existing program meaning, identities and version 1 `watch` fixtures. Apply the roadmap’s migration rules on divergence.
+- Use a library-owned checked `Bool` prompt for literal conditions and explicit checked `String` prompts for focus independently of L5. Read timing status from the memo without requiring L2.
+- Pin concurrent writers to distinct [L1 workspace roots](../design/live_workflow_interaction.md#checked-representation). Allocate inside each branch or verify the prebound root matches. Keep evidence read-only. A judgment grants no permission or human approval.
+- Use Linux boot identity and `CLOCK_BOOTTIME`. Pending deadlines require proven continuity across restart. This limits portability.
+- Work from the repository root. Use `closed_path(...)` from `tests/agent_session_shims.py` for every subprocess with stand-ins. No provider spend.
+- Run `pytest --collect-only -q MODULE` for each new test module before its narrow selector. Use the [shared verification](2026-12-26-live-workflows-roadmap.md#verification) checks at merge and phase gates.
+
+## Review Focus
+
+- Nothing in the guarded body can run early. A false-valued body finishes once. A discarded result cannot extend the guard into its caller.
+- A delayed wake after restart releases one pending check and skips old periodic slots.
+- A path replaced after capture cannot change a dispatched predicate’s input.
+- Publication through a helper with no arguments still depends on the positive receipt.
+- Shadowed sibling names in simultaneous activations select separate turns.
+- Closing a source during review preserves session history and prevents a late steer.
+
+---
+
+## File map
+
+Paths below use `E` for `orchestrator/workflow/evaluated/` (writer and replay), `F` for `orchestrator/workflow_lisp/` (source and lowering), and `C` for `orchestrator/contracts/closed_program/` (independent checks). Each commit covers only that task’s named files and hunks.
+
+### Task 1. Recover deadlines without occupying a worker
+
+**Files** — Create `E/timing.py`, `E/memo_reducer_timing.py` and `tests/test_live_deadlines.py`. Modify `E/parallel.py`, `E/memo_reducer.py`, `E/memo.py`, `E/replay.py` and `specs/state.md`.
+
+**Interfaces** — Extend L1’s `ParallelCoordinator`. Provide `clock() -> tuple[str, int]` (boot ID and elapsed milliseconds), `resume_clock(boot: str, last_ms: int) -> int`, `future_slot(anchor: int, interval: int, now: int) -> int` and `memo_reducer_timing.accept(reducer: _Reducer, entry: JournalEntry) -> None`.
+
+- [ ] Write these tests with a virtual clock. Also round-trip a pending schedule through the reducer before resuming.
+
+```python
+def test_fixed_slots():
+    assert [future_slot(100, 40, t) for t in (100, 139, 140, 261)] == [1, 1, 2, 5]
+
+def test_epoch_change(monkeypatch):
+    monkeypatch.setattr(timing, "clock", lambda: ("B", 100))
+    with pytest.raises(MemoError):
+        timing.resume_clock("A", 50)
+    with pytest.raises(MemoError):
+        timing.resume_clock("B", 101)
+```
+
+- [ ] Run `pytest -q tests/test_live_deadlines.py`. Expect missing timing support.
+- [ ] Persist run, revision, site, activation, epoch, anchor, interval and predecessor. Validate transitions, cuts and terminal reachability. Reject discontinuities only for pending schedules. Compute the first strictly future slot with integer division.
+- [ ] Park by returning control and releasing worker and provider capacity. Service requests until the nearest deadline. Re-enter by checked prefix replay. Reconstruct a missing wake registration from settlement, waking an overdue wait once. Advance periodic slots past downtime.
+- [ ] Repeat the selector and expect PASS.
+- [ ] Commit with `git commit -m "feat(runtime): recover elapsed deadlines in the single writer"`.
+
+### Task 2. Compile both timing forms and check their authority
+
+**Files** — Create `F/stdlib_modules/std/timing.orc`, `F/timing.py`, `C/check_timing.py` and `tests/test_workflow_lisp_timing.py`. Modify `F/form_registry.py`, `F/expressions.py`, `F/typecheck_dispatch.py`, `F/wcc/{model,elaborate,analysis,anf}.py`, `F/closed/build.py`, `C/{check,node_walk,sites}.py`, `orchestrator/planning.py` and `specs/dsl.md`.
+
+**Interfaces** — Export the syntax `(when-ready (agent prompt :show (paths ...) :every duration :max n) body) -> T`, where `T` is the body's ordinary result type. Add `(every (ctx source) :interval duration :max n body) -> List[VisitOutcome]` to L1’s group. Provide `timing.duration_ms(text: str) -> int` and `check_timing.check_timer(node: Mapping, siblings: Mapping) -> None`.
+
+- [ ] Establish a baseline on the existing machine with the test helpers from `tests/test_workflow_evaluated_control.py`. Use fake effects and a three-iteration `loop/recur`. The true arm binds `(publish (build))` and ends with `(done result)`. Continue on false. Require `check, check, check, build, publish` when only the third check passes and just three checks on exhaustion. Make `publish` return false. This proves the branch shape only.
+- [ ] Build and round-trip the design examples with `tests/workflow_lisp_closed_program_helpers.py::build`, importing `std/timing`, using a text steer and pinning `draft` and `checks` via `:workspace draft-dir` and `:workspace test-dir`. Parameterize `mutated_artifact` over a removed guard, hoisted body operand, redirected source, escaped context and zero cap as in `tests/test_workflow_lisp_observer.py`.
+
+```python
+def test_literals():
+    assert duration_ms("17m") == 1_020_000
+    for text in ("0s", "-1h", "3d", "9999999999999999999999h"):
+        with pytest.raises(ValueError):
+            duration_ms(text)
+
+def test_forged_scope_or_proof(mutated_artifact):
+    with pytest.raises(ClosedProgramInvalid):
+        ClosedProgram.from_artifact(mutated_artifact)
+```
+
+- [ ] Run `pytest -q tests/test_workflow_lisp_timing.py`. Expect unsupported forms.
+- [ ] Follow `std/phase.orc`’s private expansion origin checks. Bind the condition's agent, prompt and paths once in order outside the loop. Keep the reviewer out of loop state. Check the body's type and effects without evaluating it. Put a literal condition into a text fill of the library's `-> Bool` prompt. Admit named prompts declaring `-> Bool` and reject mismatches. Test `assert literal_predicate.result == named_predicate.result == "Bool" and ordinary_literal.result == "String"`. Generate source-mapped snapshot, checked predicate and deadline sites in `loop/recur`. Check immediately and recur only after a nonfinal negative or missing check. Expand to a checked `if` before normalization. Place the whole body in the success arm and finish with `(done result)`. Leave the caller outside the loop. Reject an escaping agent and outer `continue` or `done` captured by expansion. Test lexical shadowing and preservation of body type and operand placement through normalization. Reject cycles in declared dependencies, nonliteral or nonpositive bounds and overflow for `ms|s|m|h`. Never infer a producer from a prompt or path.
+- [ ] Resolve a sibling lexically. Recheck forged bypasses, cross-group, self, timer and escaped references, aliased monitors, escaped contexts, effectful joins and steering a compound or different source. Allow compound observation, finite sequential monitor calls and one final action. Account for all generated sites and bounds in dry-run.
+- [ ] Repeat with `tests/test_workflow_lisp_observer.py` appended. Expect PASS.
+- [ ] Commit with `git commit -m "feat(lisp): check bounded waits and lexical periodic branches"`.
+
+### Task 3. Commit snapshots and enter the guarded body once
+
+**Files** — Create `E/wait_evidence.py`, `tests/workflow_evaluated_timing_helpers.py` and `tests/test_live_when_ready.py`. Modify `E/{timing,memo_reducer_timing,machine,runtime,parallel,agent_turns,effect_inputs,replay,views}.py`, `orchestrator/providers/types.py` and `specs/{security,observability,providers}.md`.
+
+**Interfaces** — Provide `capture(root_fd: int, paths: tuple[str, ...]) -> tuple[bytes | None, ...]`. Build test helper `exercise(root: Path, scenario: str) -> dict` using the observer CLI fixture pattern, injected writer clock, shim requests, memo rows and file counters. Each scenario runs the actual program and returns measured fields.
+
+- [ ] Use one slot, a guarded build inside a zero-argument helper, a sibling publishing evidence and a caller ignoring the guarded result. Compare `(f (when-ready c (g)) (h))` with the arguments reversed, counting `h` before release. Crash after capture, replace the guide, resume overdue, interrupt after release and replay to completion.
+
+```python
+def test_release(tmp_path):
+    t = exercise(tmp_path, "release")
+    assert t["decisions"] == [False, False, True]
+    assert t["predicate_bytes"] == t["captures"]
+    assert t["sibling_progress"] and t["publish_counts"] == [0, 0, 1]
+    assert t["build_counts"] == [0, 0, 1] and t["argument_reads"] == 1
+    assert t["positive_commit"] in t["publish_dependencies"]
+    assert t["replay_calls"] == 0
+
+def test_guard_scope(tmp_path):
+    t = exercise(tmp_path, "discarded_result")
+    assert t["body_finished_before_next"] and t["omitted_release_refused"]
+    for site in ("zero_arg_helper", "inside_group", "result_consumer"):
+        assert t["release"] in t[site]
+    for site in ("sibling", "after_discard", "unrelated_join"):
+        assert t["release"] not in t[site]
+
+def test_body_is_not_the_predicate(tmp_path):
+    t = exercise(tmp_path, "body_false")
+    assert t["result"] is False and t["attempts"] == t["body_entries"] == 1
+    assert exercise(tmp_path, "untaken")["snapshots_and_launches"] == []
+    assert exercise(tmp_path, "body_failure")["repolls"] == 0
+
+@pytest.mark.parametrize("blocked_scenario", [
+    "cancel", "exhaust", "missing", "malformed", "unsafe", "oversized",
+    "used", "tools", "aliased", "ordinal_gap", "forged_digest",
+])
+def test_held(tmp_path, blocked_scenario):
+    assert exercise(tmp_path, blocked_scenario)["publish_count"] == 0
+
+@pytest.mark.parametrize("order,count", [("guard_first", 0), ("guard_last", 1)])
+def test_operand_order(tmp_path, order, count):
+    assert exercise(tmp_path, order)["h_before_release"] == count
+```
+
+- [ ] Run `pytest -q tests/test_live_when_ready.py`. Expect missing dispatch or dependency evidence.
+- [ ] Reserve each contiguous ordinal before capture. Recover reservations in place. Use the read root fixed on entry. Exercise an authorized publication from a sibling and refusal of its private files. Check path authorization, then use `orchestrator/_common/safe_tree.py::read_regular_file` with a proposed shared 16 KiB budget matching `E/observer.py::EVIDENCE_LIMIT`. Only an underlying `ENOENT` records a missing marker. Persist ordered paths, contracts, digests and immutable bytes before invoking the activation’s exclusive, initially fresh tool-free session. Pin its profile and restrict input to frozen instructions, snapshots and prior checks.
+- [ ] Bind each outcome to its snapshot and validated turn receipt, omitting the turn for missing evidence. Anchor the next deadline at settlement. Extend the immutable machine context on guard success. Include the release in checked inputs at `_perform` even without operands, through `_call`, nested groups and nested guards. Preserve it on the result. Restore context on exit. Contrast a consuming caller with a discarding caller. Keep strict argument evaluation and ordinary `_if` identities. Verify the restricted result channel without tool access. Validate release dependencies on replay, reuse and edit preview. Test nested guards with both proofs inside and just the outer proof after the inner result is discarded. Compare reload and replay when a guard surrounds a whole group or sits in only one branch. Show authorized readers condition, last decision, deadline and remaining checks through `views.py`, projecting into L2 when present. Hide evidence bytes.
+- [ ] Refuse interactive input, delegation, ambient reads and unverifiable profiles before launch. Verify missing files exhaust the cap without a turn or final sleep. Repeat the selector with `tests/test_workflow_evaluated_{control,loops}.py`. Expect PASS, including unchanged dependencies on ordinary branches.
+- [ ] Commit with `git commit -m "feat(runtime): bind contingent dispatch to frozen wait decisions"`.
+
+### Task 4. Settle periodic visits
+
+**Files** — Create `tests/test_live_every.py`. Modify `tests/workflow_evaluated_timing_helpers.py`, `E/{timing,parallel,live_interaction,memo_reducer_timing,agent_turns,replay}.py`, `docs/lisp_workflow_drafting_guide.md` and `docs/capability_status_matrix.md`.
+
+**Interfaces** — Consume L1’s writer method `offer_steer(target: TurnKey, payload: Steer) -> Decision`. Return ordered integer ordinal and slot with `COMPLETED(text String)`, `ACKNOWLEDGED`, `EXPIRED`, `FAILED(code String)` or `CANCELLED`.
+
+- [ ] Script an idle first slot, overlap, starvation, downtime and closure during review. Use shadowed names in two concurrent activations, crashing after send before acknowledgement on one. Retry another source during review.
+
+```python
+def test_visits(tmp_path):
+    t = exercise(tmp_path, "slots")
+    assert t["starts"] == [(1, 1), (2, 5)]
+    assert t["outcomes"] == ["FAILED", "CANCELLED"]
+    assert t["late_commits"] == 1 and t["offers"] == []
+
+def test_targets(tmp_path):
+    t = exercise(tmp_path, "shadow")
+    assert len(set(t["targets"])) == 2
+    assert len(t["offers"]) == 2 and set(t["offers"]) == set(t["targets"])
+    assert t["resends"] == 0 and t["unknown_blocks_join"]
+
+def test_retry_during_review(tmp_path):
+    t = exercise(tmp_path, "superseded")
+    assert t["outcomes"] == ["EXPIRED"] and t["retry_offers"] == []
+```
+
+- [ ] Run `pytest -q tests/test_live_every.py`. Expect missing periodic scheduling.
+- [ ] Anchor at source entry across retries. Skip busy, missed and unavailable slots. Atomically freeze the bounded observation with omissions and recovery gaps, group and source activation, timer site, slot, ordinal and exact target before review. Consume budget on every start, meter each attempt, enforce timeout and cost caps, expire missing or stale targets and journal before send.
+- [ ] Prioritize closure. Revoke, cancel, reap and settle without a final tick. Retain valid late turns once. Preserve source failure and saved siblings. Reconcile interrupted visits and send-before-ack crashes from receipts. Only proven intact monitor failures are advisory. Block join on corruption, uncertain ownership or unknown delivery.
+- [ ] Repeat the selector with `tests/test_workflow_evaluated_observer{,_cli,_resume,_scope}.py`. Expect PASS. Exercise public run, report and resume with stand-ins, including zero replay dispatches. Record unavailable capabilities.
+- [ ] If L4 Task 6 is present, include the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) in this batch.
+- [ ] Commit with `git commit -m "feat(runtime): settle periodic visits against their original targets"`.
+
+### Task 5. Gate optional skill actions
+
+**Files** — Modify `F/timing.py`, `C/check_timing.py`, `E/{live_interaction,agent_turns}.py`, `orchestrator/providers/types.py`, `specs/providers.md`, `tests/workflow_evaluated_timing_helpers.py` and `tests/test_live_every.py`.
+
+**Interfaces** — Tasks 1–4 ship plain actions independently. Once the syntax from `feat/provider-slash` lands, extend `Steer` and checker turns with a static command token and optional `String` argument.
+
+- [ ] Exercise stand-ins supporting just one live action and an unsafe multiline transport.
+
+```python
+def test_skill_modes(tmp_path):
+    t = exercise(tmp_path, "skills")
+    assert t["start_only"] == [("/skill:consistency-quality-pass", "focus")]
+    assert t["steer_only"] == ["ACKNOWLEDGED"]
+    assert t["wrong_mode_sends"] == t["injection_sends"] == 0
+```
+
+- [ ] Run `pytest -q tests/test_live_every.py -k skill`. Expect missing skill support.
+- [ ] Keep token and data separate. Enforce read-only monitor and checker profiles. Check native start and steer independently at preflight and dispatch. Require the [L5 Tasks 1–2](2026-12-26-live-results-plan.md#task-2-recover-one-native-append) correlation and terminal proofs for starts and exact-turn acknowledgement for steering. Reject injection, ambiguous transports, headless-only support and simulated keystrokes.
+- [ ] Repeat the complete module and expect PASS.
+- [ ] Commit with `git commit -m "feat(providers): gate live skill starts and steers independently"`.

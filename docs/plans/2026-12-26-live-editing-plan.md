@@ -1,0 +1,162 @@
+# Live Workflow Editing Implementation Plan
+
+> **For agentic workers** — Use `superpowers:subagent-driven-development` to implement this plan one task at a time. Track steps with `- [ ]`.
+
+**Goal** — Let an operator replace one future expression in a running workflow while preserving every committed result and leaving the checkout untouched.
+
+**Architecture** — Capture the compiler's source graph on opt-in and index authored expressions against the checked program. The navigator edits a private selection and the existing run writer checks the full replacement program at a safe boundary. A single rebase record switches both program and source before replay from the root.
+
+**Tech Stack** — Python, Workflow Lisp reader and closed compiler, evaluated memo, POSIX editor subprocesses and pytest.
+
+**Spec** — [L4 editing](../design/live_workflow_editing.md) and [parent proposal](../superpowers/specs/2026-12-26-live-workflows-design.md#editing-a-running-program).
+
+## Global Constraints
+
+- **Draft, unselected.** Depends on the [L1 writer](2026-12-26-live-interaction-plan.md) and [L2 resolver and navigator](2026-12-26-live-sessions-plan.md).
+- Additive at 2.40 only while existing meaning, identities and replay stay stable. Preserve ordinary launch, checkout-based resume, offline acceptance and historical bytes.
+- Only an authenticated operator can apply. Never launch providers during preview. Draining a group can delay application indefinitely. Cancellation remains available.
+- From the repository root run `pytest --collect-only -q MODULE` on each module with new tests before narrow runs. Use `closed_path(...)` from `tests/agent_session_shims.py` with stand-ins only. Follow [shared verification](2026-12-26-live-workflows-roadmap.md#verification) including the compiler differential and independent review.
+
+## Review Focus
+
+1. Renaming an imported source after launch must leave the pinned build reproducible.
+2. Duplicate literals following multibyte text and CRLF must select distinct exact byte ranges.
+3. An editor's atomic save must work while a substituted symlink fails closed.
+4. A helper reached in iteration one must protect that result when selected in iteration four, including when its source lowers into several closed owners.
+5. A lost acknowledgement after publication must never trigger a second dispatch or rebase.
+
+---
+
+Paths use `F` for `orchestrator/workflow_lisp/`, `E` for `orchestrator/workflow/evaluated/` and `C` for `orchestrator/cli/`. Commit only the named task changes.
+
+### Task 1. Pin source at launch and rebuild independently
+
+**Files** — Create `E/live_source.py`, `tests/test_live_source.py`. Modify `F/{reader,modules,build_manifest_io,closed/artifact}.py`, `E/{authority,run_header}.py`, `C/{main,commands/evaluated}.py`, `specs/{cli,state}.md`.
+
+**Interfaces** — In `live_source.py` add `rebuild(request: FrontendBuildRequest, bundle: SourceBundle) -> ClosedProgramBuildResult` using `prepare_closed_program_bundle`.
+
+- [ ] In `test_pinned_import`, launch with `--editable` without joining. Rename an imported module and a typed-import producer, remove the entry and repeat with a shadowing symlink at each old locator. Compare an ordinary launch and exercise both forms of offline acceptance.
+
+```python
+assert rebuild(request, bundle).program.digest == header["program_digest"]
+assert "source_revision" not in ordinary_header
+assert bare_accept.returncode == token_accept.returncode == 2
+```
+
+- [ ] Run `pytest -q tests/test_live_source.py`. Expect unknown flag.
+- [ ] Register `run --editable` independently of `--join`. Return configuration trace digests from `_prepare_closed_program_bundle`. Capture `SourceBundle` from those digests, launch `SourceReadTrace.records`, `raw_bytes_by_path`, resolved edges and build recipe. Keep ordered logical locators and exact bytes with their digests. Mark stdlib and immutable imports read-only. Exclude credentials, external assets and mutable data.
+- [ ] In `publish_run_authority`, publish canonical owner-only `source.<sha256-hex>.json` through retained `WorkspaceFiles.publish_new` before recording optional `source_revision` in the header. Verify content on reuse and read. Leave dry runs unpublished.
+- [ ] Use one pinned resolver for `build_manifest_io._resolve_request`, module lookup in `_resolve_import_path` and reader byte access. Check membership and logical paths before touching checkout entries or resolving symlinks. Pass the trace into `_load_closed_imports` and its transitive loads. Refuse unpinnable producers before dispatch. In `prepare_evaluated_resume` use pinned sources for editable runs, revalidating non-source dependencies and inputs normally. Refuse offline `--accept-changes` before planning.
+- [ ] Require `pytest -q tests/test_live_source.py tests/test_workflow_evaluated_edit_resume_{baseline,accept}.py` to pass including missing or corrupt bundles.
+- [ ] Commit `feat: pin editable source graphs at launch`.
+
+### Task 2. Build and verify the edit origin index
+
+**Files** — Create `tests/test_workflow_lisp_edit_origins.py`. Modify `F/{reader,functions,source_sites}.py` and `E/live_source.py`. Inspect `F/{syntax,macros,compiler,prompts,procedure_specialization,wcc/model,wcc/elaborate,wcc/anf,closed/build,closed/effects,closed/command_templates}.py` for the propagation points below.
+
+**Interfaces** — Add `build_edit_origin_index(result: ClosedProgramBuildResult, *, root: Path, files: Sequence[Path]) -> EditOriginIndex` beside `build_manifest` in `source_sites.py`. `live_source.py` supplies the pinned inputs and binds the result to its revision. Each row identifies one authored occurrence by revision, logical file and digest, authored owner, form path and exact half-open byte range. It records zero or more checked uses. Executable uses carry actual closed owners and site labels. Pure and elided uses have no executable label.
+
+- [ ] In `test_edit_origins`, use the real builds from `tests/test_workflow_lisp_source_sites.py`. Across its prepared owners, the `shared_procedure` fixture has two `WccLiteralAtom`s and the current manifest has no literal rows. `inlined_procedure` has normalized literals positioned at a call. `improve_experiment_proposal` has one perform start shared by three specialized owners. Assert exact authored slices, distinct call and callee occurrences, pure or elided uses without fabricated sites and one edit row with every checked use of a source that lowers multiple times. Include an inline prompt template and Unicode with mixed CRLF/CR.
+Use the [compiler design](../design/live_workflow_editing.md#from-a-source-token-to-its-uses) for the distinction between a shared definition and an ambiguous selection.
+
+```python
+assert len(index.uses(shared_expression)) == len(expected_uses) > 1
+assert {use.owner for use in index.uses(shared_expression)} == expected_owners
+assert index.slice(inlined_literal) == authored_definition_bytes
+assert not index.editable(ambiguous_origin)
+assert original.program.digest == indexed.program.digest
+```
+
+- [ ] In `test_edit_origin_exclusions`, require refusal for ambiguous macro material, generated Python, read-only sources, external templates, binders and declarations. Exercise an unambiguous authored macro argument and call. Include equal literal values and overlapping normalized positions so either heuristic alone gives the wrong origin. Run `pytest -q tests/test_workflow_lisp_edit_origins.py`. Expect missing index.
+- [ ] Read the pinned syntax for authored form paths and exact bytes. Convert normalized reader offsets through the UTF-8 and newline decoding pass. Anchor provenance before expansion, track authored macro arguments and calls through expansion and typing, use `authored_direct_calls` for workflow and procedure calls, and follow specialization to actual prepared owners through `prepared_by_key`.
+- [ ] Preserve pure helper origins separately. In `functions.py`, retain each original occurrence before `_clone_function_expr` replaces its span and form path with the caller's. Keep the expansion frame. With two calls to `bump` check that a selection of the cloned literal resolves to the single definition in both cases and neither caller is replaced.
+- [ ] Trace WCC elaboration and ANF with `source_sites.py`'s `owner_wcc_bodies` and `WccNodeMetadata.source_span`, `form_path` and `expansion_stack`. Trace inline prompt templates through their own carriers outside `WccLiteralAtom`. At closed projection tie proven uses to the assigned site labels in each owner. Where a fixture demonstrates lost origin, add only the nonsemantic provenance needed at that pass. Require affirmative provenance for a literal origin. Group copies under their one authored occurrence and omit generated or ambiguous material from targets.
+- [ ] Capture the index at editable launch and refresh it for each accepted revision. Persist it as a private, rebuildable companion keyed by source revision and checked program digest for inspection without compiling. Keep browsing read-only when the companion is missing. The writer may regenerate it from the authoritative pair. Check it against both and verify selected rows against a rebuild before accepting an edit. Refuse stale or forged index data. Keep provenance out of semantic identity and the checked program's execution payload.
+- [ ] Require `pytest -q tests/test_workflow_lisp_edit_origins.py tests/test_workflow_lisp_source_sites{,_probe}.py tests/test_workflow_lisp_functions.py tests/test_live_source.py` and the shared compiler differential. Compare pre-index and indexed builds for identical program digests, binding and effect identities and closed site labels. Require an independent compiler review.
+- [ ] Commit `feat: index authored origins across checked lowerings`.
+
+### Task 3. Replace exactly one authored expression
+
+**Files** — Modify `F/reader.py`, `E/{live_source,live_sessions}.py`, `tests/test_live_source.py`, `specs/io.md`.
+
+**Interfaces** — Add `splice(bundle: SourceBundle, node: Node, replacement: bytes) -> SourceBundle` in `live_source.py`. Use L2's `resolve(run: Path, selection: str, action: str) -> Node`.
+
+- [ ] In `test_imported_literal` select the second identical string after Unicode and mixed CRLF/CR in an imported helper. Repeat with a compound expression and an inline template.
+
+```python
+assert raw[first.start:first.end] == raw[node.start:node.end]
+assert first.end <= node.start
+assert changed == raw[:node.start] + replacement_expression + raw[node.end:]
+```
+
+- [ ] Run `pytest -q tests/test_live_source.py -k imported_literal`. Expect no splice.
+- [ ] Resolve selections through the Task 2 index so `project(run: Path) -> Projection` shows all checked uses of the selected occurrence.
+- [ ] Recheck source revision, file digest, path and selected bytes. Require one `read_sexpr_text` item, splice its span only and reparse to verify siblings. Test token absorption, stale selections, a new out-of-scope name and ambiguous origins.
+- [ ] Require `pytest -q tests/test_live_source.py tests/test_workflow_lisp_{reader,source_sites}.py` to pass.
+- [ ] Commit `feat: resolve authored expressions to exact source bytes`.
+
+### Task 4. Prepare a private candidate
+
+**Files** — Create `C/commands/live_edit.py`, `tests/test_live_editor.py`. Modify `C/commands/join.py`, `E/live_source.py`, `specs/security.md`.
+
+**Interfaces** — Add `edit_expression(original: bytes) -> bytes` in `live_edit.py`. Pass its output to Task 3's splice, then rebuild through Task 1 and regenerate the Task 2 index.
+
+- [ ] In `test_editor_save`, use executable stand-ins with quoted arguments, atomic replacement and a symlink swap.
+
+```python
+assert edit_expression(original) == saved
+assert not temporary.exists()
+with pytest.raises(ValueError):
+    edit_expression(unsafe_case)
+```
+
+- [ ] Run `pytest -q tests/test_live_editor.py`. Expect missing editor.
+- [ ] Offer **Edit expression** only for authorized selections with a snapshot. Otherwise show inspection and offline guidance. Open just the selected bytes in a private directory outside provider worktrees and run directories. Choose `$VISUAL`, then `$EDITOR`, then `vi`. Use `shlex.split` and argv. Reopen without following links, require a regular UTF-8 file whose encoded command fits the writer's 64 KiB frame limit and reject failed exits. Clean up and restore the terminal on every exit.
+- [ ] Rebuild the entire graph locally without holding dispatch. Preserve entry, target, representation, inputs, interpreter pins, frozen bindings, external manifests and execution policy. Reject added imports, configuration drift and expanded permissions. Keep errors local. For unchanged program digests offer separate diff export only.
+- [ ] Require `pytest -q tests/test_live_editor.py tests/test_live_source.py` to pass including invalid bytes, oversize, editor failure, shell metacharacters and zero preview launches.
+- [ ] Commit `feat: preview private expression edits in the navigator`.
+
+### Task 5. Hold dispatch and prove full reuse
+
+**Files** — Create `E/live_edit.py`, `tests/test_live_edit.py`. Modify `E/{live_control,parallel,runtime}.py`, `C/commands/live_edit.py`, `specs/observability.md`.
+
+**Interfaces** — Extend L1's `submit(run_root: Path, command: Control) -> Decision` with hold, cancel and confirm. Add `require_reuse(plan: Plan) -> None` in `E/live_edit.py`.
+
+- [ ] In `test_shared_helper` select iteration four, change a helper used in iteration one and exercise another closed owner of the same source. Verify refusal keeps the prior source and program active and preserves the committed result. Compare a future-only literal. Exercise the protected C8, C10 and agent guards. In `test_hold` race sibling progress, two clients and expiry under virtual time.
+
+```python
+with pytest.raises(PlanRefusal):
+    require_reuse(helper_plan)
+assert require_reuse(future_plan) is None
+assert sibling_finished and next_launches == 0
+assert expired_at - preview_at == 60
+```
+
+- [ ] Run `pytest -q tests/test_live_edit.py`. Expect missing hold.
+- [ ] Send the selection and replacement through L1. Reject restricted worker attempts to hold or confirm with `assert not forged_apply and checkout == original`. Let one proposal request a volatile hold. Report blockers while draining admitted attempts, retries, questions and monitor cleanup. Stop before the next enclosing effect. Require a nonterminal root without pending starts, unsettled coordinators, deferred deliveries, active timers or host requests. Freeze idle lead input and prove identical replayed binding, route and predecessor.
+- [ ] Re-resolve and rebuild under the writer. Call `compute_plan` with candidate provider I/O. Require strict prefix replay, `record == "rebased"`, `cut is None` and empty cancelled, retired and unproven sets. Preserve C8, C10 and agent guards. Show first conflict, affected uses and explicit fresh rerun on refusal.
+- [ ] Show final diff, binding, uses, kept calls, new effects, permissions, known costs and next dispatch. Bind confirmation to client nonce, writer generation, run, both source revisions, selection range, current program, full journal prefix digest and length, recipe, policy and C10 token. Recompute before accepting. Service controls continuously. Release on cancellation, error, disconnect, writer loss, terminal race or 60 seconds from preview.
+- [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_edit_resume_plan.py` to pass including stale frontier, changed lead and forged confirmation.
+- [ ] Commit `feat: reserve a safe boundary for future-only changes`.
+
+### Task 6. Publish once and recover through replay
+
+**Files** — Modify `E/{live_edit,rebase,authority,memo_reducer_lineage,runtime,views}.py`, `C/commands/{evaluated,live_edit}.py`, `tests/test_{live_edit,workflow_evaluated_edit_resume_kills}.py`, `specs/state.md`, `docs/{runtime_execution_lifecycle,capability_status_matrix}.md`.
+
+**Interfaces** — Extend `accept_plan` with keyword `source_bundle: SourceBundle | None = None` and retain its `RunAuthority` result.
+
+- [ ] In `test_apply_once` adapt `tests/stand_in_kit.py` for two Claude items and a serial call with an inline literal in an imported helper. Run `--editable`, join during `converse_block`, edit while a sibling finishes, request the hold, release, explicitly apply, disconnect before acknowledgement and reopen without the editor. Compare `kit.sent_as_digested("serial")` by digest with the checked candidate.
+
+```python
+assert kit.launches("item0") == kit.launches("item1") == kit.launches("serial") == 1
+assert len(records(run, "rebased")) == 1
+assert serial_digest == expected_digest and checkout == original
+```
+
+- [ ] Run `pytest -q tests/test_live_edit.py -k apply_once`. Expect missing publication.
+- [ ] Recheck Task 5 against the recomputed plan inside `accept_plan`. Publish verified immutable bundle and program before one synchronized `rebased` row with `parent_source_revision` and `source_revision`. Check uninterrupted ancestry from header through every switch, preserving legacy shapes. Reload authority and view, discard frames and resume through checked root replay. Stop dispatch on uncertain sync or view failure and report `change_in_force`.
+- [ ] Apply two successive edits with the same idle lead. Rebuild historical turns via `program_at` and rotate live selections. Check `assert old_turns_readable and not stale_input_accepted and lead_predecessor == before_switch`.
+- [ ] Extend kill gates through source publication and W1–W5. Require the previous program and source revision before a complete record, referenced artifacts afterwards, ignored orphan artifacts and index companions, refused broken ancestry and unchanged launch counts after recovery. Rebuild a deleted index companion from the recovered pair. Document opt-in, limits and demonstrated scope.
+- [ ] Require `pytest -q tests/test_live_edit.py tests/test_workflow_evaluated_{edit_resume_kills,lineage_readers}.py` to pass.
+- [ ] If L3 Task 4 is present, include the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) in this batch.
+- [ ] Commit `feat: publish editable revisions through checked rebase recovery`.

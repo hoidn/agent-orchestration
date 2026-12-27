@@ -1,0 +1,185 @@
+# Scoped Questions and Directed Steering Implementation Plan
+
+> **For agentic workers** — Use `superpowers:subagent-driven-development` to implement this plan one task at a time. Track steps with `- [ ]`.
+
+**Goal** — Let two workers ask a shared lead questions while an operator can answer either request and the lead can steer only an exposed attempt.
+
+**Architecture** — Extend the evaluated machine with scoped routes and named branches. The existing coordinator owns admission and journal writes. Adapters perform I/O outside the writer, which keeps processing events while a native call waits.
+
+**Tech Stack** — Workflow Lisp, Python, Unix sockets, evaluated memo, pytest and subprocess stand-ins.
+
+**Spec** — [L1 interaction design](../design/live_workflow_interaction.md) and [parent proposal](../superpowers/specs/2026-12-26-live-workflows-design.md#questions-and-the-lead).
+
+## Global Constraints
+
+- **Draft, unselected.** Examples are prospective. Today use [serial host input](../lisp_workflow_drafting_guide.md#durable-host-input) or [one-call observation](../../specs/dsl.md#one-call-observation-target-240).
+- Additive at 2.40 only with unchanged accepted program meaning, identity and replay. Keep version 1 observation, batch and ordinary chat intact. Use explicit result contracts independently of L5.
+- L2 owns navigation, L3 timers and L4 edits. None is needed for L1. Dynamic routes make responders harder to infer from helper source, so report them per call.
+- Work from the repository root. Install stand-ins and use `closed_path(...)` from `tests/agent_session_shims.py` for all provider subprocesses. No real providers or spend.
+- For every new or renamed test run `pytest --collect-only -q MODULE` before the narrow selector. Commit only the named task hunks. Follow [shared verification](2026-12-26-live-workflows-roadmap.md#verification) at merge and phase gates.
+
+## Review Focus
+
+1. Two map items with identical labels must never accept one another's controls.
+2. Two paused workers must leave the writer and responder able to progress.
+3. A superseded response may advance session history exactly once.
+4. A reply lost after send must leave continuation blocked until proven.
+5. An approval disguised as a choice must stay outside delegation.
+
+---
+
+Use `F` for `orchestrator/workflow_lisp/`, `C` for `orchestrator/contracts/closed_program/`, `E` for `orchestrator/workflow/evaluated/` and `P` for `orchestrator/providers/`.
+
+**First proof** — Start with the executable scenario in Task 7. Record the initial failure, then build Tasks 1–6 against narrow tests. Include the CLI scenario in the Task 7 commit. Require simultaneous open requests, outward pass, human takeover, completion during a delayed steer and identical replay before expanding coverage.
+
+### Task 1. Check routes and named branches
+
+**Files** — Create `F/live.py`, `C/check_live.py`, `tests/test_workflow_lisp_live.py`. Modify `F/{form_registry,expressions,expression_traversal,typecheck_dispatch,typecheck_effects,typecheck_agents}.py`, `F/wcc/{model,elaborate,anf,analysis}.py`, `F/closed/{build,agent_effects}.py`, `C/{check,check_agents,node_walk,sites}.py`, `orchestrator/planning.py`, `specs/dsl.md`.
+
+**Interfaces** — Lower `(with-lead agent body)` to `lead-scope` returning the body type. Lower named `parallel` to ordered `par-group` version 2, with `(expose call)` on a direct provider or agent site.
+
+- [ ] In `test_checked_scope`, use `tests/workflow_lisp_closed_program_helpers.py::build` with the L1 example and inspect the reloaded artifact using `groups` from `tests/test_workflow_lisp_observer.py`. In `test_scope_forgery`, corrupt each binder, exposure and generated site.
+
+```python
+group, = groups(ClosedProgram.from_artifact(program.artifact()))
+assert group["version"] == 2
+assert [b["name"] for b in group["branches"]] == ["draft", "checks"]
+with pytest.raises(ClosedProgramInvalid):
+    ClosedProgram.from_artifact(forged)
+```
+
+- [ ] Run `pytest -q tests/test_workflow_lisp_live.py`. Expect unsupported forms.
+- [ ] Preserve callable precedence and both observation spellings. Specialize agent operands, body, responder and operator sites together. Check transitive effects and pure joins. Bind branch results only at join. Reject escaping references, compound exposure, child runs, phased delivery, unmediated session appends and host suspension within concurrent work. Permit serialized checked agent turns with exclusive ownership. Permit direct, sequential, helper and nested group bodies. Allow item-local allocations while retaining capture and escape checks. Recheck loaded programs. Refuse live forms explicitly in plan bounds.
+- [ ] Repeat with `tests/test_workflow_lisp_{observer,parallel_map_closed,agent_turn_admission}.py tests/test_plan_rules.py`. Expect PASS including shadowed names and helper-hidden violations.
+- [ ] Commit `feat: check scoped leads and named concurrent branches`.
+
+### Task 2. Bind interaction evidence to open attempts
+
+**Files** — Create `E/{live_interaction,memo_reducer_live}.py`, `tests/test_live_memo.py`. Modify `E/{memo,memo_reducer,memo_reducer_agents}.py`, `specs/state.md`.
+
+**Interfaces** — Define immutable `TurnKey(run, revision, site, activation, attempt, session_generation, native_turn)`, `Steer(nonce, text)`, `Decision(nonce, disposition)` in `live_interaction.py`. Implement `memo_reducer_live.accept(reducer: _Reducer, entry: JournalEntry) -> None`.
+
+- [ ] In `test_each_prefix`, adapt `_fresh` from `tests/test_workflow_evaluated_memo_incremental.py` to valid, torn and replaced histories. In `test_bad_history` insert an unmatched start, cross-activation reply, repeated winner, invalid cut or premature success.
+
+```python
+for raw in prefixes:
+    assert reduce_memo(raw, sites) == _fresh(raw, sites)
+with pytest.raises(MemoError):
+    reduce_memo(corrupt, sites)
+```
+
+- [ ] Run `pytest -q tests/test_live_memo.py`. Expect unknown records.
+- [ ] Record scope entry and checked activation before dispatch. Require attempt start and native binding before request open. Freeze question, evidence, route and deadline. Validate handoffs and nonce-bound dispositions. Anchor service work to an open attempt or operator scope. Only committed effects enter dependencies. Bind history in a distinct close record preserving `_same_input`. Update snapshot and cached `_STATE` together.
+- [ ] Repeat with `tests/test_workflow_evaluated_memo{,_incremental,_agent_classes}.py`. Expect PASS.
+- [ ] Commit `feat: validate interaction ownership in memo reduction`.
+
+### Task 3. Schedule managed sequential and concurrent work
+
+**Files** — Modify `E/{runtime,machine,parallel,observer,effect_inputs,effect_execution,agent_sessions,live_interaction}.py`. Create `tests/test_live_scheduler.py`.
+
+**Interfaces** — Extend `ParallelCoordinator.parallel_group`, `_Worker` and `has_parallel`. Add `LiveWriter.register(target: TurnKey) -> None` after checked dispatch and native binding.
+
+- [ ] In `test_reserved_capacity`, set the managed provider budget to three and synchronize two blocked calls and one responder with barriers. In `test_aliases`, try equal, nested, symlinked and allocation-mismatched roots.
+
+```python
+assert peak_processes == 3 and answered_while_both_open
+assert journal_threads == {writer_thread}
+assert launches_for_invalid_roots == []
+```
+
+- [ ] Run `pytest -q tests/test_live_scheduler.py`. Expect missing managed dispatch.
+- [ ] Dispatch on group version before `observer.groups`, `require_enabled` and `launch_notices` assume version 1 fields. Exercise both versions in the same program. Push a lexical binding for the body's dynamic extent, copy routes into branches and restore on all exits. Start runs empty. Resolve each writer's explicit workspace before launch with `resolve_launch_cwd`. Only a sole writer can inherit its root. Directory separation provides no access control. Match prebound agents by allocation, exclusivity and pinned directory. Check concurrent roots across nested groups.
+- [ ] Register concrete activations including helper and map paths. Restrict `_sibling_frontiers` and unsettled exceptions to proven overlaps. Move managed serial I/O off the writer. Use one bounded provider pool across nesting (proposed managed default three, respecting lower limits), parking parent evaluation without occupying child slots. Drain commands, completions and deadlines while paused calls retain process accounting. Reserve a responder slot or pass outward. Cancel and reap on interruption.
+- [ ] In `test_one_slot` use a mock provider and fake human sink to exercise nested groups and sequential questions. Assert `peak_processes == 1 and offered_to_human`. Repeat with `tests/test_workflow_evaluated_{parallel,observer,parallel_cwd_cli}.py`. Expect PASS within bounded waits.
+- [ ] Commit `feat: keep the interaction writer responsive under load`.
+
+### Task 4. Serialize service turns and directed actions
+
+**Files** — Modify `E/{live_interaction,parallel,agent_turns,providers,spend_cap}.py`, `P/{types,executor}.py`, `specs/{providers,security}.md`. Create `tests/test_live_routes.py`.
+
+**Interfaces** — Add writer methods `respond(target: TurnKey, request_id: str, generation: int, nonce: str, reply: Answer | Pass) -> Decision` and `offer_steer(target: TurnKey, payload: Steer) -> Decision`. Bind sender and grants through authenticated ingress. In `P/types.py` define `Question(target, id, questions, evidence, deadline)`, `Answer(answers)` and `Pass()`. Resolve request IDs within the authenticated turn.
+
+- [ ] In `test_routing`, inject virtual time and race takeover with pass, invalid, busy and late responders. In `test_scoped_grants`, give one lead both roles, pass a question outward and attempt steering from each scope.
+
+```python
+assert winners == ["human"] and late_turn["unused"]
+assert predecessor_after == late_turn["identity"]
+assert visible_to_inner == [draft] and visible_to_outer == []
+assert writes_to_retry == [] and max_active_turns_per_agent == 1
+assert expiry_seconds == min(300, call_time_left)
+```
+
+- [ ] Run `pytest -q tests/test_live_routes.py`. Expect missing decisions.
+- [ ] Serialize all turns by allocation, preserving program order. Queue requests in journal order before at most one pending conversation per lead. Skip self, cycles and repeated responders. Give responders the remaining route. Split the earlier of call deadline and five minutes among remaining candidates including the human. Cancel visibly on expiry. Validate all IDs exactly once, allowed choices and free text. Revoke old generations on handoff.
+- [ ] Use checked service sites with activation-local ordinals, native predecessor proof, metering, caps and timeout. Questions may initialize unused leads. Require first program commit and current predecessor for conversation. Restrict tools and reads before binding, including ordinary turns when per-turn restriction is unavailable. Forward only authorized evidence. Revoke grants, refuse new turns and drain started work on exit.
+- [ ] Extend the trusted reviewer result path for restricted profiles. Bind final JSON to the native turn and validate `Answer | Pass`, `Bool` or checked `String` without agent write tools. In `test_restricted_result` require `assert result.valid and workspace_writes == [] and mismatched_receipts_refused`. Distinguish an invalid option ID on a valid turn from a malformed continuation. Preflight a missing result channel with zero launches.
+- [ ] Check opaque exposed keys independently of reply authority, human selection and L3 timer grants. Journal proposals and the winner before offer. Recheck liveness before I/O. Track offered, acknowledged, rejected, expired and uncertain outcomes. Deduplicate identical nonces and reject changed payloads.
+- [ ] Repeat with `tests/test_workflow_evaluated_{agent_turns,spend_cap}.py`. Expect PASS including unavailable profiles and stale predecessors.
+- [ ] Commit `feat: serialize lead responses and exact-turn steering`.
+
+### Task 5. Recover interrupted delivery
+
+**Files** — Modify `E/{live_interaction,replay,resume_prefix,agent_turn_recovery,agent_guards,runtime}.py`. Create `tests/test_live_recovery.py`.
+
+**Interfaces** — Add `LiveWriter.reconcile(target: TurnKey, nonce: str) -> Decision` and replay registered service turns through `_Discovery._advance_agent_cursor`.
+
+- [ ] Adapt `STOP_AFTER_RECORD` from `tests/test_workflow_evaluated_agent_turn_recovery.py` in `test_delivery_cut`. Stop before offer, after send and after acknowledgement. Simulate missing evidence and invalid continuation after an earlier committed turn.
+
+```python
+assert duplicate_sends == repeated_commits == 0
+assert sibling_saved and not uncertain_joined
+assert invalid_session_blocks_join
+```
+
+- [ ] Run `pytest -q tests/test_live_recovery.py`. Expect unreachable service history.
+- [ ] Reconstruct activation and service order from checked scope, predecessor and journal positions. Use `classify_pending_turn` and exact native request evidence. Allow proven non-dispatch fallback. Preserve completed superseded turns. Unknown delivery blocks affected continuation and join, even after request cleanup or alternate settlement. Keep saved siblings readable.
+- [ ] Repeat with `tests/test_workflow_evaluated_{agent_turn_recovery,observer_resume,parallel_resume}.py`. Expect PASS.
+- [ ] Commit `fix: reconcile live delivery without redispatch`.
+
+### Task 6. Prove three Codex capabilities separately
+
+**Files** — Create `P/bundled/live_codex.py`, `tests/fixtures/providers/fake_live_codex.py`, `tests/test_live_codex.py`. Modify `P/{types,executor,adapters,usage}.py`, `P/bundled/{adapter,usage}.py`, `E/{providers,agent_turns}.py` and `specs/providers.md`.
+
+**Interfaces** — Add `classify(event: Mapping) -> Question | None`, `reply(request: Question, answer: Answer) -> Decision` and `steer(target: TurnKey, payload: Steer) -> Decision` and `delivery_status(target: TurnKey, nonce: str) -> Literal["delivered", "unsent", "unknown"]` on the managed transport. An agent receipt cannot substitute for action evidence.
+
+- [ ] Replay mixed events in `test_question_provenance`, disconnect in `test_reply_evidence`, then change turns in `test_expected_turn`. Disable each capability independently.
+
+```python
+assert delegated_ids == [ordinary.id]
+assert cleanup_only.disposition == "uncertain"
+assert sent["expectedTurnId"] == original.native_turn
+assert replacement_inputs == []
+```
+
+- [ ] Run `pytest -q tests/test_live_codex.py`. Expect missing transport.
+- [ ] Add an explicit managed Codex App Server binding, retaining ordinary exec JSONL. Require verified ordinary provenance or a dedicated structured ORC question tool. Preserve ordered question and option IDs. Log launches to the fixture’s `requests.jsonl`. Route approvals, credentials and ambiguous requests to human handling or refuse. Require positive reply evidence and exact-turn steer acknowledgement. Preserve session receipts, usage and process controls.
+- [ ] Repeat with `tests/test_agent_session_transport.py tests/test_provider_session_transport.py`. Expect PASS. Record stand-in evidence per capability. Keep unsupported actions disabled. Real adapter qualification needs separate evidence.
+- [ ] Commit `feat: check managed Codex interaction capabilities independently`.
+
+### Task 7. Prove headless operation through the public CLI
+
+**Files** — Create `E/live_control.py`, `orchestrator/cli/commands/live.py`, `tests/test_live_cli.py`. Modify `orchestrator/cli/{main,commands/evaluated,commands/report}.py`, `E/{runtime,parallel,views,operator_messages}.py`, `specs/{cli,observability,security}.md` and `docs/capability_status_matrix.md`.
+
+**Interfaces** — Export `submit(run_root: Path, command: Control) -> Decision` for headless answers and L2. Tag commands as answer, steer or lead conversation, carrying writer generation, nonce, exact target and appropriate request or predecessor.
+
+- [ ] In `test_first_slice`, reuse `command`, `environment` and `cli` from `tests/test_workflow_evaluated_observer_cli.py`. Launch `python -m orchestrator run live.orc --source-root .` against Task 6's shim. Use two nested leads, an independent responder adapter stand-in and the design's two workspace roots. Give both workers the same provider-local request ID. Inject a human-only permission request with identical options. Hold both workers at questions. Let the inner lead answer one and pass the other. Race the outer lead with `orchestrator live answer RUN REQUEST --stdin` using a JSON answer. First let the inner lead steer the open exposed call and record its acknowledgement. Close that call before releasing a second delayed steer.
+
+```python
+assert peak_open == 2 and deliveries_per_request == [1, 1]
+assert request_keys[0] != request_keys[1] and not delegated_permission_ids
+assert outer_seen == [passed] and late_steers == []
+assert ack_turns == [exposed_turn] and sibling_steers == []
+assert cli(root, "resume", run.name).returncode == 0
+assert (run / "memo.jsonl").read_bytes() == before
+assert prior_calls and shim_requests(root) == prior_calls
+assert prior_outputs == replayed_outputs
+```
+
+- [ ] Run `pytest -q tests/test_live_cli.py`. Expect missing ingress.
+- [ ] Bind an owner-only Unix socket for the writer lifetime. Bound length-prefixed UTF-8 JSON frames before reading the body. In `test_frame_limit` require `accepted_bytes == 65536 and oversized_writes == 0`. Validate peer credentials, run root, generation, nonce and action rights at the writer. Refuse human submissions under `--no-chat`, including direct socket requests. Deny restricted roles access, disabling controls if unenforceable. Document same-user trust. Reject stale clients, forged mailbox events and legacy managed input. Try the actual socket from a child running with the proposed restricted profile. Verify `assert not child_controls_accepted` and refuse unsupported restrictions. Keep durable `input answer` separate. In `test_writer_replacement` assert `new_generation != old_generation and stale_writes == []`. In `test_control_replay` submit identical and conflicting commands. Require `first == repeated and conflict.disposition == "rejected"`.
+- [ ] Project routes, opaque request keys, allowed responses, deadlines, delivery and recovery guidance in `report --run-id RUN --format json`. Exclude credentials and native locators. On writer loss inspect, resume and refresh authority. Refuse unresolved continuation and offer a fresh run. Dry-run checks profiles without launching.
+- [ ] Kill the writer between send and acknowledgement separately for replies and steers. On restart check `assert unsent_recovered and unknown_resends == 0 and sibling_saved`. An unknown action must still block its join.
+- [ ] Repeat with a nested helper, reused lead, repeated map activations, retry, interruption and no operator. Compare workflow outputs from fresh reports before and after resume. In `test_map_activation` assert `draft_keys[0] != draft_keys[1] and misdirected_writes == []`. Run `pytest -q tests/test_live_cli.py tests/test_workflow_evaluated_{observer_cli,chat_launch,host_input_recovery}.py tests/test_operator_messages.py`. Require PASS and shared verification before recording the supported subset.
+- [ ] Commit `feat: expose headless live answers and recovery through the CLI`.
+
+**Exit** — Require all seven selectors, the CLI race under both winner orders, unchanged replay, and independent review of scheduling, adapter evidence and authority. Hold adoption for any deadlock, uncertain delivery treated as success, leaked grant or changed legacy effect identity.

@@ -1,0 +1,163 @@
+# Plain text results implementation plan
+
+> **For agentic workers** — Use `superpowers:subagent-driven-development` to implement this plan one task at a time. Track steps with `- [ ]`.
+
+**Goal** — Return the final assistant text of an ordinary implicit call and preserve validation for every explicit contract.
+
+**Architecture** — Prove terminal extraction and crash-safe turn identification independently of source admission. Carry the declaration through specialization into the checked node, then let the existing writer publish the result. Change the source default in one release with all maintained callers.
+
+**Tech Stack** — Python, Workflow Lisp, WCC, checked closed programs, native session stores, JSONL memo, pytest.
+
+**Spec** — Draft L5, case 6 of [live workflows](../superpowers/specs/2026-12-26-live-workflows-design.md#untyped-calls-return-text). Read the [results design](../design/live_workflow_results.md) alongside this plan. No implementation or release is selected here.
+
+## Global Constraints
+
+- Tasks 1–2 can start independently of the other lanes. L3 direct agent skills require both proofs. Keep the separate work on `feat/provider-slash` out of these commits. Command dispatch and steering belong elsewhere.
+- Use closed-path stand-ins from `tests/agent_session_shims.py`. A simulated capability cannot enable a real adapter. No live calls or prompt wording assertions.
+- Preserve 2.40 source behavior on main. Tasks 1–2 may land as internal capability checks for L3 while text admission stays closed. Keep Tasks 3–4 private and integrate the language change only with Task 5. Never admit two source dialects or reinterpret saved runs.
+- Run from the repository root. For each test step collect the named modules with `pytest --collect-only -q` first. Apply [shared verification](2026-12-26-live-workflows-roadmap.md#verification) at integration.
+
+## Review Focus
+
+1. An empty terminal string after tool activity succeeds even if progress contained text.
+2. Two identical requests in the same session cannot exchange receipts.
+3. A stray bundle and an inherited output variable cannot influence text delivery.
+4. Two `Prompt[String]` arguments through the same imported role keep different modes.
+5. A request to accept edits on a retired interrupted run must fail before touching even lock files.
+
+---
+
+## File map
+
+Use these shell variables for the paths and scoped commits below. Stage only the listed changes, including new tests. Test snippets show assertions after fixture setup.
+
+```bash
+P=orchestrator/providers
+E=orchestrator/workflow/evaluated
+L=orchestrator/workflow_lisp
+C=orchestrator/contracts/closed_program
+```
+
+### Task 1. Identify a terminal reply
+
+**Files** — Modify `$P/{session_transport,executor,registry}.py` and `$P/bundled/codec.py`. Test in `tests/test_provider_session_transport.py`.
+
+**Interfaces** — Add `ProviderExecutionResult.final_text: str | None` and `verified_final_text(execution: ProviderExecutionResult) -> str` in `executor.py`. Absence is distinct from empty.
+
+- [ ] Extend the transport fixtures with split Unicode chunks, tool results, reasoning and progress before the final event. Parameterize missing, conflicting, truncated, failed, malformed and foreign completions.
+
+```python
+def test_final_text_preserves_terminal_payload(execution, terminal):
+    assert verified_final_text(execution) == terminal  # "", ' "yes"\r\n', "雪", "true"
+
+def test_final_text_requires_unique_success(invalid_execution):
+    with pytest.raises(ValueError):
+        verified_final_text(invalid_execution)
+```
+
+- [ ] Run `pytest -q tests/test_provider_session_transport.py -k final_text`. Expect a missing extractor.
+- [ ] Separate terminal evidence from the accumulated activity stream. Require one successful final for the dispatched request. Check capabilities by adapter and invocation mode before launch, including open input, observation, fork and continuation. Exercise quoted slash data. Reject possible command execution or missing evidence support with adapter, mode and missing capability in the diagnostic.
+- [ ] Run `pytest -q tests/test_provider_{session_transport,open_input,observation}.py`. Require all green.
+- [ ] Commit with `git commit -m "Verify terminal assistant replies" -- $P/{session_transport,executor,registry,bundled/codec}.py tests/test_provider_session_transport.py`.
+
+### Task 2. Recover one native append
+
+**Files** — Modify the native store, request, receipt and reducer paths in the commit below. Extend the existing kill drivers and stand-ins there.
+
+**Interfaces** — Add `correlated_turn(path: Path, *, after: NativePosition | None, generation: str, request_key: str) -> tuple[NativeTurn, str] | None` on capable store adapters. Extend `ProviderSessionRequest` with optional `request_key: str | None`. Consume Task 1's verified text.
+
+- [ ] Use private turn fixtures until Task 5. Interrupt alternating checked and text turns after native completion, after preparation, after commit and after settlement. Stop on the last text turn and count only its commits. Repeat identical prompts and swap keys, generations, positions, attempts and prepared digests.
+
+```python
+def test_correlated_resume(resumed, before, after, commits, text):
+    assert resumed.returncode == 0 and after == before  # native append count
+    assert [(r["value"], r["result_digest"]) for r in commits] == [(text, canonical_sha256(text))]
+
+def test_crossed_pending_receipts(refused, new_appends, new_commits):
+    assert refused.returncode != 0 and new_appends == new_commits == 0
+```
+
+- [ ] Run `pytest -q tests/test_workflow_evaluated_agent_turn_recovery.py -k 'correlated or crossed'`. Expect marker-based recovery to fail.
+- [ ] Add `agent_turn_receipt.v2` with a unique immutable request key and generation at intent, before dispatch. Retain v1 decoding and checked marker handling. Thread the key through the executor and chosen adapter's native invocation and recover it from the store. A shim echo alone cannot enable the adapter. Require native out-of-band linkage to the exact closed successor of the recorded predecessor. Compare the live final with the native one. Never use prompt equality, process identity or a file path as proof of a text turn.
+- [ ] Use the same check in `_verify_completion` and `classify_pending_turn` after quiescence on recovery. Bind prepared text and canonical digest atomically to the completed receipt and existing reservation. Recover unprepared text only from that native completion. Preserve bootstrap limits and block uncertain continuations. Validate the inline proof at commit and settle from it even after store deletion.
+- [ ] Run `pytest -q tests/test_workflow_evaluated_agent_{turn_recovery,turns,bootstrap}.py tests/test_provider_native_store.py`. Require all green before L3 consumes this path.
+- [ ] Commit with `git commit -m "Correlate agent receipts without prompt markers" -- $P/{types,native_store,executor,session_transport,bundled/adapter,bundled/store}.py $E/{agent_sessions,agent_turns,agent_turn_recovery,memo_reducer_agents}.py tests/{agent_session_shims,test_workflow_evaluated_agent_turn_recovery}.py`.
+
+### Task 3. Publish and replay text
+
+**Files** — Modify the evaluated execution files below. Extend `tests/test_workflow_evaluated_provider_delivery.py` with private node fixtures.
+
+**Interfaces** — Add `ExternalOutcome.final_text: str | None` and `providers.text_result(text: str) -> tuple[EvaluatedValue, str]`. Consume Tasks 1–2 for nodes with `result_mode="text"`.
+
+- [ ] Inject an inherited output variable, conflicting stray file and control characters. Compare a mode-only edit with unchanged operands and result.
+
+```python
+def test_text_publication(env, row, text, preview, unsupported_launches):
+    assert "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in env
+    assert (row["value"], row["result_digest"]) == (text, canonical_sha256(text))
+    assert row["input_parts"]["delivery"] == canonical_sha256("text/1")
+    assert row["identity"] in preview and unsupported_launches == 0
+
+def test_inline_has_no_bundle(fresh, reused, replayed, checked):
+    assert all(v.committed_result_path is None for v in (fresh, reused, replayed))
+    assert checked.committed_result_path is not None
+
+def test_text_attempt_still_visible(run_id, directory, pid):
+    assert pid in attempt_processes(run_id, [directory])[directory]
+```
+
+- [ ] Run `pytest -q tests/test_workflow_evaluated_provider_delivery.py -k 'text_publication or text_attempt or inline_has_no_bundle'`. Expect bundle handling.
+- [ ] Render fills, documents and authorized context without output instructions, file, repair or second turn. Give orphan detection an attempt-local prompt locator. Preserve timeouts, retries, usage and caps. Escape controls only in views.
+- [ ] Commit inline through the writer. Reserve `result_path` solely as a locator. Suppress `committed_result_path` for text in `finish_effect`, `_reuse_effect_commit` and `committed_value`, even with a stray file. Hash the delivered prompt, operands, dependencies, policy and position-free declaration including mode through `provider_view`. Replay with recorded delivery. Refuse inconsistent modes with `effect_input_diverged` and show affected calls in rebase previews without shifting activation addresses.
+- [ ] Run `pytest -q tests/test_workflow_evaluated_{provider_delivery,provider_usage,spend_cap}.py tests/test_provider_call_processes.py`. Require green, including orphan detection.
+- [ ] Commit with `git commit -m "Publish inline text with delivery identity" -- $E/{providers,prompts,effect_execution,effect_inputs,runtime,replay,attempt_processes,memo_reducer,views}.py tests/test_workflow_evaluated_provider_delivery.py`.
+
+### Task 4. Carry declaration origin through compilation
+
+**Files** — Modify the frontend, checker and dry-run paths below on the private integration branch. Extend the three indicated tests.
+
+**Interfaces** — Add `prompts.result_mode(declaration: PromptDef) -> Literal["text", "checked"]`. Retain the result in `WccPerform.operation_payload` and ordinary provider and agent-turn nodes.
+
+- [ ] Exercise both call spellings, literals, named and extern prompts, source and typed imports, forwarded parameters, `std/ask` roles and Python imports. Mutate missing, unknown and contradictory modes.
+
+```python
+def test_equal_string_types_keep_origin(nodes, dry_run_modes):
+    assert [n["result_mode"] for n in nodes] == dry_run_modes == ["text", "checked"]
+    assert "contract" not in nodes[0] and "contract" in nodes[1]
+
+def test_bad_result_modes(rejections, malformed_nodes):
+    assert len(rejections) == len(malformed_nodes) > 0
+```
+
+- [ ] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check}.py -k 'keep_origin or bad_result_modes'`. Expect missing modes.
+- [ ] Mark literals implicit and resolve omitted arrows to `String`. Preserve `return_contract_declared` through specialization. An expected type cannot supply an arrow. Keep extern `:inputs` and `:returns`, `prompt_return_redeclaration_forbidden`, host questions, command behavior and mandatory Python `returns=`. Reject text with `:out`, phased, two-turn or materialization options at their spans.
+- [ ] Skip generated contracts only for text. Independently require exactly `{"kind":"primitive","name":"String"}` there and matching contracts for checked results. Reject `provider-bundle-path` for text in `typecheck_provider_bundle_path_expr`, through aliases and specialization, and at closed `result_path` readback. Assert `text_projection_refused and forged_projection_refused and checked_projection_ok`. Preserve retired node decoding. Verify mode changes the program digest and appears in dry-run.
+- [ ] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check,agent_turn_admission}.py tests/test_workflow_python_imports.py`. Require green on migrated cases.
+- [ ] Commit with `git commit -m "Retain ordinary result declarations through checking" -- $L/{prompts,prompt_values,typecheck_effects,typecheck_agents,wcc/elaborate,closed/effects,closed/agent_effects,closed/build}.py $C/{check,check_agents}.py orchestrator/{cli/commands/evaluated,py/emit}.py tests/{test_workflow_lisp_prompt_values,test_workflow_lisp_closed_program_check,test_workflow_python_imports}.py`.
+
+### Task 5. Replace the sole target atomically
+
+**Files** — Inventory with `git grep -l '2\.40' -- orchestrator workflows experiments tests scripts docs specs`. Include `pyproject.toml`, `orchestrator/__init__.py`, `$C/targets.py`, `$E/authority.py` and the tests below.
+
+**Interfaces** — Replace the single retirement tag with `retired_release(target: str) -> str` for source and run diagnostics. Follow [targets and identity](../../specs/versioning.md#targets-and-identity).
+
+- [ ] Exercise `lib::wrap` in `tests/test_workflow_evaluated_prompt_values.py` with independent reply and bundle values for omission, explicit `String` and explicit `Value`. Repeat Task 2 through the CLI. Extend retirement checks on copies of frozen completed, interrupted and failed 2.40 runs in `tests/fixtures/release_recovery/`.
+
+```python
+def test_wrapper_modes(outputs, missing_bundle):
+    assert outputs == ['"yes"', "yes", {"ok": True}]
+    assert missing_bundle.returncode != 0
+
+def test_retired_accepted_edit(refused, workspace, before):
+    assert "[run_target_retired]" in refused.stderr and _snapshot(workspace) == before
+```
+
+- [ ] Run `pytest -q tests/test_workflow_evaluated_prompt_values.py tests/test_{one_target_admission,release_recovery}.py`. Expect old defaults or continued 2.40 runs.
+- [ ] Review each maintained omission before changing headers. Preserve JSON with `-> Value` and checked literals with zero-fill `-> String` and escaped braces. Replace the old literal equivalence assertion with separate delivery checks. Migrate stdlib, generated examples, imports, children, Python defaults, REPL, LSP and fixtures together. Leave frozen records untouched.
+- [ ] Record installed adapter evidence for at least one ordinary and one native agent text route before changing the default. Keep unproven modes closed. Missing evidence holds the release, without any provider launches in this plan.
+- [ ] Preserve frozen release recovery fixtures. Verify prior continuation and migration tests with the last compatible binary, and use the new binary to check read-only access and pre-lock refusal for the same 2.40 histories.
+- [ ] Tag the last compatible build. Preserve `v0.2.1` for 2.35–2.39. Advance one package minor and one target (2.41 if replacing 2.40). Reject old source and mixed graphs with migration guidance. Test retired resume with and without accepted edits, invalidate, answer, cancel and REPL attach before lock, compilation or write. Check report, dashboard and monitor readability.
+- [ ] Publish `specs/{dsl,providers,io,state,cli,versioning}.md`, `docs/{lisp_workflow_drafting_guide,python_workflow_drafting_guide,capability_status_matrix}.md` and the corresponding frontend and evaluated execution design changes together.
+- [ ] Repeat the preceding selector plus `pytest -q tests/test_workflow_evaluated_{observer_cli,chat_launch,readers}.py tests/test_provider_two_turn.py`. Require green and reviewed differential, smoke and full release checks from shared verification.
+- [ ] Migrate and rerun `tests/test_live_workflow_cli.py` from the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) across the target transition.
+- [ ] Stage the reviewed migration inventory only. Inspect `git diff --cached --stat`, then `git commit -m "Migrate maintained calls and retire the previous target"`. Withhold the entire cut for unexplained changes, cross-mode reuse or mutated evidence.

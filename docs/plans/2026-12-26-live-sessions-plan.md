@@ -1,0 +1,136 @@
+# Live Workflow Sessions Implementation Plan
+
+> **For agentic workers** — Use `superpowers:subagent-driven-development` to implement this plan one task at a time. Track steps with `- [ ]`.
+
+**Goal** — Let an operator find an exact occurrence, leave a running workflow and return to its conversation without redirecting input or holding completion.
+
+**Architecture** — Derive one navigation tree from verified evaluated history. The terminal and dashboard share selection with the editor. Only the authenticated interaction writer can admit live input.
+
+**Tech Stack** — Python, evaluated memo reducer, Unix sockets, subprocesses, pseudoterminals, existing HTML dashboard and pytest.
+
+**Spec** — [L2 sessions](../design/live_workflow_sessions.md) and [parent design](../superpowers/specs/2026-12-26-live-workflows-design.md#joining-leaving-and-returning).
+
+## Global Constraints
+
+- **Draft, unselected.** Task 1 can proceed independently on 2.40. Live records and attachments depend on the [L1 writer](../design/live_workflow_interaction.md).
+- Preserve existing reader admission, historical bytes, ordinary batch, chat, interrupt and resume semantics. Browsing never executes source, contacts a provider or repairs a run.
+- Keep dashboard navigation read-only. Selections grant no authority. Never retry unknown delivery.
+- Use stand-ins with `closed_path` from `tests/agent_session_shims.py`. Collect new tests with `pytest --collect-only -q MODULE` before each narrow run. Follow [shared verification](2026-12-26-live-workflows-roadmap.md#verification) at merge and phase gates.
+
+## Review Focus
+
+1. A retry with the same label must keep its predecessor inspectable and unreachable for input.
+2. An advanced conversation must still show the earlier exchange without exposing later turns.
+3. A forged dashboard request must never acquire a second input channel.
+4. Losing the launching terminal must leave independent progress and locks intact.
+5. A stale native binding must discard pending input even on immediate reconnection.
+
+---
+
+Paths below use `E` for `orchestrator/workflow/evaluated/`, `C` for `orchestrator/cli/` and `D` for `orchestrator/dashboard/`. Each commit covers only the listed task changes.
+
+### Task 1. Project every attempt from one prefix
+
+**Files** — Create `E/live_sessions.py` and `tests/test_live_sessions.py`. Modify `E/views.py` and `specs/observability.md`.
+
+**Interfaces** — Share the capture inside `load_evaluated_view`. Export `project(run: Path) -> Projection` and `resolve(run: Path, selection: str, action: str) -> Node` for CLI, dashboard and L4.
+
+- [ ] In `test_attempts_survive_retry`, run `tests/stand_in_kit.py`'s `build_kit(tmp_path, ("claude", "claude"))` with `item1` set to `fail_first:1`, `--no-chat --max-retries 1 --retry-delay 0`. Filter that activation's attempts. Reuse `_tree_bytes` from `tests/test_workflow_evaluated_invalidate.py`.
+
+```python
+assert [(n.attempt, n.status) for n in attempts] == [(1, "failed"), (2, "completed")]
+assert resolve(run, attempts[0].key, "inspect") == attempts[0]
+assert attempts[0].key != attempts[1].key
+assert _tree_bytes(run) == before
+```
+
+- [ ] Run `pytest -q tests/test_live_sessions.py`. Expect missing resolver.
+- [ ] Build `Projection(revision, frontier, status, nodes, sessions)` from `snapshot.entries` through `snapshot.complete_bytes`. Keep `steps` unchanged. Use `authority.program_at(start.offset)` and the `site_nodes`/`class_in` lookup illustrated in `D/source_view.py`. Link proven parents, labels, source origins, branch and iteration paths, attempts, outcomes, invalidations, agent predecessors and session order. Mark unknown relationships explicitly.
+- [ ] Derive opaque keys from canonical workspace, runs root, scanned directory, checked header identity, kind, revision and occurrence. Exclude unrelated frontier changes. Bind source nodes to authored expressions including unexecuted ones and link shared uses. L4 owns byte ranges, pinned digests and apply checks.
+- [ ] Exercise rebase and invalidation with older attempts still inspectable. Refuse absent or ambiguous keys, wrong roots and corrupt authority without fallback. Run `pytest -q tests/test_live_sessions.py tests/test_workflow_evaluated_views.py tests/test_dashboard_source_tab.py` and expect all green.
+- [ ] Commit `feat: project evaluated attempts for shared navigation`.
+
+### Task 2. Preserve the exchange at completion
+
+**Files** — Modify `E/runtime.py`, `E/memo_reducer.py`, `E/live_sessions.py`, `tests/test_workflow_evaluated_agent_turns.py` and `specs/state.md`.
+
+**Interfaces** — Add `exchange(run: Path, selection: str) -> Exchange` in `E/live_sessions.py`. Return sanitized text, omissions and evidence status.
+
+- [ ] In `test_historical_exchange`, adapt the four-turn `fixture` and `PLAN` to L1. Read the first designer turn after the second commits, then tamper with the attachment.
+
+```python
+assert exchange(run, first.key).text == first_exchange
+attachment.write_bytes(b"substituted")
+assert exchange(run, first.key).status == "corrupt"
+assert turns(memo_of(root)[3], classes)["a1"]["value"] == {"text": "d1"}
+```
+
+- [ ] Run `pytest -q tests/test_workflow_evaluated_agent_turns.py -k historical_exchange`. Expect missing exchange.
+- [ ] Before `finish_effect` appends a live provider or agent commit, freeze its bounded, sanitized exchange as owner-only `exchange.txt` through confined `WorkspaceFiles`. Validate `exchange_digest` in `_Reducer.committed` separately from coordinator proof. Preserve this binding during pending-turn recovery. Surface missing, truncated or corrupt evidence independently of result validation. Never reconstruct from a mutable session head.
+- [ ] Check symlink substitution, missing bytes and recovery without redispatch. Require `pytest -q tests/test_workflow_evaluated_agent_turns.py tests/test_workflow_evaluated_agent_turn_recovery.py tests/test_workflow_evaluated_memo.py` to pass.
+- [ ] Commit `feat: bind recorded exchanges to completed attempts`.
+
+### Task 3. Join through the writer and close alternate routes
+
+**Files** — Create `C/commands/join.py` and `tests/test_live_join.py`. Modify `C/main.py`, `E/live_sessions.py`, `E/providers.py`, `E/operator_messages.py`, `D/{run_page,commands,server,terminal}.py`, `specs/cli.md` and `specs/security.md`.
+
+**Interfaces** — `join_command(args: Namespace) -> int` consumes Task 1 and L1's `E/live_control.py` operation `submit(run_root: Path, command: Control) -> Decision`.
+
+- [ ] In `test_retry_during_steer`, deliver one operator steer, pause the next submission, commit a sibling, then retry the target. In `test_managed_routes`, forge a Chat POST and invoke the terminal wrapper directly.
+
+```python
+assert sibling_progress_key == selected.key == dashboard_key
+assert acknowledgements == [selected.key] and sibling_inputs == []
+assert stale_refused and writes_to_retry == []
+assert not posted_messages and not launched_terminals
+```
+
+- [ ] Run `pytest -q tests/test_live_join.py`. Expect unrecognized command.
+- [ ] Register `join RUN [--state-dir DIR] [--select KEY]` for terminals only. Open the navigator or exact node without starting work. Show bounded activity, sensitive-output warnings, exchanges, routes, request deadlines, delivery and action exclusions at one frontier. Escape terminal controls and HTML. Render a shell-quoted join command without credentials or native locators.
+- [ ] Require current launch policy, adapter support and same-owner socket authentication. Join an invocation that used `--no-chat` and require `assert can_inspect and not can_write`. Recheck on resume. Submit exact-turn steers and explicit request answers. Bind revision, site, activation, attempt, generation, native turn and applicable request or tick. Keep approvals and durable input on their existing paths.
+- [ ] Show unopened, busy and idle leads. Enable serialized conversation after the first program commit. L1 checks scope, generation and expected predecessor again after higher-priority questions. Preserve normal costs and tool restrictions. On refusal retain focus and offer refresh. On writer loss allow inspection only.
+- [ ] Suppress managed legacy message queues, continuation links, direct POST and terminal attachment. Test advanced predecessors, closed scopes, unknown delivery after reconnect and unchanged replay. Expect `pytest -q tests/test_live_join.py tests/test_operator_messages.py tests/test_dashboard_{chat_tab,write_path,terminal}.py` to pass.
+- [ ] Commit `feat: join exact occurrences through the interaction writer`.
+
+### Task 4. Separate terminal and executor lifetimes
+
+**Files** — Modify `C/main.py`, `C/commands/{join,evaluated}.py`, `tests/test_live_join.py`, `specs/cli.md` and `docs/workflow_monitoring.md`.
+
+**Interfaces** — Add `launch_joined(args: Namespace) -> int` in `join.py`, calling the ordinary run path in a child.
+
+- [ ] In `test_disconnect_then_rejoin`, use `Pty` from `tests/test_dashboard_terminal.py` with a live-target variant of the kit's two-item workflow. Disconnect after publication, release one sibling, rejoin the other and exercise Task 3's retry race using `converse_block_fail` followed by success. Release workers and reap test processes in teardown.
+
+```python
+assert run_writer_active(run) and kit.launches("item0") == 1
+rejoined.write(b"\x03")
+assert rejoined.finish() == 0
+assert executor_done.wait(timeout=60)
+assert project(run).status == "completed"
+```
+
+- [ ] Run `pytest -q tests/test_live_join.py -k disconnect_then_rejoin`. Expect unknown `--join`.
+- [ ] Reject nonterminals, dry runs and either explicit chat flag before spawning. Give the child its own OS session, disconnected stdin, private logs and both locks. Report errors or identity and logs over a private startup channel at `publish_run_authority`. Print rejoin instructions before attachment and on attachment failure.
+- [ ] Follow only a unique outer entry lead when its first program turn starts. Preserve manual focus. Test absent, ambiguous and unused leads without synthetic turns. Restore terminal settings and release input on EOF, detach, Ctrl-C or loss. Clean detach returns zero. While attached propagate executor exit.
+- [ ] Run `pytest -q tests/test_live_join.py tests/test_launch_and_messages.py tests/test_run_lock.py`. Require progress with a client attached and after terminal loss.
+- [ ] Commit `feat: detach the workflow executor from its launching navigator`.
+
+### Task 5. Qualify optional adapter actions separately
+
+**Files** — Modify `orchestrator/providers/{bundled,pi}/adapter.py`, `E/live_sessions.py`, `C/commands/join.py`, `specs/providers.md` and `docs/capability_status_matrix.md`. Create `tests/test_live_session_capabilities.py`.
+
+**Interfaces** — `native_actions(node: Node) -> frozenset[str]` in `E/live_sessions.py` returns independently evidenced actions.
+
+- [ ] Parameterize `test_native_actions` over stand-ins, including a closed Pi file with later turns, a missing checkpoint, an agy continuation and a synthetic adapter proving an exact clone.
+
+```python
+assert native_actions(unverified) == frozenset()
+assert "fork" not in native_actions(advanced)
+assert "fork" in native_actions(verified_clone)
+assert buffered_after_revocation == []
+```
+
+- [ ] Run `pytest -q tests/test_live_session_capabilities.py`. Expect missing capability checks.
+- [ ] Require verified attempt and turn for viewing. Require observable boundaries and exclusive writer-mediated input for typing. Revoke and discard on handoff, disconnect, retry, turn end or writer restart. Test two clients and no completion hold. Fall back to transcript or read-only viewing.
+- [ ] Require confirmation and an exact-position clone into a distinct conversation with isolated or disabled writes for exploratory forks. Prove unchanged original, workflow outputs and replay. Record exclusions per adapter wherever proof is absent.
+- [ ] Require `pytest -q tests/test_live_session_capabilities.py tests/test_provider_fork_session.py tests/test_workflow_evaluated_interactive_turn.py` to pass. Stand-ins establish no live-provider qualification. Leave native entry, writable access and historical fork open individually until each has a positive installed-adapter demonstration.
+- [ ] Commit `feat: gate native session actions on adapter evidence`.

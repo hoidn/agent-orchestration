@@ -1,13 +1,30 @@
 # Live workflows in ORC
 
-**Proposed architecture.** The examples sketch a future Workflow Lisp target.
+**Proposed architecture.** The examples sketch proposed extensions to Workflow Lisp.
 The [current contracts](../../../specs/index.md) still govern runnable programs.
+The [draft roadmap](../../plans/2026-12-26-live-workflows-roadmap.md) links
+the component designs and their implementation plans.
 
 A workflow can have a conversation that outlives any one call. The person
 running it should be able to join that conversation, answer or delegate a
 question, direct work in progress and revise what happens next. The program
 still decides which steps run. A completed result stays fixed until the
 operator explicitly chooses a rerun or a branch with its own history.
+
+## What changes in ORC
+
+| Layer | Responsibility |
+| --- | --- |
+| Reader and compiler | Retain the exact [authored expression and all its uses](../../design/live_workflow_editing.md#from-a-source-token-to-its-uses). Check lead bindings and named destinations. The evaluator follows the enclosing handlers for each invocation. Keep the guarded body in the selected arm through normalization. |
+| Checked program | Describe lead scopes, concurrent groups, service calls and timing effects. Validate them again when loading an artifact. Preserve the difference between an omitted and a checked return. |
+| Evaluator and journal | Keep one writer responsive to questions, deadlines and operator commands during provider work. Bind each action to a particular activation, attempt and turn. Replay decisions and switch program revisions only at a verified boundary. |
+| Provider adapters | Report what a turn can actually do and supply evidence of each delivery. A session identifier by itself cannot prove where a reply went. |
+| Terminal and dashboard | Resolve the same execution history. The operator can attach and leave independently of the executor. An editor submits proposed source to the writer. |
+
+Two paths meet at the writer. A steer names the current turn and expires
+with it. An edit selects authored bytes, recompiles the whole candidate
+and can change future execution only if the committed prefix still fits.
+The program remains the source of execution order in both cases.
 
 ## Approaches
 
@@ -23,85 +40,59 @@ Choosing a worker by focus, recency or process ancestry makes scheduling
 affect which program gets an instruction. Giving a lead its own scheduler
 would also move control flow out of the checked program. Keep one evaluator.
 
-The same principle applies to waiting. An agent can decide **when a
-value is ready**. Ordinary evaluation order determines which expressions
-need that value before they can run. The syntax, defaults and recovery
+The same principle applies to waiting. The author identifies the exact
+expression to delay. An agent decides when its condition holds. The
+program still chooses what to evaluate. The syntax, defaults and recovery
 policies below are design recommendations.
 
-## Sequencing through ordinary evaluation
+## Sequencing through a guarded expression
 
-Suppose a reviewer should hold publication until the migration guide
-explains how to recover from a failed upgrade. Another branch is writing
-the guide. In the publishing branch, `reviewer` is a dedicated agent
-with tools disabled and `guide-path` names the published evidence.
+Only the **guarded body** gets delayed evaluation. Suppose one branch is
+writing a migration guide. Another should build and publish documentation
+only once the guide explains recovery. In that second branch, write
 
 ```lisp
-(let* ((ready (await reviewer
-                "Does the guide explain how to recover from a failed upgrade?"
-                :show (guide-path) :every "3m" :max 10))
-       (bundle (build-docs)))
-  (publish bundle))
+(when-ready
+  (reviewer "Does the guide explain how to recover from a failed upgrade?"
+            :show (guide-path) :every "3m" :max 10)
+  (publish (build-docs)))
 ```
 
-`await` takes an agent and a prompt. It returns only on a positive
-judgment. By [sequential binding order](../../design/workflow_lisp_frontend_specification.md#10-sequential-binding-let),
-**even the setup of `build-docs` remains unevaluated**
-until then. The effect is retained even though `ready` is unused. Put the
-binding inside a branch to delay just that branch, before a group to
-delay all its children, or inside a loop for a fresh decision each visit.
-An independently scheduled sibling can still make the condition true.
+`(when-ready condition body)` is strict in the condition and non-strict
+in the body. Read the first operand as a review specification. Check it
+immediately. After a negative judgment, wait and check again. On the first
+committed positive judgment, evaluate the body once and return its value.
+Even setup for `build-docs` stays inside the guard. Exhaustion, cancellation
+or an invalid decision leaves both calls unstarted. A sibling can keep
+writing the guide.
 
-Applicative order requires argument values before application. Operand
-order matters too. In `(f (await …) (g))` ORC's left-to-right evaluation
-holds both `g` and the application of `f`. In `(f (g) (await …))`,
-`g` has already run. An ordinary function
-`(when-ready prompt (publish bundle))` would evaluate publication before
-entering the function. If that spelling is useful, it can expand to
-`let*`. No first-class thunk, general lazy evaluation or agent-controlled
-pause of an unrelated running expression is needed.
+This is the selective evaluation already used by
+[conditional branches](../../design/workflow_lisp_frontend_specification.md#12-conditionals).
+Ordinary calls still evaluate their arguments before entry. A procedure
+taking `(publish (build-docs))` as its second argument would start the
+work too early. General normal-order evaluation could skip an unused
+condition or repeat an effect. Give the guarded body one explicit place
+in the syntax and leave ordinary bindings and calls alone.
 
-Implement `await` as a library operation over a bounded loop, a checked
-agent predicate and one durable way to wait until the next deadline.
-Share the timer machinery below. The condition is natural language at
-the call site. Internally require an exact `Bool` and return `true` on
-success. Use an ordinary predicate and `if` when a single negative
-decision should choose another branch. Use a deterministic check
-directly when one exists.
+Scope follows the source. Wrap just the publication to let a previously
+bound build run early. Wrap the entire group to delay its children. Put
+the guard inside a loop for a fresh decision each visit. Use an ordinary
+`if` for a one-shot choice or an ordinary checked procedure for a lead
+that actively works toward the goal.
 
-The polling policy belongs to this library helper. The evaluator only
-needs to wait for a value. A lead that inspects its own conversation or
-works toward the goal can instead run an ordinary checked procedure in
-the same binding position. Its effects and evidence then belong to that
-procedure. The following rules are for the snapshot-based helper.
+The [timing design](../../design/live_workflow_timing.md#lowering-and-proof)
+expands the form into a bounded loop. Each check uses a fresh snapshot
+and an exact `Bool` from a dedicated tool-free reviewer. The form returns
+the body's type. Capture the question and authorized paths once, and
+release worker capacity between checks. Count missing evidence toward
+the cap. A positive judgment establishes readiness at capture time only.
+Pass a frozen artifact onward if the consumer must use those exact bytes.
+Judgment never grants a permission or replaces a human approval.
 
-* Admit a fresh agent reserved for this wait with a pinned tool-free
-  profile. Only its prompt, captured evidence and prior checks in this
-  activation may enter the conversation. Exclude interactive writes,
-  workspace access and delegated questions. Reject a previously used
-  agent, a competing alias or an adapter unable to enforce this profile.
-* Check immediately, then on the specified cadence while false. Evaluate
-  the prompt and path operands once. Take a fresh bounded read-only
-  snapshot of the named evidence for each check, recording its digest
-  and the decision. The example assumes an authorized path to a published
-  guide, which the writer replaces atomically. Missing evidence waits.
-  Invalid access or a malformed decision fails. Count every scheduled
-  check toward the finite cap, including the initial one.
-* Between checks release worker capacity and keep the agent idle. Show the
-  condition, last decision, next check and remaining budget. Exhaustion
-  or cancellation ends the wait without entering the continuation.
-  Never return false as a normal result of `await`. Reject a statically
-  evident dependency on the continuation itself.
-* A positive judgment releases this activation once. Replay uses the
-  committed decision, and a pending wait resumes from its saved deadline.
-  This proves readiness at one point in time. Pass a frozen artifact
-  onward if the consumer must use exactly the version judged. A positive
-  model judgment cannot grant a permission or satisfy a human approval.
-
-Preserve the [machine's binding order](../../../orchestrator/workflow/evaluated/machine.py).
-Lower success to a checked branch whose continuation depends on the
-recorded decision even if the binding is unused. No optimizer may hoist
-work across the wait. Replay of the check uses its captured evidence,
-so subsequent changes to the guide cannot rewrite prior decisions.
+Place the body, including every operand, solely in the success arm. Link
+its effects and return value to the release decision. A crash after
+release resumes the body with its original evidence. No check or body
+effect that already committed runs again.
 
 ## A worked example
 
@@ -112,22 +103,21 @@ timer cannot direct the tester.
 
 ```lisp
 (let* ((lead     (agent providers.codex))
-       (author   (agent providers.codex))
-       (tester   (agent providers.codex))
        (reviewer (agent providers.codex)))
   (with-lead lead
-    (let* ((brief (lead "Set the scope for the change.")))
+    (let* ((brief (lead (scope-change))))
       (parallel
-        ((draft (expose (author (write-change :brief brief))))
-         (checks (tester (test-change :brief brief)))
+        ((draft  :workspace draft-dir (expose (author (write-change :brief brief))))
+         (checks :workspace test-dir  (tester (test-change :brief brief)))
          (passes
            (every (ctx draft) :interval "17m" :max 4
-             (let* ((focus (reviewer "Choose what to check." :context ctx)))
-               (steer draft (skill consistency-quality-pass focus))))))
+             (let* ((focus (reviewer (choose-focus) :context ctx)))
+               (steer draft /skill:consistency-quality-pass focus)))))
         (summarize draft checks)))))
 ```
 
-Here `write-change` and `test-change` are prompts and `summarize` is pure.
+Here `author` and `tester` are provider bindings with distinct workspaces.
+The prompts declare checked strings and `summarize` is pure.
 The lead's first call produces the brief. The lead remains available after
 that call commits. If the lead subsequently answers the tester, the brief
 retains its original value. Inside the timer, `draft` identifies one executing
@@ -140,8 +130,7 @@ with the following. Bind `checker` to a separate agent before the group.
 ```lisp
 (passes
   (every (ctx draft) :interval "40s" :max 12
-    (checker (skill consistency-quality-pass "Check the edited guides.")
-             :context ctx)))
+    (checker /skill:consistency-quality-pass "Check the edited guides.")))
 ```
 
 This starts a new turn in `checker` each time. A reviewer can also compute
@@ -260,7 +249,7 @@ revoke outstanding targets, cancel and reap unfinished monitor calls and
 record their outcomes.
 A slow reviewer cannot send to the author's next turn.
 
-`skill` pairs a statically selected invocation with argument text. Resolve
+The bare `/skill:name` token pairs a fixed invocation with argument text. Resolve
 the skill against the target adapter's declared capabilities. Render the
 provider's supported invocation, such as a slash command, only at that
 boundary. Treat generated suffixes as data. Reject a transport that could
@@ -302,6 +291,12 @@ shared session at its latest turn while presenting it as an earlier step.
 Use [source inspection](../../design/workflow_lisp_source_site_inspection.md)
 and [edit and continue](../../design/workflow_lisp_edit_and_continue.md).
 Steering affects one current attempt. Editing changes future evaluation.
+The [editor design](../../design/live_workflow_editing.md) proposes
+`run --editable` to retain exact source bytes, independently of joining.
+The [compiler's origin index](../../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
+connects each source expression to its uses through macro expansion,
+inlining, specialization and normalization. Edit the source once and
+rebuild. A generated node's display position alone cannot select bytes.
 
 1. Select a literal or subexpression in the navigator. Extend the reader's
    source map to cover literal tokens, their owning file and exact byte
@@ -417,8 +412,8 @@ capability is accepted. Keep unsupported operations visible as unavailable.
   exchange remains accessible after the session advances.
 * **Sequencing.** Under a virtual clock return false twice and then true.
   Observe a sibling progress while no contingent operand starts. Restart
-  during the wait and after release. Check reversed operand order, an
-  unused binding, exhaustion and cancellation with a side-effect counter.
+  during the wait and after release. Count calls with a discarded result,
+  a false-valued body, an untaken arm, exhaustion and cancellation.
   Change the live guide after capture and verify the predicate can see
   only the snapshot. Refuse a previously used tool-enabled agent.
 * **Time and source.** Use a virtual clock for idle, busy, missed and
