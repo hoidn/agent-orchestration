@@ -1380,18 +1380,28 @@ code is unchanged. A code without a row below gets one line pointing to this
 table, except after a failed step's block, which already names the step and
 the `resume` command.
 
-The table describes ordinary launches. On a run with a recorded
-`source_revision`, the program comes from pinned source. Recovery
-must never offer either spelling of `--accept-changes`. A changed
-script without the required proof calls for restoring the files before
-`resume` or starting a fresh run from the checkout. This also applies
-when a committed step shares the changed files with an unfinished
-attempt. Offer explicit invalidation only when the remaining checks
-permit the retry. A timeout written into pinned source needs a new run
-with the corrected value.
+The table describes ordinary launches except where an editable run is
+named. A recorded `source_revision` pins the program. Never offer either
+spelling of `--accept-changes` on that history.
+
+- For an unproved script change, restore the external files before
+  `resume` or start a fresh run from the checkout. Check unfinished
+  attempts that shared the files. Restoring them cannot authorize an
+  unfinished `must_not_repeat` attempt. In that case, offer a fresh
+  run and warn the operator to check for prior effects.
+- For a committed step, offer `invalidate` only when the suffix can be
+  invalidated and the retry is permitted. Targeting a protected commit
+  explicitly authorizes that step's repeat. It grants no such authority
+  over a later protected commit. A committed coordinator in the suffix
+  also blocks invalidation.
+- A timeout written into pinned source requires a fresh run with a
+  corrected value. For a timeout derived from another step, apply the
+  same invalidation checks before suggesting a rerun of that step.
 
 | Code | Recovery lines name | Commands printed |
 | --- | --- | --- |
+| `resume_pinned_program_changed` | the editable run's pinned build differs from the program in force | fresh `run` from the checkout, repeating every step |
+| `memo_inconsistent` for a verified change to an editable run's external configuration | affected launch configuration | `resume` after restoring the configuration, or a fresh `run` from the checkout |
 | `resume_program_changed` | each effect site added, removed or changed between the recorded and the current program, by identity (provenance ignored), or that only code between effects changed; then the plan (kept, cancelled with recorded cost, marked `≥`, `≤` or `~` as `report` marks it, the commit at the cut and what differed, asked again, unfinished steps retried, what runs first) and the command that accepts it, all before the restore line, or the reason no plan can be accepted | `resume --accept-changes=TOKEN` when a plan can be accepted; `resume` after restoring the source (not offered when the installed orchestrator differs from the one the run's run references recorded); or a fresh `run`, in which every step runs again |
 | any failure of `resume --accept-changes=TOKEN` after the program artifact is stored (window W4) or after its record is durable | that the accepted change may be, or is, in force and that nothing was dispatched | `report --run-id RUN_ID`, which lists the run's programs; `resume`, which continues under the program in force |
 | `resume_inputs_changed` | the inputs whose bound value differs | `resume` after restoring them; or a fresh `run` with the new values |
@@ -1424,6 +1434,8 @@ with the corrected value.
 | `reserved_run_root_changed` | any writer whose locked run root no longer matches its path: publication, execution, `resume` preflight, `invalidate` | publication and execution 1; `resume` preflight and `invalidate` 2 | Nothing written into the substitute root |
 | `memo_inconsistent` | `resume` preflight (including stored authority without command transport); `invalidate`; readers; during execution when evidence is unsettled at a start or at `halt` | 2 (`report`: 1; during execution 1 without a terminal) | None; readers report no outputs |
 | `resume_request_missing` | `resume` | 2 | None |
+| `resume_editable_acceptance` | either form of `resume --accept-changes` on editable history | 2 | None |
+| `resume_pinned_program_changed` | `resume` when the verified source bundle rebuilds to a different checked digest | 2 | None |
 | `workflow_execution_target_retired` | `compile`, `run`, `run --dry-run` on an entry through 2.39 (for 2.35–2.39 the message names the guide's migration section and the release tagged `v0.2.1`); old path child before child publication; flat/staged child execution (`flat_execution_retired` / `staged_execution_retired`) | 2 at public admission; reached run-reference failure follows the evaluated parent's failure contract | No build/run/child publication at admission; a reached evaluated parent retains its own attempt evidence |
 | `run_target_retired` | `resume` (with or without `--accept-changes`), `invalidate`, `input answer`/`cancel` and REPL attach on a run whose stored program's `target` is 2.35–2.39; the message names the release tagged `v0.2.1` and says that `report` still reads the run | 2 (REPL: the session continues; startup exits 2) | None; before any lock, compile or write |
 | `workflow_execution_profile_retired` | `resume` including restart/repair, `invalidate` of a retired profile; historical-profile `input answer`/`cancel`; `report` of a run with no evaluated authority (the dashboard shows the same line as a `retired` row and 404s the routes below its page) | 2 | None; before locks or writes |

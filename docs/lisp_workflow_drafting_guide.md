@@ -3739,9 +3739,10 @@ What to rely on:
   with a changed script stops plain resume with `effect_input_diverged`
   and leaves the journal intact. On an ordinary run, review the affected
   steps before using `resume --accept-changes`. For an `--editable` run,
-  restore the script before resuming or start a fresh run with the new
-  script. For a committed item, use `invalidate` followed by `resume`
-  only if the refusal offers that path. See
+  restore the script if ORC offers to resume after restoration. An
+  unfinished `must_not_repeat` attempt still blocks retry. For a committed
+  item, use `invalidate` followed by `resume` only if ORC offers that path.
+  A fresh run repeats all steps. Check for effects first. See
   [resume preflight](../specs/cli.md#resume-preflight-precedence), step 10.
 - **Invalidate.** `invalidate` cancels the whole journal suffix from its
   anchor, across items; a committed run-reference suffix refuses.

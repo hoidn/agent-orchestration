@@ -308,13 +308,22 @@ and refer to it from the step with `:prompt prompts.two`. Inline
 while the writer is active. On an ordinary run,
 [edit the workflow and continue](#edit-the-workflow-and-continue).
 
-For an `--editable` run, external prompt files and command scripts
-still count as inputs. If ORC cannot prove a command left its declared files
-unchanged, restore those files before resuming or start a fresh run
-from the checkout. A change shared with a committed step can also
-affect unfinished work. Follow an `invalidate` command only if the
-refusal offers it. An existing editable run always rejects offline
-`--accept-changes` flags.
+For an `--editable` run, external prompt files, scripts and manifests
+still matter. Restore changed manifests before resuming. If ORC cannot
+prove a command left its declared files unchanged, check for effects
+from the attempt before choosing a recovery command.
+
+- If ORC offers `resume` after restoration, restore all the listed
+  files first. A committed step can share them with unfinished work.
+- If ORC offers `invalidate`, it will rerun the chosen step and every
+  later step on resume. Choosing a committed `must_not_repeat` step
+  explicitly authorizes its repeat. Another protected commitment later
+  in the run prevents this operation.
+- An unfinished `must_not_repeat` command can block resume even after
+  restoration. Starting a fresh run repeats every step. Account for
+  anything the command has already done before starting again.
+
+An editable history always rejects offline `--accept-changes` flags.
 
 The examples below show ordinary runs of
 [`tests/test_workflow_evaluated_prompt_edit_continue.py`](../tests/test_workflow_evaluated_prompt_edit_continue.py)'s
