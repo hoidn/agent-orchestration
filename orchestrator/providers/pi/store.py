@@ -7,13 +7,12 @@ import os
 import re
 from pathlib import Path
 
-from ..._common.safe_tree import SafeTreeError
+from ..._common.safe_tree import SafeTreeError, walk_regular_files
 from ...workflow.workspace_files import WorkspaceFiles
-from ..native_store import (NativeHead, NativeLocate, NativePosition, NativeStoreError, NativeTurn,
+from ..native_store import (PI_CHECKPOINT_MAX_BYTES, NativeHead, NativeLocate, NativePosition, NativeStoreError, NativeTurn,
                            _has_marker, _read_jsonl, _successor, _texts, _unique_match)
 from ..types import ProviderSessionMetadataMode
 
-MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _METADATA = {"thinking_level_change", "model_change", "compaction", "branch_summary", "custom", "label",
              "session_info", "context_edit", "usage"}
@@ -191,14 +190,39 @@ class PiNativeStore:
         """Bind the complete bytes to the original store location and file identity."""
         with closing(WorkspaceFiles(self.home)) as files, files.open_read(path) as source:
             before = os.fstat(source.fileno())
-            raw = source.read(MAX_CHECKPOINT_BYTES + 1)
+            raw = source.read(PI_CHECKPOINT_MAX_BYTES + 1)
             after = os.fstat(source.fileno())
-            if (before.st_nlink != 1 or before.st_size != len(raw) or len(raw) > MAX_CHECKPOINT_BYTES
+            if (before.st_nlink != 1 or before.st_size != len(raw) or len(raw) > PI_CHECKPOINT_MAX_BYTES
                     or before.st_ctime_ns != after.st_ctime_ns or not raw.endswith(b"\n")):
                 raise NativeStoreError("Pi checkpoint lacks a stable, bounded regular file")
-            location = os.fsencode(path) + f"\0{before.st_dev}:{before.st_ino}".encode()
+            location = os.fsencode(path) + f"\0{before.st_dev}:{before.st_ino}:{before.st_ctime_ns}".encode()
             return raw, {"size": len(raw), "digest": "sha256:" + sha256(raw).hexdigest(),
                          "location": "sha256:" + sha256(location).hexdigest()}
+
+    def checked_checkpoint(self, proof, *, after, marker, prompt_digest, result_digest):
+        """Recheck the whole current head. Never search for an earlier prefix."""
+        locator = proof["locator"]
+        if not _UUID.fullmatch(locator):
+            raise NativeStoreError("Pi checkpoint has an invalid locator")
+        with closing(WorkspaceFiles(self.home)) as files:
+            matches = [self.home / row.relative_path for row in walk_regular_files(files.root_fd,
+                       max_depth=8, max_entries=10000) if row.relative_path.endswith(f"_{locator}.jsonl")]
+        if len(matches) != 1:
+            raise NativeStoreError("Pi checkpoint is missing or ambiguous")
+        path = matches[0]
+        raw, checkpoint = self._snapshot(path)
+        if checkpoint != proof["checkpoint"]:
+            raise NativeStoreError("Pi checkpoint has changed")
+        facts = self._completed_successor(path, after=after, prompt_marker=marker, raw=raw,
+                                          checkpoint=checkpoint, expected_id=locator)
+        if facts is None:
+            raise NativeStoreError("Pi checkpoint has no matching successor")
+        turn, messages = facts
+        if (turn.checkpoint is None or turn.position.record() != proof["position"] or len(messages) != 2
+                or _message_digest(_texts(messages[0]["content"])) != prompt_digest
+                or _message_digest(_reply_text(messages[1])) != result_digest):
+            raise NativeStoreError("Pi checkpoint disagrees with the committed turn")
+        return raw
 
     def completed_reply(self, path: Path, *, after: NativePosition | None, prompt_marker: str,
                         session_id: str | None = None):
@@ -247,6 +271,10 @@ class PiNativeStore:
         if checkpoint is not None and not _eligible_history(records, active, target):
             checkpoint = None
         return NativeTurn(target, matches[0], checkpoint=checkpoint), messages
+
+
+def _message_digest(text):
+    return "sha256:" + sha256(text.encode()).hexdigest() if text else None
 
 
 def _eligible_history(records, active, target):

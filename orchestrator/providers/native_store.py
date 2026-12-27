@@ -22,6 +22,7 @@ from typing import Any, Protocol
 from .adapters import owner_for_mode
 from .types import ProviderSessionMetadataMode
 
+PI_CHECKPOINT_MAX_BYTES = 4 * 1024 * 1024
 Records = list[tuple[int, dict[str, Any]]]
 Events = list[tuple[int, str, dict[str, Any]]]
 

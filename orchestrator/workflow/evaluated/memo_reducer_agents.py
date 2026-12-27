@@ -11,8 +11,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from orchestrator.providers.native_store import NativePosition, supports_correlated_turn
-from orchestrator.providers.pi.store import MAX_CHECKPOINT_BYTES
+from orchestrator.providers.native_store import PI_CHECKPOINT_MAX_BYTES, NativePosition, supports_correlated_turn
 from orchestrator.providers.types import ProviderSessionMetadataMode, RestrictedProfile
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
@@ -75,7 +74,7 @@ def _check_checkpoint(reducer, proof, reservation):
         raise reducer.inconsistent("checkpoint requires a restricted Pi reservation")
     checkpoint = _object(proof["checkpoint"], "proof.checkpoint")
     if (set(checkpoint) != {"size", "digest", "location"} or type(checkpoint["size"]) is not int
-            or not 0 < checkpoint["size"] <= MAX_CHECKPOINT_BYTES):
+            or not 0 < checkpoint["size"] <= PI_CHECKPOINT_MAX_BYTES):
         raise reducer.inconsistent("Pi checkpoint has invalid fields or size")
     _digest(checkpoint["digest"], "proof.checkpoint.digest")
     _digest(checkpoint["location"], "proof.checkpoint.location")

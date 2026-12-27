@@ -2356,6 +2356,45 @@ result and publishes them to the private attempt directory. A restricted profile
 tool. Pi implements this checked result channel independently of question intake, reply delivery and steering.
 Public managed provider dispatch depends on a qualified runtime adapter.
 
+#### Exploratory Pi forks
+
+The terminal navigator can offer a fork of the current closed head of a
+completed tool-free managed Pi agent turn with a
+[verified checkpoint](state.md#optional-pi-checkpoint-evidence). The run
+must be complete and have no active writer. The adapter checks a unique
+regular file under its configured session root, the full bytes, the header
+identity, the exact successor of the recorded predecessor, the attempt
+marker, prompt and reply. Missing or changed evidence, a linked or
+relocated file, and additional rows preclude the action. The navigator
+never truncates a later history.
+
+After explicit confirmation of context disclosure and separate provider
+spend, the adapter starts `pi --mode rpc --fork FILE` with a private copy,
+a disposable working directory and a separate session root. It uses the
+allocation's model and effort, the tool-free flags above and the existing
+socket scope. The host CLI uses its subscription login. The child gets a
+positive environment and no workflow inputs or inherited controls. The
+trusted-host boundary still applies to the executable, account state and
+global configuration. The tool restrictions limit model actions. The
+socket scope does not confine filesystem writes by the host CLI itself.
+
+Before accepting a prompt, the adapter requires a distinct idle session,
+its own file, an exact parent copy, identical non-header bytes, consistent
+entry and message lists, and no discoverable commands. It checks the
+source again on use. One plain text prompt up to 8,192 UTF-8 bytes has
+a 120-second deadline. The adapter verifies the terminal events, usage,
+stable identity and closed successor before displaying a reply. A refused
+or uncertain dispatch ends the fork without a retry. The private session
+is discarded on exit. No workflow budget, result, journal or native
+source changes through this route.
+
+The scoped Pi lead, ordinary session continuation, Codex and agy lack
+this proof. Managed profiles have no separately attachable native viewing
+or typing channel. The navigator can show activity and recorded exchanges
+and use the checked writer for offered controls.
+
+#### Scoped Pi leads
+
 The code-owned `pi-scoped-lead-json.v1` profile pins a Pi lead allocation
 for its entire session. It uses the same closed input and context
 exclusions, with `--tools orc_steer` and one packaged extension. The
