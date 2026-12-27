@@ -31,24 +31,20 @@ is zero. A change in model quality is a separate research question.
 
 | ID | Case and outcome | Entry condition | Evidence to leave the stage | Status |
 | --- | --- | --- | --- | --- |
-| L1 | **1** · [Scoped questions and steering](../design/live_workflow_interaction.md) · [plan](2026-12-26-live-interaction-plan.md) | Start with two workers and one responder on stand-ins | Both requests coexist. A nested pass and a human takeover settle once. A delayed steer cannot hit a retry. The writer recovers without resending. | In progress |
+| L1 | **1** · [Scoped questions and steering](../design/live_workflow_interaction.md) · [plan](2026-12-26-live-interaction-plan.md) | Start with two workers and one responder on stand-ins | Both requests coexist. A nested pass and a human takeover settle once. A delayed steer cannot hit a retry. The writer recovers without resending. | Verified locally |
 | L2 | **2, 3** · [Join and navigate](../design/live_workflow_sessions.md) · [plan](2026-12-26-live-sessions-plan.md) | Read-only projection independent. Live controls require L1. | Kill the attaching terminal, rejoin, steer the selected call, open an earlier exchange after a later turn. Show unavailable native actions honestly. | In progress |
 | L3 | **5, 8** · [Waiting and periodic intervention](../design/live_workflow_timing.md) · [plan](2026-12-26-live-timing-plan.md) | L1 writer and checked branch ownership | In `(when-ready condition body)`, two negative checks leave all body operands unstarted. A positive check admits the body once. Idle ticks, retries, late reviews and restarts preserve exact scope and cap. | In progress |
-| L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | Pending |
+| L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | In progress |
 | L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | In progress |
 
-**Where to start.** Write the [L1 Task 7 public scenario](2026-12-26-live-interaction-plan.md#task-7-prove-headless-operation-through-the-public-cli) first. Use a
-scripted worker, a responder on a different adapter and a second worker
-with the same request ID in a different turn. Try a structured question,
-a permission request with identical looking options and a steer after
-turn replacement. Establish the event boundaries before generalizing
-the language. Keep the scenario red during local development. Integrate
-only passing batches with unsupported public paths closed.
+**Execution.** [Scoped interaction](2026-12-26-live-interaction-plan.md#task-7-prove-headless-operation-through-the-public-cli)
+has passed the public scenario, independent review and the local release
+checks. See [provider evidence](2026-12-26-live-provider-compatibility.md)
+before choosing an adapter. The plans record local verification separately
+from public releases.
 
-**Parallel work.** L2 Task 1 can reconstruct existing history and L5
-Tasks 1–2 can probe terminal delivery alongside L1. After L1, prioritize
-L2's CLI and L3's `when-ready`. L4 needs L2 Tasks 1–4, independently of native
-fork support. Its [compiler work](../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
+**Parallel work.** L4 depends on selection and the terminal client from
+L2 Tasks 1–4. Its [compiler work](../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
 connects a source selection to every lowered use before the editor can
 safely offer replacement. L3 and L4 share a checkpoint rule. Never pause
 the work required to settle the group being drained. Verify that interaction
