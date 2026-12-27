@@ -8,8 +8,8 @@ from typing import Optional
 from orchestrator._common.retry_policy import DEFAULT_DELAY_MS, MAX_DELAY_MS, MAX_RETRIES
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
-PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "review",
-                   "dashboard", "monitor")
+PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "fork", "tune", "input", "live",
+                   "message", "report", "review", "dashboard", "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
 HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--step-summaries",
                     "--summary-", "--live-agent-", "--backup-state", "--repair", "--force-restart", "--stream-output")

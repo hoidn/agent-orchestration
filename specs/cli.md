@@ -401,7 +401,8 @@ followed by `-m orchestrator` when the module was invoked (see
 [the terminal lines](#evaluated-execution-target-235)). The spelling
 `orchestrate` elsewhere in this contract names the same program. `--help`
 lists the public commands (`run`, `py`, `compile`, `repl`, `resume`,
-`invalidate`, `input`, `message`, `report`, `review`, `dashboard`, `monitor`). The retired and
+`invalidate`, `fork`, `tune`, `input`, `live`, `message`, `report`, `review`,
+`dashboard`, `monitor`). The retired and
 maintainer commands (`prompt`, `explain`,
 `workflow-lisp-route-readiness`, `provider-materialization-submit`,
 `provider-isolation-environment-manifest`) and the flags evaluated execution

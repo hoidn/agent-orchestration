@@ -11,8 +11,8 @@ from orchestrator.cli.main import create_parser
 from tests.test_cli_run_output import RESULT_LINE, cli, printed, shell, write_pipeline
 
 REPO = Path(__file__).parents[1]
-PUBLIC = {"run", "py", "compile", "repl", "resume", "invalidate", "fork", "tune", "input", "message", "report", "review", "dashboard",
-          "monitor"}
+PUBLIC = {"run", "py", "compile", "repl", "resume", "invalidate", "fork", "tune", "input", "live", "message", "report",
+          "review", "dashboard", "monitor"}
 HIDDEN = {"prompt", "explain", "workflow-lisp-route-readiness", "provider-materialization-submit",
           "provider-isolation-environment-manifest"}
 
@@ -84,6 +84,8 @@ def test_top_level_help_lists_only_public_commands(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert listed == PUBLIC
     assert result.stdout.startswith("usage: orchestrator ")
+    usage = result.stdout.split("\n\n", 1)[0]
+    assert set(usage.split("{", 1)[1].split("}", 1)[0].split(",")) == listed
 
 
 @pytest.mark.parametrize("argv", [
