@@ -290,3 +290,21 @@ The private copy and source bytes were unchanged after each fork.
 Only the third configuration confined both sets to the selected tool.
 The test established startup policy. Actual tool invocation, authority,
 delivery, continuation and recovery still need independent checks.
+
+### Restricted Pi through the evaluated writer
+
+The coordinator authorizes at most two additional Pi 1.10.0 provider
+invocations, one fresh and one continuation, with `openai-codex`,
+`gpt-6-luna` and low reasoning effort. Use OAuth on the host after
+checking both subscription logins, no API key, no other provider, no
+tools or workspace extensions, one private working directory and one
+private session root. Each guarded dispatch counts even on cutoff. Limit
+each to 120 seconds, stop on any usage limit and allow no retries.
+No subagent may use this allowance.
+
+Exercise the checked `Bool` channel through the evaluated writer and
+the code-owned socket restriction. Check exact marker and predecessor
+binding for two different booleans, a private exchange for each turn
+and stable replay with zero provider invocations. This covers the
+restricted tool-free profile alone. It cannot prove the steering
+extension, Codex worker transport or public multi-agent CLI.
