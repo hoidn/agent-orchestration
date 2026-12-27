@@ -388,10 +388,23 @@ class ParallelCoordinator:
         self.live.leave_scope(scope, completed)
 
     def close(self):
-        if self.service_pool is not None:
+        try:
+            if self.managed:
+                self.live.closing.update(self.live.scopes)
+            self._close_services()
+        finally:
+            if self.managed:
+                for scope in reversed(tuple(self.live.scopes)):
+                    self.live.leave_scope(scope, False)
+
+    def _close_services(self):
+        if self.service_pool is None:
+            return
+        try:
             if self.services:
                 self._stop(ParallelPublicationError(RuntimeError('managed writer is closing')))
                 self._drain(())
+        finally:
             self.service_pool.shutdown(wait=True)
 
     def _live_register(self, channel, key):

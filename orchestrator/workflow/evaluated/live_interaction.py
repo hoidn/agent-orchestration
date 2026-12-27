@@ -218,16 +218,19 @@ class LiveWriter:
         static = self.coordinator.checked_sites.get(checked_site(scope))
         if static is None or static['class'] != 'lead_scope' or any(parent not in self.scopes for parent in enclosing):
             raise MemoError('memo_inconsistent', 'scope is outside the current checked lead route')
-        binding = resolve_agent_reference(self.snapshot(), reference.json_value(), run_id=self.coordinator.authority.header['run_id'])
+        snapshot = self.snapshot()
+        binding = resolve_agent_reference(snapshot, reference.json_value(), run_id=self.coordinator.authority.header['run_id'])
         profile = self._check_profile(static, binding, binding.identity, restricted=True)
         row = dict(record='live_scope_entered', scope=scope, agent=binding.identity)
         if profile is not None:
             row['profile'] = profile
-        saved = self.snapshot().live.scopes.get(scope)
+        saved = snapshot.live.scopes.get(scope)
         if saved is None:
             self.append(row)
         elif saved.data != row:
             raise MemoError('memo_inconsistent', 'saved scope differs from its checked allocation or profile')
+        if scope in snapshot.live.scope_closes:
+            self.closing.add(scope)
         self.scopes[scope] = reference
 
     def leave_scope(self, scope, completed):
