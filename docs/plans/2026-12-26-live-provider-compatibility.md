@@ -197,3 +197,26 @@ crash recovery have separate checks in the [results plan](2026-12-26-live-result
 The initial allocation is closed. Counting the two Pi turns, ten
 attempts produced nine completed replies and USD 0.00134787 in
 observed priced tokens, plus one unmetered interrupted attempt.
+
+### Offline Pi clone boundary
+
+At `16d1b5699` the coordinator checked the installed Pi 1.10.0 CLI with
+a fresh disposable home, no credentials, no tools or commands, offline
+mode and a private session directory. Input consisted of copies of the
+two-turn synthetic file above and its first closed checkpoint. ORC's
+`PiNativeStore.head` checked the selected terminal position before
+`pi --mode rpc --fork FILE`. Both runs produced an idle session with
+a new identity. `get_state`, `get_messages`, `get_entries` and
+`get_commands` verified the five or three messages, the full selected
+entry list and zero discoverable commands. Each native file preserved
+the exact bytes of every non-header row and the same closed turn ID
+and end line. Both source copies and the original stayed unchanged.
+An initial probe used the unsupported `get_session_entries` name,
+then repeated both copies with `get_entries`.
+
+Four local launches used only inspection requests, with zero model
+turns and zero token cost. This proves cloning a supplied closed file.
+It grants no input authority, checkpoint for an advanced history or
+interactive fork capability. L2 must still check an immutable boundary,
+isolation, explicit confirmation and unchanged workflow replay through
+the implemented path.
