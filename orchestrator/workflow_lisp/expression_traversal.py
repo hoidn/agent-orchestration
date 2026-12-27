@@ -8,6 +8,9 @@ from typing import Any, cast
 
 from .expressions import (
     AgentExpr,
+    ExposeExpr,
+    LeadScopeExpr,
+    NamedParallelExpr,
     ObserverExpr,
     BindProcExpr,
     CallExpr,
@@ -160,6 +163,13 @@ def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
 
     if isinstance(expr, ObserverExpr):
         return (expr.source_expr, expr.reviewer_expr, *((expr.join_expr,) if expr.join_expr is not None else ()))
+    if isinstance(expr, LeadScopeExpr):
+        return (expr.agent, expr.body)
+    if isinstance(expr, ExposeExpr):
+        return (expr.call,)
+    if isinstance(expr, NamedParallelExpr):
+        return tuple(child for branch in expr.branches for child in (branch.workspace, branch.body)
+            if child is not None) + (expr.join_expr,)
     if isinstance(expr, _LEAF_EXPRS):
         return ()
     if isinstance(expr, RecordExpr):
@@ -437,6 +447,14 @@ def map_expr(
             source_expr=map_expr(expr.source_expr, on_name, bound=bound, on_free_callee=on_free_callee),
             reviewer_expr=map_expr(expr.reviewer_expr, on_name, bound=bound | {expr.context_name}, on_free_callee=on_free_callee),
             join_expr=map_expr(expr.join_expr, on_name, bound=bound | {expr.source_name, expr.reviews_name}, on_free_callee=on_free_callee))
+    if isinstance(expr, NamedParallelExpr):
+        def visit(node, names=bound):
+            return map_expr(node, on_name, bound=names, on_free_callee=on_free_callee)
+
+        return replace(expr,
+            branches=tuple(replace(branch, workspace=visit(branch.workspace),
+                body=visit(branch.body)) for branch in expr.branches),
+            join_expr=visit(expr.join_expr, bound | {branch.name for branch in expr.branches}))
     if isinstance(expr, LetStarExpr):
         retained_input = expr.condition_normalization_input
         rewritten_retained_input = (

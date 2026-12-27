@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Draft, unselected.** Task 1 can proceed independently on 2.40. Live records and attachments depend on the [L1 writer](../design/live_workflow_interaction.md).
+- Task 1 can proceed independently on 2.40. Live records and attachments depend on the [L1 writer](../design/live_workflow_interaction.md).
 - Preserve existing reader admission, historical bytes, ordinary batch, chat, interrupt and resume semantics. Browsing never executes source, contacts a provider or repairs a run.
 - Keep dashboard navigation read-only. Selections grant no authority. Never retry unknown delivery.
 - Use stand-ins with `closed_path` from `tests/agent_session_shims.py`. Collect new tests with `pytest --collect-only -q MODULE` before each narrow run. Follow [shared verification](2026-12-26-live-workflows-roadmap.md#verification) at merge and phase gates.
@@ -35,7 +35,7 @@ Paths below use `E` for `orchestrator/workflow/evaluated/`, `C` for `orchestrato
 
 **Interfaces** — Share the capture inside `load_evaluated_view`. Export `project(run: Path) -> Projection` and `resolve(run: Path, selection: str, action: str) -> Node` for CLI, dashboard and L4.
 
-- [ ] In `test_attempts_survive_retry`, run `tests/stand_in_kit.py`'s `build_kit(tmp_path, ("claude", "claude"))` with `item1` set to `fail_first:1`, `--no-chat --max-retries 1 --retry-delay 0`. Filter that activation's attempts. Reuse `_tree_bytes` from `tests/test_workflow_evaluated_invalidate.py`.
+- [x] In `test_attempts_survive_retry`, run `tests/stand_in_kit.py`'s `build_kit(tmp_path, ("claude", "claude"))` with `item1` set to `fail_first:1`, `--no-chat --max-retries 1 --retry-delay 0`. Filter that activation's attempts. Reuse `_tree_bytes` from `tests/test_workflow_evaluated_invalidate.py`.
 
 ```python
 assert [(n.attempt, n.status) for n in attempts] == [(1, "failed"), (2, "completed")]
@@ -44,11 +44,22 @@ assert attempts[0].key != attempts[1].key
 assert _tree_bytes(run) == before
 ```
 
-- [ ] Run `pytest -q tests/test_live_sessions.py`. Expect missing resolver.
-- [ ] Build `Projection(revision, frontier, status, nodes, sessions)` from `snapshot.entries` through `snapshot.complete_bytes`. Keep `steps` unchanged. Use `authority.program_at(start.offset)` and the `site_nodes`/`class_in` lookup illustrated in `D/source_view.py`. Link proven parents, labels, source origins, branch and iteration paths, attempts, outcomes, invalidations, agent predecessors and session order. Mark unknown relationships explicitly.
-- [ ] Derive opaque keys from canonical workspace, runs root, scanned directory, checked header identity, kind, revision and occurrence. Exclude unrelated frontier changes. Bind source nodes to authored expressions including unexecuted ones and link shared uses. L4 owns byte ranges, pinned digests and apply checks.
-- [ ] Exercise rebase and invalidation with older attempts still inspectable. Refuse absent or ambiguous keys, wrong roots and corrupt authority without fallback. Run `pytest -q tests/test_live_sessions.py tests/test_workflow_evaluated_views.py tests/test_dashboard_source_tab.py` and expect all green.
-- [ ] Commit `feat: project evaluated attempts for shared navigation`.
+- [x] Run `pytest -q tests/test_live_sessions.py`. Expect missing resolver.
+- [x] Build `Projection(revision, frontier, status, nodes, sessions)` from `snapshot.entries` through `snapshot.complete_bytes`. Keep `steps` unchanged. Use `authority.program_at(start.offset)` and the `site_nodes`/`class_in` lookup illustrated in `D/source_view.py`. Link proven parents, labels, source origins, branch and iteration paths, attempts, outcomes, invalidations, agent predecessors and session order. Mark unknown relationships explicitly.
+- [x] Derive opaque keys from canonical workspace, runs root, scanned directory, checked header identity, kind, revision and occurrence. Exclude unrelated frontier changes. Bind source nodes to authored expressions including unexecuted ones and link shared uses. L4 owns byte ranges, pinned digests and apply checks.
+- [x] Exercise rebase and invalidation with older attempts still inspectable. Refuse absent or ambiguous keys, wrong roots and corrupt authority without fallback. Run `pytest -q tests/test_live_sessions.py tests/test_workflow_evaluated_views.py tests/test_dashboard_source_tab.py` and expect all green.
+- [x] Commit `feat: project evaluated attempts for shared navigation`.
+
+**Evidence** — The attempt reader landed in `fe663325e`. Independent review
+found ambiguous handling of an older workspace. `de00f6795` rejects a wrong
+directory when the checked locator or conventional layout identifies the
+workspace. For an external legacy root, pass the same workspace to projection
+and resolution. The narrow selector above plus
+`tests/test_workflow_evaluated_lineage_readers.py` passed 126 tests. A read
+of 18 retained runs matched the existing status and frontier. After the fix,
+13 reader tests passed and review cleared the change. The shared 10% sample
+at seed 261621 passed 2,952 with 100 skips. No live provider was used.
+This step supplies inspection only.
 
 ### Task 2. Preserve the exchange at completion
 

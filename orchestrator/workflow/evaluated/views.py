@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import bisect
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
 import re
 import stat
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from orchestrator._common.safe_tree import SafeTreeRejectionError
@@ -21,14 +23,14 @@ from orchestrator.workflow.evaluated.attempts import map_group, map_item
 from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal, recorded_turn, turn_ended
 from orchestrator.workflow.evaluated.operator_messages import attempt_directory, counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
-    HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthorityError,
+    HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthority, RunAuthorityError,
     load_run_authority_from_bytes, _require_retained_root,
 )
 from orchestrator.workflow.evaluated.machine import evaluate_closed_program, site_classes
-from orchestrator.workflow.evaluated.memo import MemoError, earlier_tables, reduce_memo
+from orchestrator.workflow.evaluated.memo import JournalEntry, MemoError, MemoSnapshot, earlier_tables, reduce_memo
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
-from .replay import MissingCommit as _MissingCommit, discover_prefix
+from .replay import MissingCommit as _MissingCommit, Prefix, discover_prefix
 from .spend_cap import CAPPED_CLASSES as PROVIDER_CLASSES
 
 
@@ -138,12 +140,22 @@ def publish_evaluated_view(authority, entry, *, start_reached=False):
         raise ViewPublicationError(f"derived view publication failed at memo byte {entry.end}: {exc}") from exc
 
 
-def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = None,
-                        describe: bool = False) -> dict[str, Any]:
-    """Capture one prefix and reconstruct it without source IO or mutation.
+@dataclass(frozen=True)
+class _ViewCapture:
+    authority: RunAuthority
+    snapshot: MemoSnapshot
+    prefix: Prefix
+    terminal: JournalEntry | None
+    active: bool
 
-    `describe=True` adds `call` to each row the replay reached (`_call`); the published view never has it.
-    """
+    @property
+    def status(self) -> str:
+        return _status(self.snapshot, self.prefix.halted, self.active)
+
+
+@contextmanager
+def _capture_evaluated_run(run_root: Path, *, run_files: WorkspaceFiles | None = None) -> Iterator[_ViewCapture]:
+    """Share the verified reader prefix and keep its directory descriptor open while it is used."""
     root = Path(os.path.abspath(os.fspath(run_root)))
     files = run_files if run_files is not None else WorkspaceFiles(root)
     try:
@@ -153,15 +165,9 @@ def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = No
                                                   memo_bytes=memo, read_artifact=files.read)
         snapshot = reduce_memo(memo, site_classes(authority.program), earlier_tables(authority))
         prefix = discover_prefix(authority, snapshot)
-        value, next_effect, halted = _outcome(prefix)
-        terminal = _checked_terminal(snapshot, value, halted)
+        terminal = _checked_terminal(snapshot, prefix.value, prefix.halted)
         active = run_writer_active(root, root_fd=files.root_fd)
-        view = _view(authority, snapshot, terminal, next_effect, halted, active)
-        if describe:
-            for reached in (*prefix.commits, *prefix.frontiers):
-                if reached.identity in view["steps"]:
-                    view["steps"][reached.identity]["call"] = _call(reached)
-        return view
+        yield _ViewCapture(authority, snapshot, prefix, terminal, active)
     except (OSError, OverflowError, TypeError, ValueError) as exc:
         if isinstance(exc, (MemoError, RunAuthorityError)):
             raise
@@ -169,6 +175,23 @@ def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = No
     finally:
         if run_files is None:
             files.close()
+
+
+def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = None,
+                        describe: bool = False) -> dict[str, Any]:
+    """Capture one prefix and reconstruct it without source IO or mutation.
+
+    `describe=True` adds `call` to each row the replay reached (`_call`); the published view never has it.
+    """
+    with _capture_evaluated_run(run_root, run_files=run_files) as capture:
+        prefix = capture.prefix
+        _, next_effect, halted = _outcome(prefix)
+        view = _view(capture.authority, capture.snapshot, capture.terminal, next_effect, halted, capture.active)
+        if describe:
+            for reached in (*prefix.commits, *prefix.frontiers):
+                if reached.identity in view["steps"]:
+                    view["steps"][reached.identity]["call"] = _call(reached)
+        return view
 
 
 def _view(authority, snapshot, terminal, next_effect, halted, active):

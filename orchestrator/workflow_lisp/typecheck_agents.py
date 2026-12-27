@@ -302,25 +302,17 @@ def require_no_agent(type_ref, *, where: str, span, form_path, expansion_stack=(
 
 
 def check_parallel_body(expr, typed_body, context) -> None:
-    """Refuse a parallel worker that receives, allocates, turns or returns an `Agent` in its own body.
+    """Keep Agent values local to map workers; the closed call graph checks their effects."""
 
-    Allocation reached through callees (helpers, workflows, ProcRefs, macro output) is
-    refused on the closed tree by `closed.agent_effects.refuse_parallel_agents`.
-    """
-
-    from .expression_traversal import free_expr_names, walk_expr
-    from .expressions import ProviderResultExpr
+    from .expression_traversal import free_expr_names
 
     free = free_expr_names(expr.body_expr, bound=frozenset({expr.binder_name}))
     if (
         contains_agent(typed_body.type_ref)
         or any(contains_agent(context.value_env[name]) for name in free if name in context.value_env)
-        or any(isinstance(node, AgentExpr)
-               or isinstance(node, ProviderResultExpr) and node.agent_origins is not None
-               for node in walk_expr(typed_body.expr))
     ):
         raise_error(
-            "a parallel worker cannot receive, allocate, turn or return an `Agent`",
+            "a parallel worker cannot capture or return an `Agent`, and agent effects require live work",
             code="parallel_agent_boundary",
             span=expr.span, form_path=expr.form_path, expansion_stack=expr.expansion_stack,
         )

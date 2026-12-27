@@ -142,7 +142,7 @@ def _closed_perform_payload(perform, builder):
         return
     allowed = {"prompt_application", "prompt_dependencies", "model", "effort", "timeout_sec", "fork_session",
         "continue_session", "delivery",
-        "session_artifact", "context_expr", "capture_context", "materialization_attempts"}
+        "session_artifact", "context_expr", "capture_context", "materialization_attempts", "expose"}
     if kind == "agent_turn":
         allowed.update({"agent_origins", "observation_source"})
     _payload_fields(payload, {"return_spec"}, allowed, "provider")
@@ -185,7 +185,8 @@ def assert_closed_preparation(body, children, *, context, builder):
     value_types = {w.WccLiteralAtom, w.WccNameAtom, w.WccFieldAccessAtom, w.WccRecordAtom,
         w.WccInject, w.WccPureOp, w.WccSelect, w.WccList, w.WccListMap, w.WccBlock, w.WccResultPath}
     body_types = {w.WccLet, w.WccCase, w.WccIf, w.WccJoin, w.WccJump, w.WccLoopContinue,
-        w.WccLoopDone, w.WccRecJoin, w.WccParallelMap, w.WccParallelGroup, w.WccHalt}
+        w.WccLoopDone, w.WccRecJoin, w.WccParallelMap, w.WccParallelGroup, w.WccLeadScope,
+        w.WccNamedParallel, w.WccHalt}
     binding_types = value_types | {w.WccPerform, w.WccCall, w.WccProviderSupervision, w.WccProviderPeerGroup}
     domains = {"value": value_types, "body": body_types, "binding": binding_types,
         "arm": {w.WccCaseArm, w.WccSelectArm}, "capture": {w.WccSpecializationCapture}}
@@ -621,6 +622,16 @@ class _Comparison:
         self.record(left, right, frame, path, ("source_name", "reviews_name", "join_body"))
         local = _bind(frame, (left.source_name, right.source_name), (None, None), path)
         local = _bind(local, (left.reviews_name, right.reviews_name), (None, None), path)
+        self.walk(left.join_body, right.join_body, local, path + ".join_body")
+
+    def WccNamedParallel(self, left, right, frame, path):
+        self.record(left, right, frame, path, ("branches", "join_body"))
+        _same(len(left.branches), len(right.branches), path + ".branches.length")
+        local = frame
+        for index, (a, b) in enumerate(zip(left.branches, right.branches, strict=True)):
+            branch_path = f"{path}.branches[{index}]"
+            self.record(a, b, frame, branch_path, ("name", "binding_identity"))
+            local = _bind(local, (a.name, b.name), (a.binding_identity, b.binding_identity), branch_path)
         self.walk(left.join_body, right.join_body, local, path + ".join_body")
 
     def WccParallelMap(self, left, right, frame, path):

@@ -91,10 +91,10 @@ changing the stored value. Keep existing timeout, usage and spend controls.
 Prove extraction separately for each adapter and invocation mode, including
 open input, observation and session continuation. Refuse unsupported
 combinations before dispatch with a diagnostic naming the adapter, mode
-and missing capability. The separate headless provider slash command work
-(`docs/plans/2026-12-26-provider-slash-commands.md`) may supply transport
-helpers when integrated. Its command dispatch and publication rules confer no
-ordinary-call or agent support. A quoted slash line remains ordinary data.
+and missing capability. The [headless command route](../../specs/providers.md#native-provider-commands)
+already publishes a coordinator-owned `String` for a direct `Provider` call.
+Reuse its transport helpers where they apply. Ordinary calls and agent turns
+still require their own evidence. A quoted slash line remains ordinary data.
 Reject a transport that would execute it as a command.
 
 ## Identity and recovery

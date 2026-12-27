@@ -864,6 +864,31 @@ class WccParallelGroup:
 
 
 @dataclass(frozen=True)
+class WccLeadScope:
+    metadata: WccNodeMetadata
+    agent: WccValue
+    origins: tuple[str, ...]
+    body: "WccBody"
+
+
+@dataclass(frozen=True)
+class WccNamedBranch:
+    name: str
+    label: str
+    workspace: "WccBody | None"
+    body: "WccBody"
+    type_ref: TypeRef
+    binding_identity: object
+
+
+@dataclass(frozen=True)
+class WccNamedParallel:
+    metadata: WccNodeMetadata
+    branches: tuple[WccNamedBranch, ...]
+    join_body: "WccBody"
+
+
+@dataclass(frozen=True)
 class WccParallelMap:
     """A terminal collection control; workspace and body bind one item."""
 
@@ -898,7 +923,8 @@ class WccLet:
     body: "WccBody"
 
 
-WccBody = WccLet | WccCase | WccIf | WccJoin | WccJump | WccLoopContinue | WccLoopDone | WccRecJoin | WccParallelGroup | WccParallelMap | WccHalt
+WccBody = (WccLet | WccCase | WccIf | WccJoin | WccJump | WccLoopContinue | WccLoopDone | WccRecJoin
+    | WccLeadScope | WccNamedParallel | WccParallelGroup | WccParallelMap | WccHalt)
 WccProgram = WccBody
 
 

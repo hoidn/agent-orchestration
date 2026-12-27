@@ -363,8 +363,15 @@ def _select_bound(b: _Bound, node: dict) -> int:
 
 
 def _par_group_bound(b: _Bound, node: dict) -> int:
+    if node["version"] == 2:
+        return _live_bound(b, node)
     raise PlanRuleError("plan_effect_unsupported", _span(node),
                         "observer groups are not supported by the plan card")
+
+
+def _live_bound(b: _Bound, node: dict) -> int:
+    raise PlanRuleError("plan_effect_unsupported", _span(node),
+                        "scoped live interaction is unavailable in plan cards")
 
 
 AST_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
@@ -378,6 +385,7 @@ AST_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
     "continue": lambda b, n: b.values(n["args"]),
     "par-map": _par_map_bound,
     "par-group": _par_group_bound,
+    "lead-scope": _live_bound,
     "loop": _loop_bound,
 }
 VALUE_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
@@ -480,6 +488,8 @@ def is_command_step(node: Mapping[str, Any]) -> int:
 
 def _unsupported(node: Mapping[str, Any]) -> str | None:
     """Why the card cannot describe this node, or None."""
+    if node.get("k") == "lead-scope" or node.get("k") == "par-group" and node.get("version") == 2:
+        return "scoped live interaction is unavailable in plan cards"
     if node.get("k") == "par-map":
         return "a parallel `list/map-effect` is not allowed in a plan; drop `:parallel` and `:workspace`"
     if node.get("k") != "perform":

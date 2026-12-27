@@ -92,6 +92,11 @@ class HostInputEffect:
 
 
 @dataclass(frozen=True)
+class LiveParallelEffect:
+    """Entry into a managed group of named branches."""
+
+
+@dataclass(frozen=True)
 class UpdatesStateEffect:
     """Declared mutation of workflow-owned state."""
 
@@ -127,6 +132,7 @@ EffectAtom = (
     | CallsWorkflowEffect
     | RunsRefEffect
     | HostInputEffect
+    | LiveParallelEffect
     | UpdatesStateEffect
     | CapturesSnapshotEffect
     | MaterializesPointerEffect
@@ -370,6 +376,8 @@ def render_effect_atom(effect: EffectAtom) -> str:
         label = "runs-ref"
     elif isinstance(effect, HostInputEffect):
         return "host-input"
+    elif isinstance(effect, LiveParallelEffect):
+        return "live-parallel"
     elif isinstance(effect, UpdatesStateEffect):
         label = "updates-state"
     elif isinstance(effect, CapturesSnapshotEffect):
@@ -419,15 +427,15 @@ def _parse_effect_group(
                 expansion_stack=expansion_stack,
             )
         return (RunsRefEffect(subject=(names[0],)),)
-    if kind == "host-input":
+    if kind in {"host-input", "live-parallel"}:
         if names:
             _raise_invalid_effect(
-                "`host-input` does not accept an authored subject",
+                f"`{kind}` does not accept an authored subject",
                 span=span,
                 form_path=form_path,
                 expansion_stack=expansion_stack,
             )
-        return (HostInputEffect(),)
+        return (HostInputEffect() if kind == "host-input" else LiveParallelEffect(),)
     constructors = {
         "reads": lambda value: ReadEffect(subject=_normalize_subject(value)),
         "writes": lambda value: WriteEffect(subject=_normalize_subject(value)),

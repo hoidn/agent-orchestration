@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Draft, unselected.** Examples are prospective. Today use [serial host input](../lisp_workflow_drafting_guide.md#durable-host-input) or [one-call observation](../../specs/dsl.md#one-call-observation-target-240).
+- Examples are prospective. Today use [serial host input](../lisp_workflow_drafting_guide.md#durable-host-input) or [one-call observation](../../specs/dsl.md#one-call-observation-target-240).
 - Additive at 2.40 only with unchanged accepted program meaning, identity and replay. Keep version 1 observation, batch and ordinary chat intact. Use explicit result contracts independently of L5.
 - L2 owns navigation, L3 timers and L4 edits. None is needed for L1. Dynamic routes make responders harder to infer from helper source, so report them per call.
 - Work from the repository root. Install stand-ins and use `closed_path(...)` from `tests/agent_session_shims.py` for all provider subprocesses. No real providers or spend.
@@ -38,7 +38,7 @@ Use `F` for `orchestrator/workflow_lisp/`, `C` for `orchestrator/contracts/close
 
 **Interfaces** — Lower `(with-lead agent body)` to `lead-scope` returning the body type. Lower named `parallel` to ordered `par-group` version 2, with `(expose call)` on a direct provider or agent site.
 
-- [ ] In `test_checked_scope`, use `tests/workflow_lisp_closed_program_helpers.py::build` with the L1 example and inspect the reloaded artifact using `groups` from `tests/test_workflow_lisp_observer.py`. In `test_scope_forgery`, corrupt each binder, exposure and generated site.
+- [x] In `test_checked_scope`, use `tests/workflow_lisp_closed_program_helpers.py::build` with the L1 example and inspect the reloaded artifact using `groups` from `tests/test_workflow_lisp_observer.py`. In `test_scope_forgery`, corrupt each binder, exposure and generated site.
 
 ```python
 group, = groups(ClosedProgram.from_artifact(program.artifact()))
@@ -48,10 +48,21 @@ with pytest.raises(ClosedProgramInvalid):
     ClosedProgram.from_artifact(forged)
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_lisp_live.py`. Expect unsupported forms.
-- [ ] Preserve callable precedence and both observation spellings. Specialize agent operands, body, responder and operator sites together. Check transitive effects and pure joins. Bind branch results only at join. Reject escaping references, compound exposure, child runs, phased delivery, unmediated session appends and host suspension within concurrent work. Permit serialized checked agent turns with exclusive ownership. Permit direct, sequential, helper and nested group bodies. Allow item-local allocations while retaining capture and escape checks. Recheck loaded programs. Refuse live forms explicitly in plan bounds.
-- [ ] Repeat with `tests/test_workflow_lisp_{observer,parallel_map_closed,agent_turn_admission}.py tests/test_plan_rules.py`. Expect PASS including shadowed names and helper-hidden violations.
-- [ ] Commit `feat: check scoped leads and named concurrent branches`.
+- [x] Run `pytest -q tests/test_workflow_lisp_live.py`. Expect unsupported forms.
+- [x] Preserve callable precedence and both observation spellings. Specialize agent operands, body, responder and operator sites together. Check transitive effects and pure joins. Bind branch results only at join. Reject escaping references, compound exposure, child runs, phased delivery, unmediated session appends and host suspension within concurrent work. Permit serialized checked agent turns with exclusive ownership. Permit direct, sequential, helper and nested group bodies. Allow item-local allocations while retaining capture and escape checks. Recheck loaded programs. Refuse live forms explicitly in plan bounds.
+- [x] Repeat with `tests/test_workflow_lisp_{observer,parallel_map_closed,agent_turn_admission}.py tests/test_plan_rules.py`. Expect PASS including shadowed names and helper-hidden violations.
+- [x] Commit `feat: check scoped leads and named concurrent branches`.
+
+**Evidence** — Compiler `2733902f9` built the nested CLI scenario. Independent
+review uncovered four gaps. In an additional generated set, 12 of 36 valid
+local bindings and prompt applications failed. `372c15c9a` restored all 36
+and corrected helper admission, join purity and checked artifact result
+types. The complete selector with command scope, WCC demand, Vim, LSP and
+Python coverage passed 257 tests. Both generated comparisons with
+`main` at `1ec2a3e49` matched, covering 220 original cases and the 36
+shadowing cases. Independent re-review cleared all four findings. The run
+scenario reached the version 1 assumption in `observer.require_enabled`,
+addressed by Task 3. Compilation alone grants no launch capability.
 
 ### Task 2. Bind interaction evidence to open attempts
 

@@ -1,9 +1,10 @@
 # ORC roadmap for live workflows
 
-**Draft for review · 26 December 2026.** This is a proposed product direction.
-The [project roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md)
-still selects implementation. This draft creates no work queue, authorizes
-no provider calls and changes no public contract.
+**Selected for implementation · 26 December 2026.** This roadmap owns
+the order and acceptance checks for the five live workflow plans. The
+[project roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md)
+tracks the wider program. Selection alone changes no public contract.
+Check [capability status](../capability_status_matrix.md) before using a feature.
 The [architecture overview](../superpowers/specs/2026-12-26-live-workflows-design.md#what-changes-in-orc)
 assigns the changes to compiler, evaluator, adapters and clients. Each
 of the five plans owns its tasks and eventual evidence. For runnable
@@ -30,11 +31,11 @@ is zero. A change in model quality is a separate research question.
 
 | ID | Case and outcome | Entry condition | Evidence to leave the stage | Status |
 | --- | --- | --- | --- | --- |
-| L1 | **1** · [Scoped questions and steering](../design/live_workflow_interaction.md) · [plan](2026-12-26-live-interaction-plan.md) | Start with two workers and one responder on stand-ins | Both requests coexist. A nested pass and a human takeover settle once. A delayed steer cannot hit a retry. The writer recovers without resending. | Pending |
-| L2 | **2, 3** · [Join and navigate](../design/live_workflow_sessions.md) · [plan](2026-12-26-live-sessions-plan.md) | Read-only projection independent. Live controls require L1. | Kill the attaching terminal, rejoin, steer the selected call, open an earlier exchange after a later turn. Show unavailable native actions honestly. | Pending |
+| L1 | **1** · [Scoped questions and steering](../design/live_workflow_interaction.md) · [plan](2026-12-26-live-interaction-plan.md) | Start with two workers and one responder on stand-ins | Both requests coexist. A nested pass and a human takeover settle once. A delayed steer cannot hit a retry. The writer recovers without resending. | In progress |
+| L2 | **2, 3** · [Join and navigate](../design/live_workflow_sessions.md) · [plan](2026-12-26-live-sessions-plan.md) | Read-only projection independent. Live controls require L1. | Kill the attaching terminal, rejoin, steer the selected call, open an earlier exchange after a later turn. Show unavailable native actions honestly. | In progress |
 | L3 | **5, 8** · [Waiting and periodic intervention](../design/live_workflow_timing.md) · [plan](2026-12-26-live-timing-plan.md) | L1 writer and checked branch ownership | In `(when-ready condition body)`, two negative checks leave all body operands unstarted. A positive check admits the body once. Idle ticks, retries, late reviews and restarts preserve exact scope and cap. | Pending |
 | L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | Pending |
-| L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | Pending |
+| L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | In progress |
 
 **Where to start.** Write the [L1 Task 7 public scenario](2026-12-26-live-interaction-plan.md#task-7-prove-headless-operation-through-the-public-cli) first. Use a
 scripted worker, a responder on a different adapter and a second worker
@@ -65,12 +66,11 @@ Before L5 changes the default, require installed evidence for both an
 ordinary provider call and a native agent turn returning text.
 
 L3 Tasks 1–4 work with checked prompts and plain actions. Task 5 reuses
-the bare command token and separate argument from the independent
-`feat/provider-slash` work once integrated. Headless support proves no
-live dispatch. Starting a skill in a distinct agent also needs L5 Tasks
-1–2 for a receipt independent of output instructions. Steering an existing
-turn needs exact native acknowledgement instead. Neither requires the
-L5 public target change.
+the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands)
+with a separate argument. Verify live dispatch independently. Starting a
+skill in a distinct agent also needs L5 Tasks 1–2 for a receipt independent
+of output instructions. Steering an existing turn needs exact native
+acknowledgement. Neither requires the L5 public target change.
 
 ## Contract decisions
 
@@ -115,8 +115,8 @@ closed PATH. Use tmux for long commands.
 - Record revision, commands, counts, exclusions, adapter versions and
   remaining risks under the owning plan. Keep stand-in behavior,
   installed-provider proof and release qualification separate. Any live
-  exercise belongs to a separately scoped ledger under the repository's
-  spend rules. There are no paid exercises in these draft tasks.
+  exercise belongs to a [separate compatibility ledger](2026-12-26-live-provider-compatibility.md)
+  under the repository's spend rules. These tasks use stand-ins.
 
 ## Combined acceptance
 

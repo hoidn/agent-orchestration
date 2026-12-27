@@ -1297,3 +1297,36 @@ uses ordinary metering and spend-stop rules. The coordinator drains workers on
 failure or interrupt. Public launch and dry-run disclose the sharing boundary;
 see [CLI](cli.md#one-call-observation), [providers](providers.md#scoped-observation-adapter)
 and [state](state.md#observation-journal).
+
+## Scoped leads and named concurrent work (target 2.40)
+
+`(with-lead AGENT BODY)` resolves a lexical `Agent` binding and evaluates
+`BODY` with that agent at the front of the question route. Helper invocations
+inherit the caller's route. Each nested scope restores the previous route when
+its body ends and returns the body's value. The checked `lead-scope` retains the
+agent operand, its provider origins and stable sites for responder and operator
+turns.
+
+`(parallel ((NAME [:workspace PATH] BODY) ...) JOIN)` evaluates ordered named
+branches. A branch body can include sequential work, helper invocations and
+nested named groups. Workspaces are pure String or path expressions in the
+enclosing environment. Each of multiple writing branches requires its own
+workspace. A single writing branch may inherit the enclosing root. Workspace
+paths and pinned agent directories must satisfy the parallel workspace and
+exclusive ownership checks.
+
+Only the pure join sees the branch result bindings. Agents cannot leave a
+branch or lead scope in its result. Concurrent live work rejects child runs,
+phased and legacy interactive delivery, unmediated session appends and durable
+host input, including through helpers. Checked agent turns use exclusive
+allocation ownership. Parallel map items can allocate their own agents for live
+work and cannot capture a shared agent.
+
+`(expose CALL)` in a named branch grants the nearest lead steering access to one
+direct provider or agent call for the life of that attempt. Exposure is a
+property of the checked call site. It produces the call's ordinary result.
+Named branches lower to `par-group` version 2. Both observation spellings use
+version 1. Lexically available callables take precedence over these forms.
+Entering a named group infers the subject-free effect `(live-parallel)`.
+Procedures that declare their effects can list it alongside the effects of
+their branch bodies.
