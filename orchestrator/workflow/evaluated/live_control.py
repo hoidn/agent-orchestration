@@ -1,0 +1,421 @@
+"""Authenticated local ingress for the current evaluated writer."""
+
+from concurrent.futures import Future
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+import struct
+from threading import Event, Thread
+from time import monotonic
+from uuid import uuid4
+
+from orchestrator.run_lock import run_root_matches_fd
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
+
+from .live_interaction import Decision, Steer, TurnKey
+from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
+from .live_sessions import _inspection, _project_history, _redact_display, _select
+
+
+@dataclass(frozen=True, slots=True)
+class Control:
+    generation: str
+    nonce: str
+    action: str
+    target: str
+    payload: str | dict
+    request: str | None = None
+    predecessor: str | None = None
+
+
+def _digest(*items):
+    return canonical_sha256(items).removeprefix("sha256:")
+
+
+def _run(files):
+    info = os.fstat(files.root_fd)
+    return _digest(str(files.workspace), info.st_dev, info.st_ino)
+
+
+def _address(files):
+    return "\0orc-live-" + _run(files)
+
+
+def _owns_lock(files, pid):
+    if not run_root_matches_fd(files.workspace, files.root_fd):
+        return False
+    info = os.stat("run.lock", dir_fd=files.root_fd, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        return False
+    identity = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+    with open("/proc/locks", encoding="ascii") as locks:
+        return any(row.split()[1:] == ["FLOCK", "ADVISORY", "WRITE", str(pid), identity, "0", "EOF"]
+                   for row in locks)
+
+
+def _peer(connection):
+    pid, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    if uid != os.geteuid() or pid <= 0:
+        raise PermissionError("live control peer is not the local owner")
+    return pid
+
+
+def _read_exact(connection, size, deadline):
+    body = bytearray()
+    while len(body) < size:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("live control frame timed out")
+        connection.settimeout(remaining)
+        chunk = connection.recv(size - len(body))
+        if not chunk:
+            raise ValueError("incomplete live control frame")
+        body.extend(chunk)
+    return body
+
+
+def decode(body):
+    if not 0 < len(body) <= MAX_BYTES:
+        raise ValueError("live control exceeds 65536 bytes")
+    return json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+
+
+def _receive(connection):
+    deadline = monotonic() + 1
+    size, = struct.unpack("!I", _read_exact(connection, 4, deadline))
+    if not 0 < size <= MAX_BYTES:
+        raise ValueError("invalid live control frame size")
+    return decode(_read_exact(connection, size, deadline))
+
+
+def _send(connection, data):
+    encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    if len(encoded) > MAX_BYTES:
+        raise ValueError("live control exceeds 65536 bytes")
+    connection.sendall(struct.pack("!I", len(encoded)) + encoded)
+
+
+def _exchange(files, **message):
+    challenge = uuid4().hex
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(2)
+        connection.connect(_address(files))
+        pid = _peer(connection)
+        if not _owns_lock(files, pid):
+            raise PermissionError("live peer does not own the run")
+        _send(connection, dict(run=_run(files), challenge=challenge, **message))
+        result = _receive(connection)
+        if type(result) is not dict or result.pop("challenge", None) != challenge or not _owns_lock(files, pid):
+            raise PermissionError("live control authority changed")
+        return result
+
+
+def _valid(command):
+    if not (text(command.generation, 64) and text(command.target, 128)
+            and text(command.nonce, 128) and re.fullmatch(r"[a-zA-Z0-9._-]+", command.nonce)):
+        return False
+    if command.action == "answer":
+        if not text(command.request, 128) or command.predecessor is not None:
+            return False
+        reply = read_reply(command.payload)
+        return reply_payload(reply) == command.payload and command.payload.get("variant") == "Answer"
+    if command.request is not None or not text(command.payload):
+        return False
+    if command.action == "steer":
+        return command.predecessor is None
+    return command.action == "converse" and text(command.predecessor, 128)
+
+
+def submit(run_root: Path, command: Control) -> Decision:
+    """One owner submission. An indeterminate connection outcome never triggers a retry."""
+    if type(command) is not Control or not _valid(command):
+        raise ValueError("invalid live control")
+    with _inspection(run_root, None) as (files, projection):
+        if projection.status not in {"running", "settling"}:
+            return Decision(command.nonce, "stale")
+        response = _exchange(files, command=asdict(command))
+    if set(response) != {"nonce", "disposition"} or response["nonce"] != command.nonce:
+        raise ValueError("invalid live control response")
+    return Decision(**response)
+
+
+class Listener:
+    """The socket worker handles only bounded I/O. The run writer alone decides."""
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+        self.files = coordinator.authority.run_files
+        self.workspace = _digest(os.fspath(coordinator.context["workspace"]))
+        self.generation = _digest(uuid4().hex, self.workspace)
+        self.decisions = {}
+        self.closing = Event()
+        self.socket = socket.socket(socket.AF_UNIX)
+        try:
+            if not _owns_lock(self.files, os.getpid()):
+                raise PermissionError("live writer lacks the run lock")
+            self.socket.bind(_address(self.files))
+            self.socket.listen(8)
+            self.socket.settimeout(.1)
+            self.thread = Thread(target=self._serve, name="live-owner", daemon=True)
+            self.thread.start()
+        except BaseException:
+            self.socket.close()
+            raise
+
+    def close(self):
+        self.closing.set()
+        self.socket.close()
+        self.thread.join()
+
+    def _serve(self):
+        while not self.closing.is_set():
+            try:
+                client, _ = self.socket.accept()
+                with client:
+                    _peer(client)
+                    packet = _receive(client)
+                    result = self._request(packet)
+                    _send(client, dict(challenge=packet["challenge"], **result))
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                continue
+
+    def _request(self, packet):
+        if (type(packet) is not dict or packet.get("run") != _run(self.files)
+                or not text(packet.get("challenge"), 64)):
+            raise ValueError("invalid live control envelope")
+        if set(packet) == {"run", "challenge", "frontier"} and type(packet["frontier"]) is int:
+            value = packet["frontier"]
+        elif set(packet) == {"run", "challenge", "command"} and type(packet["command"]) is dict:
+            value = Control(**packet["command"])
+            if not _valid(value):
+                raise ValueError("invalid live control")
+        else:
+            raise ValueError("invalid live control envelope")
+        done = Future()
+        deadline = monotonic() + .8
+        self.coordinator.queue.put_nowait(("operator", (value, deadline), done))
+        return done.result(timeout=.8)
+
+    def handle(self, value, deadline):
+        if self.closing.is_set() or monotonic() >= deadline or not _owns_lock(self.files, os.getpid()):
+            return {}
+        writer = self.coordinator.live
+        snapshot = writer.snapshot()
+        if type(value) is int:
+            if value != snapshot.complete_bytes:
+                return {}
+            return self._rights(writer, snapshot)
+        return asdict(self._decide(writer, snapshot, value))
+
+    def _rights(self, writer, snapshot):
+        allowed = []
+        if writer.coordinator.context["chat"]:
+            projection = _history(writer.coordinator.authority, snapshot, self.generation)
+            allowed = [row["key"] for row in projection.rows() if projection.available(writer, row)]
+        return dict(generation=self.generation, allowed=allowed, chat=writer.coordinator.context["chat"],
+                    workspace=self.workspace)
+
+    def _decide(self, writer, snapshot, command):
+        nonce = command.nonce
+        if command.generation != self.generation:
+            return Decision(nonce, "stale")
+        if not self.coordinator.context["chat"]:
+            return Decision(nonce, "denied")
+        if nonce in self.decisions:
+            saved, initial = self.decisions[nonce]
+            return initial if saved == command else Decision(nonce, "rejected")
+        if nonce in snapshot.live.actions or nonce in writer.routes.operator_nonces:
+            return Decision(nonce, "rejected")
+        projection = _history(self.coordinator.authority, snapshot, self.generation)
+        decision = projection.submit(writer, command)
+        self.decisions[nonce] = command, decision
+        return decision
+
+
+def _history(authority, snapshot, generation):
+    history = _project_history(authority, snapshot, None, active=True, status="running")
+    return _Targets(snapshot, history, generation)
+
+
+class _Targets:
+    """Join opaque control keys to checked occurrence keys and private native bindings."""
+
+    def __init__(self, snapshot, history, generation):
+        self.snapshot = snapshot
+        self.live = snapshot.live
+        self.history = history
+        self.generation = generation
+        self.attempts = {(node.identity, node.attempt): node for node in history.nodes if node.kind == "attempt"}
+        self.turns = {}
+        self.requests = {}
+        self.request_ids = {}
+        self.scopes = {}
+        self.by_turn = {}
+        for attempt, turn in self.live.bindings.items():
+            self._turn(attempt, turn)
+        for (turn, request_id), state in self.live.requests.items():
+            self._request(turn, request_id, state)
+        for scope, entry in self.live.scopes.items():
+            self._scope(scope, entry)
+
+    def _turn(self, attempt, turn):
+        node = self.attempts[attempt]
+        key = _digest(self.generation, "turn", node.key, asdict(turn))
+        self.by_turn[turn] = key
+        self.turns[key] = dict(key=key, selection=node.key, activation=turn.activation, attempt=turn.attempt,
+                               route=list(self.live.routes[attempt]), status=node.status, actions=[])
+
+    def _request(self, turn, request_id, state):
+        target = self.by_turn[turn]
+        key = _digest(self.generation, "answer", target, request_id, state.generation)
+        opened = state.opened.data
+        private = (turn.native_turn, request_id)
+        questions = [_question(item, private) for item in opened["questions"]]
+        self.request_ids[key] = request_id
+        delivery = "cancelled" if state.cancelled else "open"
+        if state.winner is not None:
+            delivery = self.live.actions[state.winner].disposition
+        self.requests[key] = dict(key=key, target=target, questions=questions, deadline=opened["deadline"],
+                                  route=opened["route"], responder=state.responder, generation=state.generation,
+                                  delivery=delivery, actions=[])
+
+    def _scope(self, scope, entry):
+        from .agent_turns import predecessor_commit
+
+        agent = entry.data["agent"]
+        previous = predecessor_commit(self.snapshot, agent)
+        predecessor = None if previous is None else self.attempts[
+            previous.data["identity"], previous.data["attempt"]].key
+        key = _digest(self.generation, "converse", scope, agent, entry.offset, predecessor)
+        self.scopes[key] = dict(key=key, scope=scope, agent=agent, predecessor=predecessor, actions=[])
+
+    def rows(self):
+        for group in (self.turns, self.requests, self.scopes):
+            yield from group.values()
+
+    def _resolve_turn(self, key):
+        row = self.turns[key]
+        node = _select(self.history, row["selection"], "inspect")
+        return self.live.bindings[node.identity, node.attempt]
+
+    def _resolve_request(self, key):
+        row = self.requests[key]
+        target = self._resolve_turn(row["target"])
+        return target, self.request_ids[key]
+
+    def available(self, writer, row):
+        key = row["key"]
+        if key in self.scopes:
+            return self._can_converse(writer, row)
+        if key in self.turns:
+            channel = writer.routes._active(self._resolve_turn(key))
+            return channel is not None and "steer" in channel.capabilities
+        request = self._resolve_request(key)
+        routes = writer.routes
+        return (row["delivery"] == "open" and request in routes.requests
+                and monotonic() < routes.requests[request] and routes._active(request[0]) is not None)
+
+    def _can_converse(self, writer, row):
+        scope, agent = row["scope"], row["agent"]
+        if scope not in writer.scopes or scope in writer.closing or agent in writer.routes.operators:
+            return False
+        if row["predecessor"] is None:
+            return False
+        expected = _select(self.history, row["predecessor"], "inspect").identity
+        return (writer.routes._conversation_ready(self.snapshot, agent, expected)
+                and not writer.coordinator._agent_busy(self.snapshot, writer.scopes[scope].json_value()))
+
+    def submit(self, writer, command):
+        nonce, target = command.nonce, command.target
+        if command.action == "answer":
+            row = self.requests.get(command.request)
+            if row is not None and row["target"] == target:
+                turn, request_id = self._resolve_request(command.request)
+                return writer.respond(turn, request_id, row["generation"], nonce, read_reply(command.payload))
+        elif command.action == "steer" and target in self.turns:
+            return writer.offer_steer(self._resolve_turn(target), Steer(nonce, command.payload))
+        elif command.action == "converse":
+            scope = self.scopes.get(target)
+            if scope is not None and scope["predecessor"] == command.predecessor:
+                if not self._can_converse(writer, scope):
+                    return Decision(nonce, "busy")
+                node = _select(self.history, command.predecessor, "inspect")
+                return writer.converse(scope["scope"], node.identity, nonce, command.payload)
+        return Decision(nonce, "stale")
+
+    def deliveries(self):
+        for state in self.live.actions.values():
+            row = state.proposed.data
+            target = self.by_turn[TurnKey(**row["turn"])]
+            item = dict(target=target, action=row["action"], disposition=state.disposition)
+            if row["scope"] is None:
+                item["nonce"] = row["nonce"]
+            yield item
+
+    def report(self, allowed, active, chat):
+        for action, entries in (("steer", self.turns), ("answer", self.requests), ("converse", self.scopes)):
+            for key, row in entries.items():
+                if key in allowed:
+                    row["actions"].append(action)
+                else:
+                    row["write_exclusion"] = _exclusion(active, self.generation, chat, row)
+        return dict(generation=self.generation, requests=list(self.requests.values()), turns=list(self.turns.values()),
+                    scopes=list(self.scopes.values()), deliveries=list(self.deliveries()),
+                    recovery=_recovery(self.snapshot, active))
+
+
+def _question(item, private):
+    def choice(value):
+        # A substituted display string could itself name another valid choice.
+        return value if _redact_display(value, private) == value else None
+
+    return dict(id=choice(item["id"]), prompt=_redact_display(item["prompt"], private),
+                options=[choice(option) for option in item["options"]], free_text=item["free_text"])
+
+
+def _exclusion(active, generation, chat, row):
+    if not active or generation is None:
+        return "writer unavailable"
+    if not chat:
+        return "operator input closed"
+    if row.get("delivery") not in (None, "open") or row.get("status") not in (None, "running"):
+        return "closed"
+    if "scope" in row:
+        return "lead is closed, busy or lacks a committed program turn"
+    if "questions" in row:
+        return "request expired or turn closed"
+    return "turn closed or transport does not support steering"
+
+
+def _recovery(snapshot, active):
+    if snapshot.terminal is not None and snapshot.terminal.data["outcome"] == "completed":
+        return "completed"
+    if active:
+        return "refresh"
+    if any(state.disposition in {"uncertain", "offered"} for state in snapshot.live.actions.values()):
+        return "resume to reconcile delivery; if unresolved, start a fresh run"
+    return "resume, then refresh"
+
+
+def report_live(capture, files, *, workspace=None):
+    """Read questions and action rights at the same checked journal frontier as the report."""
+    snapshot = capture.snapshot
+    if not snapshot.live.turns and not snapshot.live.scopes:
+        return None
+    history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
+    generation, allowed, chat = None, set(), False
+    if capture.active:
+        try:
+            response = _exchange(files, frontier=snapshot.complete_bytes)
+            if workspace is not None and response["workspace"] != _digest(os.fspath(workspace.resolve(strict=True))):
+                raise ValueError("live workspace differs from the writer workspace")
+            generation = response["generation"]
+            allowed = set(response["allowed"])
+            chat = response["chat"]
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            generation = None
+    return _Targets(snapshot, history, generation).report(allowed, capture.active, chat)

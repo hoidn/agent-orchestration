@@ -1388,8 +1388,8 @@ class ProviderExecutor:
                 expected = adapter.make_templates()[name]
                 if profile == RestrictedProfile.PI_SCOPED_LEAD_V1:
                     adapter.scoped_lead_flags()
-                    if shutil.which(expected.command[0]) is None:
-                        raise ValueError("the scoped Pi profile requires an installed Pi CLI")
+                if shutil.which(expected.command[0]) is None:
+                    raise ValueError("the restricted Pi profile requires an installed Pi CLI")
                 if registry.is_builtin(name) and registry.get(name) == expected and socket_scope_available():
                     return
             except ProviderAdapterError as exc:

@@ -84,6 +84,7 @@ class _ScopeAllocations(_AgentOwnership):
         super().__init__(LiveReach(program.tree), None)
         self.activation = (program.tree["entry"],)
         self.sites: dict[str, frozenset[str]] = {}
+        self.turns: dict[str, frozenset[str]] = {}
         self.body(program.tree["body"], {}, set())
 
     def _callee(self, node, definition, args, uses):
@@ -97,6 +98,15 @@ class _ScopeAllocations(_AgentOwnership):
 
     def _allocate(self, node):
         return " / ".join((*self.activation, node["site"]))
+
+    def _perform(self, node, env, uses):
+        if node["class"] != "agent_turn":
+            return super()._perform(node, env, uses)
+        identity = " / ".join((*self.activation, node["site"]))
+        bindings = self.value(node["agent"], env, uses)
+        self.turns[identity] = frozenset(token for path, token in bindings if not path)
+        uses.update(self.turns[identity])
+        return set()
 
     def _lead(self, node, bindings, uses):
         identity = " / ".join((*self.activation, node["site"]))

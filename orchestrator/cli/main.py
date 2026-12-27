@@ -738,6 +738,19 @@ def create_parser() -> argparse.ArgumentParser:
     input_cancel_parser.add_argument('--accept-changed-evidence', action='store_true')
     input_cancel_parser.add_argument('--state-dir', type=str)
 
+    live_parser = subparsers.add_parser('live', help='Submit a control to a managed workflow')
+    live_actions = live_parser.add_subparsers(dest='live_action', required=True)
+    for action, target, description in (
+        ('answer', 'REQUEST', 'Answer a live request with checked JSON'),
+        ('steer', 'TURN', 'Steer a managed turn with plain text'),
+        ('converse', 'SCOPE', 'Send plain text to an idle lead'),
+    ):
+        control = live_actions.add_parser(action, help=description)
+        control.add_argument('run_id', metavar='RUN')
+        control.add_argument('key', metavar=target, help='Exact key from report --format json')
+        control.add_argument('--stdin', action='store_true', required=True, help='Read the payload from stdin')
+        control.add_argument('--nonce', help='Unique command ID within this writer generation')
+        control.add_argument('--state-dir', type=str)
     message_parser = subparsers.add_parser(
         'message',
         help='Send a message to a live call launched with its input open (not under --no-chat)',
@@ -976,12 +989,11 @@ def _main(args: Optional[list]) -> int:
     elif parsed_args.command == 'tune':
         from orchestrator.cli.commands.tune import tune_command
         return tune_command(parsed_args)
-    elif parsed_args.command == 'input':
-        from orchestrator.cli.commands import human_input_command
-        return human_input_command(parsed_args)
-    elif parsed_args.command == 'message':
-        from orchestrator.cli.commands.human_input import message_command
-        return message_command(parsed_args)
+    elif parsed_args.command in {'input', 'message', 'live'}:
+        from .commands.human_input import human_input_command, message_command
+        from .commands.live import live_command
+        controls = {'input': human_input_command, 'message': message_command, 'live': live_command}
+        return controls[parsed_args.command](parsed_args)
     elif parsed_args.command == 'report':
         from orchestrator.cli.commands import report_workflow
         return report_workflow(

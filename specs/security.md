@@ -636,3 +636,34 @@ execution, the current responder and the same active grant frozen in its input. 
 invocation's input policy and independent authority. Reply delivery and steering require exact native evidence for
 their target and action nonce. Unknown
 delivery leaves the attempt pending. See the [live journal](state.md#live-interaction-journal-target-240).
+
+### Managed owner controls
+
+The managed writer binds one Linux abstract Unix stream socket for its
+invocation. Discovery uses the pinned run directory's absolute path,
+device and inode. No socket file or token is published. Each side verifies
+the other's effective UID with `SO_PEERCRED`. The client additionally
+checks the server PID against the exclusive flock on that run's
+`run.lock` in `/proc/locks` and verifies a fresh echoed challenge.
+The writer rechecks its own lock and directory binding at dequeue.
+Loss of those checks disables the action. A process under the same UID
+can impersonate an operator. The trusted host, including its local
+processes and configuration, remains the security boundary.
+
+One bounded UTF-8 JSON frame per request has a four-byte unsigned
+big-endian length. The listener rejects zero or more than 65,536 bytes
+before reading the body. It bounds read time, checks the envelope,
+rejects duplicate fields and accepts only an inspection probe or a
+typed owner command. The socket worker queues work for the run writer.
+The writer resolves the checked occurrence again and validates the
+invocation, writer generation, nonce, current target, request generation
+or predecessor, action rights and input policy. Keys and challenges
+carry no independent authority. A disconnected client cannot cause a
+second offer. A lost acknowledgement needs native evidence before
+continuation.
+
+The [restricted managed provider processes](#restricted-managed-provider-processes)
+and their descendants run outside the listener's abstract socket scope.
+No provider callback, approval, mailbox entry or dashboard message grants
+owner access. The [managed controls](cli.md#managed-live-controls-target-240)
+are separate from durable host input and legacy chat.

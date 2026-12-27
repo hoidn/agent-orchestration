@@ -376,7 +376,7 @@ def test_dry_run_refuses_unavailable_managed_provider(tmp_path, monkeypatch):
     (tmp_path / "providers.json").write_text(json.dumps({"provider": "codex"}))
     result = _cli(tmp_path, "run", "managed.orc", "--source-root", str(tmp_path),
                   "--provider-externs-file", "providers.json", "--dry-run")
-    assert result.returncode == 2 and "[live_runtime_unavailable]" in result.stderr
+    assert result.returncode == 2 and "[live_profile_unsupported]" in result.stderr
     assert not (tmp_path / "bin" / ".codex.calls").exists()
 
 

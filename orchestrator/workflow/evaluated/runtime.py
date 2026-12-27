@@ -126,6 +126,7 @@ def execute_pure_run(
     on_error: Callable[[Exception], None] | None = None,
     chat: bool = False,
     interactive: bool = False,
+    public_live: bool = False,
 ) -> tuple[int, Any]:
     """Evaluate the checked table and persist its terminal outcome under its writer lock.
 
@@ -162,7 +163,7 @@ def execute_pure_run(
 
         handler = _execution_handler(serial, authority, inputs, run_id, workspace, provider_io,
             checked_site_classes, run_files, workspace_files, stream_output, serial.warnings,
-            confined, chat, interactive)
+            confined, chat, interactive, public_live)
         try:
             value = evaluate_closed_program(
                 authority.program,
@@ -230,7 +231,7 @@ def _execution_failed(authority, checked_sites, exc, on_error, confined):
 
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
                        site_classes, run_files, workspace_files, stream_output, host_provider_warnings,
-                       confined=None, chat=False, interactive=False):
+                       confined=None, chat=False, interactive=False, public_live=False):
     from .parallel import ParallelCoordinator, has_managed, has_parallel
     from . import observer
     observer.require_enabled(authority.program, interactive=interactive)
@@ -239,9 +240,13 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
     prefix = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     managed = has_managed(authority.program)
     adapter = managed_adapter(authority) if managed else None
+    if managed and public_live:
+        from .live_profiles import IntegratedManagedAdapter
+        adapter = IntegratedManagedAdapter()
     if managed:
         from .live_interaction import preflight_managed
-        preflight_managed(authority.program, checked_classes=site_classes, adapter=adapter, interactive=interactive)
+        has_transport = preflight_managed(authority.program, checked_classes=site_classes,
+                                          adapter=adapter, interactive=interactive)
     coordinator = ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
         confined=confined, chat=chat, interactive=interactive),
@@ -250,6 +255,9 @@ def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io
     if managed:
         from .live_recovery import recover_prefix
         recover_prefix(coordinator.live, prefix)
+        if public_live and has_transport:
+            from .live_control import Listener
+            coordinator.listener = Listener(coordinator)
     return coordinator
 
 
@@ -269,6 +277,7 @@ def execute_pure_resume(
     on_error: Callable[[Exception], None] | None = None,
     chat: bool = False,
     interactive: bool = False,
+    public_live: bool = False,
 ) -> tuple[int, Any]:
     """Replay committed effects before allowing resume to repair or continue.
 
@@ -319,7 +328,7 @@ def execute_pure_resume(
     result = execute_pure_run(
         authority, inputs, run_id=run_id, workspace=workspace, provider_io=provider_io,
         stream_output=stream_output, confined=confined, expire_host_input=True, on_error=on_error, chat=chat,
-        interactive=interactive,
+        interactive=interactive, public_live=public_live,
     )
     if result[0] == 0:
         from .run_ref import retry_evaluated_cleanup

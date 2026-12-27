@@ -145,6 +145,7 @@ class AppServer:
             return
         if method == "cleanup-before":
             raise AssertionError("sent input after cleanup")
+        pause({"pause": self.plan.get("pause_reply")})
         if method == "disconnect":
             self.usage()
             raise EOFError
@@ -167,6 +168,7 @@ class AppServer:
         assert msg["method"] == "turn/steer" and params["threadId"] == self.thread
         assert params["expectedTurnId"] == self.turn
         self.steers += 1
+        pause({"pause": self.plan.get("pause_steer")})
         response = self.plan.get("steer_response")
         if self.plan.get("collide_receipts"):
             self.ask(msg["id"], "item/tool/requestUserInput")
@@ -209,8 +211,12 @@ def pause(plan):
     if not plan.get("pause"):
         return
     Path("ready").touch()
+    wait_for(Path("release"))
+
+
+def wait_for(path):
     deadline = monotonic() + 8
-    while not Path("release").is_file():
+    while not path.is_file():
         if monotonic() >= deadline:
             raise TimeoutError("stand-in release did not arrive")
         sleep(0.01)
@@ -239,8 +245,13 @@ def main():
     plan = json.loads(Path(PLAN_FILE).read_text()) if Path(PLAN_FILE).is_file() else {}
     if plan.get("check_hooks"):
         assert any(left == "--disable" and right == "hooks" for left, right in zip(sys.argv, sys.argv[1:]))
+    if "wait_for" in plan:
+        wait_for(Path(plan["wait_for"]))
     if plan.get("probe_socket"):
         check_socket_scope(plan["probe_socket"])
+    if "probe_file" in plan:
+        check_socket_scope(Path(plan["probe_file"]).read_text())
+        request_log({"method": "probe", "accepted": False})
     server = AppServer(plan)
     try:
         server.open()

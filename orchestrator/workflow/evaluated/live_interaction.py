@@ -439,7 +439,7 @@ def preflight_managed(program, *, checked_classes, adapter, interactive):
     managed = checked_classes.authority.managed
     roles = checked_classes.authority.scope_origins
     if not roles and not any(checked_classes[site] in {'provider', 'agent_turn'} for site in managed):
-        return
+        return False
     if adapter is None:
         raise _PreflightRefusal('live_runtime_unavailable', 'no qualified managed transport is available')
     if interactive:
@@ -447,3 +447,4 @@ def preflight_managed(program, *, checked_classes, adapter, interactive):
     check = getattr(adapter, 'preflight_program', None)
     if check is not None:
         check(program, checked_classes)
+    return True

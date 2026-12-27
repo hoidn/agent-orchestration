@@ -67,7 +67,7 @@ def report_workflow(
         print(f"Error: {retired_run_refusal(run_dir.name)}", file=sys.stderr)
         return 2
     try:
-        snapshot = report_snapshot(load_evaluated_view(run_dir, describe=True), run_dir, table)
+        snapshot = report_snapshot(load_evaluated_view(run_dir, describe=True, live=format == "json"), run_dir, table)
     except (OSError, ValueError) as exc:
         print(f"Error: memo_inconsistent: {exc}", file=sys.stderr)
         return 1

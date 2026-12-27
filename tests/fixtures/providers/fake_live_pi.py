@@ -32,7 +32,7 @@ def prompt_data(prompt):
 
 
 class Session:
-    def __init__(self, argv, targets, *, write_native):
+    def __init__(self, argv, targets, *, write_native, questions):
         root = Path(argv[argv.index("--session-dir") + 1])
         if "--session" in argv:
             self.path = Path(argv[argv.index("--session") + 1])
@@ -43,7 +43,7 @@ class Session:
             self.rows = [{"type": "session", "version": 3, "id": locator}]
         root.mkdir(parents=True, exist_ok=True)
         with Path(os.environ["ORC_LIVE_PI_LOG"]).open("a") as handle:
-            handle.write(json.dumps({"argv": argv, "path": str(self.path), "steering_targets": targets}) + "\n")
+            handle.write(json.dumps({"argv": argv, "path": str(self.path), "steering_targets": targets, "questions": questions}) + "\n")
         self.messages = []
         self.write_native = write_native
 
@@ -93,7 +93,7 @@ def assistant(content, *, stop="stop"):
 def pause(plan):
     if "wait_for" not in plan:
         return
-    Path("pi-ready").touch()
+    Path(plan.get("ready", "pi-ready")).touch()
     deadline = monotonic() + 8
     while not Path(plan["wait_for"]).is_file():
         if monotonic() >= deadline:
@@ -128,8 +128,13 @@ def main():
     data = prompt_data(prompt)
     targets = data.get("steering_targets", {})
     resumed = "--session" in argv
+    if data:
+        # Each responder receives the plan for its current question and session position.
+        question = data["questions"][0]["id"]
+        steps = plan.get("responders", {}).get(question, {})
+        plan.update(steps.get("continued" if resumed else "fresh", {}))
     wire_only = resumed and "wire_only_exit" in plan
-    session = Session(argv, targets, write_native=not wire_only)
+    session = Session(argv, targets, write_native=not wire_only, questions=data.get("questions", []))
     emit(session.rows[0])
     if scoped and plan.get("case") != "extension-unloaded":
         startup = {"duplicate-ready": READY * 2, "truncated-ready": READY[:-1],
@@ -145,7 +150,7 @@ def main():
                          "sections": {"model": "gpt-6-luna"},
                          "toolsAdded": [{"name": name, "description": "Fixture tool", "parameters": {"type": "object"}}]})
     session.message({"role": "user", "content": [{"type": "text", "text": prompt}]})
-    if scoped and (data or plan.get("program_tool")) and plan.get("case") != "extension-unloaded":
+    if scoped and (data or plan.get("program_tool")) and plan.get("case") != "extension-unloaded" and plan.get("count", 1):
         branch = plan.get("target_branch", "")
         choice = next((key for key, path in targets.items() if branch in path), "no-grant")
         selection = plan.get("selection", choice)

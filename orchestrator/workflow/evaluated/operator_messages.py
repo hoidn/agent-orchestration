@@ -257,7 +257,7 @@ def attempt_ended(run_status: str, row: Mapping[str, Any], attempt: int) -> bool
 
 def row_messages(run_root: Path, row: Mapping[str, Any], run_status: str) -> list[tuple[int, list[dict[str, Any]]]]:
     """`(attempt, states)` for each attempt of a view row that has `messages/`, in attempt order (O6, A1)."""
-    if not row.get("result_path") or not isinstance(row.get("attempt"), int):
+    if row.get("managed") or not row.get("result_path") or not isinstance(row.get("attempt"), int):
         return []
     found = []
     for attempt in range(1, row["attempt"] + 1):
@@ -277,6 +277,8 @@ def counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 def _accepts(run_root: Path, row: Mapping[str, Any], *, closed_too: bool = False) -> bool:
     """Whether the row's latest attempt has `messages/` and, unless `closed_too`, no `closed`."""
+    if row.get("managed"):
+        return False
     messages = open_messages(run_root, attempt_directory(row["result_path"]))
     if messages is None:
         return False
@@ -319,6 +321,8 @@ def send_and_wait(run_root: Path, row: Mapping[str, Any], text: str, *, by: str,
     """Send `text` to the latest attempt of `row` and wait up to `wait` seconds for its outcome: `(number, state,
     reason)`. Without an outcome by then, or once the run's writer is gone, the reader's state, `ended()` saying
     whether the attempt has ended. Takes no lock."""
+    if row.get("managed"):
+        raise MessageRefused("no_open_input", "managed calls require live controls")
     messages = open_messages(run_root, attempt_directory(row["result_path"]))
     if messages is None:
         raise MessageRefused("no_open_input", f"step {row['identity']} was not launched with its input open")

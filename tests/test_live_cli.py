@@ -1,0 +1,567 @@
+"""Public managed workflow controls through real CLI processes and closed-PATH stand-ins."""
+
+from contextlib import closing, contextmanager
+from dataclasses import asdict, replace
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+from time import monotonic, sleep
+from uuid import uuid4
+
+import pytest
+
+from orchestrator.workflow.evaluated import live_control
+from orchestrator.workflow.evaluated.live_control import Control, submit
+from orchestrator.workflow.workspace_files import WorkspaceFiles
+from tests.test_live_codex import install_live_codex, requests
+from tests.test_live_pi import captures, install_live_pi
+from tests.test_workflow_evaluated_observer_cli import cli, command, environment
+
+WORK = '(provider-result worker :prompt (draft-work :brief brief) :model "gpt-6-luna" :effort "low")'
+LEAD = '(agent responder :model "gpt-6-luna" :effort "low")'
+PROGRAM = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule live) (export run)
+  (defrecord Result (draft String) (checks String))
+  (defprompt draft-work (:fills (brief :text)) -> String "{{brief}}")
+  (defworkflow run ((brief String)) -> Result
+    (let* ((outer {LEAD}) (inner {LEAD})
+           (result
+             (with-lead outer
+               (with-lead inner
+                 (parallel
+                   ((draft :workspace "draft" (expose {WORK}))
+                    (checks :workspace "checks" {WORK}))
+                   (record Result :draft draft :checks checks))))))
+      result)))
+'''
+DIRECT = f'(parallel ((work (expose {WORK}))) work)'
+ARGS = ("run", "live.orc", "--source-root", ".", "--input", "brief=Write a guide.")
+
+
+def answer(question="pick", value="yes"):
+    return {"variant": "Answer", "answers": [{"id": question, "value": value}]}
+
+
+def worker(root, **plan):
+    root.mkdir(exist_ok=True)
+    (root / ".orc-live-codex.json").write_text(json.dumps(plan))
+
+
+def setup(root, monkeypatch, body=None, **pi):
+    install_live_codex(root, monkeypatch)
+    install_live_pi(root, monkeypatch)
+    source = PROGRAM
+    if body is not None:
+        source = source[:source.index("-> Result")] + f"-> String {body}))"
+    (root / "live.orc").write_text(source)
+    (root / "providers.json").write_text(json.dumps({"worker": "codex", "responder": "pi"}))
+    (root / ".orc-live-pi.json").write_text(json.dumps(pi))
+
+
+def wait(check):
+    deadline = monotonic() + 7
+    while monotonic() < deadline:
+        if value := check():
+            return value
+        sleep(.015)
+    pytest.fail(f"timed out waiting for {check}")
+
+
+def run_dir(root):
+    runs = root / ".orchestrate/runs"
+    return wait(lambda: next(runs.iterdir(), None) if runs.exists() else None)
+
+
+@contextmanager
+def launch(root, *args):
+    proc = subprocess.Popen(command(root, *(args or ARGS)), cwd=root, env=environment(root),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        yield proc
+    except BaseException:
+        if proc.poll() is not None and proc.returncode != 0:
+            _, stderr = proc.communicate(timeout=5)
+            print(stderr)
+        raise
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.communicate(timeout=10)
+
+
+def finished(proc):
+    _, stderr = proc.communicate(timeout=12)
+    assert proc.returncode == 0, stderr
+
+
+def full_report(root, run):
+    result = cli(root, "report", "--run-id", run.name, "--format", "json", "--runs-root", os.path.relpath(run.parent, root))
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def report(root, run):
+    return full_report(root, run)["run"]
+
+
+def poll(root, run, condition):
+    def ready():
+        data = report(root, run).get("live")
+        return data if data and condition(data) else None
+    return wait(ready)
+
+
+def send(root, run, action, key, payload, nonce=None):
+    args = ["live", action, run.name, key, "--stdin", "--state-dir", os.path.relpath(run.parent, root)]
+    if nonce:
+        args.extend(["--nonce", nonce])
+    text = json.dumps(payload) if action == "answer" else payload
+    result = subprocess.run(command(root, *args), cwd=root, env=environment(root), capture_output=True,
+                            text=True, input=text, timeout=6)
+    assert result.returncode in (0, 2), result.stderr
+    assert result.stdout, result.stderr
+    return json.loads(result.stdout)
+
+
+def replay(root, run, *directories):
+    before = (run / "memo.jsonl").read_bytes()
+    prior_calls = [requests(path) for path in directories]
+    prior_pi = captures(root) if (root / "pi-launches.jsonl").exists() else []
+    prior_outputs = report(root, run)["workflow_outputs"]
+    assert prior_outputs is not None
+    resumed = cli(root, "resume", run.name)
+    assert resumed.returncode == 0, resumed.stderr
+    assert (run / "memo.jsonl").read_bytes() == before
+    assert prior_calls and [requests(path) for path in directories] == prior_calls
+    assert (captures(root) if prior_pi else []) == prior_pi
+    assert report(root, run)["workflow_outputs"] == prior_outputs
+
+
+def rows(run):
+    return [json.loads(line) for line in (run / "memo.jsonl").read_text().splitlines()]
+
+
+def question(name):
+    return {"questions": [{"id": name, "prompt": "Pick an option.", "options": ["yes", "no"], "free_text": False}]}
+
+
+def setup_slice(root, monkeypatch):
+    setup(root, monkeypatch, responders={
+        "pick": {"fresh": {"wait_for": "release-draft"}},
+        "review": {
+            "continued": {"terminal": {"variant": "Pass"}, "wait_for": "release-inner", "ready": "inner-ready"},
+            "fresh": {"terminal": answer("review"), "count": 0, "wait_for": "release-outer", "ready": "outer-ready"},
+        },
+    })
+    worker(root / "draft", requests=["ask", "item/commandExecution/requestApproval"], arguments=question("pick"), pause_reply=True,
+           result="draft result")
+    worker(root / "checks", requests=["ask"], arguments=question("review"), wait_for="../pi-ready",
+           result="check result")
+
+
+@pytest.mark.parametrize("human_first", [True, False])
+def test_first_slice(tmp_path, monkeypatch, human_first):
+    root = tmp_path
+    setup_slice(root, monkeypatch)
+    with launch(root) as proc:
+        wait(lambda: proc.poll() is not None or (root / "pi-ready").is_file())
+        if proc.poll() is not None:
+            finished(proc)
+        run = run_dir(root)
+        opened = poll(root, run, lambda live: len(live["requests"]) == 2)
+        draft, checks = opened["requests"]
+        assert draft["key"] != checks["key"]
+        assert draft["questions"] == question("pick")["questions"]
+        assert checks["questions"] == question("review")["questions"]
+        assert draft["route"] == checks["route"] and len(draft["route"]) == 2
+        assert all("answer" in request["actions"] for request in (draft, checks))
+        assert all(request["deadline"] > 0 for request in (draft, checks))
+        assert "call-1" not in json.dumps(opened)
+        (root / "release-draft").touch()
+        wait((root / "draft/ready").is_file)
+        wait((root / "inner-ready").is_file)
+        poll(root, run, lambda live: any(row["action"] == "steer" and row["disposition"] == "acknowledged"
+                                        for row in live["deliveries"]))
+        (root / "draft/release").touch()
+        poll(root, run, lambda live: any(turn["key"] == draft["target"] and not turn["actions"]
+                                         for turn in live["turns"]))
+        (root / "release-inner").touch()
+        wait((root / "outer-ready").is_file)
+        passed = poll(root, run, lambda live: live["requests"][1]["generation"] == 1)["requests"][1]
+        assert passed["key"] != checks["key"] and passed["responder"] == checks["route"][1]
+        if not human_first:
+            (root / "release-outer").touch()
+            poll(root, run, lambda live: live["requests"][1]["delivery"] == "acknowledged")
+        decision = send(root, run, "answer", passed["key"], answer("review", "no"))
+        assert decision["disposition"] == ("won" if human_first else "stale")
+        (root / "release-outer").touch()
+        finished(proc)
+    evidence = rows(run)
+    opened_rows = [row for row in evidence if row["record"] == "live_request_opened"]
+    assert [row["request_id"] for row in opened_rows] == ["call-1", "call-1"]
+    first_winner = next(i for i, row in enumerate(evidence) if row.get("disposition") == "won")
+    assert sum(row["record"] == "live_request_opened" for row in evidence[:first_winner]) == 2
+    draft_calls, check_calls = requests(root / "draft"), requests(root / "checks")
+    assert [len([row for row in calls if row["method"] == "reply" and "result" in row])
+            for calls in (draft_calls, check_calls)] == [1, 1]
+    assert [row["id"] for row in draft_calls if row["method"] == "reply" and "error" in row] == [2]
+    exposed_turn = opened_rows[0]["turn"]["native_turn"]
+    assert [row["expectedTurnId"] for row in draft_calls if row["method"] == "turn/steer"] == [exposed_turn]
+    assert not any(row["method"] == "turn/steer" for row in check_calls)
+    inner, delayed, outer = captures(root)
+    assert inner["path"] == delayed["path"] != outer["path"]
+    assert inner["steering_targets"] == delayed["steering_targets"] and not outer["steering_targets"]
+    assert outer["questions"] == question("review")["questions"]
+    visible = json.dumps(report(root, run))
+    assert all(value not in visible for value in (exposed_turn, inner["path"], outer["path"]))
+    assert report(root, run)["workflow_outputs"] == {"draft": "draft result", "checks": "check result"}
+    replay(root, run, root / "draft", root / "checks")
+
+
+def pending(root, run):
+    live = poll(root, run, lambda state: state["requests"] and state["generation"])
+    (request,) = live["requests"]
+    return Control(live["generation"], uuid4().hex, "answer", request["target"], answer(), request=request["key"])
+
+
+def raw_packet(run, command):
+    with closing(WorkspaceFiles(run)) as files:
+        packet = dict(challenge=uuid4().hex, run=live_control._run(files), command=asdict(command))
+        return json.dumps(packet).encode()
+
+
+def raw_submit(run, frame, *, declared=None):
+    with closing(WorkspaceFiles(run)) as files, socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(3)
+        conn.connect(live_control._address(files))
+        conn.sendall(struct.pack("!I", len(frame) if declared is None else declared) + frame)
+        conn.shutdown(socket.SHUT_WR)
+        first = conn.recv(4)
+        if not first:
+            return None
+        size, = struct.unpack("!I", first)
+        return json.loads(conn.recv(size))
+
+
+def test_frame_limit(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"])
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        command = pending(tmp_path, run)
+        body = raw_packet(run, command).ljust(65536)
+        assert raw_submit(run, b"", declared=65537) is None
+        for malformed in (b"\xff", b'{"run":null,"run":null}', body[:-1], b'{"value":NaN}'):
+            assert raw_submit(run, malformed, declared=65536 if malformed == body[:-1] else None) is None
+        assert raw_submit(run, body.replace(b'"command":', b'"event":  ')) is None
+        oversized_writes = sum(row["record"] == "live_proposed" for row in rows(run))
+        accepted = raw_submit(run, body)
+        accepted_bytes = len(body) if accepted["disposition"] == "won" else 0
+        assert accepted_bytes == 65536 and oversized_writes == 0
+        finished(proc)
+
+
+def test_control_replay(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"], pause_terminal=True)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        command = pending(tmp_path, run)
+        first = submit(run, command)
+        wait((tmp_path / "ready").is_file)
+        repeated = submit(run, command)
+        conflict = submit(run, replace(command, payload=answer(value="no")))
+        assert first == repeated and first.disposition == "won" and conflict.disposition == "rejected"
+        assert submit(run, replace(command, generation=uuid4().hex)).disposition == "stale"
+        assert submit(run, replace(command, nonce="new", target="not-a-target")).disposition == "stale"
+        (tmp_path / "release").touch()
+        finished(proc)
+    assert sum(row["record"] == "live_proposed" for row in rows(run)) == 1
+    replay(tmp_path, run, tmp_path)
+
+
+def test_closed_policy_and_restricted_child(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"], wait_for="probe", probe_file="address", pause=True)
+    with launch(tmp_path, *ARGS, "--no-chat"):
+        run = run_dir(tmp_path)
+        with closing(WorkspaceFiles(run)) as files:
+            (tmp_path / "address").write_text(live_control._address(files)[1:])
+        (tmp_path / "probe").touch()
+        wait((tmp_path / "ready").is_file)
+        command = pending(tmp_path, run)
+        assert not report(tmp_path, run)["live"]["requests"][0]["actions"]
+        assert raw_submit(run, raw_packet(run, command))["disposition"] == "denied"
+        assert submit(run, replace(command, action="steer", payload="text", request=None)).disposition == "denied"
+        child_controls_accepted = any(row["accepted"] for row in requests(tmp_path) if row["method"] == "probe")
+        assert not child_controls_accepted and any(row["method"] == "probe" for row in requests(tmp_path))
+        assert not any(row["record"] == "live_proposed" for row in rows(run))
+
+
+def test_untrusted_input_and_legacy_mailbox(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"])
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        command = pending(tmp_path, run)
+        view = report(tmp_path, run)
+        turn, = view["live"]["turns"]
+        assert turn["selection"] != turn["key"]
+        record = next(row for row in rows(run) if row["record"] == "started")
+        mailbox = run / Path(record["result_path"]).parent / "messages"
+        mailbox.mkdir()
+        (mailbox / "0001.json").write_text(json.dumps({"record": "live_proposed", "nonce": "forged"}))
+        legacy = cli(tmp_path, "message", run.name, "old", "--step", turn["activation"])
+        assert legacy.returncode == 1 and "no_open_input" in legacy.stderr
+        assert raw_submit(run, raw_packet(run, command).replace(b'"action": "answer"', b'"action": "reply"')) is None
+        assert raw_submit(run, raw_packet(run, command).replace(b'"run": ', b'"run": "wrong", "x": ')) is None
+        assert submit(run, replace(command, payload=answer(value="wrong"))).disposition == "invalid"
+        assert send(tmp_path, run, "answer", command.request, answer())["disposition"] == "won"
+        finished(proc)
+    assert [row["action"] for row in rows(run) if row["record"] == "live_proposed"] == ["reply"]
+
+
+def test_map_activation(tmp_path, monkeypatch):
+    body = f'''(list/map-effect ((dir (list "one" "two"))) :max 2 :parallel 2 :workspace dir
+        (parallel ((draft (expose {WORK}))) draft))'''
+    setup(tmp_path, monkeypatch, body)
+    path = tmp_path / "live.orc"
+    path.write_text(path.read_text().replace("-> String (list/map-effect", "-> List[String] (list/map-effect"))
+    for name in ("one", "two"):
+        worker(tmp_path / name, requests=["ask"], steers=1, result=name)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        live = poll(tmp_path, run, lambda data: len(data["requests"]) == 2 and data["generation"])
+        turns = sorted(live["turns"], key=lambda turn: turn["activation"])
+        draft_keys = [turn["key"] for turn in turns]
+        assert draft_keys[0] != draft_keys[1]
+        for turn, name in zip(turns, ("one", "two")):
+            assert send(tmp_path, run, "steer", turn["key"], name)["disposition"] == "proposed"
+            request = next(row for row in live["requests"] if row["target"] == turn["key"])
+            assert send(tmp_path, run, "answer", request["key"], answer())["disposition"] == "won"
+        finished(proc)
+    misdirected_writes = [row for name in ("one", "two") for row in requests(tmp_path / name)
+                          if row["method"] == "turn/steer" and row["input"][0]["text"] != name]
+    assert misdirected_writes == []
+    assert report(tmp_path, run)["workflow_outputs"] == ["one", "two"]
+    replay(tmp_path, run, tmp_path / "one", tmp_path / "two")
+
+
+def test_idle_lead_conversation(tmp_path, monkeypatch):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief))) (result {WORK})) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        wait((tmp_path / "ready").is_file)
+        live = poll(tmp_path, run, lambda data: data["scopes"] and data["scopes"][0]["actions"])
+        scope, = live["scopes"]
+        assert send(tmp_path, run, "converse", scope["key"], "Follow up")["disposition"] == "queued"
+        next_view = poll(tmp_path, run, lambda data: data["scopes"][0]["predecessor"] != scope["predecessor"])
+        assert next_view["scopes"][0]["key"] != scope["key"]
+        assert send(tmp_path, run, "converse", scope["key"], "Stale")["disposition"] == "stale"
+        (tmp_path / "release").touch()
+        finished(proc)
+    assert report(tmp_path, run)["workflow_outputs"] == "lead result"
+    replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("flag", ["--dry-run", "--chat"])
+def test_public_preflight(tmp_path, monkeypatch, flag):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path)
+    checked = cli(tmp_path, *ARGS, flag)
+    assert checked.returncode == (0 if flag == "--dry-run" else 2), checked.stderr
+    assert not (tmp_path / "requests.jsonl").exists()
+    assert not (tmp_path / ".orchestrate/runs").exists()
+    (tmp_path / "bin/codex").unlink()
+    unsupported = cli(tmp_path, *ARGS, "--dry-run")
+    assert unsupported.returncode == 2 and "[live_profile_unsupported]" in unsupported.stderr
+
+
+def test_writer_replacement(tmp_path, monkeypatch):
+    body = f'''(let* ((lead {LEAD}) (first (parallel ((draft (expose {WORK}))) draft)))
+      (with-lead lead
+        (let* ((initial (lead (draft-work :brief first)))
+               (second (lead (draft-work :brief initial)))) second)))'''
+    setup(tmp_path, monkeypatch, body, stop_after_header=True)
+    worker(tmp_path, requests=["ask"])
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        old = pending(tmp_path, run)
+        assert submit(run, old).disposition == "won"
+        _, stderr = proc.communicate(timeout=10)
+        assert proc.returncode != 0 and "provider_exit_nonzero" in stderr
+    before = report(tmp_path, run)
+    assert before["live"]["generation"] is None
+    assert len(captures(tmp_path)) == 2
+    (tmp_path / ".orc-live-pi.json").write_text(json.dumps({"wait_for": "release"}))
+    with launch(tmp_path, "resume", run.name) as proc:
+        wait((tmp_path / "pi-ready").is_file)
+        after = poll(tmp_path, run, lambda state: state["generation"])
+        assert after["generation"] != old.generation
+        assert submit(run, old).disposition == "stale"
+        assert submit(run, replace(old, generation=after["generation"], nonce=uuid4().hex)).disposition == "stale"
+        assert after["turns"][0]["selection"] == before["live"]["turns"][0]["selection"]
+        (tmp_path / "release").touch()
+        finished(proc)
+    assert [row["attempt"] for row in rows(run) if row["record"] == "committed"
+            and row.get("effect_class") == "agent_turn"] == [1, 2]
+    assert len([row for row in requests(tmp_path) if row["method"] == "reply"]) == 1
+    replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("action", ["reply", "steer"])
+def test_lost_writer_after_send(tmp_path, monkeypatch, action):
+    body = f'''(parallel ((draft :workspace "draft" (expose {WORK}))
+                          (checks :workspace "checks" {WORK}))
+                         (string/concat draft checks))'''
+    setup(tmp_path, monkeypatch, body)
+    draft, checks = tmp_path / "draft", tmp_path / "checks"
+    worker(draft, requests=["ask"], **{"pause_" + action: True})
+    worker(checks, result="saved")
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        control = pending(tmp_path, run)
+        wait(lambda: any(row.get("value") == "saved" for row in rows(run)))
+        if action == "steer":
+            control = replace(control, action="steer", payload="steer", request=None)
+        assert submit(run, control).disposition in {"won", "proposed"}
+        wait((draft / "ready").is_file)
+        proc.kill()
+        proc.wait(timeout=3)
+        (draft / "release").touch()
+    original = requests(draft), requests(checks)
+    stopped = report(tmp_path, run)
+    assert stopped["live"]["generation"] is None
+    assert stopped["live"]["deliveries"][0]["disposition"] == "offered"
+    assert not stopped["live"]["requests"][0]["actions"]
+    assert stopped["workflow_outputs"] is None
+    assert submit(run, control).disposition == "stale"
+    resumed = cli(tmp_path, "resume", run.name)
+    assert resumed.returncode != 0, resumed.stderr
+    assert "live_delivery_uncertain" in resumed.stderr and "fresh run" in resumed.stderr
+    refreshed = report(tmp_path, run)
+    assert refreshed["live"]["deliveries"][0]["disposition"] == "uncertain"
+    assert "fresh run" in refreshed["live"]["recovery"]
+    assert refreshed["workflow_outputs"] is None
+    assert (requests(draft), requests(checks)) == original
+    assert sum(row.get("value") == "saved" for row in rows(run)) == 1
+    assert cli(tmp_path, "resume", run.name).returncode != 0
+    assert (requests(draft), requests(checks)) == original
+
+
+def test_nested_helper_without_operator(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, f"(let* ((lead {LEAD})) (with-lead lead (helper brief)))")
+    path = tmp_path / "live.orc"
+    path.write_text(path.read_text().replace("(defworkflow run", f"""
+      (defproc helper ((brief String)) -> String {DIRECT})
+      (defworkflow run"""))
+    worker(tmp_path, requests=["ask"], steers=1)
+    result = cli(tmp_path, *ARGS, "--no-chat")
+    assert result.returncode == 0, result.stderr
+    run = run_dir(tmp_path)
+    live = report(tmp_path, run)["live"]
+    assert live["requests"][0]["delivery"] == "acknowledged"
+    assert [row["disposition"] for row in live["deliveries"]] == ["acknowledged", "acknowledged"]
+    replay(tmp_path, run, tmp_path)
+
+
+@pytest.mark.parametrize("provider", ["worker", "responder"])
+def test_preflight_managed_agent_policy(tmp_path, monkeypatch, provider):
+    body = f'(let* ((a (agent {provider} :model "gpt-6-luna"))) (parallel ((draft (a (draft-work :brief brief)))) draft))'
+    setup(tmp_path, monkeypatch, body)
+    refused = cli(tmp_path, *ARGS, "--dry-run")
+    assert refused.returncode == 2 and "[live_profile_unsupported]" in refused.stderr
+    assert not (tmp_path / ".orchestrate/runs").exists()
+    assert not (tmp_path / "requests.jsonl").exists() and not (tmp_path / "pi-launches.jsonl").exists()
+
+
+def test_report_omits_credentials_and_native_locators(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    data = question("pick")
+    data["questions"][0].update(prompt="Choose. token=private-fixture", options=["yes", "sk-fake-secret"])
+    worker(tmp_path, requests=["ask"], arguments=data)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        control = pending(tmp_path, run)
+        visible = json.dumps(report(tmp_path, run))
+        turn = next(row["turn"] for row in requests(tmp_path) if row["method"] == "turn/start")
+        assert all(value not in visible for value in ("private-fixture", "sk-fake-secret", turn, "call-1"))
+        assert submit(run, control).disposition == "won"
+        finished(proc)
+
+
+def test_external_state_dir_control(tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated.live_sessions import resolve
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    setup(root, monkeypatch, DIRECT)
+    worker(root, requests=["ask"])
+    with launch(root, *ARGS, "--state-dir", "../runs") as proc:
+        run = wait(lambda: next((tmp_path / "runs").iterdir(), None) if (tmp_path / "runs").exists() else None)
+        live = poll(root, run, lambda state: state["requests"] and state["generation"])
+        request, = live["requests"]
+        assert request["actions"] == ["answer"]
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        for other in (tmp_path, sibling):
+            refused = subprocess.run(command(other, "live", "answer", run.name, request["key"],
+                                             "--state-dir", os.path.relpath(run.parent, other), "--stdin"),
+                                     cwd=other, env=environment(root), input=json.dumps(answer()),
+                                     capture_output=True, text=True, timeout=6)
+            assert refused.returncode == 2
+            assert not any(row["record"] == "live_proposed" for row in rows(run))
+        assert send(root, run, "answer", request["key"], answer())["disposition"] == "won"
+        finished(proc)
+    turn, = live["turns"]
+    assert resolve(run, turn["selection"], "inspect", workspace=root).identity == turn["activation"]
+
+
+@pytest.mark.parametrize("identifier", ["pick", "a&b"])
+def test_literal_json_choices(tmp_path, monkeypatch, identifier):
+    setup(tmp_path, monkeypatch, DIRECT)
+    data = question(identifier)
+    data["questions"][0]["options"] = ["red&blue", "red&amp;blue", "<green>"]
+    worker(tmp_path, requests=["ask"], arguments=data)
+    with launch(tmp_path) as proc:
+        run = run_dir(tmp_path)
+        live = poll(tmp_path, run, lambda state: state["requests"] and state["generation"])
+        request, = live["requests"]
+        choice, = request["questions"]
+        selected = answer(choice["id"], choice["options"][0])
+        assert send(tmp_path, run, "answer", request["key"], selected)["disposition"] == "won"
+        finished(proc)
+    reply, = [row for row in requests(tmp_path) if row["method"] == "reply"]
+    content = json.loads(reply["result"]["contentItems"][0]["text"])
+    assert content["answers"] == answer(identifier, "red&blue")["answers"]
+    assert choice == data["questions"][0]
+
+
+def test_responder_answer_is_private_in_full_report(tmp_path, monkeypatch):
+    body = f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))"
+    setup(tmp_path, monkeypatch, body, count=0, terminal=answer(value="sk-fake-secret"))
+    data = question("pick")
+    data["questions"][0].update(prompt="Choose. token=private-fixture",
+                                 options=["[redacted]", "sk-fake-secret"])
+    worker(tmp_path, requests=["ask"], arguments=data, result="public result")
+    result = cli(tmp_path, *ARGS)
+    assert result.returncode == 0, result.stderr
+    run = run_dir(tmp_path)
+    snapshot = full_report(tmp_path, run)
+    visible = json.dumps(snapshot)
+    assert "private-fixture" not in visible and "sk-fake-secret" not in visible
+    request, = snapshot["run"]["live"]["requests"]
+    assert request["questions"][0]["options"] == ["[redacted]", None]
+    assert request["delivery"] == "acknowledged"
+    assert snapshot["run"]["workflow_outputs"] == "public result"
+    worker_step, = [step for step in snapshot["steps"] if step["effect_class"] == "provider"]
+    assert worker_step["value"] == "public result"
+    responder, = [step for step in snapshot["steps"] if step["effect_class"] == "agent_turn"]
+    assert responder["status"] == "completed" and "value" not in responder
+    replay(tmp_path, run, tmp_path)

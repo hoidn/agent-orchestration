@@ -448,8 +448,10 @@ must resolve to a directory and agree with the recorded result locator and any
 workspace inferred from the run location. For an older run without a result
 locator, the conventional `WORKSPACE/.orchestrate/runs/RUN` layout identifies
 its workspace. An external state directory can leave the original workspace
-ambiguous. In that case the supplied directory serves only as client context
-for the selection key. Without client context the workspace stays unknown.
+ambiguous. With a recorded external result locator, every reader uses the
+same scoped run location and checked header. A supplied workspace is checked
+against that locator separately. For older runs without a locator or an
+inferable workspace, a supplied directory serves as client context for the key.
 Unreadable evaluated authority refuses inspection. Projection grants inspection
 only and never dispatches, resumes or repairs a run.
 
@@ -515,3 +517,43 @@ raw tool outputs/arguments, private reasoning, operator input and unrelated
 sessions do not. Evidence carries source effect/attempt and coordinator sequence,
 with explicit omissions and recovery gaps. Shared progress can contain sensitive
 prose. Current file reads can race with the writer.
+
+## Managed live controls (target 2.40)
+
+The JSON report for a run with checked interactions includes `run.live`
+at the same memo frontier as its steps and outputs. The writer checks
+availability against that frontier. A lost writer, mismatched frontier or
+unavailable listener leaves `generation` null and `actions` empty.
+A control key belongs to its writer generation. The live CLI verifies the
+caller’s workspace against the writer’s actual workspace, including when
+sibling workspaces share an external relative locator. The report never carries
+the listener address, native session locator, native turn ID, provider
+request ID, raw question evidence or delivery proof.
+
+- `turns` associates each bound turn's `key` with its stable occurrence
+  `selection`, concrete `activation`, `attempt`, `status` and effective lead
+  `route`. The `steer` action requires the active transport's capability.
+- `requests` includes `key`, the turn's `target` key, ordered `questions`
+  with `id`, `prompt`, `options` and `free_text`, the Unix time `deadline`,
+  `route`, current `responder`, route `generation` and `delivery`. A handoff
+  advances the route generation and rotates the answer key. Question text
+  uses the [exchange display rules](#evaluated-occurrence-history) for
+  terminal controls, private identifiers and recognizable sensitive text.
+  The JSON report preserves literal safe IDs and options, including `&`
+  and angle brackets. It uses `null` for an omitted ID or option, preserving
+  its position. A display omission cannot serve as an answer.
+- `scopes` lists `key`, the logical `scope` and `agent`, and the expected
+  `predecessor` occurrence selection for a lead conversation.
+- `deliveries` lists `target`, `action` and latest checked `disposition`,
+  with `nonce` for owner submissions. Only `acknowledged` establishes
+  delivery. An `offered` action can remain uncertain after writer loss.
+- `actions` lists the available controls on each turn, request or scope.
+  An unavailable control carries `write_exclusion`. `recovery` describes
+  whether to inspect, resume, refresh or consider a fresh run.
+
+The [CLI](cli.md#managed-live-controls-target-240) rechecks authority when
+the writer dequeues each command. Managed step rows carry `managed: true`.
+They omit legacy message counts and terminal attachments. A responder
+service step exposes its status and delivery evidence without the raw answer
+or an answer preview. Workflow results retain their checked values. The
+dashboard can show managed activity and history with read-only access.
