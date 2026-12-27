@@ -177,6 +177,45 @@ def test_codex_final_text_requires_one_final_candidate_in_one_started_turn(rows,
     assert _session_transport_module().terminal_assistant_text(accumulator, metadata) == expected
 
 
+def test_codex_final_text_stays_invalid_after_failed_turn_and_replayed_prefix() -> None:
+    accumulator = _new_accumulator()
+    rows = (
+        _jsonl_event(type="thread.started", thread_id="thread-final"),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="turn.failed", error={"message": "failed"}),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "replayed",
+                                                   "phase": "final_answer", "text": "stale"}),
+        _jsonl_event(type="turn.completed"),
+    )
+
+    accumulator.feed(b"\n".join(rows) + b"\n")
+    metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
+
+    assert metadata is None and error is not None
+    assert accumulator.final_text is None
+
+
+def test_codex_final_text_rejects_multiple_turn_attempts() -> None:
+    accumulator = _new_accumulator()
+    rows = (
+        _jsonl_event(type="thread.started", thread_id="thread-final"),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "first",
+                                                   "phase": "final_answer", "text": "first"}),
+        _jsonl_event(type="turn.completed"),
+        _jsonl_event(type="turn.started"),
+        _jsonl_event(type="item.completed", item={"type": "agent_message", "id": "second",
+                                                   "phase": "final_answer", "text": "second"}),
+        _jsonl_event(type="turn.completed"),
+    )
+    accumulator.feed(b"\n".join(rows) + b"\n")
+    metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
+
+    assert error is None
+    assert _session_transport_module().terminal_assistant_text(accumulator, metadata) is None
+
+
 @pytest.mark.parametrize(
     "rows, expected_session_id",
     (
