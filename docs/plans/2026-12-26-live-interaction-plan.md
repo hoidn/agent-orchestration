@@ -113,7 +113,7 @@ when adding managed dispatch.
 
 **Interfaces** — Extend `ParallelCoordinator.parallel_group`, `_Worker` and `has_parallel`. Add `LiveWriter.register(target: TurnKey) -> None` after checked dispatch and native binding.
 
-- [ ] In `test_reserved_capacity`, set the managed provider budget to three and synchronize two blocked calls and one responder with barriers. In `test_aliases`, try equal, nested, symlinked and allocation-mismatched roots.
+- [x] In `test_reserved_capacity`, set the managed provider budget to three and synchronize two blocked calls and one responder with barriers. In `test_aliases`, try equal, nested, symlinked and allocation-mismatched roots.
 
 ```python
 assert peak_processes == 3 and answered_while_both_open
@@ -121,11 +121,31 @@ assert journal_threads == {writer_thread}
 assert launches_for_invalid_roots == []
 ```
 
-- [ ] Run `pytest -q tests/test_live_scheduler.py`. Expect missing managed dispatch.
-- [ ] Dispatch on group version before `observer.groups`, `require_enabled` and `launch_notices` assume version 1 fields. Exercise both versions in the same program. Push a lexical binding for the body's dynamic extent, copy routes into branches and restore on all exits. Start runs empty. Resolve each writer's explicit workspace before launch with `resolve_launch_cwd`. Only a sole writer can inherit its root. Directory separation provides no access control. Match prebound agents by allocation, exclusivity and pinned directory. Check concurrent roots across nested groups.
-- [ ] Register concrete activations including helper and map paths. Restrict `_sibling_frontiers` and unsettled exceptions to proven overlaps. Move managed serial I/O off the writer. Use one bounded provider pool across nesting (proposed managed default three, respecting lower limits), parking parent evaluation without occupying child slots. Drain commands, completions and deadlines while paused calls retain process accounting. Reserve a responder slot or pass outward. Cancel and reap on interruption.
-- [ ] In `test_one_slot` use a mock provider and fake human sink to exercise nested groups and sequential questions. Assert `peak_processes == 1 and offered_to_human`. Repeat with `tests/test_workflow_evaluated_{parallel,observer,parallel_cwd_cli}.py`. Expect PASS within bounded waits.
-- [ ] Commit `feat: keep the interaction writer responsive under load`.
+- [x] Run `pytest -q tests/test_live_scheduler.py`. Expect missing managed dispatch.
+- [x] Dispatch on group version before `observer.groups`, `require_enabled` and `launch_notices` assume version 1 fields. Exercise both versions in the same program. Push a lexical binding for the body's dynamic extent, copy routes into branches and restore on all exits. Start runs empty. Resolve each writer's explicit workspace before launch with `resolve_launch_cwd`. Only a sole writer can inherit its root. Directory separation provides no access control. Match prebound agents by allocation, exclusivity and pinned directory. Check concurrent roots across nested groups.
+- [x] Register concrete activations including helper and map paths. Restrict `_sibling_frontiers` and unsettled exceptions to proven overlaps. Move managed serial I/O off the writer. Use one bounded provider pool across nesting (proposed managed default three, respecting lower limits), parking parent evaluation without occupying child slots. Drain commands, completions and deadlines while paused calls retain process accounting. Reserve a responder slot or pass outward. Cancel and reap on interruption.
+- [x] In `test_one_slot` use a mock provider and fake human sink to exercise nested groups and sequential questions. Assert `peak_processes == 1 and offered_to_human`. Repeat with `tests/test_workflow_evaluated_{parallel,observer,parallel_cwd_cli}.py`. Expect PASS within bounded waits.
+- [x] Commit `feat: keep the interaction writer responsive under load`.
+
+**Evidence** — The initial public named-group check failed in version 1 view
+projection. `a37e538ae` added the scheduler. Independent review led to
+`9a5e9e265` and `364b646cc`. Those changes recovered an earlier watcher,
+released nested workspace probes and covered two writer lifetimes with
+missing workspaces. A second cold start may see a later item registered
+first, even with one worker. Recovery checks the actual reachable
+frontiers and enforces capacity on the current pool. It cannot infer the
+history of registration from an item's index.
+
+At `48750cbcf`, 21 scheduler tests collected and 540 scheduler, memo,
+compiler, session, observer, resume and target checks passed. Stand-ins
+exercised the reserved service slot, one-slot handoff and writer-only
+receipts. The public CLI ran pure, command and nested groups, rejected
+three overlapping workspace cases before launch and resumed two killed
+commands with stable final replay. The guide example returned
+`"alpha/beta"`. The sampled suite passed with 2,937 passed and 103 skipped
+(seed 815692). The compiler digest check and 256 generated comparisons
+against `7b13da4f4` found no changes to existing programs. Public managed
+provider dispatch remains gated on the following tasks.
 
 ### Task 4. Serialize service turns and directed actions
 
