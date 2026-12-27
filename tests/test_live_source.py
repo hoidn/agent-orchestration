@@ -386,7 +386,7 @@ def test_splice_refuses_stale_or_substituted_selection(imported_expressions):
         with pytest.raises(ValueError):
             live_source.splice(bundle, replace(node, edit_origin=wrong), b"(+ n 2)")
     with pytest.raises(ValueError):
-        live_source.splice(bundle, replace(node, selected_bytes=b"wrong"), b"(+ n 2)")
+        live_source.splice(bundle, replace(node, _source_bytes=b"wrong"), b"(+ n 2)")
     for forged in (replace(node, key="sel-invalid"), replace(node, revision_offset=1),
                    replace(node, edit_origin=replace(row, owner="function:other::owner")),
                    replace(node, actions=frozenset({"inspect"}))):
@@ -420,3 +420,56 @@ def test_ambiguous_origins_and_bad_companion_only_allow_inspection(imported_expr
         with pytest.raises(SelectionError):
             resolve(run, call.key, "edit")
         assert artifact.exists() == (bad is not None)
+
+
+def test_public_navigation_retains_focus_when_private_index_disappears(imported_expressions):
+    from orchestrator.cli.commands.join import Navigator
+    from orchestrator.workflow.evaluated.live_sessions import resolve, SelectionError
+
+    run, request, _, _, _, view = imported_expressions
+    (template,) = [n for n in view.nodes if n.edit_origin and n.edit_origin.kind == "prompt-template"
+                   and len(n.sites) == 2]
+    assert resolve(run, template.key, "edit") == template
+    reader, writer = os.pipe()
+    try:
+        navigator = Navigator(run, request.workspace_root, None, reader)
+        navigator.refresh(force=True)
+        assert template.key not in navigator.numbers
+        assert not any(n.edit_origin for n in navigator.view.nodes)
+        focus = next(n.key for n in navigator.view.nodes if n.kind == "source" and len(n.sites) == 2)
+        navigator.focus = focus
+        navigator.refresh(force=True)
+        (artifact,) = run.glob("edits.*.json")
+        artifact.unlink()
+        navigator.refresh(force=True)
+        assert navigator.displayed_focus == focus
+        with pytest.raises(SelectionError):
+            resolve(run, template.key, "edit")
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
+def test_projection_shares_pinned_files_and_reads_each_tree_once(imported_expressions, monkeypatch):
+    from orchestrator.workflow.evaluated.live_sessions import _inspection, project
+    from orchestrator.workflow_lisp import source_sites
+
+    run, _, bundle, module, raw, _ = imported_expressions
+    calls = []
+    parse = source_sites.read_sexpr_bytes
+
+    def tracked(data, *, source_path):
+        calls.append(Path(source_path))
+        return parse(data, source_path=source_path)
+
+    monkeypatch.setattr(source_sites, "read_sexpr_bytes", tracked)
+    with _inspection(run, None, controls=True) as (_, history):
+        assert not any(n.edit_origin for n in history.nodes)
+    assert not calls
+    view = project(run)
+    assert sorted(calls) == sorted(bundle.editable)
+    rows = [n for n in view.nodes if n.edit_origin and n.edit_origin.file == str(module)]
+    assert len(rows) > 1
+    assert all(n._source_bytes is rows[0]._source_bytes for n in rows)
+    assert rows[0]._source_bytes == raw
+    assert all(n.selected_bytes == raw[n.start:n.end] for n in rows)

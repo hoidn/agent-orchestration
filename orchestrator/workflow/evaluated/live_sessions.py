@@ -108,13 +108,19 @@ class Node:
     fork_binding: str | None = None
     edit_origin: EditOrigin | None = None
     checked_uses: tuple[EditUse, ...] = ()
-    selected_bytes: bytes | None = field(default=None, repr=False)
+    _source_bytes: bytes | None = field(default=None, repr=False, compare=False)
     _edit_scope: tuple | None = field(default=None, repr=False)
 
     def matches_edit_key(self) -> bool:
         return (self.edit_origin is not None and self._edit_scope is not None
                 and self.key == _selection_key(self._edit_scope, self.kind, self.revision, self.revision_offset,
                                                astuple(self.edit_origin)))
+
+    @property
+    def selected_bytes(self) -> bytes | None:
+        if self._source_bytes is None or self.edit_origin is None:
+            return None
+        return self._source_bytes[self.start:self.end]
 
     @property
     def start(self) -> int | None:
@@ -247,9 +253,9 @@ class _Revision:
         key = _selection_key(self.scope, kind, self.program.digest, self.offset, occurrence)
         return Node(key, kind, self.program.digest, self.offset, **fields)
 
-    def edit_sources(self, index, attempts):
+    def edit_sources(self, index, positions, attempts):
         """Match owner-local performs to checked frames, including repeated calls and dynamic indices."""
-        from orchestrator.workflow_lisp.source_sites import _closed_nodes, _items
+        from orchestrator.workflow_lisp.source_sites import _closed_nodes
 
         owners = {id(node): (owner, node["site"]) for owner, node in _closed_nodes(self.program)
                   if node.get("k") == "perform"}
@@ -261,16 +267,14 @@ class _Revision:
                 node = class_in(self.sites, attempt.identity)
                 uses[owners.get(id(node))].append(attempt.key)
 
-        positions = {(file, item.path): item.datum.span.start for file, raw in index.sources.items()
-                     for item in _items(raw, file)}
         for row, checked in index.rows.items():
-            start = positions[row.file, row.form_path]
+            start = positions[row]
             pairs = dict.fromkeys((use.owner, use.site) for use in checked if use.site is not None)
             yield self.node(
                 "source", astuple(row), _edit_scope=self.scope,
                 label=f"{row.file}:{start.line}:{start.column}", status="source",
                 origin=Origin(row.file, start.line, start.column, row.form_path), edit_origin=row,
-                checked_uses=checked, selected_bytes=index.slice(row), actions=frozenset({"inspect", "edit"}),
+                checked_uses=checked, _source_bytes=index.sources[row.file], actions=frozenset({"inspect", "edit"}),
                 sites=tuple(identity for pair in pairs for identity in sites[pair]),
                 uses=tuple(key for pair in pairs for key in uses[pair]),
             )
@@ -394,14 +398,14 @@ class _History:
 def _edit_sources(files, authority, revision, attempts):
     if files is None or authority.source_bundle is None:
         return ()
-    from .live_source import read_edit_index
+    from .live_source import read_edit_evidence
 
     try:
-        index = read_edit_index(files, authority.source_bundle, revision.program)
+        index, positions = read_edit_evidence(files, authority.source_bundle, revision.program)
     except (OSError, SafeTreeError, ValueError, TypeError, RecursionError):
         # The companion is optional navigation evidence. Only a writer may restore it.
         return ()
-    return tuple(revision.edit_sources(index, attempts)) if index is not None else ()
+    return tuple(revision.edit_sources(index, positions, attempts)) if index is not None else ()
 
 
 def _project_history(authority, snapshot, workspace, *, active, status, edit_files=None) -> Projection:
@@ -446,7 +450,7 @@ def _project_history(authority, snapshot, workspace, *, active, status, edit_fil
 
 
 @contextmanager
-def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=None):
+def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=None, edits=False):
     try:
         with closing(WorkspaceFiles(run)) as files:
             root = files.workspace
@@ -454,7 +458,8 @@ def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=N
                 raise _RetiredRunError(retired_run_refusal(root.name))
             with _capture_evaluated_run(root, run_files=files) as capture:
                 projection = _project_history(capture.authority, capture.snapshot, workspace,
-                                              active=capture.active, status=capture.status, edit_files=files)
+                                              active=capture.active, status=capture.status,
+                                              edit_files=files if edits else None)
                 if controls:
                     from .live_control import report_live
                     live = report_live(capture, files, workspace=workspace, history=projection, operator=operator)
@@ -470,7 +475,7 @@ def _inspection(run: Path, workspace: Path | None, *, controls=False, operator=N
 
 def project(run: Path, *, workspace: Path | None = None) -> Projection:
     """Project one verified prefix and its optional pinned edit index without reading the checkout."""
-    with _inspection(run, workspace, controls=True) as (_, projection):
+    with _inspection(run, workspace, controls=True, edits=True) as (_, projection):
         return projection
 
 

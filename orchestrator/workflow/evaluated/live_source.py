@@ -14,6 +14,7 @@ from orchestrator.workflow_lisp.closed.artifact import ClosedProgramBuildResult,
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.reader import SourceReadTrace, read_expression_bytes
 from orchestrator.workflow_lisp.source_sites import EditOrigin, EditOriginIndex, EditUse, _items, build_edit_origin_index
+from orchestrator.workflow_lisp.spans import SourcePosition
 
 from .run_header import RunAuthorityError, _decode_header_json, _valid_digest, _validate_locator
 
@@ -190,7 +191,7 @@ def _read_origin(record, revision, file_digests, owners, sites, items):
             or any(type(i) is not int for i in row.form_path)):
         raise RunAuthorityError("invalid edit origin shape")
     if (row.file_digest != file_digests[row.file] or row.revision != revision
-            or items[row.file].get(row.form_path) != (row.start, row.end)):
+            or items[row.file][row.form_path][:2] != (row.start, row.end)):
         raise RunAuthorityError("edit index has a stale source occurrence")
     uses = tuple(EditUse(**{**use, "path": tuple(use["path"])}) for use in record["uses"])
     if any(use.owner not in owners or use.site is not None and (use.owner, use.site) not in sites
@@ -202,15 +203,21 @@ def _read_origin(record, revision, file_digests, owners, sites, items):
 
 def read_edit_index(run_files, bundle: SourceBundle, program) -> EditOriginIndex | None:
     """Read-only navigation. A missing companion grants no editable selections."""
+    index, _ = read_edit_evidence(run_files, bundle, program)
+    return index
+
+
+def read_edit_evidence(run_files, bundle: SourceBundle, program) -> tuple[EditOriginIndex | None, dict[EditOrigin, SourcePosition]]:
+    """Validate the companion and retain the reader coordinates for the same occurrences."""
     revision = bundle.revision
     name = edit_index_name(revision, program.digest)
     try:
         payload = run_files.read(name)
     except FileNotFoundError:
-        return None
+        return None, {}
     data = _decode_header_json(payload)
     sources = {str(path): bundle.sources[path] for path in bundle.editable}
-    items = {file: {item.path: (item.start, item.end) for item in _items(raw, file)}
+    items = {file: {item.path: (item.start, item.end, item.datum.span.start) for item in _items(raw, file)}
              for file, raw in sources.items()}
     try:
         digests = {file: _digest(raw) for file, raw in sources.items()}
@@ -224,7 +231,8 @@ def read_edit_index(run_files, bundle: SourceBundle, program) -> EditOriginIndex
             raise RunAuthorityError("edit index is inconsistent with its checked revision")
     except (KeyError, TypeError, ValueError) as exc:
         raise RunAuthorityError(f"invalid edit index: {exc}") from exc
-    return index
+    positions = {row: items[row.file][row.form_path][2] for row in rows}
+    return index, positions
 
 
 def verify_edit_index(run_files, bundle: SourceBundle, built: ClosedProgramBuildResult, selection: EditOrigin):

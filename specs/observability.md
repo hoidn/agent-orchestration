@@ -438,8 +438,15 @@ attempt while leaving the recorded outcome readable. Source selections can
 point to expressions with recorded origins that were never reached. Shared
 origins link to the checked sites and attempts that use them. Agent session
 ordering and predecessor links come from committed turn proofs. Missing
-relationships stay unknown. Source origins describe recorded positions.
-They carry no pinned source bytes or editing authority.
+relationships stay unknown. Recorded source origins describe positions
+in the checked program. The ordinary navigator and control submissions
+use this history even when an editable run has a private companion.
+
+For an editable run, the private `project` and `resolve` readers can also
+return authored expression selections from the current revision's checked
+companion. These selections share the pinned file bytes and read the selected
+range on demand. They confer no editing authority. A missing companion
+leaves recorded history and its keys available.
 
 `resolve(run, selection, "inspect")` requires one exact match. Keys bind the
 checked header and scoped run location to a revision occurrence and node
