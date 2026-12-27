@@ -213,11 +213,19 @@ Each provider call and command runs in a process group of its own. Ctrl-C
 (SIGINT), SIGTERM or SIGHUP to a running `run` or `resume` ends every running
 call's process group, prints one `resume` line and an `ended interrupted`
 line, and exits `130` for SIGINT (`143` for SIGTERM, `129` for SIGHUP),
-without a traceback. The interrupted attempts stay pending and no terminal is
-recorded: readers show the run `interrupted`, and `resume` starts the next
-attempt of each. A second signal changes nothing; a third kills the calls'
-groups and exits at once. From a stand-in run of a two-item parallel map
-interrupted with Ctrl-C (exit status 130):
+without a traceback. A second signal has no effect. A third kills the
+calls' groups and exits at once.
+
+An interrupted run retains its pending attempts. For ordinary repeatable
+calls, `resume` starts the next attempt after preflight. For a
+[managed call](workflow_monitoring.md#answer-a-live-question), the writer
+first checks the recorded turn and delivery evidence. A proven result can
+settle the original attempt. Unknown delivery blocks dependent work.
+Inspect the report before resuming. Never resend a reply or steer to
+resolve uncertainty. See the [recovery rules](../specs/state.md#live-interaction-journal-target-240).
+
+A two-item parallel map interrupted with Ctrl-C exited 130 in this
+stand-in run.
 
 ```text
 run     20261130T085217Z-z0bs0p  /tmp/demo/ws/.orchestrate/runs/20261130T085217Z-z0bs0p
@@ -240,7 +248,7 @@ stop them, then resume, which starts the next attempt:
     cd /tmp/demo/ws && orchestrator resume 20261130T085222Z-w8bjs9
 ```
 
-Run the two commands; `resume` then starts attempt 2. `invalidate` refuses
+In this example, the second command starts attempt 2. `invalidate` refuses
 the same way beside a pending attempt of the range it would retire. A pending
 phased provider attempt is not refused by `resume`: its own cleanup ends its
 terminal's processes first. A process that cleared its environment is outside
@@ -734,8 +742,10 @@ reconstructs the view from header, program and memo when `state.json` is
 missing, stale or unparseable. Readers never append, repair or rebuild; a
 preview or an explicit output of a reader is the reader's file, not a
 mutation of the observed run; the one write of a reader is the operator
-message a post from the dashboard's Chat tab creates under `dashboard --write`,
-as `orchestrator message` does ([CLI](../specs/cli.md)). `report` and the dashboard read the view
+message a post from the dashboard's Chat tab creates for an ordinary
+open-input call under `dashboard --write`, as `orchestrator message` does.
+[Managed inputs](../specs/cli.md#managed-live-controls-target-240) go through
+the executor's writer. `report` and the dashboard read the view
 described (each reached row gains `call`, from which its label is built) and,
 for a running step, the modification times of its attempt's output files (its
 last output, which `monitor` also uses to report a quiet run `STALLED`); how

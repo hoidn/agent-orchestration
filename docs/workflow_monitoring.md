@@ -96,7 +96,7 @@ the browser terminal.
   An agent turn has no continue command.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
-- **Send a message to a running call.** A plain call of
+- **Send a message to an ordinary call.** A plain call of
   `claude_unrestricted_workspace`, `agy` or `pi` keeps its input open while it works
   (the default of `run` and `resume`; `--no-chat` launches it closed); so
   does a `:delivery :two-turn` call of any of these in its task turn, until its
@@ -259,9 +259,9 @@ printf '%s\n' '{"variant":"Answer","answers":[{"id":"pick","value":"no"}]}' |
 
 The first accepted answer wins. Exit status 0 means the writer accepted
 the command. A fresh report shows `acknowledged` on a request or steer
-when the adapter confirms delivery. The lead can win while you type. On a handoff, a retry or a writer restart,
-refresh the report and check the destination again. Never repeat a
-command when delivery is unknown.
+when the adapter confirms delivery. The lead can win while you type.
+On a handoff, a retry or a writer restart, refresh the report and check
+the destination again. Never repeat a command when delivery is unknown.
 
 For a suggestion to the current call, copy the key from an eligible
 `run.live.turns` entry. For a separate conversation after the lead's

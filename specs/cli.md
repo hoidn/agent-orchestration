@@ -1311,8 +1311,10 @@ the run ends its calls or exits changes neither the status nor the single
 `resume` line: every running provider call's and command's process group is
 ended first (see [providers](providers.md), Timeouts, and
 [Step IO](io.md#evaluated-command-and-provider-io-target-235)), the interrupted
-attempts stay pending and no terminal is recorded, so `resume` starts their next
-attempt. A call whose task turn runs in its CLI's terminal
+attempts stay pending and no terminal is recorded. On `resume`, repeatable
+calls may start another attempt after preflight. A [managed turn](state.md#live-interaction-journal-target-240)
+first requires reconciliation of the original attempt, including any
+outstanding delivery. A call whose task turn runs in its CLI's terminal
 ([providers](providers.md#interactive-task-turns-run---chat)) is ended the same
 way: its client is hung up and its tmux server ended. A third signal kills every
 running provider call's and command's process group, and an interactive call's
