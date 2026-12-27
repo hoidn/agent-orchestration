@@ -242,7 +242,7 @@ def _kill_after_confirm(control, run, operator, child, preview):
     published = (run / "memo.jsonl").read_bytes()
     assert published.startswith(prefix) and published[len(prefix):].count(b"\n") == 1
     changed, = _events(run, "rebased")
-    assert changed.get("cut") is None
+    assert changed["from_offset"] is None
     _terminal_reply(operator, offset, b"writer connection lost")
     _terminal_command(operator, b"confirm " + token, b"no attached edit proposal")
     return changed
@@ -364,7 +364,8 @@ def test_live_workflow_lifecycle(tmp_path, monkeypatch):
             base, candidate, kept, original, updated = _checked_candidate(root, run, selected, preview)
             changed = _kill_after_confirm(control, run, operator, child, preview)
     _assert_published(root, run, changed, base, candidate, kept, selected, failed, first)
-    assert (run / "run.json").read_bytes() == header and (root / "live.orc").read_text() == SOURCE
+    assert (run / "run.json").read_bytes() == header
+    assert (root / "live.orc").read_bytes() == SOURCE.encode()
     recovered, recovered_steps = _usage(root, run)
     assert (recovered["usage"], recovered_steps) == (before["usage"], before_steps)
     resumed = cli(root, "resume", run.name)
@@ -376,5 +377,7 @@ def test_live_workflow_lifecycle(tmp_path, monkeypatch):
     assert after["usage"]["tokens"] == {"input": 55, "output": 17, "cache_read": 18, "cache_write": 0}
     assert {key: after_steps[key] for key in before_steps} == before_steps
     replay(root, run, root / "draft", root / "checks", root)
+    assert (run / "run.json").read_bytes() == header
+    assert (root / "live.orc").read_bytes() == SOURCE.encode()
     replayed, replayed_steps = _usage(root, run)
     assert (replayed["usage"], replayed_steps) == (after["usage"], after_steps)
