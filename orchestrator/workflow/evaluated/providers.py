@@ -329,7 +329,7 @@ def launch_provider(
     attempt_files: WorkspaceFiles, workspace_files: WorkspaceFiles,
     result_path: str, stream_output: bool = False, launch_cwd=None, logical_workspace_root=None,
     session_request=None, observation_handle=None, control=None, usage_baseline=None, chat=False,
-    on_progress=None, reviewer=False, restricted_profile=None, managed=None,
+    on_progress=None, reviewer=False, restricted_profile=None, managed_io=None,
 ):
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
@@ -351,7 +351,7 @@ def launch_provider(
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     messages = None
     try:
-        if chat and managed is None and restricted_profile is None:
+        if chat and managed_io is None and restricted_profile is None:
             messages = _chat_messages(executor, node, resolved, attempt_files, session_request)
         output = _AttemptOutput(attempt_files, identity, stream_output,
                                 continued=_has_history(resolved.policy, session_request), baseline=usage_baseline)
@@ -366,7 +366,7 @@ def launch_provider(
                                      open_input=_open_input(executor, node, messages,
                                                             partial(_show_operator, output, stream_output)),
                                      on_progress=on_progress, reviewer=reviewer, restricted_profile=restricted_profile,
-                                     managed=managed)
+                                     managed_io=managed_io)
         finally:
             output.close()
     except BaseException:
@@ -549,7 +549,7 @@ def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False)
 
 
 def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options,
-                 open_input=None, on_progress=None, reviewer=False, restricted_profile=None, managed=None):
+                 open_input=None, on_progress=None, reviewer=False, restricted_profile=None, managed_io=None):
     """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
     to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
     invocation, error = _prepare_provider_invocation(
@@ -559,9 +559,8 @@ def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, exe
         raise ProviderPerformerError(
             "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
     invocation.live_output = output.live_output(invocation)
-    if managed is not None:
-        from .live_codex import ManagedCodexIO
-        invocation.managed_io = ManagedCodexIO(managed)
+    if managed_io is not None:
+        invocation.managed_io = managed_io
     execution = executor.execute(invocation, cwd=cwd, stream_output=stream_output, **options)
     output.ended(execution)
     if execution.exit_code != 0 or execution.error is not None:

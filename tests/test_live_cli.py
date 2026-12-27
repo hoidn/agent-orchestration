@@ -161,6 +161,109 @@ def question(name):
     return {"questions": [{"id": name, "prompt": "Pick an option.", "options": ["yes", "no"], "free_text": False}]}
 
 
+@pytest.mark.parametrize("policy", ["retry", "human", "budget", "cap"])
+def test_public_retry_after_confirmed_managed_codex_failure(tmp_path, monkeypatch, policy):
+    scoped = policy == "retry"
+    setup(tmp_path, monkeypatch,
+          f"(let* ((lead {LEAD})) (with-lead lead {DIRECT}))" if scoped else DIRECT,
+          responders={"pick": {"fresh": {"terminal": answer(), "count": int(scoped)}}})
+    asked = policy in {"retry", "human"}
+    worker(tmp_path, requests=["ask"] if asked else [], steers=int(scoped),
+           user_start="paired", steer_start="paired", failure="overload", pause_terminal=True)
+    flags = ("--max-cost-usd", "1") if policy == "cap" else ()
+    with launch(tmp_path, *ARGS, "--max-retries", "0" if policy == "budget" else "1", "--retry-delay", "0",
+                *flags) as proc:
+        run = run_dir(tmp_path)
+        if policy == "human":
+            request, = poll(tmp_path, run, lambda live: live["requests"])["requests"]
+            assert send(tmp_path, run, "answer", request["key"], answer())["disposition"] == "won"
+        wait((tmp_path / "ready").is_file)
+        if asked:
+            wait(lambda: any(row.get("record") == "live_decision" and row.get("disposition") == "acknowledged"
+                             for row in rows(run)))
+        if scoped:
+            worker(tmp_path)
+        (tmp_path / "release").touch()
+        _, stderr = proc.communicate(timeout=12)
+        assert (proc.returncode == 0) == scoped, stderr
+
+    journal = rows(run)
+    wire = requests(tmp_path)
+    starts = [row for row in wire if row["method"] == "turn/start"]
+    first, = [row["turn"] for row in journal if row["record"] == "live_turn_bound"
+              and row["turn"]["native_turn"] == starts[0]["turn"]]
+    failed, = [row for row in journal if row["record"] == "failed" and row["identity"] == first["activation"]]
+    closed, = [row for row in journal if row["record"] == "live_turn_closed"
+               and (row["activation"], row["attempt"]) == (first["activation"], first["attempt"])]
+    assert failed["code"] == "provider_exit_nonzero" and journal.index(closed) < journal.index(failed)
+    assert failed["exit_info"]["error"] == {"type": "serverOverloaded"}
+    if asked:
+        _assert_managed_inputs_before_failure(journal, first, closed, scoped)
+    assert len(starts) == (2 if scoped else 1)
+    if scoped:
+        _assert_fresh_managed_retry(journal, first, failed, wire, starts)
+        replay(tmp_path, run, tmp_path)
+    else:
+        assert "retry_at" not in failed
+    _assert_managed_failure_artifacts(run, journal, failed, wire)
+
+
+def _assert_managed_inputs_before_failure(journal, first, closed, scoped):
+    acknowledged = {row["nonce"]: row for row in journal if row["record"] == "live_decision"
+                    and row["turn"] == first and row["disposition"] == "acknowledged"}
+    proposals = [row for row in journal if row["record"] == "live_proposed" and row["nonce"] in acknowledged]
+    assert sorted(row["action"] for row in proposals) == (["reply", "steer"] if scoped else ["reply"])
+    assert all((row["scope"] is not None) == scoped for row in proposals)
+    assert all(journal.index(row) < journal.index(closed) for row in acknowledged.values())
+
+
+def _assert_fresh_managed_retry(journal, first, failed, wire, starts):
+    retry, = [row for row in journal if row["record"] == "live_turn_bound"
+              and row["turn"]["activation"] == first["activation"] and row["turn"]["attempt"] == 2]
+    assert isinstance(failed["retry_at"], (float, int)) and journal.index(failed) < journal.index(retry)
+    assert retry["turn"]["native_turn"] == starts[1]["turn"] != first["native_turn"]
+    assert starts[0]["key"] != starts[1]["key"]
+    assert len({row["thread"] for row in wire if row["method"] == "thread/start"}) == 2
+    assert len([row for row in wire if row["method"] == "reply"]) == 1
+    steer, = [row for row in wire if row["method"] == "turn/steer"]
+    assert steer["expectedTurnId"] == first["native_turn"]
+
+
+def _assert_managed_failure_artifacts(run, journal, failed, wire):
+    started, = [row for row in journal if row["record"] == "started" and row["identity"] == failed["identity"]
+                and row["attempt"] == 1]
+    attempt = (run / started["result_path"]).parent
+    usage = json.loads((attempt / "usage.json").read_text())
+    assert usage["status"] == "reported" and usage["complete"] is False
+    assert usage["rows"][0]["tokens"] == {"input": 10, "output": 3, "cache_read": 2, "cache_write": 0}
+    stdout = (attempt / "stdout.txt").read_text()
+    first_thread = next(row["thread"] for row in wire if row["method"] == "thread/start")
+    first_start = next(row for row in wire if row["method"] == "turn/start")
+    receipt, = [row for line in stdout.splitlines() if (row := json.loads(line))["type"] == "orc.failed"]
+    assert receipt == {"type": "orc.failed", "request_key": first_start["key"], "thread": first_thread,
+                       "native_turn": first_start["turn"], "code": "serverOverloaded"}
+    assert "private overload detail" not in stdout
+    assert "private overload detail" not in json.dumps(failed)
+
+
+def test_resume_cannot_infer_settled_failure_from_managed_codex_capture(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, requests=["ask"], failure="unanswered")
+    result = cli(tmp_path, *ARGS, "--max-retries", "1", "--retry-delay", "0")
+    assert result.returncode != 0 and "[live_codex_unresolved]" in result.stderr
+    run = run_dir(tmp_path)
+    records = rows(run)
+    started, = [row for row in records if row["record"] == "started"]
+    assert not any(row["record"] in {"live_turn_closed", "failed"} for row in records)
+    stdout = (run / started["result_path"]).parent / "stdout.txt"
+    assert any(json.loads(line)["type"] == "orc.failed" for line in stdout.read_bytes().splitlines())
+    before = requests(tmp_path)
+    worker(tmp_path)
+    resume = cli(tmp_path, "resume", run.name, "--max-retries", "1")
+    assert resume.returncode != 0 and "[live_recovery_pending]" in resume.stderr
+    assert requests(tmp_path) == before
+
+
 def setup_slice(root, monkeypatch):
     setup(root, monkeypatch, responders={
         "pick": {"fresh": {"wait_for": "release-draft"}},
