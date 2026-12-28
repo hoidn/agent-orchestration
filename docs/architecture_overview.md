@@ -61,6 +61,12 @@ source and checked program and records the switch in the run journal.
 [Recovery](runtime_execution_lifecycle.md#resume) follows that history.
 The workspace copy stays unchanged.
 
+The compiler preserves [how a prompt declares its result](design/live_workflow_results.md).
+Two calls can both return a `String` through the same procedure. With no
+declaration a supported adapter supplies the exact final reply. With
+`-> String` the writer validates a checked string. The delivery choice
+is part of the recorded inputs used to decide whether a result can be reused.
+
 ## What Is A View?
 
 Reports, markdown summaries, stdout, prompt audits, pointer files, and
@@ -75,7 +81,7 @@ from validated state and contracts.
 The runtime intentionally exposes durable filesystem artifacts:
 
 - runs can be resumed or inspected after process death;
-- provider and command outputs have stable evidence paths;
+- checked bundles have stable evidence paths and text results live in the journal.
 - workflow steps can consume validated artifacts instead of transient process
   memory;
 - downstream tools can inspect the same state the runtime uses.
@@ -102,14 +108,13 @@ Shared typed elaboration, specialization and scope/proof analysis construct a
 checked closed program, which the evaluated runtime executes against its memo.
 Resume re-evaluates from the entry and reuses validated committed effects.
 
-Public compilation and execution use one evaluated target, 2.40. It includes
+Public compilation and execution use one evaluated target, 2.41. It includes
 named parallel groups, bounded parallel maps, bounded Agent Sessions, command-only
 confined run references and inferred procedure effects with
 optional restrictions and compiler-owned lowering.
-Source compilation, imports and editor analysis require target 2.40;
-runs recorded at 2.35–2.39 stay readable and are not continued, and
-historical data readers do not admit older source. Public confined providers
-remain gated. The
+Every source and import must declare 2.41. Runs from 2.35 through
+2.40 remain readable. To continue one, use its [compatible build](../README.md#versions-and-compatibility).
+Public confined providers remain gated. The
 [evaluated design](design/workflow_lisp_evaluated_execution.md) owns that model;
 the [flat-route retrospective](reports/2026-10-13-flat-route-retirement-retrospective.md)
 records the retired predecessor. The [capability matrix](capability_status_matrix.md)
@@ -121,7 +126,7 @@ Its imports and tracing execute trusted Python; the build worker is not a
 sandbox. Retained snapshots let ordinary resume work without importing Python.
 It also includes [typed durable host input](design/workflow_lisp_durable_host_input.md)
 through Lisp `request-input` and Python `ask`; external settlement records the
-reply and ordinary resume continues the run. Python defaults to target 2.40.
+reply and ordinary resume continues the run. Python defaults to target 2.41.
 If neither frontend supports the required form, record a capability gap rather
 than creating a lower-level or YAML workaround. Historical YAML/YML sources
 remain translation and evidence inputs, not executable workflows.

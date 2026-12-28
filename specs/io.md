@@ -650,16 +650,20 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     turns use the user message's `result.json` path marker. Text uses a
     unique request key and generation in [v2 intent](state.md#text-results-and-agent-recovery)
     and checks the live reply against that closed successor. Receipt updates
-    are monotone for ordinary checked turns.
-    binding fields never change and `completion` moves only `intent` ->
-    `launching` | `not_dispatched` | `unknown`, `launching` -> `unknown` |
-    `completed` | `not_dispatched`, `unknown` -> `completed` | `abandoned`,
-    `completed` -> `completed` (adding the result digest) | `abandoned`
-    (`not_dispatched` and `abandoned` are final); a malformed receipt is
-    `memo_inconsistent`. Keyed receipts also admit `launching` -> `conflicted`
-    -> `abandoned` and a single native locator binding while launching.
-    Recovery can mark an unknown outcome `not_dispatched` only with proof
-    of a quiescent process and unchanged closed head.
+    are monotone for ordinary checked turns. Binding fields never change.
+    The allowed `completion` transitions are
+
+    * `intent` to `launching`, `not_dispatched` or `unknown`
+    * `launching` to `unknown`, `completed` or `not_dispatched`
+    * `unknown` to `completed`, `abandoned` or `not_dispatched`. The last
+      requires proof of a quiescent process group and an unchanged closed
+      head.
+    * `completed` to `completed` (adding the result digest) or `abandoned`
+
+    Both `not_dispatched` and `abandoned` are final. A malformed receipt
+    is `memo_inconsistent`. Keyed receipts also admit `launching` to
+    `conflicted` to `abandoned` and a single native locator binding while
+    launching.
   - Commit requires that exact native completion and the selected result
     check. For checked turns a result file alone is insufficient, and a
     Claude `result` with `is_error: true` is an invalid result. An invalid

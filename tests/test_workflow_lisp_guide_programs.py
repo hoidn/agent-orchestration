@@ -1,9 +1,8 @@
 """Guide-shape semantics on evaluated execution, with historical typed refusals.
 
-The original 2.29/2.33/2.34 outcomes remain as fixture provenance. Executable
-cases use 2.35 and native values; old lowering defects and payload limits are
-not current admission rules. Historical language/type refusals remain provenance data; admitted cases use
-explicit current fixtures.
+The original 2.29/2.33/2.34 outcomes preserve earlier compiler behavior.
+The executable cases use current fixtures and native values. Historical
+refusals, lowering defects and payload limits describe the original runs.
 """
 
 from __future__ import annotations

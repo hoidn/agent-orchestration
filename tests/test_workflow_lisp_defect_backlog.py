@@ -1312,7 +1312,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
 
 
 # ---------------------------------------------------------------------------------------------
-# Programs: the body of one module `m` at target 2.40, entry `run`.
+# Each program supplies the body of one module `m` with entry `run`.
 
 def E(label: str, result, type_: str) -> str:
     return f'(command-result c :argv ("python" "c.py" "{label}" "{result}") :returns {type_})'
@@ -2955,7 +2955,7 @@ ROWS: dict[str, Row] = {
 
 
 # ---------------------------------------------------------------------------------------------
-# A2: the confined controller of the run-reference tests, at 2.40.
+# A2 uses the confined controller from the run-reference tests.
 
 A2_ROUTES = '''
   (defproc hide1r ((n Int)) -> Int (call one :seed n :revision "r"))
@@ -2977,7 +2977,7 @@ A2_ROWS: dict[str, tuple[tuple, str]] = {
 
 
 # ---------------------------------------------------------------------------------------------
-# Provider rows: the fixture of the evaluated provider tests, its source at 2.40, a stand-in `codex`.
+# Provider rows use the evaluated provider fixture and a stand-in `codex`.
 
 OUTSIDE = "TEXT OF A FILE OUTSIDE THE WORKSPACE"
 SLOTS = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")

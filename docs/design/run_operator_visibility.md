@@ -261,8 +261,10 @@ usage transport lookup. `<name>_plain` names the unmetered command explicitly.
   transport stream. For ordinary file delivery, the validator reads the provider's
   `result.json`. For a [native provider command](../../specs/providers.md#native-provider-commands),
   the coordinator creates that result from the verified terminal reply.
+  An [ordinary text call](../../specs/providers.md#ordinary-text-delivery)
+  commits the verified reply inline. A stray result file has no effect.
 - For ordinary file delivery, unreadable transport alone leaves usage unknown
-  for Claude, Codex and `agy`. Native commands require a verified terminal
+  for Claude, Codex and `agy`. Native commands and text calls require a verified terminal
   reply. [Pi](../../specs/providers.md#pi-transport-and-sessions) also requires
   valid transport evidence of session identity and settlement for success.
 
@@ -324,7 +326,7 @@ parent process is not forwarded to it.
 
 **P2. `resume` checks for a surviving attempt process before dispatch.**
 The runtime scans same-user process environments for the attempt's
-`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` or, for a native command,
+`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` or, for a native command or ordinary text call,
 `ORCHESTRATOR_ATTEMPT_PROMPT_PATH`. A descendant can retain its locator after
 the leader exits. The [CLI contract](../../specs/cli.md#resume-preflight-precedence)
 defines the scan and its limits. If the scan finds a live process carrying
@@ -353,7 +355,8 @@ alike.
 checks before its first call, and `run --dry-run` checks, that every prompt asset file
 exists and every provider template name resolves. A prompt's content stays editable
 during a run. For [native commands](../../specs/providers.md#native-provider-commands)
-both check the dispatch route. The CLI resolves installed skills at launch.
+and ordinary text calls, both check the dispatch route.
+The CLI resolves installed skills at launch.
 
 **E3. A run ends with one summary line** on stderr: outcome (completed, failed,
 interrupted or waiting), elapsed time, run root. The

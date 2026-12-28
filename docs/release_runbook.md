@@ -159,14 +159,14 @@ recovery tests for that wheel's target, followed by the wheels for one
 layout. For a candidate use its exact commit. A later target's tests can
 require refusal where the original build must continue the run.
 
-For the frozen 2.40 command runs, `v0.4.0` predates the test module.
-Use the tests from the last verified 2.40 checkout with that wheel.
-Passing these cases does not qualify `v0.4.0` for later 2.40 features
-such as named parallel groups and readiness checks. Keep a verified
-build that supports those forms for recovery. Use `v0.2.1` for 2.35–2.39
-in a separate environment. Record the chosen test commit with each
-result. Set `prior_tests` and `prior_wheel` to the compatible test
-commit and verified wheel before the rollback check.
+For 2.40, set `prior_tests=archive/last-2.40-b014f8486` in a checkout
+that has the local recovery tag. Set `prior_wheel` to the verified
+[0.4.1 wheel](plans/2026-12-26-live-editing-plan.md#local-recovery-build)
+from that commit. The old tests exercise continuation. The candidate tests
+check read access and refusal of writes against the same frozen records.
+Record both commits and wheel hashes. Keep an original matching compiler
+for [runs affected by earlier corrections](../specs/versioning.md#compatibility-table).
+Use `v0.2.1` separately for 2.35 through 2.39.
 
 ```sh
 verify_wheel() (

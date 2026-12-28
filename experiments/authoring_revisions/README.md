@@ -8,7 +8,7 @@ names a provider is compiled only. The identity invariants are `scripts/invarian
 | File | What it is |
 | --- | --- |
 | `probe.py <spec> <dir> [prefix]` | Compiles (and runs, when the probe gives inputs) each probe of a spec through the command line, in `<dir>` outside the repository; one row per probe |
-| `step1_spec.py` | The six findings of the design's §2, each as the smallest program at target 2.40 |
+| `step1_spec.py` | Minimal programs for the six findings in the design's §2. The current probe builds 2.41 sources. The saved output used 2.40 |
 | `step1_today.txt` | Its output on `main` at `9bb55dda` (the resume command of the one failed run is cut) |
 
 ```bash

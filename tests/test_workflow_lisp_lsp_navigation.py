@@ -3848,7 +3848,7 @@ def test_full_and_recovery_completion_ignore_post_init_registry_mutation(
     )
     recovery = server.completion(_completion_params(entry_path))
 
-    # At 2.40 the full list hides the private and compatibility-only heads of the frozen rows.
+    # The full list hides the private and compatibility-only heads of the frozen rows.
     assert {
         item.label
         for item in full.items

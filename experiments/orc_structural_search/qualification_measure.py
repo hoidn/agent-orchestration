@@ -7,8 +7,7 @@ from experiments.compare.pool import DEFAULT_RUBRIC, rubric
 from experiments.orc_structural_search.qualification_io import (
     calibration, digest, names, normalized, read, reference, require)
 
-# The v1 rubric `experiments/compare/score.orc`: its calibrated bytes, and the same file with only its header moved
-# to target 2.40 at the one-target cut (lane D stage 4; equal program once the target label is removed).
+# The calibrated 2.35 score.orc and its header-only migrations to 2.40 and 2.41.
 V1_RUBRICS = frozenset({'72ede203ff5ac3b7552d033474db2d8e45fdba11b3cfb514bce643e70c284700',
                         '31750abe43c258b304d6c69ecc9db9274310ba40e885da42ec23362ec13330fc',
                         'b76f0a0fb0d46e5f32bf8e29cdb21995b409d5846d27a306ab8bccc946834763'})

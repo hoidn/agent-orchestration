@@ -839,7 +839,11 @@ Recommended file extension:
 .orc
 ```
 
-Every source file uses the workflow wrapper, and every module but an entry file declares its name:
+Every source file uses the workflow wrapper. Every module except the
+entry file must declare its name. Save this example as `example/module.orc`
+under the source root. Both `example.module` and `example/module` declare
+the same module. If you select its entry explicitly, use
+`--entry-workflow example/module::run`.
 
 ```lisp
 (workflow-lisp

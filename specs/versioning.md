@@ -5,9 +5,10 @@
 Package releases are tagged `vMAJOR.MINOR.PATCH`. A release that retires an
 executable target increments the minor version, and the last release that
 executes that target stays tagged (`v0.1.0` executes targets 2.14 through 2.37,
-including the flat runtime through 2.34; `v0.2.1` compiles 2.35 through 2.40 and
-continues runs recorded at them). Use the [recovery table](#targets-and-identity)
-for the exact build for a saved run.
+including the flat runtime through 2.34). The `v0.2.1` compiler admitted
+2.35 through 2.40 with the features available in that release. It cannot
+continue later 2.40 features such as named parallel groups. Use the
+[recovery table](#targets-and-identity) to choose a build for a saved run.
 
 The local package `0.5.0` admits only **2.41** in every module of a source
 graph, for compilation, `run`, dry-run, imports and typed imports, `run-ref`

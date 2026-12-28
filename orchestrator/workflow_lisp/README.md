@@ -11,7 +11,7 @@ targets through 2.34) was retired on 2026-10-13 and executable entries
 through 2.34 are refused. `LoweringRoute` (`wcc/route.py`) still records the
 legacy schema-1 and WCC schema-2 compile routes for typed analysis and
 persisted-run metadata. Source compilation, imports and editor analysis
-use only target 2.40. See [versions and compatibility](../../README.md#versions-and-compatibility)
+use only target 2.41. See [versions and compatibility](../../README.md#versions-and-compatibility)
 for inspecting and continuing earlier runs.
 
 The former broad project/design reading list is historical routing context; use the current owners below. See the [preserved record](../../docs/reports/documentation-history/orchestrator-workflow_lisp-README-history.md#historical-operational-record-3).

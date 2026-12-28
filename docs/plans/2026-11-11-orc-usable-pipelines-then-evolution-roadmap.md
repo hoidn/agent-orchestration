@@ -10,8 +10,10 @@ keeps its own remaining work as [Dispositions](#dispositions) states. This
 page is not a source of copyable examples.
 
 The [live workflows roadmap](2026-12-26-live-workflows-roadmap.md) owns
-implementation of scoped interaction, session navigation, timing, editing
-and plain text results. Each feature has its own acceptance checks.
+the acceptance checks and implementation records for scoped interaction,
+session navigation, timing, editing and plain text results. Consult the
+[adapter evidence](2026-12-26-live-provider-compatibility.md) before
+selecting work on additional provider capabilities.
 
 See the [ORC idea backlog](../../TODO.md) for proposals to consider when selecting future work.
 
@@ -1233,10 +1235,10 @@ After them come the [parked work](#parked-work), the
   The old stack's modules are gone and nothing imports them (code kept at the local tag
   `archive/old-ir-stack-2026-11-12`); a small leftovers list remains in the plan's ledger.
 - Lane D, one target, done: [stage 4 plan](2026-11-12-lane-d-stage-4-one-target-plan.md).
-  Target 2.40 is the one admitted source target (package 0.3.0, cut merged 2026-11-15); a source at
-  2.35-2.39 refuses with the migration message, and a run recorded at an older target is read-only
-  (`report`, dashboard and monitor read it; it is finished with the local tag `v0.2.1`). The plan's
-  Final Figures section holds the measured lines and tests: the stage removed about 21,300 lines net
+  This stage moved the project to target 2.40 (package 0.3.0, merged 2026-11-15)
+  and retained read access to runs at 2.35 through 2.39. For the current target
+  and compatible recovery builds, see [versions and compatibility](../../README.md#versions-and-compatibility).
+  The plan's Final Figures section holds the measured lines and tests: the stage removed about 21,300 lines net
   against an estimate of 16,500, and the cut itself about 4,600 against 2,800. The weight table is
   not changed for it.
 - Lane D, surface coherence (stage 5): [design](../design/workflow_lisp_surface_coherence.md)

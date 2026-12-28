@@ -1,7 +1,7 @@
 # Seed-set programs
 
 The four workflow programs of the [seed-set calibration plan](../../../docs/plans/2026-11-11-seed-set-calibration-plan.md)
-(Step 1, "1c. Programs"). Each is one `.orc` file at target 2.40 with the entry
+(Step 1, "1c. Programs"). Each is one `.orc` file at target 2.41 with the entry
 `run ((task String) (intent String) (repo String) (model String) (effort String)) -> Outcome`;
 `common.orc` holds the shared types. All four use the same implementer prompt,
 so they differ in structure only. Every provider call has `:timeout-sec 2400` (ruling R19 in the plan's ledger),
