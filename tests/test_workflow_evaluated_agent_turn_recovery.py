@@ -727,6 +727,7 @@ def test_correlated_prior_usage_is_not_reported_as_new_turn_usage(tmp_path, monk
     "wrong-end-alias", "duplicate-end", "rpc-error", "outer-status", "outer-error",
     "start-turn", "outer-final-error", "wrong-end-thread", "duplicate-json",
     "buffered-key", "buffered-wrong-end", "buffered-duplicate-start", "buffered-item-thread", "buffered-error",
+    "late-user-key", "late-user-repeat", "post-response-user-key", "post-response-user-repeat",
 ])
 @pytest.mark.parametrize("keep_capture", [False, True])
 def test_correlated_contradictory_protocol_refuses_initial_and_recovered_commit(
@@ -775,6 +776,14 @@ def test_correlated_eof_before_completion_recovers_native_reply(tmp_path, monkey
     recovered = turns(memo_of(tmp_path)[3], classes)["text1"]
     assert recovered["value"] == "reply" and recovered["attempt"] == 1
     assert len(shim_requests(tmp_path)) == 4
+
+
+def test_correlated_initial_user_start_can_complete(tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch, {"codex": [{"text": "reply", "initial_user_start": True}]})
+    run = _correlated_run(tmp_path, _FRESH_CORRELATED_SOURCE)
+    assert run.returncode == 0, run.stderr
+    assert memo_of(tmp_path)[3].terminal.data["value"] == "reply"
+    assert len(shim_requests(tmp_path)) == 1
 
 
 def test_correlated_fresh_replay_rejects_an_adapter_without_keyed_evidence(tmp_path, monkeypatch) -> None:

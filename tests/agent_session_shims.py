@@ -176,11 +176,14 @@ if app_server:
     notice("turn/started", **turn_fields)
     if contradiction == "duplicate-start":
         notice("turn/started", **turn_fields)
-    if contradiction == "started-user-key":
+    if step.get("initial_user_start") or contradiction == "started-user-key":
         notice("item/started", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
-               "content": [contents], "clientId": "foreign"})
+               "content": [contents], "clientId": "foreign" if contradiction == "started-user-key" else request_key})
     notice("item/completed", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
            "content": [contents], "clientId": step.get("live_request_key", request_key)})
+    if contradiction in {"late-user-key", "late-user-repeat"}:
+        notice("item/started", **item_fields, item={"type": "userMessage", "id": "other",
+               "content": [contents], "clientId": request_key if contradiction == "late-user-repeat" else "foreign"})
     if contradiction == "duplicate-input":
         notice("item/completed", **item_fields, item={"type": "userMessage", "id": "other",
                "content": [contents], "clientId": request_key})
@@ -205,6 +208,9 @@ if app_server:
         emit({"id": 99, "result": {"turn": turn_fields["turn"]}})
     else:
         reply(request, turn=turn_fields["turn"])
+    if contradiction in {"post-response-user-key", "post-response-user-repeat"}:
+        notice("item/started", **item_fields, item={"type": "userMessage", "id": "other",
+               "content": [contents], "clientId": request_key if contradiction == "post-response-user-repeat" else "foreign"})
     if mode in {"interrupted", "nonzero"}:
         sys.exit(1)
     notice("item/completed", **item_fields, item={"type": "agentMessage", "id": "progress", "text": "progress",

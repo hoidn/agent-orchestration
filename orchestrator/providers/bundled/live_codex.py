@@ -375,11 +375,11 @@ class _Turn:
                                                    "status": item.get("status")})
 
     def _user(self, method, item):
-        if not self.user_seen and any(item.get(key, self.request_key) != self.request_key
-                                      for key in ("clientId", "client_id")):
+        if self.user_seen or any(item.get(key, self.request_key) != self.request_key
+                                 for key in ("clientId", "client_id")):
             raise AppServerConflict("Codex app-server user item does not bind the request")
         if method == "item/completed":
-            if self.user_seen or item.get("clientId") != self.request_key:
+            if item.get("clientId") != self.request_key:
                 raise AppServerConflict("Codex app-server user item does not bind the request")
             self.user_seen = True
 
@@ -830,6 +830,11 @@ class _ManagedTurn(_Turn):
             self._track_overload_user_item(item, completed=completed_user)
         if method == "item/completed" and kind == "dynamicToolCall":
             self._tool_completed(item)
+
+    def _user(self, method, item):
+        # Managed steer starts use the existing overload checks and keyed completion proof.
+        if method != "item/started" or not self.user_seen:
+            super()._user(method, item)
 
     def _track_overload_user_item(self, item, *, completed):
         key, item_id = item.get("clientId"), item["id"]
