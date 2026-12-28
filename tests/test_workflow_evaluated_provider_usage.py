@@ -14,8 +14,10 @@ import sys
 
 import pytest
 
+from orchestrator.contracts.closed_program.program import ClosedProgram
 from tests.agent_session_shims import closed_path
 from tests.workflow_evaluated_consumer_sources import PROGRAMS, install
+from tests.workflow_lisp_closed_program_helpers import for_240_pin
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -276,7 +278,10 @@ def test_memo_rows_and_program_digests_are_unchanged(tmp_path):
         workspace.mkdir()
         compiled = _orchestrator(workspace, "compile", *install(workspace, PROGRAMS[name], {}))
         assert compiled.returncode == 0, compiled.stderr
-        digests[name] = json.loads(compiled.stdout)["program_digest"]
+        summary = json.loads(compiled.stdout)
+        program = ClosedProgram.from_artifact(Path(summary["artifact_paths"]["closed_program"]).read_text())
+        assert program.digest == summary["program_digest"]
+        digests[name] = for_240_pin(program).digest
     assert digests == DIGESTS
 
 

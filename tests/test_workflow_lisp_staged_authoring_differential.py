@@ -70,7 +70,7 @@ def test_every_newly_built_case_has_its_bound_value() -> None:
 
 @pytest.mark.parametrize("case_id", sorted(CASES))
 def test_case_keeps_its_main_outcome_or_its_pin(tmp_path: Path, case_id: str) -> None:
-    assert observe(case_id, tmp_path / "case") == PINS.get(case_id, MAIN[case_id])
+    assert observe(case_id, tmp_path / "case", historical=True) == PINS.get(case_id, MAIN[case_id])
 
 
 @pytest.mark.parametrize("case_id", sorted(case_id for case_id, value in BOUND_VALUES.items() if value is not None))

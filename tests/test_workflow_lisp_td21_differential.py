@@ -32,7 +32,7 @@ def test_the_expectations_cover_every_case() -> None:
 
 @pytest.mark.parametrize("case_id", sorted(CASES))
 def test_case_keeps_its_main_outcome_or_its_pin(tmp_path: Path, case_id: str) -> None:
-    before, after = MAIN[case_id], observe(case_id, tmp_path / "case")
+    before, after = MAIN[case_id], observe(case_id, tmp_path / "case", historical=True)
 
     if before[0] in ("builds", "refused"):
         assert after == before

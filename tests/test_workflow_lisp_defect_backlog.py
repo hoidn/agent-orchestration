@@ -3588,13 +3588,15 @@ MAIN_DIGESTS = {
 
 @pytest.mark.parametrize("row_id", sorted(MAIN_DIGESTS))
 def test_row_keeps_its_main_digest(row_id, tmp_path):
+    from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
     if row_id in PROVIDER_ROWS:
         tmp_path.joinpath("workspace").mkdir()
         request = provider_fixture._fixture(tmp_path / "workspace", PROVIDER_ROWS[row_id].source)[3]
         program = build_closed_program_bundle(request).program
     else:
         program = _build(tmp_path, ROWS[row_id].source).program
-    assert program.digest == MAIN_DIGESTS[row_id]
+    assert for_240_pin(program).digest == MAIN_DIGESTS[row_id]
 
 
 @pytest.mark.parametrize("row_id", sorted(A2_ROWS))

@@ -29,7 +29,7 @@ from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from tests.agent_session_shims import closed_path
 from tests.source_edits import replace_exact
-from tests.workflow_lisp_closed_program_helpers import build_outcome
+from tests.workflow_lisp_closed_program_helpers import build_outcome, for_240_pin
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE_ID = "11111111-1111-4111-8111-111111111111"
@@ -236,7 +236,7 @@ def test_operand_compiles_into_the_node_policy(tmp_path, kind, spelling):
 
 def test_program_without_the_operands_keeps_its_digest(tmp_path):
     """1. A program without the operands builds the closed program it built on the base commit."""
-    assert build(tmp_path / "w", PLAIN).program.digest == PLAIN_DIGEST
+    assert for_240_pin(build(tmp_path / "w", PLAIN).program).digest == PLAIN_DIGEST
 
 
 PHASED = HEAD + '''  (defworkflow run ((session String)) -> Result

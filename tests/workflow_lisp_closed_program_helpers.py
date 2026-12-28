@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Mapping
 
+from orchestrator.contracts.closed_program.node_walk import _closed_nodes
+from orchestrator.contracts.closed_program.program import ClosedProgram, program_digest
 from orchestrator.contracts.closed_program.targets import CURRENT_TARGET_DSL_VERSION
 from orchestrator.workflow_lisp.command_boundaries import ExternalToolBinding
 from orchestrator.workflow_lisp.closed.frontend import compile_typed_program
@@ -83,6 +86,23 @@ def build(
     from orchestrator.workflow_lisp.closed.build import build_closed_program
 
     return build_closed_program(typed)
+
+
+def for_240_pin(program: ClosedProgram) -> ClosedProgram:
+    """Compare a checked 2.41 build with a 2.40 pin, using a separately decoded copy."""
+    assert program.tree["target"] == CURRENT_TARGET_DSL_VERSION == "2.41"
+    assert program.digest == program_digest(program.tree)
+    copy = ClosedProgram.from_artifact(program.artifact())
+    assert copy == program and "children" not in copy.tree
+    copy.tree["target"] = "2.40"
+    for _, node in _closed_nodes(copy):
+        if node.get("k") == "perform":
+            assert node["class"] != "provider_phased"
+            if node["class"] in {"provider", "agent_turn"}:
+                assert "slash_command" not in node["prompt"]
+                assert node["result_mode"] == "checked" and "contract" in node
+                del node["result_mode"]
+    return ClosedProgram.from_artifact(json.dumps(copy.tree))
 
 
 def with_blank_lines(source: str, count: int = 1) -> str:

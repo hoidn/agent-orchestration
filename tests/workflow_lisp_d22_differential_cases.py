@@ -1,5 +1,5 @@
 """Programs around defect D22 (a `done` or `continue` where a value is expected), for the differential corpus
-`tests/test_workflow_lisp_d22_differential.py`: each is the body of module `m` at target 2.40, entry `run`, built
+`tests/test_workflow_lisp_d22_differential.py`: each is the body of module `m` at the imported compiler's target, entry `run`, built
 beside the stand-in command `c`, the provider extern `providers.review` and the prompt `prompts.base`.
 
 `CASES` maps an id to `(run, definitions)`. Families:
@@ -181,7 +181,7 @@ def _cases() -> dict[str, tuple[str, tuple[str, ...]]]:
 CASES: dict[str, tuple[str, tuple[str, ...]]] = _cases()
 
 
-def observe(case_id: str, root: Path) -> list:
+def observe(case_id: str, root: Path, *, historical: bool = False) -> list:
     """The public build of the case in `root`, which it creates: `["builds", digest]`, `["refused", codes...]`,
     `["crash", class, place]` or `["traceback", class, place]`."""
     from orchestrator.workflow_lisp.build import FrontendBuildRequest
@@ -196,7 +196,14 @@ def observe(case_id: str, root: Path) -> list:
         source_path=root / "m.orc", source_roots=(root,), entry_workflow="m::run",
         command_boundaries_path=root / "commands.json", workspace_root=root,
         provider_externs_path=root / "providers.json", prompt_externs_path=root / "prompts.json"))))
-    return ["builds", built[0].program.digest] if built else list(outcome)
+    if not built:
+        return list(outcome)
+    program = built[0].program
+    if historical:
+        from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
+        program = for_240_pin(program)
+    return ["builds", program.digest]
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.experiments.qualification_support import qualified, refresh, sha, write, measure_free
+from tests.source_edits import replace_exact
 
 
 def validate(q, **kwargs):
@@ -501,25 +502,26 @@ def _v1_rubric_dispatch(tmp_path, criterion_text, runtime_text):
 
 
 def _v1_rubric_texts():
-    """The v1 rubric at 2.40 (the checkout) and its calibrated 2.35 bytes (the same file before its header moved)."""
+    """The calibrated 2.35 rubric and its two header-only migrations."""
     from experiments.orc_structural_search.qualification_measure import V1_RUBRICS
 
-    new = (Path(__file__).resolve().parents[2] / "experiments/compare/score.orc").read_text()
-    old = new.replace('(:target-dsl "2.40")', '(:target-dsl "2.35")', 1)
-    assert {hashlib.sha256(text.encode()).hexdigest() for text in (old, new)} == V1_RUBRICS
-    return {"old": old, "new": new, "other": new + " "}
+    new = (Path(__file__).resolve().parents[2] / "experiments/compare/score.orc").read_bytes().decode()
+    texts = {target: replace_exact(new, '(:target-dsl "2.41")', f'(:target-dsl "{target}")')
+             for target in ("2.35", "2.40", "2.41")}
+    assert {hashlib.sha256(text.encode()).hexdigest() for text in texts.values()} == V1_RUBRICS
+    return {**texts, "other": new + " "}
 
 
-@pytest.mark.parametrize("named", ["old", "new"])
-@pytest.mark.parametrize("held", ["old", "new"])
+@pytest.mark.parametrize("named", ["2.35", "2.40", "2.41"])
+@pytest.mark.parametrize("held", ["2.35", "2.40", "2.41"])
 def test_v1_rubric_check_accepts_the_calibrated_and_the_migrated_score_workflow(tmp_path, named, held):
     texts = _v1_rubric_texts()
     _v1_rubric_dispatch(tmp_path, texts[named], texts[held])
 
 
 @pytest.mark.parametrize(("named", "held", "message"), [
-    ("other", "new", "unsupported v1 rubric workflow"),
-    ("new", "other", "actual runtime score workflow differs from measurement"),
+    ("other", "2.41", "unsupported v1 rubric workflow"),
+    ("2.41", "other", "actual runtime score workflow differs from measurement"),
 ])
 def test_v1_rubric_check_refuses_any_other_score_workflow(tmp_path, named, held, message):
     texts = _v1_rubric_texts()

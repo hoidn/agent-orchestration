@@ -12,16 +12,18 @@ this change.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
 
 import pytest
 
+from orchestrator.contracts.closed_program.program import ClosedProgramInvalid, program_digest
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from tests.workflow_lisp_closed_program_helpers import build_outcome
+from tests.workflow_lisp_closed_program_helpers import build_outcome, for_240_pin
 
 SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule m)IMPORTS (export run)
@@ -106,7 +108,7 @@ SHARED_NAME = {
 def test_programs_whose_prompt_shares_a_name_keep_their_digests(tmp_path, case):
     result, body, definitions, recorded = SHARED_NAME[case]
 
-    assert outcome(tmp_path, body, *definitions, result=result) == ("builds", recorded)
+    assert for_240_pin(build(tmp_path, body, *definitions, result=result).program).digest == recorded
 
 
 # ---------------------------------------------------------------------------------------------
@@ -268,7 +270,7 @@ def test_binding_named_like_a_provider_keeps_its_digest(tmp_path, position):
     """A name bound over a provider extern's name is that binding, not the provider (recorded by the base build)."""
     body, definitions, recorded = SHADOWS_PROVIDER[position]
 
-    assert outcome(tmp_path, body, *definitions) == ("builds", recorded)
+    assert for_240_pin(build(tmp_path, body, *definitions).program).digest == recorded
 
 
 TAKE_PROVIDER = "(defproc take ((w Provider) (k Int)) -> Int k)"
@@ -305,7 +307,7 @@ def test_bind_proc_over_a_provider_that_is_not_called_keeps_its_digest(tmp_path,
     """A `bind-proc` argument is not a refused position (design §4.4); recorded by the base build."""
     body, definitions, lib, recorded = UNCALLED_BIND_PROC[position]
 
-    assert outcome(tmp_path, body, *definitions, lib=lib) == ("builds", recorded)
+    assert for_240_pin(build(tmp_path, body, *definitions, lib=lib).program).digest == recorded
 
 
 # A type the author declares, or imports, under the name `Prompt` or `Provider` keeps its meaning.
@@ -337,7 +339,7 @@ def test_a_union_declared_as_prompt_keeps_its_digest(tmp_path, position):
     base build)."""
     body, definitions, recorded = DECLARED_PROMPT[position]
 
-    assert outcome(tmp_path, body, *definitions) == ("builds", recorded)
+    assert for_240_pin(build(tmp_path, body, *definitions).program).digest == recorded
 
 
 IMPORTED_PROMPT = {
@@ -373,7 +375,7 @@ def test_a_type_declared_as_provider_keeps_its_digest(tmp_path, position):
     """Recorded by the base build; the provider check reads extern names, not the type name."""
     body, definitions, recorded = USER_PROVIDER[position]
 
-    assert outcome(tmp_path, body, *definitions) == ("builds", recorded)
+    assert for_240_pin(build(tmp_path, body, *definitions).program).digest == recorded
 
 
 UNREACHED_PROVIDER = "sha256:4c5fbebc34adead3e9e5abdfc4ff7f0b6e4700aba45a5604fecae6c4e235e738"
@@ -390,7 +392,7 @@ NAMES_PROVIDER = {
 
 @pytest.mark.parametrize("position", sorted(NAMES_PROVIDER))
 def test_unreached_definition_that_names_provider_keeps_its_digest(tmp_path, position):
-    assert outcome(tmp_path, "n", NAMES_PROVIDER[position]) == ("builds", UNREACHED_PROVIDER)
+    assert for_240_pin(build(tmp_path, "n", NAMES_PROVIDER[position]).program).digest == UNREACHED_PROVIDER
 
 
 # ---------------------------------------------------------------------------------------------
@@ -619,8 +621,8 @@ def test_provider_value_through_a_call_builds_where_unreached(tmp_path, case):
     """Recorded by the base build: the definitions the entry does not reach leave the program as without them."""
     definitions, call = PROVIDER_VALUE_THROUGH_A_CALL[case]
 
-    assert outcome(tmp_path, "n", *definitions, f"(defproc u ((k Int)) -> Int {call})") == (
-        "builds", UNREACHED_PROVIDER)
+    program = build(tmp_path, "n", *definitions, f"(defproc u ((k Int)) -> Int {call})").program
+    assert for_240_pin(program).digest == UNREACHED_PROVIDER
 
 
 @pytest.mark.parametrize("case", sorted(PROVIDER_VALUE_THROUGH_A_CALL))
@@ -774,6 +776,29 @@ def test_callable_provider_effect_introduced_by_macro_is_refused(tmp_path):
 
     assert outcome(tmp_path, "(ask-with " + ASK + ")", macro, result="Pair") == (
         "refused", "macro_hidden_effect")
+
+
+def test_historical_pin_requires_checked_modes_and_preserves_other_semantics(tmp_path):
+    checked = build(tmp_path, '(providers.a (reply))', '(defprompt reply (:fills) -> String "Reply.")',
+                    result="String").program
+    plain = build(tmp_path, '(providers.a (reply))', '(defprompt reply (:fills) "Reply.")',
+                  result="String").program
+    assert checked.digest != plain.digest
+    with pytest.raises(AssertionError):
+        for_240_pin(plain)
+    (node,) = [row for row in _tree_nodes(checked.tree) if row.get("class") == "provider"]
+    del node["result_mode"]
+    with pytest.raises(ClosedProgramInvalid):
+        for_240_pin(replace(checked, digest=program_digest(checked.tree)))
+    node["result_mode"] = "checked"
+    original = for_240_pin(checked)
+    changed = build(tmp_path, '(providers.a (reply))', '(defprompt reply (:fills) -> String "Different.")',
+                    result="String").program
+    (other,) = [row for row in _tree_nodes(changed.tree) if row.get("class") == "provider"]
+    node["prompt"] = other["prompt"]
+    with pytest.raises(AssertionError):
+        for_240_pin(checked)
+    assert for_240_pin(changed).digest != original.digest
 
 
 def test_equal_string_types_keep_origin(tmp_path):

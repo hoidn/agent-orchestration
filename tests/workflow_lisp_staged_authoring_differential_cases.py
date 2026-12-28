@@ -1,5 +1,5 @@
 """Programs around Task 0b of the staged-workflow authoring plan (D1, D2, D3, D5), for the differential corpus
-`tests/test_workflow_lisp_staged_authoring_differential.py`. Each is the body of module `m` at target 2.40, entry
+`tests/test_workflow_lisp_staged_authoring_differential.py`. Each is the body of module `m` at the imported compiler's target, entry
 `run`, built beside the stand-in command `c`, the provider extern `providers.review` and the prompt `prompts.base`
 (the installation of `tests/workflow_lisp_td21_differential_cases.py`).
 
@@ -44,7 +44,8 @@ of `feat/authoring-0b`. With `F=TREE/tests/fixtures/workflow_lisp` and `M=staged
     git archive 5d3dacb6 | tar -x -C EXPORT
     cd EXPORT && PYTHONPATH=EXPORT python -B TREE/tests/workflow_lisp_staged_authoring_differential_cases.py \\
         outcomes $F/$M_main.json
-    cd TREE && PYTHONPATH=TREE python -B tests/workflow_lisp_staged_authoring_differential_cases.py \\
+    git archive 8ecb49f19 | tar -x -C TIP
+    cd TIP && PYTHONPATH=TIP python -B TREE/tests/workflow_lisp_staged_authoring_differential_cases.py \\
         pins $F/$M_main.json $F/$M_pins.json
     cd EXPORT && PYTHONPATH=EXPORT python -B TREE/tests/workflow_lisp_staged_authoring_differential_cases.py \\
         bound-values $F/$M_pins.json $F/$M_bound_values.json
@@ -522,7 +523,7 @@ def _cases():
 CASES, BOUND = _cases()
 
 
-def observe(case_id: str, root: Path) -> list:
+def observe(case_id: str, root: Path, *, historical: bool = False) -> list:
     """The public build of the case in `root`, which it creates: `["builds", digest]`, `["refused", codes...]`,
     `["crash", class, place]` or `["traceback", class, place]`."""
     from orchestrator.workflow_lisp.build import FrontendBuildRequest
@@ -537,7 +538,14 @@ def observe(case_id: str, root: Path) -> list:
         source_path=root / "m.orc", source_roots=(root,), entry_workflow="m::run",
         command_boundaries_path=root / "commands.json", workspace_root=root,
         provider_externs_path=root / "providers.json", prompt_externs_path=root / "prompts.json"))))
-    return ["builds", built[0].program.digest] if built else list(outcome)
+    if not built:
+        return list(outcome)
+    program = built[0].program
+    if historical:
+        from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
+        program = for_240_pin(program)
+    return ["builds", program.digest]
 
 
 def run_value(case_id: str, root: Path):

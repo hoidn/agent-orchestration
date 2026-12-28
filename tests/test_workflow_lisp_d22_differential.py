@@ -33,4 +33,4 @@ def test_the_expectations_cover_every_case() -> None:
 def test_case_keeps_its_main_outcome_or_is_refused_where_it_crashed(tmp_path: Path, case_id: str) -> None:
     before = MOVED.get(case_id, MAIN[case_id])
 
-    assert observe(case_id, tmp_path / "case") == (["refused", "loop_recur_contract_invalid"] if before == D22 else before)
+    assert observe(case_id, tmp_path / "case", historical=True) == (["refused", "loop_recur_contract_invalid"] if before == D22 else before)

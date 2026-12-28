@@ -22,15 +22,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from orchestrator.contracts.closed_program.targets import CURRENT_TARGET_DSL_VERSION
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+from tests.source_edits import replace_exact
 from tests.test_cli_run_output import REPO, env
 from tests.test_workflow_lisp_effect_placement import PROBE, calls, cli, started, value
 from tests.test_workflow_lisp_effect_placement_grid import POSITIONS, SHAPES, refusal
@@ -66,7 +69,9 @@ def write(root: Path, name: str, probe: str = "probe.py") -> Path:
     program = PROGRAMS[name]
     root.mkdir(parents=True, exist_ok=True)
     body = f"\n  (defworkflow run ((n Int)) -> {program['returns']}\n    {program['body']}))\n"
-    source = CORPUS["headers"][program["header"]] + program.get("decls", "") + body
+    header = replace_exact(CORPUS["headers"][program["header"]], '(:target-dsl "2.40")',
+                           f'(:target-dsl "{CURRENT_TARGET_DSL_VERSION}")')
+    source = header + program.get("decls", "") + body
     (root / "main.orc").write_text(source.replace("{probe}", probe), encoding="utf-8")
     (root / "probe.py").write_text(PROBE, encoding="utf-8")
     (root / "commands.json").write_text(
@@ -76,7 +81,7 @@ def write(root: Path, name: str, probe: str = "probe.py") -> Path:
     return root
 
 
-def compiled(source: Path, workspace: Path) -> dict:
+def compiled(source: Path, workspace: Path, *, historical: bool = False) -> dict:
     """`{"code": None, "digest": ...}` for a program that builds, else `{"code": <its first diagnostic's>}`."""
 
     commands = source.with_name("commands.json")
@@ -87,7 +92,12 @@ def compiled(source: Path, workspace: Path) -> dict:
         return {"code": exc.diagnostics[0].code}
     except Exception:  # an internal error the CLI would print as a traceback: recorded, never expected
         return {"code": "exception"}
-    return {"code": None, "digest": built.program.digest}
+    program = built.program
+    if historical:
+        from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
+        program = for_240_pin(program)
+    return {"code": None, "digest": program.digest}
 
 
 def kept(before: dict, now: dict) -> bool:
@@ -105,7 +115,8 @@ def test_program_builds_as_before_or_is_refused_as_before(tmp_path: Path, family
     broken, admitted = {}, set()
     for name in (name for name in PROGRAMS if name.split("/")[0] == family):
         root = write(tmp_path / str(len(admitted) + len(broken)) / hashlib.sha256(name.encode()).hexdigest()[:12], name)
-        before, now = MAIN["compile"][name], compiled(root / "main.orc", root)
+        before = MAIN["compile"][name]
+        now = compiled(root / "main.orc", root, historical=before["code"] is None)
         if not kept(before, now):
             broken[name] = (before, now)
         if before["code"] not in (None, *DEFECTS) and now["code"] is None:
@@ -156,21 +167,31 @@ def test_grid_expects_what_main_gave_or_a_build() -> None:
 
 
 def test_tracked_source_that_built_before_keeps_its_digest(tmp_path: Path) -> None:
-    """A source edited since the recording is not compared: its recorded digest is of another text."""
+    """Only the phase-scope source had already changed before the target migration."""
 
-    moved, compared = {}, 0
+    moved, compared = {}, set()
+    old, new = '(:target-dsl "2.40")', '(:target-dsl "2.41")'
     for index, (path, before) in enumerate(MAIN["tracked"].items()):
         source = REPO / path
-        if not source.exists() or hashlib.sha256(source.read_bytes()).hexdigest() != before["source_sha256"]:
+        frozen = path == "tests/fixtures/map_effect_cap_pre_change/main.orc"
+        raw = source.read_bytes()
+        recorded = raw if frozen else replace_exact(raw.decode(), new, old).encode()
+        if hashlib.sha256(recorded).hexdigest() != before["source_sha256"]:
             continue
-        compared += 1
+        compared.add(path)
         workspace = tmp_path / str(index)
         workspace.mkdir()
-        now = compiled(source, workspace)
+        if frozen:
+            shutil.copyfile(source.with_name("commands.json"), workspace / "commands.json")
+            source = workspace / "main.orc"
+            source.write_bytes(replace_exact(raw.decode(), old, new).encode())
+        now = compiled(source, workspace, historical=True)
         if now != {"code": None, "digest": before["digest"]}:
             moved[path] = now
 
-    assert (moved, compared > 0) == ({}, True)
+    expected = set(MAIN["tracked"]) - {"tests/fixtures/workflow_lisp/valid/phase_scope_stdlib_targets.orc"}
+    assert len(expected) == 20
+    assert (moved, compared) == ({}, expected)
 
 
 def record() -> None:
