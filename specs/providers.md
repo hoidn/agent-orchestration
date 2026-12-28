@@ -1337,7 +1337,7 @@ steps:
 | pi | `pi --mode rpc --provider openai-codex --model ${model} --no-session` plus the context opt-outs below for ordinary calls with chat. Closed calls use `pi -p --mode json ...`. | stdin | Ephemeral, metered by default. Open RPC input accepts operator follow-ups. Native sessions support agent turns, two-turn delivery, fork and continuation. See [Pi transport and sessions](#pi-transport-and-sessions). |
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy`/`pi` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) or `--mode json` (Pi) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy`/`pi` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
 | `<name>_plain` | the original text command (Pi: `pi -p` with the same flags and `--no-session`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy`/`pi` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
-| a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
+| checked `:delivery :two-turn` with resumable `session_support` | The task normally uses `fresh_command`. Eligible `--chat` tasks use the native terminal. An `agy` fork uses `resume_command` on the fork from launch 1. | The selected task route governs input. The contract and optional correction use closed input. | The second turn delivers the contract using `resume_command` on the task session. At most one correction resumes it again. See [Two-turn contract delivery](#two-turn-contract-delivery). |
 | `claude_unrestricted_workspace` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call, or a two-turn call's task launch (its fresh command plus the same flags); the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
 | `agy` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
 | `claude_unrestricted_workspace`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `claude --model M --effort E --permission-mode bypassPermissions --session-id ID T1` in a private tmux server; then its resume command, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies. See [Interactive task turns](#interactive-task-turns-run---chat). |
@@ -1941,9 +1941,12 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
   no memo row, no launch, no one-turn fallback.
 - **Launches**, one attempt, one working directory and one environment
   (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` included). The canonical prompt `C` is cut into the task `T1`
-  and the contract suffix `T2` (`T1 || T2 == C`, the bytes a composed call sends). Launch 1 runs the
-  fresh command with exactly `T1`. Launch 2 runs the resume command with the session id launch 1
-  printed and exactly `T2`. When the result then fails validation, launch 3 resumes the same session
+  and the contract suffix `T2` (`T1 || T2 == C`, the bytes a composed call sends). Launch 1 sends
+  `T1`. A fresh headless task uses `fresh_command` with any applicable input flags. The interactive
+  route below identifies the terminal session. An `agy` fork resumes the fork with closed input
+  even under `--chat`.
+  Launch 2 runs the resume command with the task session id and exactly `T2`. When the result
+  then fails validation, launch 3 resumes the same session
   with one line saying the result did not pass, the validator's code and message (at most 2,000
   characters), and `T2`; never `T1`. A valid result ends the sequence and commits as for any call;
   one still invalid after launch 3 fails the attempt with the validator's code
@@ -1954,7 +1957,7 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
 - **Interactive (`--chat` given).** A call bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
   `codex_gpt55_unrestricted_workspace`, the built-in `agy`, or `pi` (and its twins) runs its task turn in its CLI's own terminal in place of
   launch 1 when it can ([Interactive task turns](#interactive-task-turns-run---chat)).
-- **Open input (the default; not under `--no-chat`).** Otherwise launch 1 of a call bound to
+- **Open input by default.** For a fresh headless task without `--no-chat`, launch 1 of a call bound to
   `claude_unrestricted_workspace`, `agy` or `pi` is an [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
   first input line, and the attempt has `messages/`. `messages/closed` is created when launch 1 ends,
   before launch 2, so an operator message reaches the task turn only and one sent later is refused
@@ -1983,8 +1986,8 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
   and three short commands); agy `sum`, since the reader sums the launch's own `step_update` usages
   and never the cumulative `result.usage` (probe T-G, `agy 1.5.20`). The usage is `complete` only
   when every launch reported complete usage, its `reported_cost_usd` is set only when every launch
-  gave one, and it is `unknown` only when no launch reported. `last` is right because launch 1
-  started the session; a fork or a resumed agent turn, whose session has earlier history, is read
+  gave one, and it is `unknown` only when no launch reported. `last` applies to a fresh session.
+  A fork or a resumed agent turn with earlier history is read
   as a [launch with history](#launches-with-history) instead.
 - **Spend cap.** A two-turn call is judged by its template's session transport, so it is metered on a
   built-in name, its `_metered` twin and its `_plain` twin alike: `<name>_plain` selects the unmetered
