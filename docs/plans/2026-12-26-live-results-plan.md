@@ -280,6 +280,33 @@ expected predecessor, nonce and prompt, completed the run, and replayed
 with no new calls. That older record alone cannot establish which writer
 accepted the message.
 
+At `e3cbbb78c`, the 2.41 writer records its generation with the
+predecessor, nonce and prompt in the operator reservation. The navigator
+matches that generation even when the writer has exited. A message
+that never reached the first writer stays unresolved. Reusing its
+nonce, text and predecessor under a new writer can no longer supply a
+reply. The operator can still see the original failure or completion
+if it happened before the first refresh.
+
+The focused run passed 26 cases. The following command passed 224,
+including the sequence that returns to the original program after
+two edits.
+
+```sh
+pytest -q --tb=short -n 5 --dist=loadfile \
+  tests/test_live_{join,routes,cli,recovery,memo}.py \
+  tests/test_live_edit.py::test_switch_idle_lead_twice_and_return_to_first_revision
+```
+
+Nineteen independent terminal and edit cases passed. One experimental
+probe still expected an unknown result after the first writer had
+completed the original request. Its updated check verified both the
+recorded generation and the recovered original reply. A separate
+headless run refused nine altered histories, including an otherwise
+valid generation that disagreed with the recorded start. Its original
+history replayed without another provider launch. The checks used
+stand-ins on a closed path.
+
 #### Detaching during terminal output
 
 During verification of the preceding change, 109 tests passed and the
@@ -319,7 +346,7 @@ re-review approved the change.
 
 **Interfaces** — Add `prompts.result_mode(declaration: PromptDef) -> Literal["text", "checked"]`. Retain the result in `WccPerform.operation_payload` and ordinary provider and agent-turn nodes.
 
-- [ ] Exercise both call spellings, literals, named and extern prompts, source and typed imports, forwarded parameters, `std/ask` roles and Python imports. Mutate missing, unknown and contradictory modes.
+- [x] Exercise both call spellings, literals, named and extern prompts, source and typed imports, forwarded parameters, `std/ask` roles and Python imports. Mutate missing, unknown and contradictory modes.
 
 ```python
 def test_equal_string_types_keep_origin(nodes, dry_run_modes):
@@ -330,11 +357,40 @@ def test_bad_result_modes(rejections, malformed_nodes):
     assert len(rejections) == len(malformed_nodes) > 0
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check}.py -k 'keep_origin or bad_result_modes'`. Expect missing modes.
-- [ ] Mark literals implicit and resolve omitted arrows to `String`. Preserve `return_contract_declared` through specialization. An expected type cannot supply an arrow. Keep extern `:inputs` and `:returns`, `prompt_return_redeclaration_forbidden`, host questions, command behavior and mandatory Python `returns=`. Reject text with `:out`, phased, two-turn or materialization options at their spans.
-- [ ] Skip generated contracts only for text. Independently require exactly `{"kind":"primitive","name":"String"}` there and matching contracts for checked results. Reject `provider-bundle-path` for text in `typecheck_provider_bundle_path_expr`, through aliases and specialization, and at closed `result_path` readback. Assert `text_projection_refused and forged_projection_refused and checked_projection_ok`. Preserve retired node decoding. Verify mode changes the program digest and appears in dry-run.
+- [x] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check}.py -k 'keep_origin or bad_result_modes'`. Expect missing modes.
+- [x] Mark literals implicit and resolve omitted arrows to `String`. Preserve `return_contract_declared` through specialization. An expected type cannot supply an arrow. Keep extern `:inputs` and `:returns`, `prompt_return_redeclaration_forbidden`, host questions, command behavior and mandatory Python `returns=`. Reject text with `:out`, phased, two-turn or materialization options at their spans.
+- [x] Skip generated contracts only for text. Independently require exactly `{"kind":"primitive","name":"String"}` there and matching contracts for checked results. Reject `provider-bundle-path` for text in `typecheck_provider_bundle_path_expr`, through aliases and specialization, and at closed `result_path` readback. Assert `text_projection_refused and forged_projection_refused and checked_projection_ok`. Preserve retired node decoding. Verify mode changes the program digest and appears in dry-run.
 - [ ] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check,agent_turn_admission}.py tests/test_workflow_python_imports.py`. Require green on migrated cases.
-- [ ] Commit with `git commit -m "Retain ordinary result declarations through checking" -- $L/{prompts,prompt_values,typecheck_effects,typecheck_agents,wcc/elaborate,closed/effects,closed/agent_effects,closed/build}.py $C/{check,check_agents}.py orchestrator/{cli/commands/evaluated,py/emit}.py tests/{test_workflow_lisp_prompt_values,test_workflow_lisp_closed_program_check,test_workflow_python_imports}.py`.
+- [x] Commit with `git commit -m "Retain ordinary result declarations through checking" -- $L/{prompts,prompt_values,typecheck_effects,typecheck_agents,wcc/elaborate,closed/effects,closed/agent_effects,closed/build}.py $C/{check,check_agents}.py orchestrator/{cli/commands/evaluated,py/emit}.py tests/{test_workflow_lisp_prompt_values,test_workflow_lisp_closed_program_check,test_workflow_python_imports}.py`.
+
+**Evidence** — Before the change, the declaration, projection and
+target selection tests had 11 failures and one passing control.
+All 12 then passed. `d3f833c43` introduced source and checked node
+support with the only executable target set to 2.41. `86112569a`
+mapped the retired releases. `5e781f8d8` closed a gap where a worker's
+earlier or later turn could require a managed profile. Dry-run now
+refuses both source orders, including an alias of that agent. Two
+separate allocations of the same provider still ran and replayed.
+
+The combined compiler and writer tests passed 661 cases and the
+selected live tests passed seven. The Task 4 selector initially had
+345 passes and 41 failures comparing new program digests with old
+pins. The historical comparisons belong to Task 5. Separate public
+CLI checks exercised both delivery modes through imported Lisp and
+Python callers, four interruption windows and receipt disagreement.
+The strict reader accepted 135 archived programs with 335 sites. It
+refused 796 malformed variants crossing the target boundary.
+
+The reviewer reproduced a candidate that ordinary launch rejected
+with `--chat` but resume could accept. With an otherwise valid
+headless token the failed command had already appended `rebased`.
+A changed input without a program edit could likewise append
+`invalidated`. At `6cb30b21d`, fresh launch, plan preview and
+acceptance check the requested mode before publication. The six
+regressions and 80 active tests passed. Independent checks with
+`with-observer` and `watch` confirmed zero writes on refusal,
+one headless acceptance and unchanged replay. Re-review approved
+the correction. All CLI checks used closed-path stand-ins.
 
 ### Task 5. Replace the sole target atomically
 
@@ -393,7 +449,7 @@ def test_retired_accepted_edit(refused, workspace, before):
 
 - [ ] Run `pytest -q tests/test_workflow_evaluated_prompt_values.py tests/test_{one_target_admission,release_recovery}.py`. Expect old defaults or continued 2.40 runs.
 - [ ] Review each maintained omission before changing headers. Preserve JSON with `-> Value` and checked literals with zero-fill `-> String` and escaped braces. Replace the old literal equivalence assertion with separate delivery checks. Migrate stdlib, generated examples, imports, children, Python defaults, REPL, LSP and fixtures together. Leave frozen records untouched.
-- [ ] Record installed adapter evidence for at least one ordinary and one native agent text route before changing the default. Keep unproven modes closed. Missing evidence holds the release, without any provider launches in this plan.
+- [x] Record installed adapter evidence for at least one ordinary and one native agent text route before changing the default. Keep unproven modes closed. Missing evidence holds the release, without any provider launches in this plan.
 - [ ] Preserve frozen release recovery fixtures. Verify prior continuation and migration tests with the last compatible binary, and use the new binary to check read-only access and pre-lock refusal for the same 2.40 histories.
 - [ ] Tag the last compatible build. Preserve `v0.2.1` for 2.35–2.39. Advance one package minor and one target (2.41 if replacing 2.40). Reject old source and mixed graphs with migration guidance. Test retired resume with and without accepted edits, invalidate, answer, cancel and REPL attach before lock, compilation or write. Check report, dashboard and monitor readability.
 - [ ] Publish `specs/{dsl,providers,io,state,cli,versioning}.md`, `docs/{lisp_workflow_drafting_guide,python_workflow_drafting_guide,capability_status_matrix}.md` and the corresponding frontend and evaluated execution design changes together.
