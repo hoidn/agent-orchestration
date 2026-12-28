@@ -454,12 +454,12 @@ def test_retired_accepted_edit(refused, workspace, before):
 - [x] Run `pytest -q tests/test_workflow_evaluated_prompt_values.py tests/test_{one_target_admission,release_recovery}.py`. Expect old defaults or continued 2.40 runs.
 - [x] Review each maintained omission before changing headers. Preserve JSON with `-> Value` and checked literals with zero-fill `-> String` and escaped braces. Replace the old literal equivalence assertion with separate delivery checks. Migrate stdlib, generated examples, imports, children, Python defaults, REPL, LSP and fixtures together. Leave frozen records untouched.
 - [x] Record installed adapter evidence for at least one ordinary and one native agent text route before changing the default. Keep unproven modes closed. Missing evidence holds the release, without any provider launches in this plan.
-- [ ] Preserve frozen release recovery fixtures. Verify prior continuation and migration tests with the last compatible binary, and use the new binary to check read-only access and pre-lock refusal for the same 2.40 histories.
-- [ ] Tag the last compatible build. Preserve `v0.2.1` for 2.35–2.39. Advance one package minor and one target (2.41 if replacing 2.40). Reject old source and mixed graphs with migration guidance. Test retired resume with and without accepted edits, invalidate, answer, cancel and REPL attach before lock, compilation or write. Check report, dashboard and monitor readability.
+- [x] Preserve frozen release recovery fixtures. Verify prior continuation and migration tests with the last compatible binary, and use the new binary to check read-only access and pre-lock refusal for the same 2.40 histories.
+- [x] Tag the last compatible build. Preserve `v0.2.1` for 2.35–2.39. Advance one package minor and one target (2.41 if replacing 2.40). Reject old source and mixed graphs with migration guidance. Test retired resume with and without accepted edits, invalidate, answer, cancel and REPL attach before lock, compilation or write. Check report, dashboard and monitor readability.
 - [x] Publish `specs/{dsl,providers,io,state,cli,versioning}.md`, `docs/{lisp_workflow_drafting_guide,python_workflow_drafting_guide,capability_status_matrix}.md` and the corresponding frontend and evaluated execution design changes together.
-- [ ] Repeat the preceding selector plus `pytest -q tests/test_workflow_evaluated_{observer_cli,chat_launch,readers}.py tests/test_provider_two_turn.py`. Require green and reviewed differential, smoke and full release checks from shared verification.
+- [x] Repeat the preceding selector plus `pytest -q tests/test_workflow_evaluated_{observer_cli,chat_launch,readers}.py tests/test_provider_two_turn.py`. Require green and reviewed differential, smoke and full release checks from shared verification.
 - [x] Migrate and rerun `tests/test_live_workflow_cli.py` from the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) across the target transition.
-- [ ] Stage the reviewed migration inventory only. Inspect `git diff --cached --stat`, then `git commit -m "Migrate maintained calls and retire the previous target"`. Withhold the entire cut for unexplained changes, cross-mode reuse or mutated evidence.
+- [x] Stage the reviewed migration inventory only. Inspect `git diff --cached --stat`, then `git commit -m "Migrate maintained calls and retire the previous target"`. Withhold the entire cut for unexplained changes, cross-mode reuse or mutated evidence.
 
 #### Read-only recovery in the checkout
 
@@ -834,3 +834,184 @@ distinguished a fresh headless task, an eligible native terminal
 task and a closed `agy` fork. Each checked contract goes to its task
 session. The 24 delivery and refusal cases passed. Rechecking the
 nine registered examples passed 31 cases again.
+
+#### Tests spanning both targets
+
+At `dc70fbec1`, sample seed 213872 passed 3,151 and skipped 102.
+One dashboard comparison failed. Five P2 setup errors shared one
+failure in the smoke kit. Both concerned older readers or writers.
+
+The [P2 kit](../../experiments/p2_smoke/README.md) generates 2.40 source.
+Changing the launcher alone in a disposable copy triggered the
+expected refusal at its program hash. The current
+[test](../../tests/test_p2_smoke_kit.py) checks the original manifest,
+updates the launcher and its two criterion fields only in that copy,
+and checks the resulting manifest. The generated program has 3,360 bytes.
+An independent reconstruction verified both pins. Reversing just the
+target digit restores the original hash. The recorded manifest and price
+table remain intact. The 77 checks passed on the archive at `b014f8486`
+and again with the current test at `571dfbaec`. All provider processes
+were stand-ins.
+
+On a new 2.41 run the complete 2.40 dashboard package reported an
+unknown workflow. We reproduced differences in 70 of 82 completed
+responses and 14 of 26 running responses. The converse check requires
+a retirement warning and read-only behavior. [Recovery
+tests](../../tests/test_release_recovery.py) verify those differences.
+The dashboard's separate [read-only comparison](../../tests/test_dashboard_write_path.py)
+needs a mutually readable run. Holding the clock fixed, both complete
+2.40 packages gave the same 108 responses. Using the dashboard from
+`aaf60a98e` and the current run reader also matched all 108 current
+responses, including the malformed requests. Only the HTTP Date
+header was excluded. At `3a974ea63`, all 70 dashboard write tests
+and 19 recovery checks passed. Both comparisons also passed on
+Python 3.15. Changing only the archived dashboard in a disposable copy
+failed the comparison on three responses as expected.
+
+## Integrated verification
+
+At `3a974ea63` on Linux, the two Task 4 and 5 selectors above
+passed 387 and 206 tests, including
+[public invalidation](../../tests/test_workflow_evaluated_invalidate_smoke.py).
+Three further concurrent lifecycle runs each passed in under 14 seconds.
+Independent readback again found 77 journal rows, one rebase, one
+publication, no stale instruction and the exact string result.
+
+On Python 3.15.3 the comparison with `aaf60a98e`
+
+```sh
+python -m scripts.ci.checks compiler --base "$(git rev-parse main)" --output "$evidence"
+```
+
+reproduced the [reviewed fingerprints](../../scripts/ci/expected_compiler_delta.json)
+for 65 generated, 142 compilation and 12 digest changes. All 58
+recorded outcomes matched the analysis above. All 2,245 protected
+files remained byte-identical, including the 98 recovery files.
+
+Repeating `pytest -q -n 16 --dist=worksteal --sample 10` with the
+retained seed 213872 passed 3,157 with 102 skipped. Subsequent lint
+comparison initially treated 13 import line numbers in Ruff F811 messages
+as new warnings. All 13 matched by file, symbol, exact import and use
+lines and reported column. Across 542 Python paths, Ruff found no new
+or increased F or C901 diagnostics with the complexity limit at 12.
+All links on 80 changed pages and 1,675 incoming links from 331 other
+pages resolved. These counts precede the closing evidence entry.
+
+At the first paired commit check both interpreters passed 533 release
+contract tests. Python 3.11.18 passed 18,878 changed-module checks and
+failed one. Python 3.15.3 passed 18,877 and failed two. Both had 199
+skips and one expected failure. On both versions an observer test tried
+to insert a one-second timeout at a call that had moved to a named
+prompt. The edit silently did nothing. An exact source edit now fails
+if the call moves. The deadline and observation bound are unchanged.
+
+On 3.15 a nested CLI launched outside the source tree loaded a separate
+editable 0.4.0 package. The nested run failed in isolation. Installing
+the 0.5.0 checkout with `python -m pip install --no-deps --no-build-isolation -e '.[dev,lsp]'`
+in both dedicated environments corrected that import and updated
+the stale metadata on 3.11. Both passed `pip check`, the isolated import and an import from
+outside the checkout. All 13 cases in
+`tests/test_workflow_evaluated_item_io.py` passed on each.
+
+At `02b82c494` both interpreters passed all 105 observer cases in
+`tests/test_workflow_evaluated_observer{,_cli,_scope}.py` and
+`tests/test_workflow_lisp_observer.py`. Independent review confirmed
+the failure before the change and the unchanged assertions. The 3.15
+compiler check reproduced the three fingerprints after the reinstall.
+A fresh local sample (seed 496068) passed 3,074 with 110 skipped.
+The same lint and link checks passed again.
+The release runbook sample with `--seed 496068` repeated that result,
+with 100 historical opt-ins and ten live or infrastructure opt-ins skipped.
+
+We repeated the paired commit checks on the repaired installations.
+
+```sh
+python -m scripts.ci.checks commit --base "$(git rev-parse main)" --output "$evidence"
+```
+
+Each interpreter passed 533 release contract checks and 18,879
+changed-module tests. Each skipped 199 and had one expected failure.
+Of the 199 skips, 180 needed the historical campaign opt-in and 18
+needed live or infrastructure opt-ins. One real-session smoke
+was disabled. The expected failure was the F39 byte-limit diagnostic.
+
+The local Linux release check used CPython 3.11.18.
+
+```sh
+python -m scripts.ci.checks release --retain-distributions --output "$evidence"
+```
+
+All six clean builds and installations passed their dependency, import
+and CLI checks. The 19 frozen recovery tests passed.
+`pytest -q -n 16 --dist=worksteal` passed 31,227, skipped 1,026
+and had two expected failures in 1,248.26 seconds. The skipped set
+comprised 919 historical campaign cases, 89 live or infrastructure
+opt-ins, nine guarded provider calls, three unavailable sealed
+environments, two privileged device tests, two real-session smokes
+and two OMP tests without a configured broker. The expected failures
+were the missing observed size and cap in a refusal (F39) and a watcher
+remaining on a completed run after a late refusal (F50).
+
+### Local 2.41 candidate
+
+These are the retained Linux artifacts of
+`02b82c4948591947ad9c144d8f2d92fb3cffcdde`. All six hashes
+matched on retention and before installation. Compare these with the
+[2.40 recovery build](2026-12-26-live-editing-plan.md#local-recovery-build)
+when rehearsing rollback.
+
+| File | SHA-256 |
+| --- | --- |
+| `orchestrator-0.5.0-py3-none-any.whl` | `45c1c0d30ad973725ea39627eba823293d50c77b244fecfacdef7b81a0786bbf` |
+| `orchestrator-0.5.0.tar.gz` | `72eea0ca97f5e556a8ad5a52a93cd33204327873fdf63de577598143792865c5` |
+| `orchestrator_core-0.5.0-py3-none-any.whl` | `e177b849e91a00726198ede051a8962cb63a23c2641184e1ead83ce316c4a871` |
+| `orchestrator_core-0.5.0.tar.gz` | `2289d9ca9254b8bce1e3a10cce0c9e125a4ee92e9773a6432740fffec8cf626b` |
+| `orchestrator_pi-0.5.0-py3-none-any.whl` | `056f1b462be0925c88c8c34f4bd6be37e1722190fce76225ba7f3476ac9a2267` |
+| `orchestrator_pi-0.5.0.tar.gz` | `dd9b009985f2ccf6affbd6f774a129d2085367547804869ca40ca2848e146f34` |
+
+With the [runbook](../release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback),
+we separately installed the full package, core alone and core with
+Pi, each from wheels and source archives. In each clean environment,
+without the checkout on the import path, `pip check` and all 19
+recovery tests passed. The full wheel also passed the combined CLI
+scenario and seven next-dispatch previews in a tests-only directory.
+It handled HUP, INT and TERM during an open question and TERM during a
+pending turn in 188–202 ms. Every interrupted worker stopped, kept the
+pending record and returned the matching interruption status.
+
+The installed wheel loaded 135 archived 2.40 programs with their
+original sites, artifacts and digests. All 796 changes to mode fields
+were refused. The 2.41 pair of modules compiled, passed dry-run
+and ran. Five prior or mixed graphs were refused before publication.
+Two installed clients, 0.4.1 and 0.5.0, agreed on all 23 saved
+JSON reports. The successor refused all 207 attempted changes without
+altering the files or their modification times.
+
+We repeated the 13 paired checks under [read-only recovery](#read-only-recovery-in-the-checkout)
+with both wheels. In the first mailbox comparison, the successor
+refused the message but the final snapshot or prompt count differed.
+The original run did not isolate the changed field. We reproduced the
+failure by holding the first response between receipt of the prompt
+and the user message end. Only `stdout.txt` changed. The archived
+writer alone made the same change before any new client ran.
+The original comparison passed unchanged on repeat. Waiting for the
+first user message end in the writer's log gave four passes, with no
+file or timestamp changes and one prompt. The original client could
+then send through the dashboard and CLI. All three inputs reached a
+single attempt, and replay made no changes.
+
+The full wheel passed 37 routing and 52 alias checks without dispatch,
+and eight independent CLI and digest comparisons. Lisp and Python
+callers distinguished missing declarations and checked strings. A
+missing checked file still failed. Switching mode in either direction
+repeated the call exactly once even with the same returned string.
+Five single-session checks covering ordinary completion and restart
+before and after publication recovered four turns in order. A changed
+request key taken from an earlier turn failed without changing the
+journal or launching a turn. A separate
+operator turn kept its writer generation on replay.
+
+These checks use stand-ins. The [provider ledger](2026-12-26-live-provider-compatibility.md)
+records the separate installed evidence and remaining gaps. Hosted
+checks, isolated provider host qualification and publication are
+outside this local verification. No public package or tag was created.
