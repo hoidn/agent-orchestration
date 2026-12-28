@@ -725,7 +725,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the writer and workspace locks. The waiting branch makes no call.
   Other branches and an already dispatched review may continue. A retry
   has a new destination. A review of the previous attempt cannot send
-  input to its replacement. See [managed turns](providers.md#managed-restricted-turns-target-240)
+  input to its replacement. See [managed Codex workers](providers.md#managed-codex-workers)
   for the proof required to classify a failed worker.
   The budget counts the retries this invocation started for an effect. A
   `resume` begins with the whole budget whatever the journal holds, and a run
@@ -2375,7 +2375,8 @@ the sequential replay.
 
 For a checked managed scope or named group with provider work, `run` and
 `resume` use the [restricted profiles](providers.md#managed-restricted-turns-target-240).
-A lead uses the scoped Pi profile. Direct managed workers use Codex and
+A lead uses the [scoped Pi profile](providers.md#scoped-pi-leads).
+Direct managed workers use [Codex](providers.md#managed-codex-workers) and
 managed Agent workers use Codex or restricted Pi. Supply explicit model
 and effort. The checked result must fit the terminal JSON channel. Ordinary text refuses
 on managed sites or shared managed allocations with `provider_final_text_unsupported`.
@@ -2388,7 +2389,7 @@ owner input for the current invocation, including direct socket submissions.
 Checked responder turns still run. A checked [periodic timer](dsl.md#checked-timing-forms-target-240)
 can also run with `--no-chat`. Monitor and checker prompts use dedicated
 tool-free Pi Agents. A final `/skill:name` action uses a
-[dedicated Codex checker](providers.md#managed-restricted-turns-target-240)
+[dedicated Codex checker](providers.md#codex-skill-checkers)
 and can take a fixed argument without a monitor. Plain steering requires
 the managed Codex target's exact-turn capability. Skill steering is
 unavailable. A periodic review reserves one worker permit across its

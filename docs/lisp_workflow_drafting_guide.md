@@ -3971,9 +3971,10 @@ while answering a question. Omit `expose` to allow questions alone.
 To converse with a lead yourself, include an ordinary call to that lead
 before the group. The example below uses a responder only.
 
-This example uses a Pi lead and a Codex worker. Use a trusted Linux
-host with the [managed process restriction](../specs/security.md#restricted-managed-provider-processes)
-and [supported provider profiles](../specs/providers.md#managed-restricted-turns-target-240).
+This example uses a [Pi lead](../specs/providers.md#scoped-pi-leads)
+and a [Codex worker](../specs/providers.md#managed-codex-workers).
+Use a trusted Linux host with the
+[managed process restriction](../specs/security.md#restricted-managed-provider-processes).
 Use Linux Landlock ABI 6 and put `pi` and `codex` on PATH even for the
 dry run. Run these commands in an empty directory with ORC installed. The last
 command checks the workflow and provider configuration without launching
@@ -4239,7 +4240,7 @@ argument to one trimmed printable line of at most 8,192 UTF-8 bytes,
 without `/` or `$`. A dry run can reject a bad literal. The adapter
 also checks computed text at dispatch. A changed resource or an
 unverifiable receipt can stop the run. See the
-[managed checker contract](../specs/providers.md#managed-restricted-turns-target-240)
+[managed checker contract](../specs/providers.md#codex-skill-checkers)
 and the [installed check](plans/2026-12-26-live-provider-compatibility.md#periodic-checker-through-the-public-cli).
 
 ## 18. Effects

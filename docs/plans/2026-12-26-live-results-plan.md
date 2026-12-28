@@ -11,7 +11,7 @@
 **Spec** — L5, case 6 of [live workflows](../superpowers/specs/2026-12-26-live-workflows-design.md#untyped-calls-return-text). Read the [results design](../design/live_workflow_results.md) alongside this plan. The [roadmap](2026-12-26-live-workflows-roadmap.md) selects implementation. Task 5 controls release.
 
 For the latest local result see the [verified 2.41 build](#verified-241-build)
-and [corrections from final review](#corrections-from-final-review). For
+and [corrections from roadmap review](#corrections-from-roadmap-review). For
 new workflows use the [current guide](../lisp_workflow_drafting_guide.md#plain-text-and-checked-results).
 
 ## Global Constraints
@@ -1155,7 +1155,10 @@ The [installed capability limits](2026-12-26-live-provider-compatibility.md)
 still apply. The [publication checks](../release_runbook.md#verify-one-release-candidate)
 remain separate.
 
-### Verified 2.41 build
+### Build reviewed with the roadmap
+
+This build failed [combined review](#corrections-from-roadmap-review).
+Use the [verified build](#verified-241-build) below.
 
 The local Linux check retained these six distributions from
 `b8e8d75eaf2508a0d01e0c489bfe2219f80d9ada`. All hashes matched on retention
@@ -1169,3 +1172,133 @@ and before installation. A rebuild can differ.
 | `orchestrator_core-0.5.0.tar.gz` | `fad14db3613736ea16fe12edce96ec90e0c5df4f97003211a18589f23276c988` |
 | `orchestrator_pi-0.5.0-py3-none-any.whl` | `21b900806014d0dcad2f246e3658c4c7689941fcf556a6836e2745ece9495310` |
 | `orchestrator_pi-0.5.0.tar.gz` | `d35407293e33e34dc9fcc683edf56936980b282970450916f529512ace879cd5` |
+
+### Corrections from roadmap review
+
+The combined review found four gaps after the five plan checks.
+Independent stand-ins reproduced each on the preceding wheel.
+An independent reviewer verified all four corrections at `bbe6652f2`.
+
+- Recovery could publish a closed native turn despite contradictory
+  partial output. The bridge records the observed turn ID and a digest
+  of final text as they arrive. Recovery checks surviving evidence
+  against the native successor. It cannot reconstruct evidence lost
+  before persistence.
+- Ordinary keyed turns now check optional user starts, item IDs and
+  any supplied text against the request. Managed success still depends
+  on the keyed completion and separate proof for live input.
+- Managed turns now inspect early notices and require a matching,
+  successful start response before opening the controls. An early
+  question can wait for that response.
+- Workflow `print` escapes terminal controls, bidirectional formatting
+  and line separators on a terminal. Piped output preserves the
+  canonical JSON bytes.
+
+Before the correction, 64 of 158 selected cases failed. At `bbe6652f2`,
+1,206 cases passed on each of CPython 3.11.18 and 3.15.3. These
+included interrupted starts in both orders and a crash before the
+writer could record a conflict.
+
+```sh
+pytest -q -n 8 --dist=worksteal \
+  tests/test_workflow_evaluated_agent_{turn_recovery,turns,bootstrap,observation}.py \
+  tests/test_live_codex.py tests/test_workflow_lisp_print.py tests/test_live_workflow_cli.py \
+  tests/test_provider_{session,slash}_transport.py \
+  tests/test_live_{recovery,every,sessions,join,cli,session_capabilities}.py \
+  tests/test_live_{editor,edit,edit_hold,memo,when_ready,routes,scheduler}.py \
+  tests/test_workflow_evaluated_{repl,repl_introspection,prompt_values,invalidate_smoke}.py
+```
+
+The reviewer found a regression in that change. A cleanup notice
+with a foreign turn ID could settle a managed overload. At `03c95e322` the
+[overload check](../../specs/providers.md#managed-codex-workers) runs
+after binding a start and before returning from cleanup. Two
+new tests failed before this correction. An independent reviewer
+checked the change and all 149 focused tests passed on both interpreters.
+With one retry available, an answered request and an unknown request
+each stayed pending on a foreign ID. Neither dispatched again on resume.
+A matching ID and an absent optional ID each allowed one fresh retry.
+Replay added no launches.
+
+```sh
+pytest -q -n 8 --dist=worksteal tests/test_live_codex.py \
+  tests/test_live_cli.py::test_public_retry_after_confirmed_managed_codex_failure \
+  tests/test_live_cli.py::test_resume_cannot_infer_settled_failure_from_managed_codex_capture
+```
+
+At `03c95e322` the Task 4 and 5 selections passed (387 and 206)
+along with 24 transport probes across both interpreters.
+Three concurrent CLI lifecycle runs each finished in under 16 seconds.
+Each journal had 77 rows, ten commits, one expired review, no stale
+steering on retry, one rebase and one execution of the edited call.
+The 3.15 comparison with `aaf60a98e` reproduced all three reviewed
+fingerprints (65, 142 and 12 changes). The 58 outcomes matched and
+none of the 2,245 protected files changed.
+
+The [Codex transport check](2026-12-26-live-provider-compatibility.md#codex-start-events-after-integration-review)
+verified two keyed turns and a managed operator answer on the installed
+CLI. Contradictory input, overload and crash scenarios used stand-ins.
+
+### Local release checks after integration
+
+The [runbook](../release_runbook.md#reproduce-the-checks) checks
+used `03c95e322` on Linux with the real-provider tests disabled.
+Use an empty evidence directory for each command.
+
+- `pytest -q -n 16 --dist=worksteal --sample 10` and
+  `python -m scripts.ci.checks sample --seed 5235 --output "$evidence"`
+  each passed 3,125 cases. The 113 skips comprised 105 historical,
+  seven opt-in and one unavailable stand-in case. One failure was
+  expected.
+- `python -m scripts.ci.checks commit --base aaf60a98e --output "$evidence"`
+  passed all 551 release-contract checks and 19,055 changed-module
+  tests on each interpreter. Each skipped 180 historical tests, 18
+  opt-in tests and the Claude smoke. F39 was an expected failure.
+- The same `release --retain-distributions` command as above passed
+  on CPython 3.11.18. All six clean installations passed dependency,
+  import and CLI checks. All 19 frozen recovery cases passed.
+  The unsampled run took 1,284.67 seconds and passed 31,421 tests.
+  It skipped 1,026 and had two expected failures. The skips were
+  919 historical cases, 89 opt-in cases, nine tests with blocked providers,
+  three unavailable stand-in environments, one host privilege check
+  and five cases requiring installed services or a device node.
+  F39 still omits the size and cap on a refusal. F50 can leave
+  a watcher following the completed run.
+
+Each of the six installations in the separate [rollback rehearsal](../release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback)
+passed the same 19 recovery tests. The installed full wheel passed
+the lifecycle and seven preview checks with a tests-only export.
+Four interrupt checks stopped the peer in 241–262 ms with its
+pending record intact. The installed client also passed the
+transport and retry checks. It decoded the saved ordinary and
+keyed Codex replies, including the two new keyed turns.
+
+The 2.41 and [2.40 clients](2026-12-26-live-editing-plan.md#local-recovery-build)
+agreed on all 23 history reports. The successor refused 207 mutations
+without changing bytes or timestamps. The 13 additional checks of
+older runs passed. The new reader accepted 135 archived programs and
+refused 796 invalid changes to result modes. The 2.41 source graph
+ran. Five old or mixed graphs failed before publication.
+
+The current client passed 37 routing checks, 52 alias checks and
+eight CLI comparisons. The Lisp and Python frontends preserved the
+two result modes. Switching modes repeated one call. Agent recovery
+preserved the four original turns and refused a changed predecessor.
+Conversation replay preserved writer attribution. No test required
+an installed provider. Hosted checks, the private isolation runner
+and publication remain separate.
+
+### Verified 2.41 build
+
+The local Linux check retained these six distributions from
+`03c95e3228745ce340fd65a5af09db51660cb234`. All hashes matched on retention
+and before installation. A rebuild can differ.
+
+| File | SHA-256 |
+| --- | --- |
+| `orchestrator-0.5.0-py3-none-any.whl` | `88946af199f8e10fe6f2c9ad94970305d7e87923dbfc49c5f8d072b48b49b701` |
+| `orchestrator-0.5.0.tar.gz` | `264cb387403481b1d19202cc7ab8f70c5ee566adb83b1babdcb96a0320a6fa44` |
+| `orchestrator_core-0.5.0-py3-none-any.whl` | `09168a175cbaa8e76a0faeb2efa0f7501978f2ea4ce8aa9c7c590e98cd40d120` |
+| `orchestrator_core-0.5.0.tar.gz` | `4e3a6c2a3640baeab2ffce5b23b141cefcd72962642399954770f77553d988dd` |
+| `orchestrator_pi-0.5.0-py3-none-any.whl` | `6f7c38a3c6a0a0f5c9ba0b59f5a60127fe107c478a8e655a7103b8236b2a1499` |
+| `orchestrator_pi-0.5.0.tar.gz` | `b0a97af4503dd61c38767795679b5f1f6dfb82fd7d6598d8a7ecae4d677f9179` |

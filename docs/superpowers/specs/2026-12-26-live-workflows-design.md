@@ -270,7 +270,7 @@ A slow reviewer cannot send to the author's next turn.
 
 The [dedicated checker](../../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
 uses the [final action of a visit](../../../specs/dsl.md#checked-timing-forms-target-240).
-The [managed checker profile](../../../specs/providers.md#managed-restricted-turns-target-240)
+The [managed checker profile](../../../specs/providers.md#codex-skill-checkers)
 admits a skill start. Codex skill steering is unavailable.
 The bare `/skill:name` token pairs a fixed invocation with argument text. Resolve
 the skill against the target adapter's declared capabilities. Render the

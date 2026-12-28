@@ -794,3 +794,51 @@ or unrestricted command is qualified.
 This allowance is closed. Cumulative compatibility traffic is 38
 dispatches, 36 metered for USD 0.01209889 plus two interruptions
 of unknown cost.
+
+### Codex start events after integration review
+
+The coordinator authorized up to three calls on the corrected bridge
+with installed Codex 0.180.0. Use `gpt-6-luna` with low effort and
+the ChatGPT subscription on this host. Count a dispatch before
+launch even on a timeout or quota cutoff. Stop at the first limit,
+failed prerequisite or ambiguous result. Allow 120 seconds per turn
+and no retries, subagent calls, model substitutions, API keys or
+containers. Use read-only access in an isolated disposable workspace,
+synthetic input, disabled optional tools and no human approvals.
+
+Check fresh and continued keyed text replies with the same input
+in separate processes. Require new request keys, one native
+successor per call, the same thread, matching prior position, exact
+assistant bytes and prepared digests. Check that a managed worker
+still receives and acknowledges one operator answer through the
+CLI, returns a matching checked value and replays without a call.
+Use the earlier per-run USD 0.01 priced-token limit for this worker.
+This is a transport check. The negative interruption cases remain
+on closed-path stand-ins.
+
+**Passed at `03c95e322`.** The two keyed calls used the
+local adapter and the managed call used the public CLI. The first
+two replies matched the same five bytes. A fresh process continued
+the same thread. Request keys differed and the second proof matched
+the first terminal position. Both replies matched the native records
+and prepared digests. A changed key or generation failed lookup.
+The managed worker received one operator answer. The writer recorded
+one acknowledged reply and the checked result reflected that answer.
+Replaying the run preserved its journal and made no new dispatch.
+No attempt timed out or hit a quota limit.
+
+The input column excludes cache hits. The resumed row subtracts
+the first turn's cumulative counters.
+
+| Call | Input | Output | Cache read | Cache write | Priced tokens in USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh | 2,000 | 7 | 7,296 | 0 | 0.00027646 |
+| Resumed | 42 | 7 | 9,293 | 0 | 0.00010063 |
+| Operator | 9,528 | 56 | 9,409 | 0 | 0.00107489 |
+| All | 11,570 | 70 | 25,998 | 0 | 0.00145198 |
+
+This allowance is closed. Cumulative traffic is 41 dispatches, 39
+metered for USD 0.01355087 and two prior interruptions of unknown
+cost. These three turns verify successful transport on this profile.
+Installed overload, contradictory cleanup and interruption recovery
+remain unverified.

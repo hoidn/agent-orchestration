@@ -56,8 +56,9 @@ edit waits on that group. The combined check exercises this handoff.
 without supporting native viewing or exclusive input. Check answer
 receipts, steering, cloning, predicate execution and final text
 independently for each adapter. The [ordinary call](2026-12-26-live-provider-compatibility.md#ordinary-terminal-extraction)
-and [native turn](2026-12-26-live-provider-compatibility.md#keyed-codex-session-after-correcting-resume)
-checks cover specific Codex paths.
+and [native turn](2026-12-26-live-provider-compatibility.md#codex-start-events-after-integration-review)
+checks cover specific Codex paths. The [integration checks](2026-12-26-live-results-plan.md#corrections-from-roadmap-review)
+cover interrupted responses, input identity and terminal output with stand-ins.
 
 Timed actions can use a checked prompt and plain text.
 [Starting a skill in a separate checker](../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)

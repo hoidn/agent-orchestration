@@ -1440,7 +1440,7 @@ argument. For steering, use a literal or the last checked String monitor
 result. In each form an authored bare token selects the command. Neither
 generated text nor a quoted string can select it.
 Reject unsupported modes before dispatch. See the
-[profile and delivery rules](providers.md#managed-restricted-turns-target-240).
+[profile and delivery rules](providers.md#codex-skill-checkers).
 
 The first slot falls one interval after the source branch enters. Slots
 remain fixed across source retries. Skip missed slots, overlapping visits,

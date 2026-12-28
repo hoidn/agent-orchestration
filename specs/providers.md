@@ -1588,7 +1588,7 @@ The `_plain` variants, `gemini`, OMP and custom templates (including
 overrides of built-in names) have no native route. No terminal keystrokes
 are synthesized. These headless commands use a direct Provider call with
 [limited call policies](dsl.md#native-provider-command-syntax). A
-[periodic skill checker](#managed-restricted-turns-target-240) instead uses
+[periodic skill checker](#codex-skill-checkers) instead uses
 a dedicated Codex Agent with a local skill and a verified catalog entry.
 Installed command definitions, CLI versions and user settings are external
 to the program digest. See the
@@ -2027,7 +2027,7 @@ an attempt's files.
 | Permanent | `provider_final_text_unsupported`, `provider_slash_unsupported` (also after launch), every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
 | Usage limit | An ordinary CLI can report `provider_exit_nonzero` or exit successfully without a required result. A managed Codex usage-limit event leaves the turn pending. | Apply the policy for the observed outcome. No automatic retry of a pending turn. |
 
-A [managed direct Codex failure](#managed-restricted-turns-target-240) reaches
+A [managed direct Codex failure](#managed-codex-workers) reaches
 this table only after confirmation. Transport loss, timeout or an ambiguous
 interaction leaves the native turn unresolved and cannot schedule a new one.
 
@@ -2422,7 +2422,13 @@ launch flags, live evidence, host-owned result and continuation on Linux; they d
 not independently qualify Codex's sandbox enforcement or real-provider behavior.
 
 
-### Managed restricted turns (target 2.40)
+## Managed restricted turns (target 2.40)
+
+Use [target 2.41](index.md) for all source in the workflow. See the
+[CLI requirements](cli.md#managed-live-controls-target-240) for launch
+and capacity. A [Pi lead](#scoped-pi-leads) can answer a
+[Codex worker](#managed-codex-workers). A [skill checker](#codex-skill-checkers)
+runs in a separate session.
 
 Managed calls require checked results. An Agent allocation used for managed work
 cannot also carry ordinary text, even outside the scope or through another binding.
@@ -2469,6 +2475,8 @@ bounded text through the checked delivery channel and waits for evidence
 of acceptance. A headless command or a tool-enabled reviewer requires
 separate admission.
 
+### Codex skill checkers
+
 A final checker call may use a bare `/skill:name` and an optional String
 argument. A fixed skill call needs no Pi monitor. The built-in Codex
 checker profile `codex-checker-skill.v1` requires a dedicated Agent, model
@@ -2487,7 +2495,7 @@ preflight and delivery. Codex 0.180.0 acknowledged both tested forms
 without supplying the skill body to the model. Its skill steering stays
 disabled. No command can use the plain steering channel or simulated keys.
 
-#### Exploratory Pi forks
+### Exploratory Pi forks
 
 The terminal navigator can offer a fork of the current closed head of a
 completed tool-free managed Pi agent turn with a
@@ -2536,7 +2544,7 @@ this proof. Managed profiles have no separately attachable native viewing
 or typing channel. The navigator can show activity and recorded exchanges
 and use the checked writer for offered controls.
 
-#### Scoped Pi leads
+### Scoped Pi leads
 
 The code-owned `pi-scoped-lead-json.v1` profile pins a Pi lead allocation
 for its entire session. It uses the same closed input and context
@@ -2569,6 +2577,8 @@ A response with a valid checked result and an unknown choice advances native his
 for the next responder. An unproven terminal reply or continuation leaves the native turn pending. Service turns
 use the allocation's model, metering and cap. The writer bounds each responder's timeout by its assigned share of the
 interaction deadline, with native timeouts dispatched in whole seconds.
+
+### Managed Codex workers
 
 The code-owned `codex-managed-json.v1` profile uses a keyed app-server turn
 with an explicit model and effort, ChatGPT login, read-only tool sandbox,

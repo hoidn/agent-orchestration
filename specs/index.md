@@ -165,7 +165,7 @@ reuse the entire committed history.
 [recorded deadline](state.md#elapsed-deadline-records) and a
 [readiness report](observability.md#readiness-checks-target-240).
 A periodic review can steer a worker with text or start a separate
-[skill checker](providers.md#managed-restricted-turns-target-240).
+[skill checker](providers.md#codex-skill-checkers).
 
 Public confined providers remain closed. Bounded Agent Sessions and
 command-only confined children have their own capability limits.

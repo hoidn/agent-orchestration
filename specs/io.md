@@ -574,7 +574,7 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     from the verified terminal reply, using the same bytes for validation
     and the result digest. A preexisting result file or another publication
     failure raises `provider_slash_result_invalid`.
-  - A [periodic skill checker](providers.md#managed-restricted-turns-target-240)
+  - A [periodic skill checker](providers.md#codex-skill-checkers)
     also uses `slash/1`. Its `prompt.txt` holds a UTF-8 JSON object with
     `command` (the bare token) and `argument` (a String, empty if omitted).
     The adapter verifies the registered skill and its delivery separately.
