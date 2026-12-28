@@ -376,14 +376,24 @@ def check_socket_scope(name):
 
 
 def ordinary_exec(plan):
-    assert "exec_result" in plan and "--json" in sys.argv and "resume" not in sys.argv
+    assert len({"exec_result", "exec_text"} & plan.keys()) == 1
+    assert "--json" in sys.argv and "resume" not in sys.argv
     content = sys.stdin.buffer.read()
-    request_log({"method": "exec", "sent": "sha256:" + sha256(content).hexdigest()})
-    result = plan["exec_result"]
-    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(result))
+    output_bundle = os.environ.get("ORCHESTRATOR_OUTPUT_BUNDLE_PATH")
+    request_log({"method": "exec", "sent": "sha256:" + sha256(content).hexdigest(),
+                 "has_bundle": output_bundle is not None})
+    if "exec_text" in plan:
+        assert output_bundle is None
+        result_text = plan["exec_text"]
+    else:
+        assert output_bundle is not None
+        result = plan["exec_result"]
+        Path(output_bundle).write_text(json.dumps(result))
+        result_text = "Ordinary checked delivery"
     emit({"type": "thread.started", "thread_id": str(uuid4())})
     emit({"type": "turn.started"})
-    emit({"type": "item.completed", "item": {"id": "final", "type": "agent_message", "text": "Ordinary checked delivery"}})
+    emit({"type": "item.completed", "item": {"id": "final", "type": "agent_message",
+                                                "phase": "final_answer", "text": result_text}})
     emit({"type": "turn.completed", "usage": {
         "input_tokens": 12, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 3}})
     return 0
