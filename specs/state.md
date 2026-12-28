@@ -565,7 +565,9 @@ The completed receipt binds the position and atomically records
 `request_key`, `generation` and `position_before` to the ordinary proof.
 
 On recovery, establish quiescence and reconcile the same ordinal. Recover
-unprepared text only from the proven native completion. Check any prepared
+unprepared text only from the proven native completion. An incomplete
+captured stream can still permit recovery. A conflicting captured turn ID
+or reply blocks recovery with `agent_turn_unresolved`. Check any prepared
 text and digest against that evidence before committing once. Preserve the
 first-turn bootstrap limits and block uncertain continuations. For an
 existing commit, validate the inline proof and settle once if needed.

@@ -650,10 +650,12 @@ YAML-fenced snippets are structural notation, not authored workflow files.
       `1..3` and defaults to `2` only for explicit phased delivery. Omitted
       delivery carries neither delivery key. Explicit `:delivery :composed`
       carries only `delivery: composed` and forbids materialization attempts.
-    - Explicit phased delivery is legal only for a direct checked fragment application
+    - For a text prompt, the compiler checks delivery options first and
+      refuses phased delivery with `provider_text_delivery_unsupported`.
+      For a checked call, phased delivery requires a direct fragment application
       whose rendered provider contract has a non-empty contract suffix.
-      Otherwise compilation fails with
-      `provider_phased_delivery_policy_invalid` and reason
+      A checked call that fails this requirement gets
+      `provider_phased_delivery_policy_invalid` with reason
       `fragment_application_required` or `contract_suffix_required`.
     - In the historical target-2.23 profile a phased call carries exact
       `workflow_prompt_attempt_identity.v2`; an omitted or explicit composed

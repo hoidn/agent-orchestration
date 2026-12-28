@@ -1211,7 +1211,7 @@ Planned acceptance:
 
 | Label | Read by | Continued by | Removal condition |
 | --- | --- | --- | --- |
-| 2.35–2.39 | `report`, dashboard, monitor | `v0.2.1` only | A release whose checker no longer reads the stored representation of these runs, or a ledger entry. The wire value `"2.35"` of path-mode run-reference configs is not this label and does not go with it |
+| 2.35-2.39 | `report`, dashboard, monitor | `v0.2.1` only | A release whose checker no longer reads the stored representation of these runs, or a ledger entry. The wire value `"2.35"` of path-mode run-reference configs is not this label and does not go with it |
 | 2.40 | `report`, dashboard, monitor | `archive/last-2.40-b014f8486` only | A release whose checker no longer reads the stored representation of these runs, or a ledger entry. |
 
 The checker's readable labels (`READABLE_PROGRAM_TARGET_DSL_VERSIONS`) and the

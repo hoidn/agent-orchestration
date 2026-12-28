@@ -90,8 +90,8 @@ session reply. Render untrusted control characters safely in views without
 changing the stored value. Keep existing timeout, usage and spend controls.
 
 [Transport admission](../../specs/providers.md#ordinary-text-delivery) checks
-built-in Codex exec JSONL for plain calls and both fresh and resumed Agent
-turns. An observed source can use that same stream. Open input, forks,
+built-in Codex exec JSONL metadata. Plain calls use the metered exec stream
+directly. An observed source can use that same stream. Open input, forks,
 separate observation transports, workflow overrides and managed work lack
 this route. A text turn cannot share an allocation with managed work.
 Unsupported combinations refuse before dispatch with `provider_final_text_unsupported`
@@ -119,7 +119,14 @@ attempt locator only. On fresh return, reuse and replay, leave
 retain their existing retry restrictions.
 
 **Agent correlation.** Ordinary checked turns use a result path embedded in
-the prompt. For text, [completion](../../orchestrator/workflow/evaluated/agent_turns.py)
+the prompt. For fresh and resumed text turns, the [Codex bridge](../../orchestrator/providers/bundled/live_codex.py)
+uses app-server RPC with `danger-full-access` on the ordinary route. It
+verifies thread policy and the writer persists the native locator before
+releasing the prompt. The bridge matches the keyed user item and terminal
+turn before emitting the normalized JSONL final reply and completion.
+The installed read-only probes used modified settings.
+
+[Completion](../../orchestrator/workflow/evaluated/agent_turns.py)
 and [recovery](../../orchestrator/workflow/evaluated/agent_turn_recovery.py)
 use a unique request key in `agent_turn_receipt.v2` intent before dispatch.
 Require out-of-band native evidence binding that key to the exact successor
@@ -130,7 +137,9 @@ completion before commit. The periodic skill checker uses its own keyed proof.
 Extend the versioned receipt to retain the prepared text and digest with
 the existing attempt and input binding. After a crash, quiesce and reconcile
 against the same native evidence. Recover an unprepared result only from
-that proven completion. Commit a valid prepared attempt once. Preserve
+that proven completion, even if the captured stream is incomplete. A
+contradictory live turn ID or reply blocks recovery with `agent_turn_unresolved`.
+Commit a valid prepared attempt once. Preserve
 [agent recovery](workflow_lisp_agent_sessions.md#persistence-recovery-and-invalidation)
 including first-turn bootstrap limits and refusal on uncertain continuation.
 Settle and replay a commit from its inline proof without consulting a live

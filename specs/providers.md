@@ -89,9 +89,9 @@ for that response. Missing, malformed, truncated, conflicting, failed or
 foreign completion evidence cannot publish.
 
 Launch preflight checks the built-in identity, selected command, metadata and
-mode. Eligible routes use `codex_exec_jsonl_stdout` on an unmodified built-in
-Codex template. Plain calls use the selected metered transport. Agent turns
-need both fresh and continuation routes and [native request correlation](state.md#text-results-and-agent-recovery).
+mode. Eligible routes require `codex_exec_jsonl_stdout` metadata on an
+unmodified built-in Codex template. Plain calls use the selected metered
+Codex exec JSONL transport.
 An observed source can use the same Codex stdout stream under the
 [observation rules](#scoped-observation-adapter). A separate observation
 transport has no text admission. Workflow overrides, plain unmetered stdout,
@@ -99,6 +99,15 @@ open input, forks, session append, managed work and shared managed Agent
 allocations lack this route. The observer reviewer and managed decisions
 require checked contracts. The adapter must treat a quoted slash as data.
 A bare native command or periodic skill checker uses its own proof.
+
+Text Agent turns require both fresh and continuation routes. After the
+metadata check, the executor substitutes the Codex app-server RPC bridge
+for the session command. The ordinary bridge uses `danger-full-access`.
+It verifies the effective thread model, provider, working directory,
+approval policy and sandbox. The writer persists the native locator before
+releasing the prompt. The bridge matches the completed user item to the
+request key and verifies the terminal turn before emitting the normalized
+JSONL final reply and completion. See [native correlation](state.md#text-results-and-agent-recovery).
 
 A missing capability refuses with `provider_final_text_unsupported` before
 dispatch, naming the provider, adapter, invocation mode and missing capability.
