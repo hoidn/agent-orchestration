@@ -78,6 +78,20 @@ def managed_adapter(program_or_authority):
     return None
 
 
+def preflight_launch(program, workspace, *, chat, interactive):
+    """Check public launch routes before starting a run or accepting a plan."""
+    from .live_interaction import preflight_managed
+    from .live_profiles import IntegratedManagedAdapter
+    from .observer import require_enabled
+    from .parallel import has_managed
+
+    effect_inputs.require_text_routes(program, chat=chat)
+    require_enabled(program, interactive=interactive)
+    if has_managed(program):
+        preflight_managed(program, checked_classes=site_classes(program),
+                          adapter=IntegratedManagedAdapter(), interactive=interactive, workspace=workspace)
+
+
 def provider_executor_for_run(workspace, run_root, *, agents_present: bool,
                               host_provider_warnings: HostProviderWarnings):
     """One executor per run; observation only for agent-bearing programs (R2), best-effort, never changing execution."""

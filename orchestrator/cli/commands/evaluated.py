@@ -22,12 +22,12 @@ from orchestrator.workflow.evaluated.authority import (
 )
 from orchestrator.workflow.evaluated.closure import FrozenBaselineRefused
 from orchestrator.workflow.evaluated.commands import workspace_relative_path
-from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal, require_text_routes
+from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.evaluated.machine import _checked_sites, site_classes
 from orchestrator.workflow.evaluated.memo import current_digest, read_memo, remember_tables
-from orchestrator.workflow.evaluated.runtime import execute_pure_resume, execute_pure_run
+from orchestrator.workflow.evaluated.runtime import execute_pure_resume, execute_pure_run, preflight_launch
 from orchestrator.workflow.evaluated.spend_cap import pending_attempts
 from orchestrator.workflow.evaluated.values import coerce_evaluated_value
 from orchestrator.workflow.signatures import (
@@ -276,7 +276,7 @@ def _plan_or_reason(compute):
         return failure
 
 
-def _edit_plan(exc, run_root, workspace, run_files):
+def _edit_plan(exc, run_root, workspace, run_files, *, chat, interactive):
     """Steps 8 to 10 on the fresh program, for the text of a `resume_program_changed` refusal (design §6, step 7)."""
     from orchestrator.workflow.evaluated.rebase import compute_plan
     if getattr(exc, "code", None) != "resume_program_changed" or not hasattr(exc, "fresh_program"):
@@ -284,11 +284,12 @@ def _edit_plan(exc, run_root, workspace, run_files):
 
     def compute():
         authority, candidate, inputs, provider_io = candidate_preflight(exc, run_root, workspace, run_files)
-        return compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
+        return compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io,
+                            chat=chat, interactive=interactive)
     return _plan_or_reason(compute)
 
 
-def _divergence_plan(exc, authority, inputs, workspace, provider_io):
+def _divergence_plan(exc, authority, inputs, workspace, provider_io, *, chat, interactive):
     """The plan printed beside `invalidate` when a committed step's input changed under the run's program."""
     from orchestrator.workflow.evaluated.rebase import compute_plan
     if getattr(exc, "code", None) != "effect_input_diverged":
@@ -297,7 +298,8 @@ def _divergence_plan(exc, authority, inputs, workspace, provider_io):
     if snapshot is None or getattr(exc, "identity", None) not in snapshot.active_commits:
         return None
     return _plan_or_reason(lambda: compute_plan(authority, authority.program, inputs, workspace=workspace,
-                                                provider_io=provider_io, diverged=exc))
+                                                provider_io=provider_io, diverged=exc,
+                                                chat=chat, interactive=interactive))
 
 
 def chat_flags(flag) -> tuple[bool, bool]:
@@ -323,7 +325,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
         if accept_changes and "source_revision" in load_run_header(run_root, run_files=run_files):
             raise _ResumeRefusal("resume_editable_acceptance", "editable runs require live source confirmation")
         authority, inputs, provider_io = _prepared(run_root, workspace, token, reporter, force_restart=force_restart,
-                                                   run_ref_root=run_ref_root, run_files=run_files)
+                                                   run_ref_root=run_ref_root, run_files=run_files,
+                                                   chat=chat, interactive=interactive)
         authority = replace(authority, accept_changes=bool(accept_changes), plan_accepted=token is not None)
         _warn_changed_interpreters(authority)
         from orchestrator.workflow.evaluated.observer import launch_notices
@@ -333,7 +336,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
         planned = authority
         exit_code, _ = _execute_reported(
             reporter, execute_pure_resume, authority, inputs, stored_program=authority.program,
-            plan_for=lambda exc: _divergence_plan(exc, planned, inputs, workspace, provider_io),
+            plan_for=lambda exc: _divergence_plan(exc, planned, inputs, workspace, provider_io,
+                                                  chat=chat, interactive=interactive),
             spend_cap_usd=max_cost_usd, retry_policy=(max_retries, retry_delay_ms), snapshot_root=snapshots,
             run_id=run_root.name, workspace=workspace, provider_io=provider_io, stream_output=stream_output,
             chat=chat, interactive=interactive, provider_slots=provider_slots)
@@ -347,13 +351,14 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
     except (OSError, UnicodeError, ValueError, ReservedRunRootError, _PreflightRefusal) as exc:
         # a coded preflight refusal also comes from the strict pass of an acceptance (rebase.accept_plan)
         logger.error("[%s] %s", getattr(exc, "code", "resume_preflight_failed"), exc)
-        plan = getattr(exc, "plan", None) or _edit_plan(exc, run_root, workspace, run_files)
+        plan = getattr(exc, "plan", None) or _edit_plan(exc, run_root, workspace, run_files,
+                                                      chat=chat, interactive=interactive)
         reporter.error(exc, plan=plan, snapshot=getattr(exc, "snapshot", None), authority=getattr(exc, "authority", None),
                        **_stored_context(exc, run_root, run_files))
         return 2
 
 
-def _prepared(run_root, workspace, token, reporter, *, run_files, **options):
+def _prepared(run_root, workspace, token, reporter, *, run_files, chat, interactive, **options):
     """Steps 1 to 10 of resume preflight; with a token, the plan it names accepted first (steps 10 and 11).
 
     Without a token an edited program refuses at step 7, as before. With one the fresh program is the candidate:
@@ -372,21 +377,11 @@ def _prepared(run_root, workspace, token, reporter, *, run_files, **options):
         return authority, inputs, provider_io
     try:
         current = accept_plan(authority, candidate, inputs, token, workspace=workspace, provider_io=provider_io,
-                              report=reporter.accepted)
+                              report=reporter.accepted, chat=chat, interactive=interactive)
     except ValueError as exc:
         exc.program_edited = candidate is not authority.program     # the recovery lines restore the source first
         raise
     return current, inputs, provider_io.bind(current.program)
-
-
-def _preflight_managed_launch(program, interactive, workspace):
-    from orchestrator.workflow.evaluated.live_interaction import preflight_managed
-    from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
-    from orchestrator.workflow.evaluated.parallel import has_managed
-
-    if has_managed(program):
-        preflight_managed(program, checked_classes=site_classes(program),
-                          adapter=IntegratedManagedAdapter(), interactive=interactive, workspace=workspace)
 
 
 def _build_for_launch(request, source_read_trace, *, reserved, editable):
@@ -432,12 +427,10 @@ def run_evaluated_workflow(
     bound_inputs = _bind_launch_inputs(built.program, args, resume_request, workspace, reserved)
     if _externs_unresolved(built, request):
         return 2, None, None, {}
-    from orchestrator.workflow.evaluated.observer import require_enabled, launch_notices
+    from orchestrator.workflow.evaluated.observer import launch_notices
+    chat, interactive = chat_flags(getattr(args, "chat", False))
     try:
-        interactive = getattr(args, 'chat', False) is True
-        require_enabled(built.program, interactive=interactive)
-        require_text_routes(built.program, chat=chat_flags(getattr(args, "chat", False))[0])
-        _preflight_managed_launch(built.program, interactive, workspace)
+        preflight_launch(built.program, workspace, chat=chat, interactive=interactive)
     except (ValueError, _PreflightRefusal) as exc:
         logger.error("[%s] %s", getattr(exc, 'code', 'observer_preflight_failed'), exc)
         return 2, None, None, {}
@@ -482,7 +475,6 @@ def run_evaluated_workflow(
                                             enabled=getattr(args, "terminal_lines", False))
                 reporter.announce()
                 _notice_earlier_run(reporter, args, state_manager, workflow_file, resume_request, built.program.digest)
-                chat, interactive = chat_flags(getattr(args, "chat", False))
                 exit_code, value = _execute_reported(
                     reporter, execute_pure_run, authority, bound_inputs,
                     spend_cap_usd=getattr(args, "max_cost_usd", None),
