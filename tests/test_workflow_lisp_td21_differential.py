@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_workflow_lisp_defect_backlog import KNOWN
+from tests.workflow_lisp_closed_program_helpers import for_240_pin
 from tests.workflow_lisp_td21_differential_cases import CASES, observe, run_value
 
 FIXTURES = Path(__file__).parent / "fixtures" / "workflow_lisp"
@@ -32,7 +33,7 @@ def test_the_expectations_cover_every_case() -> None:
 
 @pytest.mark.parametrize("case_id", sorted(CASES))
 def test_case_keeps_its_main_outcome_or_its_pin(tmp_path: Path, case_id: str) -> None:
-    before, after = MAIN[case_id], observe(case_id, tmp_path / "case", historical=True)
+    before, after = MAIN[case_id], observe(case_id, tmp_path / "case", project=for_240_pin)
 
     if before[0] in ("builds", "refused"):
         assert after == before

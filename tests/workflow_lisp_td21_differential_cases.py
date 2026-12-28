@@ -12,16 +12,24 @@ hand. `td21_differential_main.json` (every case's build) and `td21_differential_
 spelling's value of the value-checked cases) come from an export of `main` at `e60b027f`, the compiler before the
 fixes (its `orchestrator/` lowers these programs as that of `e2cbc14c`, where the corpus was first read);
 `td21_differential_pins.json` (the program digest of each case the fixes newly build) comes from the tip of
-`fix/defect-td2-td1` that its ledger row of fix round 3 names. With `F=TREE/tests/fixtures/workflow_lisp`:
+`fix/defect-td2-td1` that its ledger row of fix round 3 names. Reproduce from the repository root with output in scratch:
 
-    git archive e60b027f | tar -x -C EXPORT
-    cd EXPORT && PYTHONPATH=EXPORT python -B TREE/tests/workflow_lisp_td21_differential_cases.py outcomes \\
-        $F/td21_differential_main.json
-    git archive 3eabd1af | tar -x -C TIP
-    cd TIP && PYTHONPATH=TIP python -B TREE/tests/workflow_lisp_td21_differential_cases.py pins \\
-        $F/td21_differential_main.json $F/td21_differential_pins.json
-    cd EXPORT && PYTHONPATH=EXPORT python -B TREE/tests/workflow_lisp_td21_differential_cases.py bound-values \\
-        $F/td21_differential_pins.json $F/td21_differential_bound_values.json
+    set -eo pipefail
+    TREE=$PWD
+    F=$(mktemp -d)
+    EXPORT="$F/base"
+    TIP="$F/tip"
+    mkdir "$EXPORT" "$TIP"
+    git archive e60b027f | tar -x -C "$EXPORT"
+    git archive 3eabd1af | tar -x -C "$TIP"
+    export PYTHONHASHSEED=0
+    export PATH=$(python -B -c 'from pathlib import Path; from tests.agent_session_shims import closed_path; print(closed_path(Path.cwd() / "experiments/thread_m/no_provider"))')
+    (cd "$EXPORT" && PYTHONPATH="$EXPORT" python -B "$TREE/tests/workflow_lisp_td21_differential_cases.py" \\
+        outcomes "$F/td21_differential_main.json")
+    (cd "$TIP" && PYTHONPATH="$TIP" python -B "$TREE/tests/workflow_lisp_td21_differential_cases.py" \\
+        pins "$F/td21_differential_main.json" "$F/td21_differential_pins.json")
+    (cd "$EXPORT" && PYTHONPATH="$EXPORT" python -B "$TREE/tests/workflow_lisp_td21_differential_cases.py" \\
+        bound-values "$F/td21_differential_pins.json" "$F/td21_differential_bound_values.json")
 """
 
 from __future__ import annotations
@@ -809,7 +817,7 @@ def _install(root: Path, run: str, definitions: tuple[str, ...]) -> None:
         (root / name).write_text(text, encoding="utf-8")
 
 
-def observe(case_id: str, root: Path, run: str | None = None, *, historical: bool = False) -> list:
+def observe(case_id: str, root: Path, run: str | None = None, *, project=None) -> list:
     """The public build of the case (or of `run` beside its definitions) in `root`, which it creates:
     `["builds", digest]`, `["refused", codes...]`, `["crash", class, place]` or `["traceback", class, place]`."""
     from orchestrator.workflow_lisp.build import FrontendBuildRequest
@@ -826,11 +834,7 @@ def observe(case_id: str, root: Path, run: str | None = None, *, historical: boo
     if not built:
         return list(outcome)
     program = built[0].program
-    if historical:
-        from tests.workflow_lisp_closed_program_helpers import for_240_pin
-
-        program = for_240_pin(program)
-    return ["builds", program.digest]
+    return ["builds", (project(program) if project is not None else program).digest]
 
 
 # ---------------------------------------------------------------------------------------------

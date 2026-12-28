@@ -13,9 +13,22 @@ that built before E1 (eight of the twelve shapes that build) and probe programs 
 (the loop-body, macro, nested-`if` and older-defect sets whole; of the two identity sets, the
 literal, `match` and `let*` operand forms and four of ten condition forms). `main_outcomes.json`
 holds what `main` at `6a646c74` gave for each, for every grid cell, and for the tracked `.orc`
-files that build in process with no externs. To record it again, from a directory outside the
-repository, with that `main`'s package first on `PYTHONPATH` and this repository second:
-`python -m tests.test_workflow_lisp_effect_placement_corpus`.
+files that build in process with no externs. Reproduce the recording with Python 3.13 in a
+disposable clone of the historical tests and inputs. The historical recorder writes only
+inside that clone. Use a closed PATH for the stand-ins.
+
+    set -eo pipefail
+    TREE=$PWD
+    F=$(mktemp -d)
+    export PYTHONHASHSEED=0
+    export PATH=$(python -B -c 'from pathlib import Path; from tests.agent_session_shims import closed_path; print(closed_path(Path.cwd() / "experiments/thread_m/no_provider"))')
+    mkdir "$F/compiler"
+    git archive 6a646c74 orchestrator | tar -x -C "$F/compiler"
+    git clone -q --shared --no-checkout "$TREE" "$F/replay"
+    git -C "$F/replay" checkout -q --detach 5551bb0b9
+    (cd "$F" && PYTHONPATH="$F/compiler:$F/replay" python -B -m tests.test_workflow_lisp_effect_placement_corpus)
+    proof=tests/fixtures/workflow_lisp/effect_placement_corpus/main_outcomes.json
+    cmp "$TREE/$proof" "$F/replay/$proof"
 """
 
 from __future__ import annotations
@@ -23,8 +36,6 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -34,7 +45,7 @@ from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.source_edits import replace_exact
-from tests.test_cli_run_output import REPO, env
+from tests.test_cli_run_output import REPO
 from tests.test_workflow_lisp_effect_placement import PROBE, calls, cli, started, value
 from tests.test_workflow_lisp_effect_placement_grid import POSITIONS, SHAPES, refusal
 
@@ -192,36 +203,3 @@ def test_tracked_source_that_built_before_keeps_its_digest(tmp_path: Path) -> No
     expected = set(MAIN["tracked"]) - {"tests/fixtures/workflow_lisp/valid/phase_scope_stdlib_targets.orc"}
     assert len(expected) == 20
     assert (moved, compared) == ({}, expected)
-
-
-def record() -> None:
-    """Write `main_outcomes.json` from the package this process imports."""
-
-    import orchestrator
-    import tempfile
-
-    package = str(Path(orchestrator.__file__).parents[1])
-    scratch = Path(tempfile.mkdtemp(prefix="corpus-"))
-    outcomes = {"compile": {}, "runs": {}, "tracked": {}, "grid": MAIN["grid"]}
-    for index, name in enumerate(PROGRAMS):
-        root = write(scratch / str(index), name)
-        outcomes["compile"][name] = compiled(root / "main.orc", root)
-    for index, name in enumerate(BUILT_BEFORE_SAMPLE):
-        root = write(scratch / f"run{index}", name)
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "orchestrator", "run", "main.orc", "--input", f"n={PROGRAMS[name].get('n', 1)}"],
-            cwd=root, env={**env(), "PYTHONPATH": package}, capture_output=True, text=True, check=True)
-        outcomes["runs"][name] = {"value": value(result), "log": calls(root), "ids": started(result.stderr)}
-    tracked = subprocess.run(["git", "ls-files", "*.orc"], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
-    for index, path in enumerate(tracked):
-        workspace = scratch / f"tracked{index}"
-        workspace.mkdir()
-        now = compiled(REPO / path, workspace)
-        if now["code"] is None:
-            outcomes["tracked"][path] = {
-                "source_sha256": hashlib.sha256((REPO / path).read_bytes()).hexdigest(), "digest": now["digest"]}
-    (FIXTURE / "main_outcomes.json").write_text(json.dumps(outcomes, indent=0, sort_keys=True) + "\n", encoding="utf-8")
-
-
-if __name__ == "__main__":
-    record()

@@ -15,9 +15,16 @@ beside the stand-in command `c`, the provider extern `providers.review` and the 
 `d22_differential_main.json` under `tests/fixtures/workflow_lisp/` (every case's build on `main` before the fix)
 is written by this module's `__main__`, never by hand, from an export of `main` at `c24fb97d`:
 
-    git archive c24fb97d | tar -x -C EXPORT
-    cd EXPORT && PYTHONPATH=EXPORT python -B TREE/tests/workflow_lisp_d22_differential_cases.py \\
-        TREE/tests/fixtures/workflow_lisp/d22_differential_main.json
+    set -eo pipefail
+    TREE=$PWD
+    F=$(mktemp -d)
+    EXPORT="$F/base"
+    mkdir "$EXPORT"
+    git archive c24fb97d | tar -x -C "$EXPORT"
+    export PYTHONHASHSEED=0
+    export PATH=$(python -B -c 'from pathlib import Path; from tests.agent_session_shims import closed_path; print(closed_path(Path.cwd() / "experiments/thread_m/no_provider"))')
+    (cd "$EXPORT" && PYTHONPATH="$EXPORT" python -B "$TREE/tests/workflow_lisp_d22_differential_cases.py" \\
+        "$F/d22_differential_main.json")
 """
 
 from __future__ import annotations
@@ -181,7 +188,7 @@ def _cases() -> dict[str, tuple[str, tuple[str, ...]]]:
 CASES: dict[str, tuple[str, tuple[str, ...]]] = _cases()
 
 
-def observe(case_id: str, root: Path, *, historical: bool = False) -> list:
+def observe(case_id: str, root: Path, *, project=None) -> list:
     """The public build of the case in `root`, which it creates: `["builds", digest]`, `["refused", codes...]`,
     `["crash", class, place]` or `["traceback", class, place]`."""
     from orchestrator.workflow_lisp.build import FrontendBuildRequest
@@ -199,11 +206,7 @@ def observe(case_id: str, root: Path, *, historical: bool = False) -> list:
     if not built:
         return list(outcome)
     program = built[0].program
-    if historical:
-        from tests.workflow_lisp_closed_program_helpers import for_240_pin
-
-        program = for_240_pin(program)
-    return ["builds", program.digest]
+    return ["builds", (project(program) if project is not None else program).digest]
 
 
 if __name__ == "__main__":
