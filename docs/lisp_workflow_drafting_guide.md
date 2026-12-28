@@ -2752,36 +2752,65 @@ remain excluded. Historical target-2.23 Q5 fixtures and results remain historica
 
 ### Two-Turn Contract Delivery
 
-For Pi, bind `{"providers.review": "pi"}` in `providers.json` and name an explicit
-`:model` on the call. Default calls accept `orchestrator message RUN_ID TEXT`
-through RPC; `--no-chat` uses closed JSON, and explicit `--chat` uses Pi's own
-TUI for the two-turn task. Contract/correction launches resume the same checked
-native file. Agent turns stay closed. `pi_plain` uses unmetered CLI stdout for ordinary checked calls.
-`pi_metered` uses closed JSON for ordinary checked calls. Both retain metered
-session support for two-turn delivery. See the [Pi contract](../specs/providers.md#pi-transport-and-sessions)
-for native-path validation, subscription configuration and TUI limits. Pi is
-covered by stand-ins and synthetic SDK probes, not live model qualification.
+Use a checked prompt with `:delivery :two-turn` to give the agent its output
+contract after it finishes the task. For Pi, choose an explicit `:model`.
+All three bindings can open the task in Pi's terminal with `--chat`. If the
+task runs headlessly, the binding determines whether you can message it.
 
-For an explicitly checked prompt, add `:delivery :two-turn` to defer the
-output contract until the task finishes. A failed validation can trigger one
-correction in the same session. Use checked prompts through role wrappers too.
+| Binding | Headless two-turn task | Ordinary one-turn checked call |
+| --- | --- | --- |
+| `pi` | RPC messages by default, closed JSON with `--no-chat` | Same |
+| `pi_metered` | Closed JSON | Closed JSON |
+| `pi_plain` | Closed JSON | Closed, unmetered CLI stdout |
+
+Contract and correction turns use the same checked native file with input
+closed. See the [Pi contract](../specs/providers.md#pi-transport-and-sessions)
+for setup and usage limits. The ordinary transport has stand-in and synthetic
+SDK coverage. [Managed Pi leads](#175-questions-and-steering) have separate
+installed-provider checks.
+
+For a minimal Pi workflow, save this as `pi.orc` in a new directory and put
+`{"providers.review": "pi"}` in `providers.json` beside it:
 
 ```lisp
-(fable (provider-result providers.fable :model "claude-fable-5-2" :effort "high" :timeout-sec 2400
-         :delivery :two-turn
-         :prompt (critique :outline s.outline :paper paper :reading reading :rules rules
-                           :out out :round s.round :name "fable")))
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule pi) (export run)
+  (defprompt task (:fills) -> String
+    "Explain the purpose of this repository in one paragraph.")
+  (defworkflow run () -> String
+    (provider-result providers.review
+      :model "gpt-6-luna" :effort "medium" :timeout-sec 600
+      :delivery :two-turn
+      :prompt (task))))
 ```
 
-The call runs two processes in one session (three if its first result fails validation), under one
-2400-second deadline: the task, then the output contract, then at most one correction quoting the
-validator's message. The template must have session support with a resume command
+From the repository root, substitute the path where you saved it:
+
+```sh
+python -m orchestrator run /path/to/pi.orc --chat --dry-run
+```
+
+Dry-run validates without starting Pi. Remove `--dry-run` to launch its native
+TUI task and use the printed attach command; finishing the task hands its checked
+session to the closed contract turn. This needs installed Pi and tmux and an
+existing subscription login for Pi's `openai-codex` provider. Use a model that
+login supports. Drop `:delivery :two-turn` for an ordinary call: without CLI flags
+it accepts operator messages through RPC; `--no-chat` closes input. `--chat`
+selects the native TUI only for two-turn calls, not ordinary calls or agent turns.
+Pi disables ambient skills and context files, so put instructions in the prompt
+or supply an explicit readable path. It trusts the host and can edit files;
+this recipe supplies no filesystem sandbox. For observation, use the headless
+[observer recipe](#observe-one-provider-call), which refuses `--chat`.
+
+The example shares one 600-second deadline across the task, the output
+contract and at most one correction quoting the validator's message.
+The template must have session support with a resume command
 (`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, `pi`, their `_metered` and `_plain`
 twins and the built-in `codex` templates), and the call is metered on any of them; any other is refused `provider_two_turn_unsupported` before the step
 starts. The [providers contract](../specs/providers.md#two-turn-contract-delivery) and the
 [design](design/provider_two_turn_contract_delivery.md) own the details.
 
-To write the keyword once per role, carry it in your own role procedure and bind each role with
+To write the keyword once per role, pass a checked prompt through a role procedure and bind each role with
 `bind-proc` ([Roles](#roles-bind-a-provider-once)); `std/ask` stays composed:
 
 ```lisp
@@ -2791,12 +2820,12 @@ To write the keyword once per role, carry it in your own role procedure and bind
 ```
 
 Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace`,
-`codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or `agy` runs its task turn in its
+`codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`, `agy`, `pi`, `pi_metered` or `pi_plain` can run its task turn in its
 CLI's own terminal, which a person can attach to and type into
 ([providers](../specs/providers.md#interactive-task-turns-run---chat),
 [monitoring guide](workflow_monitoring.md#type-into-a-live-call)). Nothing in the source changes. Give
 such a call a `:timeout-sec`: a person attached to type, background work a Claude or `agy` agent
-started, or a Codex sub-agent, holds the turn open, and the timeout is what ends it. An `agy` call
+started, or a Codex sub-agent, holds the turn open, and the timeout is what ends it. An `agy` or Pi call
 without one runs its task launch (`interactive_no_timeout`). A call started in a git
 repository Claude has never opened shows a folder-trust question (Codex may show a trust or sign-in
 screen) and falls back to its task launch unless it is answered within 60 seconds; a person attached
@@ -2831,17 +2860,18 @@ What ran against the real CLIs (2026-11-30, one probe run each; the
 1.5.20`) each ran the task and contract launches in one session and committed a word only the task
 launch was given. Not run live: the correction launch, a kill between launches, a parallel map, the
 `_metered` and built-in `codex` templates. A call's recorded usage is the whole call: Claude and Codex
-report a resumed launch's session totals, so their last launch is kept; agy's launches are summed.
+report a resumed launch's session totals, so their last launch is kept; agy and Pi sum headless launch usage. Interactive task usage is incomplete.
 
 ## 8A. Bounded Live Provider Supervision
 
 `with-live-providers` is unavailable and refuses with
 `closed_program_gap`. See the
 [live-binding contract](design/workflow_lisp_provider_live_binding.md) for the
-historical one-worker/one-supervisor surface; its execution is retired.
-Live supervision and peer groups are an unscheduled future direction; the
-[salvage record](design/live_provider_supervision_and_peers_salvage.md) holds
-the reusable design.
+historical one-worker/one-supervisor surface. For a reviewer that follows
+progress without steering the writer, use [`with-observer`](#observe-one-provider-call).
+For a lead that can answer questions and steer an exposed worker, use
+[`with-lead`](#175-questions-and-steering). For periodic feedback on a named
+branch, use [`every`](#178-review-a-named-branch-at-intervals).
 
 ## 8B. Recorded Provider Peer Groups
 
@@ -2849,9 +2879,10 @@ the reusable design.
 `closed_program_gap`. See the
 [peer-messaging contract](design/workflow_lisp_provider_peer_messaging.md) for
 the historical cooperative-provider surface; its execution is retired.
-Live supervision and peer groups are an unscheduled future direction; the
-[salvage record](design/live_provider_supervision_and_peers_salvage.md) holds
-the reusable design.
+[Named branches](#174-named-branches) can run concurrently and combine
+results at a pure join. They have no peer mailbox. The
+[salvage record](design/live_provider_supervision_and_peers_salvage.md)
+preserves the unscheduled peer-group design.
 
 ## Pinned Child Runs And Trials
 
@@ -3973,6 +4004,10 @@ before the group. The example below uses a responder only.
 
 This example uses a [Pi lead](../specs/providers.md#scoped-pi-leads)
 and a [Codex worker](../specs/providers.md#managed-codex-workers).
+The [managed checks](plans/2026-12-26-live-provider-compatibility.md#public-cli-compatibility-outcomes)
+used Pi 1.10.0 and Codex 0.180.0. Keep the default chat setting for
+operator input. Use [`--join`](#176-open-the-leads-conversation-at-launch)
+for the ORC navigator. Managed providers reject `--chat`.
 Use a trusted Linux host with the
 [managed process restriction](../specs/security.md#restricted-managed-provider-processes).
 Use Linux Landlock ABI 6 and put `pi` and `codex` on PATH even for the

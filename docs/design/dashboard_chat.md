@@ -9,6 +9,14 @@ task turn ([Interactive Provider Calls](provider_interactive_calls.md) N10), whi
 its type line; a live headless call still has no terminal
 ([its section](#level-3-a-terminal-in-the-browser)).
 
+**Current Pi extension.** Only `pi` uses the common mailbox for default RPC operator
+input. All three Pi bindings use the common tmux reservation for an eligible
+two-turn task's native TUI under `--chat`. Ended persistent calls offer a fork of the exact checked native file;
+ephemeral calls have no durable continuation command. The
+[Pi contract](../../specs/providers.md#pi-transport-and-sessions) owns these
+rules; stand-ins and synthetic SDK checks do not qualify browser UX or a live
+model. The captured vendor probes below retain their original scope.
+
 **Status.** `Implemented`: level 1 (the Chat tab with its one reason and the commands
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
 browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
@@ -80,10 +88,10 @@ edit lands with the code.
   are one-shot calls with closed input under every chat setting.
 - **Agent turns cannot be messaged.** Their completion proof counts turns; lifting that is a
   change to Agent Sessions with its own design.
-- **Codex plain calls cannot be messaged.** `codex exec` reads its prompt once. The one candidate
-  in its help, `codex queue`, speaks of resuming "the thread on the local daemon or selected
-  --remote server", which points at app-server threads and not at `codex exec`: gate G3 will
-  probably fail. What remains is `codex app-server`, an [owner decision](#owner-decisions).
+- **Codex plain calls cannot be messaged.** `codex exec` reads its prompt once.
+  For a [managed Codex worker](../../specs/providers.md#managed-codex-workers),
+  the tab offers a local navigator command. Use it to see which actions the
+  workflow allows on that attempt.
 - **`agy` messages: built after G2; confirmed live once, on a two-turn call.** A message to it always runs as
   a turn of its own after the running one, where Claude folds it into the running turn.
 
@@ -305,23 +313,15 @@ The reduced captures are `tests/fixtures/providers/agy_stream_input/`.
 
 ## The Prerequisite: A Call Whose Input Stays Open
 
-**I1. `run` and `resume` open input by default; `--no-chat` turns it off.** In an invocation
-without `--no-chat`, a plain prompt-driven call (effect class `provider`)
-is launched as an *open-input call* when its template is a built-in whose
-prompt already travels on standard input, or as the trailing `-p ${PROMPT}` of `agy`, and whose
-CLI has a streaming input format. Today that is `claude_unrestricted_workspace`, by its metered
-command plus `--input-format stream-json --replay-user-messages`, and `agy`, by its metered command
-with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}`; standard input is
-kept open. The explicit `<name>_metered` and `<name>_plain` names and a workflow template
-registered under either name do not open their input. The task launch of a `:delivery :two-turn`
-call of either built-in opens its input by the same rules, from its fresh-session command with the
-same flags; its contract and correction launches do not. Every other call, and every call of an
-invocation with `--no-chat`, launches with its input closed. A run with neither flag keeps every
-call headless; `--chat` given explicitly keeps open input and also runs the task turn of a
-two-turn Claude, Codex or `agy` call in its CLI's TUI when it can
-([Interactive Provider Calls](provider_interactive_calls.md) N1).
-The [open-input contract](../../specs/providers.md#open-input-calls-run---chat)
-also defines Pi RPC and the closed-input scope, including native commands.
+**I1. `run` and `resume` open input by default for eligible calls.** The
+[open-input contract](../../specs/providers.md#open-input-calls-run---chat)
+selects ordinary checked calls and fresh headless two-turn tasks that can
+receive messages. `--no-chat` closes input. With `--chat`, an
+[interactive task](provider_interactive_calls.md) takes input in its terminal.
+
+I2 through I6 describe the stream-JSON protocol for `claude_unrestricted_workspace`
+and `agy`. For `pi`, use the [RPC rules](../../specs/providers.md#pi-transport-and-sessions)
+for framing, settlement and usage.
 
 - **M1 is a prerequisite.** Open input is one argument of M1's `ProviderRegistry.plain_call`,
   which already resolves a plain call to its metered command at the three places that read it.
@@ -452,10 +452,10 @@ argument. Limits: UTF-8, no NUL, at most 8,000 bytes; at most 100 messages per a
 `Operator (<by>): <text>` to `activity.txt` and, unless quiet, to the console, sanitized as
 assistant text is. Re-emitted user messages are not printed a second time. For `agy` the entry
 falls where the line was written, which for a line written mid-turn is before the rest of that
-turn's text; the line's own reply follows that turn, as the next turn's text. A line a person types
-in the terminal of an interactive task turn shows in the same stream as `Operator (terminal): <text>`
-([Interactive Provider Calls](provider_interactive_calls.md) N9); it is not an operator message: it
-has no message file and no state.
+turn's text; the line's own reply follows that turn, as the next turn's text.
+The [terminal activity rules](../../specs/providers.md#interactive-task-turns-run---chat)
+cover text submitted in Claude, Codex and Pi and the submission count in `agy`.
+Terminal input has no message file or delivery state.
 
 **O5. The step's contract and the memo are unchanged.** The call must still write its typed
 result; a call that was told to stop and writes none fails as today. The memo gains no field and
@@ -493,6 +493,11 @@ named live check passes.
 | Plain call, `agy`, launched with open input (the default) | follow and message commands | **yes** | `agy --conversation`, which appends |
 | The same, launched under `--no-chat` | follow command; reason `run_without_chat` | no | `agy --conversation`, which appends |
 | Plain call, `agy_metered` or `agy_plain` | follow command; reason `prompt_in_argv` | no | `agy --conversation`, which appends |
+| Plain call, `pi` with default RPC input | follow and message commands | **yes** | none: ordinary calls are ephemeral |
+| Plain call, `pi` under `--no-chat`, or explicit `pi_metered` / `pi_plain` | follow command; input closed | no | none: ordinary calls are ephemeral |
+| Headless two-turn task on `pi` with default RPC input | follow and message commands; input closes for contract/correction | in its task turn | fork of the exact checked native file |
+| Headless two-turn task on `pi` under `--no-chat`, or on `pi_metered` or `pi_plain` | follow command, input closed | no | fork of the exact checked native file |
+| Pi two-turn task in its TUI under `--chat` (`pi`, `pi_metered` or `pi_plain`) | follow, watch and type commands | no; reason `interactive` | fork of the exact checked native file |
 | Two-turn call of `claude_unrestricted_workspace` or `agy`, launched with open input (the default) | in its task turn as a plain call; reason `input_closed` from its contract turn on | in its task turn | as the plain call |
 | Two-turn call of `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or `agy` in a run started with `--chat`, its task turn in the TUI ([N10](provider_interactive_calls.md#n10-what-the-operator-gets-while-it-runs)) | follow command, then the watch and type lines; reason `interactive`, without the lines from its contract turn on | no; reason `interactive` (`orchestrator message` refuses `no_open_input`) | as the plain call |
 | Ordinary prompt-driven call, Codex templates | follow command; reason `cli_reads_prompt_once` | no (*gate G3*, expected to fail) | fork command |

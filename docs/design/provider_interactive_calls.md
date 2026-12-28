@@ -9,6 +9,14 @@ mode" that the [Chat tab design](dashboard_chat.md#not-chosen) left as option (c
 design. [Native provider commands](../../specs/providers.md#native-provider-commands)
 use closed headless print or exec requests even under `--chat`.
 
+**Current Pi extension.** Built-in `pi`, `pi_metered` and `pi_plain` also run a
+two-turn task in Pi's native TUI under `--chat`. The
+[Pi contract](../../specs/providers.md#pi-transport-and-sessions) owns its checked
+native-file handoff, lifecycle extension, settlement, timeout and uncapped-run
+requirements. Evidence for this TUI is limited to stand-ins with real tmux.
+The per-CLI decisions and captured probes below describe the
+Claude, Codex and `agy` implementation; their restrictions do not select Pi's behavior.
+
 **Status.** `Designed` on 2026-11-30 from the owner's requests of that day. Two independent
 reviews returned "ready after changes". The coordinator's rulings on them are applied here, the
 last one replacing Claude's end rule with the process registry after a live probe. They are
@@ -43,9 +51,10 @@ owns the built behavior.
   its task turn in its CLI's TUI in a private tmux server, as N1 to N12 and, for `agy`, AG1 to
   AG12 state; an `agy` call only with a `:timeout-sec`, in any directory, its launch directory
   trusted for the TUI's session (AG1). Every
-  other call runs as before: a two-turn `agy` call that cannot opens its task launch's input,
+  other non-Pi call runs as before: a two-turn `agy` call that cannot opens its task launch's input,
   other two-turn calls run headless, each with its console line and reason. A task of one word
-  runs its task launch, for every row (N4).
+  runs its task launch for those three CLIs (N4). Pi's `pi`, `pi_metered` and
+  `pi_plain` rows follow the Pi contract above instead.
 - Verified against the real `claude` 2.1.333 (*Live*: L0, the registry probe, and L1's two runs
   on 2026-11-30, on commit `ea8b87226`): the end rule with a background agent and a background
   shell command, the read-write hold, typing during and after a turn, the hang-up and its cleanup,

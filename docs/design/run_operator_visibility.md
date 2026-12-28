@@ -246,17 +246,17 @@ row shows elapsed time so far.
 
 ## Usage By Default
 
-**M1. A plain provider call is metered.** At launch, the name of a built-in template
-resolves to its built-in `<name>_metered` twin when one exists
-(`ProviderRegistry.plain_call(name)`), at the three places that read a plain call's
-command or transport: the invocation builder, the spend cap's meterability check and the
-usage transport lookup. `<name>_plain` names the unmetered command explicitly.
+**M1. A plain provider call is metered by default.** For closed input,
+`ProviderRegistry.plain_call(name)` resolves a built-in to its `<name>_metered`
+twin when available. [Open input](../../specs/providers.md#open-input-calls-run---chat)
+selects a different launch command with the same metering. The invocation
+builder, spend cap and usage reader share the transport metadata.
+`<name>_plain` names the unmetered command explicitly.
 
 - Only built-ins are redirected. A template a workflow registers under a built-in's name
   is used as registered.
 - Template data does not change, so the program digest and agent-session pins do not
   change. A run recorded before the change resumes unchanged; its new attempts are metered.
-- `<name>_metered` keeps its meaning.
 - Under metering the console shows decoded assistant text, and `stdout.txt` holds the raw
   transport stream. For ordinary file delivery, the validator reads the provider's
   `result.json`. For a [native provider command](../../specs/providers.md#native-provider-commands),

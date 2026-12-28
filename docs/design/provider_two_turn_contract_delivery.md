@@ -13,6 +13,16 @@ input even under `--chat`. The interactive `agy` task and the separate fork step
 directory for their terminal sessions. Review [provider access](../../specs/providers.md#provider-access-decision)
 before running either route.
 
+**Current Pi extension.** Pi also supports `:delivery :two-turn`, with a fresh
+persistent task session and closed contract/correction launches on the exact
+checked native UUID/file. Only `pi` defaults to RPC. Headless tasks on
+`pi_metered` and `pi_plain` keep input closed. Explicit `--chat` selects
+the native TUI on all three bindings subject to its prerequisites.
+Pi's resumed launches report their own usage, so their usage is summed. The
+[Pi contract](../../specs/providers.md#pi-transport-and-sessions) owns these
+rules and their stand-in/synthetic SDK qualification limits. The original
+three-CLI decisions and probes below do not establish Pi behavior.
+
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("feature request for us
 to be able to use it", about the "second turn for reaction to the output contract"). Reviewed once
 ("accept after fixes", applied). Implemented the same day with stand-in CLIs, reviewed, probed

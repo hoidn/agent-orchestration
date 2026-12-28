@@ -102,11 +102,12 @@ and [review workspace trust](../specs/security.md#provider-access-threat-model).
   An agent turn has no continue command.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
-- **Send a message to an ordinary call.** A plain call of
+- **Send a message to an ordinary call.** An eligible checked one-turn call of
   `claude_unrestricted_workspace`, `agy` or `pi` keeps its input open while it works
   (the default of `run` and `resume`; `--no-chat` launches it closed); so
-  does a `:delivery :two-turn` call of any of these in its task turn, until its
-  contract turn starts. Under explicit `--chat`, type directly into the
+  does a fresh headless `:delivery :two-turn` task on these bindings, until its
+  contract turn starts. Headless `pi_metered` and `pi_plain` tasks keep input
+  closed. Under explicit `--chat`, type directly into the
   [terminal](#type-into-a-live-call) of an interactive task turn.
   [Native slash commands](lisp_workflow_drafting_guide.md#native-provider-commands)
   always run with closed input. Restarting with `--chat` cannot open a command
@@ -245,7 +246,7 @@ stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#
 Use `--join` to open ORC's navigator and follow the lead or switch
 between attempts. It shows the selected exchange and sends input through
 the workflow writer. Direct access to a managed provider's terminal is
-unavailable. For an eligible ordinary call, use
+unavailable. For an eligible ordinary two-turn task, use
 [`--chat`](#type-into-a-live-call) to work in its native terminal.
 
 This example assumes a 2.41 `main.orc`, `inputs.json` and any required
@@ -512,7 +513,8 @@ for workflow pauses and keep permission decisions with a human.
 ## Type Into A Live Call
 
 For managed turns, use [the live controls](#answer-a-live-question).
-The terminal instructions below apply to ordinary chat-enabled calls.
+The terminal instructions below apply to ordinary two-turn tasks.
+For a one-turn call with open input, [send a message](#watch-a-running-run).
 
 Pi's TUI task uses a pinned native session and the bundled lifecycle extension.
 Detach writable clients to release the task; switching sessions or navigating its
@@ -563,8 +565,10 @@ orchestrator run review.orc --input task="Find dead code in src/." --dry-run
 orchestrator run review.orc --chat --input task="Find dead code in src/."
 ```
 
-Bind `codex_unrestricted_workspace` or `agy` (with a model that CLI serves)
-for the other two CLIs; the source does not change. As the call starts, the
+For another CLI, change the binding to `codex_unrestricted_workspace`,
+`agy` or `pi` and set `:model` to a model that CLI serves. See the
+[Pi example](lisp_workflow_drafting_guide.md#two-turn-contract-delivery).
+As the call starts, the
 console prints one line for it, with the command that attaches to type (inside
 a parallel map the line starts with the item's label, such as `r[0] | `):
 
@@ -583,11 +587,9 @@ Every other two-turn call prints the same kind of line with `open input` or
 `headless` and a reason code (`interactive_capped_run` under
 `--max-cost-usd`, `interactive_tmux_unavailable` without `tmux` on `PATH`,
 `interactive_task_too_long`, `interactive_task_one_word` for a task of a
-single word, `interactive_no_timeout` for an `agy` call without a
-`:timeout-sec`, ...). Only those four templates have a terminal: a two-turn
-`agy` call that does not get one keeps its open input, so message it with
-`orchestrator message` ([above](#watch-a-running-run)), and other Codex
-templates run headless.
+single word, `interactive_no_timeout` for an `agy` or Pi call without a
+`:timeout-sec`). Use [`orchestrator message`](#watch-a-running-run) when
+the fallback says `open input`.
 Plain calls, agent turns and phased calls never get one. The Chat tab and
 `report`'s `## In Flight` show the commands too, the read-only one first:
 
@@ -597,8 +599,8 @@ Plain calls, agent turns and phased calls never get one. The Chat tab and
   agent works joins its running turn; one submitted after the turn has ended
   starts a further turn. While you are attached this way the call waits for
   you, even when the agent has stopped: the terminal shows a notice and
-  `activity.txt` a line, and the Chat tab's state reads `held`. In a Claude
-  or Codex call each line you submit also shows in `activity.txt` as
+  `activity.txt` a line, and the Chat tab's state reads `held`. In a Claude,
+  Codex or Pi call each line you submit also shows in `activity.txt` as
   `Operator (terminal): <text>` within about half a second of the CLI
   storing it (a line stored in the last moment before the terminal closes
   is counted but not shown); an `agy` call shows only the count afterwards.

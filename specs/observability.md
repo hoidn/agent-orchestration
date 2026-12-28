@@ -74,7 +74,8 @@
     [providers](providers.md#interactive-task-turns-run---chat)) adds one line
     `Operator (terminal): <text>` to `activity.txt` only, in the same
     terminal-safe form, once and in the order the CLI stored it, written
-    while the turn's end rule polls; Claude and Codex calls only. Notices use the same session identity eligibility and
+    while the turn's end rule polls on Claude, Codex and Pi. For `agy` the
+    record counts submissions without displaying their text. Notices use the same session identity eligibility and
     terminal sanitization as assistant text; an unknown/malformed activity
     payload or display callback failure does not change transport
     validation. Activity is separate from normalized assistant

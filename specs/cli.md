@@ -646,9 +646,10 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`
   or the built-in `agy`, `pi`, `pi_metered` or `pi_plain`, the task turn runs in its CLI's own terminal in a private tmux server, which the line's
   command attaches to; [providers](providers.md#interactive-task-turns-run---chat)), else `open input` (the
-  template opens its input) or `headless` (Codex's task launch, and an `agy` fork's, whose input is closed), each
+  template opens its input) or `headless` (closed input, including Codex, `pi_metered`, `pi_plain` and an `agy` fork), each
   with the reason the call is not interactive, among them `interactive_task_one_word` for a task of one word on any
-  of those templates, and for `agy` `interactive_no_timeout` (no `:timeout-sec`), `interactive_store_unsupported`
+  of those templates, `interactive_no_timeout` for `agy` or Pi (no `:timeout-sec`), and for `agy`
+  `interactive_store_unsupported`
   (its conversation index is missing, lacks a column the turn reads, or could not be read within about a second)
   and `interactive_fork_session` (a
   `:fork-session` call); a
@@ -663,8 +664,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   no flag, so they resume with the default; a run launched with `--no-chat` that must stay closed is resumed with
   `--no-chat` given. The Python SDK `orchestrator.py.run()` goes through the same parser: it opens input by default
   and takes the keyword `chat` (`False` for closed input, `True` for interactive task turns). The calls of a
-  run-reference child run launch with their input closed. `orchestrator message` sends such a call a message while
-  it runs (above). Pi's modes, checked native file and TUI limits are in
+  run-reference child run launch with their input closed. `orchestrator message` requires a running
+  call with an open mailbox. Pi's modes, checked native file and TUI limits are in
   [Pi transport and sessions](providers.md#pi-transport-and-sessions).
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
@@ -1059,7 +1060,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   call policy: `no_open_input` (a [native command](providers.md#native-provider-commands),
   an OMP template, one the registry does not know,
   a `:fork-session` or `:continue-session` call, a `:delivery :two-turn` call of
-  a template that does not open its input, or a Claude template that never
+  a template that does not open its input, `pi_metered`, `pi_plain`, or a Claude template that never
   opens its input, such as the explicit
   `claude_unrestricted_workspace_metered` and `_plain` names), `prompt_in_argv`
   (the prompt travels as an argument and the template does not open its input:

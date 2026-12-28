@@ -104,13 +104,11 @@ def _add_chat(parser: argparse.ArgumentParser) -> None:
         '--chat',
         action=argparse.BooleanOptionalAction,
         default=None,
-        help='Without either flag, each plain call of claude_unrestricted_workspace or agy, and the task turn of a '
-             'two-turn call of either, runs headless with its input kept open for messages (the call ends when its '
-             'turn ends). --chat also runs the task turn of a two-turn call of claude_unrestricted_workspace, '
-             'codex_unrestricted_workspace, codex_gpt55_unrestricted_workspace or agy (agy: with a :timeout-sec) '
-             'in its CLI\'s own terminal in a private tmux server when it can, and prints a line per call with the '
-             'command to attach or the reason it did not. --no-chat launches every call with its input closed, as '
-             'an experiment launcher does'
+        help='By default, eligible checked calls and two-turn tasks on claude_unrestricted_workspace, agy and pi '
+             'accept messages headlessly. --chat requests a private tmux terminal for two-turn tasks on those '
+             'bindings, codex_unrestricted_workspace, codex_gpt55_unrestricted_workspace, pi_metered and pi_plain '
+             '(agy and Pi require :timeout-sec). Prints the attach command or fallback reason. Managed provider '
+             'work rejects --chat. --no-chat closes operator input'
     )
 
 
@@ -389,7 +387,8 @@ def create_parser() -> argparse.ArgumentParser:
     _add_run_options(run_parser)
     run_parser.add_argument('--editable', action='store_true', help='Pin workflow source for live editing and resume')
     _add_provider_slots(run_parser)
-    run_parser.add_argument('--join', action='store_true', help='Start an independent run and attach a navigator')
+    run_parser.add_argument('--join', action='store_true', help='Start an independent run and attach the ORC navigator '
+                            'in this terminal. Omit --chat, --no-chat and --dry-run')
     _add_snapshots(run_parser)
     _add_frontend_flags(run_parser)
     _hide_flags(run_parser, HIDDEN_RUN_FLAGS)
