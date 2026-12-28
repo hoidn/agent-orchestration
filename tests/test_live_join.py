@@ -45,6 +45,11 @@ from tests.test_workflow_evaluated_observer_cli import cli, command, environment
 tmux_stand_in = terminals.tmux_stand_in
 
 
+def has_granted_converse(output):
+    lines = output.splitlines()
+    return lines and lines[-1] == b"> " and b"converse TEXT" in lines[:-1]
+
+
 def run_dir(root):
     run = _run_dir(root)
     wait((run / "run.json").is_file)
@@ -1046,7 +1051,8 @@ Routes._offer_operator = expire
         path = os.pathsep.join([path, str(tmp_path)])
     with launching(tmp_path, *ARGS, PYTHONPATH=path) as operator:
         try:
-            operator.wait_for(b"converse TEXT\r\n> ")
+            operator.wait_for(b"\r\nconverse TEXT\r\n")
+            wait(lambda: has_granted_converse(operator.output))
             run = run_dir(tmp_path)
             wait((tmp_path / "ready").is_file)
             (tmp_path / ".orc-live-pi.json").write_text(json.dumps({"terminal": reply}))
@@ -1065,7 +1071,7 @@ Routes._offer_operator = expire
                 operator.wait_for(b"unique operator reply [redacted]", timeout=5)
                 assert b"Sensitive provider output" in operator.output
                 assert b"/private/file" not in operator.output and b"lead result" not in operator.output
-                wait(lambda: b"converse TEXT" in operator.output.rsplit(service.key.encode(), 1)[-1])
+                wait(lambda: has_granted_converse(operator.output.rsplit(service.key.encode(), 1)[-1]))
             else:
                 operator.wait_for(b"agent_turn_result_invalid", timeout=5)
                 assert b"failed" in operator.output.rsplit(service.key.encode(), 1)[-1]
@@ -1084,7 +1090,8 @@ def test_uncertain_conversation_follows_only_its_exact_nonce(tmp_path, monkeypat
     (tmp_path / "drop-response").write_text(drop_phase)
     with launching(tmp_path, *ARGS) as executor:
         try:
-            executor.wait_for(b"converse TEXT\r\n> ")
+            executor.wait_for(b"\r\nconverse TEXT\r\n")
+            wait(lambda: has_granted_converse(executor.output))
             run = run_dir(tmp_path)
             wait((tmp_path / "ready").is_file)
             live = poll(tmp_path, run, lambda state: state["generation"] and state["scopes"])
@@ -1184,7 +1191,8 @@ Routes._offer_operator = hold
             first, second = live["scopes"]
             wait(lambda: len(captures(tmp_path)) == 2)
             with joined(tmp_path, run, first["selection"], drop_response="before") as operator:
-                operator.wait_for(b"converse TEXT\r\n> ")
+                operator.wait_for(b"\r\nconverse TEXT\r\n")
+                wait(lambda: has_granted_converse(operator.output))
                 operator.wait_for(first["selection"].encode())
                 operator.write(b"converse first lead prompt\n")
                 operator.wait_for(b"Delivery unknown. Inspect the report before any further action.", timeout=5)
