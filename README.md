@@ -5,6 +5,14 @@
 A compiler and runtime that turns LLM-agent workflows into typed, checked,
 replayable programs.
 
+**[Watch ORC repair a 3D model](workflows/README.md#the-vent-workshop).**
+A greenhouse vent jams just past 4°. Two inspectors check the same animated
+file. Follow the failed fit check to the revised crank. A separate recovery
+drill shows which work survives an interrupted inspection. This example
+uses the [3D project](https://github.com/hoidn/3dmodeling) and runs offline after setup. In the
+[second rehearsal](workflows/README.md#one-spare-for-two-roofs), one crank
+has to clear two roofs. See which design calls survive a restart.
+
 A workflow is a program in Workflow Lisp (`.orc`), authored directly or generated
 from the [typed Python frontend](docs/python_workflow_drafting_guide.md).
 Its steps invoke coding agents and shell commands. The compiler checks, before
