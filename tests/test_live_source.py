@@ -14,7 +14,7 @@ import sys
 import pytest
 
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
-from tests.agent_session_shims import closed_path
+from tests.agent_session_shims import closed_path, install_agent_shims, shim_requests
 from tests.test_workflow_lisp_closed_program_compile_cli import _write_transitive_import_workspace
 
 
@@ -406,15 +406,14 @@ def test_dry_run_has_no_published_source(tmp_path):
 
 
 @pytest.fixture
-def imported_expressions(tmp_path):
+def imported_expressions(tmp_path, monkeypatch):
     from orchestrator.workflow.evaluated.authority import load_run_authority
     from orchestrator.workflow.evaluated.live_sessions import project
-    from tests.test_workflow_evaluated_prompt_edit_continue import _fixture
 
     files = _sources(tmp_path)
-    _fixture(tmp_path)
-    shim = tmp_path / "bin/codex"
-    shim.write_text(shim.read_text().replace('{"ok": true}', '"ok"'))
+    files["providers"].write_text('{"providers.review": "codex"}')
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex-home",
+                        claude_home=tmp_path / "claude-home", plan={"codex": [{"exec_text": "ok"}] * 3})
     module = files["module"]
     raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\r\n'
            '  (defmodule consumer/local) (export step ask other)\r; café 🌱\r\n'
@@ -480,7 +479,9 @@ def test_imported_literal(imported_expressions):
         assert bundle.sources[module] == raw
         assert live_source.rebuild(request, candidate).program.digest != view.revision
     assert not module.exists()
-    assert len((request.workspace_root / "calls.log").read_text().splitlines()) == 3
+    launches = shim_requests(request.workspace_root)
+    assert len(launches) == 3
+    assert all(row["tool"] == "codex" and row["has_bundle"] is False for row in launches)
 
 
 def test_splice_refuses_boundary_changes_and_unbound_names(imported_expressions):

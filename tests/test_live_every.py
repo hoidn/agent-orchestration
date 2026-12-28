@@ -203,7 +203,32 @@ def test_skill_optional_or_checked_argument(tmp_path, monkeypatch, action, argum
 
 
 def test_skill_checker_restarts_and_replays_offline(tmp_path, monkeypatch):
+    from threading import get_ident
+
+    from orchestrator.workflow.evaluated import agent_turns, views
     from tests.workflow_evaluated_timing_helpers import _records
+
+    writer = get_ident()
+    launches, receipts, publications = [], [], []
+    launch = agent_turns.launch_provider
+    write = agent_turns.write_receipt
+    publish = views.publish_evaluated_view
+
+    def observe_launch(*args, **kwargs):
+        launches.append((kwargs["session_request"].request_key, get_ident()))
+        return launch(*args, **kwargs)
+
+    def observe_receipt(files, receipt):
+        receipts.append((receipt.request_key, get_ident()))
+        return write(files, receipt)
+
+    def observe_publication(authority, entry, **kwargs):
+        publications.append((entry.data, get_ident()))
+        return publish(authority, entry, **kwargs)
+
+    monkeypatch.setattr(agent_turns, "launch_provider", observe_launch)
+    monkeypatch.setattr(agent_turns, "write_receipt", observe_receipt)
+    monkeypatch.setattr(views, "publish_evaluated_view", observe_publication)
 
     body = skill_file(tmp_path).read_text()
     visits, rows = run(tmp_path, monkeypatch, action=CHECKER, monitor="author", plan={"pause": True})
@@ -212,8 +237,16 @@ def test_skill_checker_restarts_and_replays_offline(tmp_path, monkeypatch):
     assert len({row["key"] for row in starts}) == len(starts) == 2
     assert [row["method"] for row in requests(tmp_path) if row.get("skill_thread")] == ["thread/start", "thread/resume"]
     commits = [row for row in _records(rows, "committed") if row["effect_class"] == "agent_turn"]
-    assert [row["proof"]["request_key"] for row in commits] == [row["key"] for row in starts]
+    keys = [row["key"] for row in starts]
+    assert [row["proof"]["request_key"] for row in commits] == keys
     assert commits[1]["proof"]["predecessor"] == commits[0]["identity"]
+    assert commits[1]["proof"]["position_before"] == commits[0]["proof"]["position"]
+    assert [key for key, _ in launches] == keys
+    assert all(thread != writer for _, thread in launches)
+    assert set(receipts) == {(key, writer) for key in keys}
+    assert all(thread == writer for _, thread in publications)
+    assert [row for row, _ in publications if row["record"] == "committed"
+            and row["effect_class"] == "agent_turn"] == commits
     assert all("live_skill" in row["input_parts"] for row in commits)
     assert body.splitlines()[-1] not in json.dumps(rows)
 

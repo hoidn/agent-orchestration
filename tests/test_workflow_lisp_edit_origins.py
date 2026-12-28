@@ -128,7 +128,9 @@ def test_duplicate_literals_at_the_same_normalized_position(tmp_path):
     literals = _rows(index, b"1")
     assert len(literals) == 4
     assert len({row.form_path for row in literals}) == 4
-    assert [row.start for row in literals] == [i for i, byte in enumerate(raw) if byte == ord("1")][1:]
+    body = raw.index(b"(defun")
+    expected = [i for i, byte in enumerate(raw[body:], start=body) if byte == ord("1")]
+    assert [row.start for row in literals] == expected
     assert all(raw[row.start:row.end] == b"1" for row in literals)
     assert [len(index.uses(row)) for row in literals] == [2, 2, 1, 1]
     for row in literals[:2]:
