@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator._common.safe_tree import resolve_path_preserving_fd
+from orchestrator.providers.observation import terminal_safe_json
 from orchestrator.workflow.evaluated.capture import (
     CapturedRun,
     capture_run_environment,
@@ -221,7 +222,11 @@ def _attach_root(session: ReplSession, run_root: Path) -> None:
 
 
 def _print_value(value: Any, type_ref: Any) -> None:
-    print(canonical_json_bytes(value.json_value()).decode("utf-8"))
+    data = value.json_value()
+    if sys.stdout.isatty():
+        print(terminal_safe_json(data, sort_keys=True, separators=(",", ":")))
+    else:
+        print(canonical_json_bytes(data).decode("utf-8"))
     print(f": {render_type_ref(type_ref)}")
 
 
@@ -274,7 +279,7 @@ def _result_file(captured: CapturedRun, name: str | None) -> Path:
     root = captured.authority.header.get("result_root")
     if locator is None or root is None or not locator.startswith(f"{root}/"):
         raise ReplRefusal(
-            "repl_no_result_file", f"{label} was computed, not performed; it has no result file"
+            "repl_no_result_file", f"{label} has no result file"
         )
     return captured.authority.run_root / locator[len(root) + 1:]
 

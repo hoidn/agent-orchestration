@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -405,6 +406,52 @@ def test_where_prints_the_result_file_of_performed_bindings_only(tmp_path):
     assert {path.parent.parent.parent for path in (draft_file, result_file)} == {run_root / "effects"}
     assert "[repl_no_result_file]" in repl.stderr
     assert "[name_unknown]" in repl.stderr
+
+
+def test_repl_shows_inline_text_safely_only_on_terminal(tmp_path, monkeypatch):
+    from tests.agent_session_shims import install_agent_shims, shim_requests
+    from tests.test_workflow_evaluated_agent_turns import fixture, memo_of
+
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule main) (export run)
+      (defprompt brief (:fills) "Draft a brief.")
+      (defworkflow run ((task String)) -> String
+        (let* ((selected (provider-result providers.codex :prompt (brief) :model "gpt-6-luna" :effort "low")))
+          selected)))'''
+    reply = '\u009b\u202e\u2028\u2029é雪 \n "yes"'
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+                        claude_home=tmp_path / "claude", plan={"codex": [{"exec_text": reply}]})
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).parents[1]), "PYTHONIOENCODING": "utf-8"}
+    command = [sys.executable, "-B", "-m", "orchestrator"]
+    run = subprocess.run([*command, "run", *fixture(tmp_path, source), "--no-chat"],
+                         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr
+    run_root, _, _, memo = memo_of(tmp_path)
+    assert memo.terminal.data["value"] == reply
+    saved = _snapshot(run_root)
+    inputs = ":result\nselected\n:where\n:where selected\n:quit\n"
+    command.extend(["repl", "--run-id", run_root.name])
+    pipe = subprocess.run(command, input=inputs, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    assert pipe.returncode == 0, pipe.stderr
+    assert pipe.stdout == (json.dumps(reply, ensure_ascii=False) + "\n: String\n") * 2
+    assert pipe.stderr.count("[repl_no_result_file]") == 2
+    expected = (r'"\u009b\u202e\u2028\u2029é雪 \n \"yes\""' + "\n: String\n") * 2
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb", buffering=0) as output:
+        with os.fdopen(slave, "wb") as tty:
+            terminal = subprocess.run(command, input=inputs, cwd=tmp_path, env=env, stdout=tty,
+                                      stderr=subprocess.PIPE, text=True, timeout=30)
+        assert terminal.returncode == 0, terminal.stderr
+        rendered = b""
+        while len(rendered.replace(b"\r\n", b"\n")) < len(expected.encode()):
+            assert select.select([output], [], [], 2)[0], "missing terminal output"
+            chunk = output.read(4096)
+            assert chunk
+            rendered += chunk
+    assert rendered.decode().replace("\r\n", "\n") == expected
+    assert terminal.stderr == pipe.stderr
+    assert "computed" not in pipe.stderr and "not performed" not in pipe.stderr
+    assert _snapshot(run_root) == saved and len(shim_requests(tmp_path)) == 1
 
 
 def test_public_repl_introspection_smoke(tmp_path):

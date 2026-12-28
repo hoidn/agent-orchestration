@@ -312,11 +312,13 @@ Entered expressions cannot mutate the captured lexical frame or run evidence.
 This adds a CLI command and transient compiler/runtime helpers; existing run,
 compile, resume and report contracts retain their behavior. An expression or
 `:result` prints canonical UTF-8, compact, sorted-key JSON on one line followed by a second line exactly
-`: <rendered type>` on stdout. `:result` returns only the halted entry value
+`: <rendered type>` on stdout. On terminal stdout, escape unsafe characters
+in the displayed JSON while preserving its value and key order.
+`:result` returns only the halted entry value
 and entry return type; otherwise it fails `repl_no_result`. `:where NAME`
 prints the absolute result-file path of a performed binding under the attached
-run root, `:where` alone that of the entry result; a computed value fails
-`repl_no_result_file`.
+run root, `:where` alone that of the entry result. A computed value or a
+performed text result stored inline reports `repl_no_result_file`.
 
 REPL/runtime errors print `[code] detail` to stderr. Frontend errors keep
 ordinary localized `render_diagnostic` output with `kind`/`form` context.

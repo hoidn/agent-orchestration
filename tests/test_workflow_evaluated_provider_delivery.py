@@ -529,6 +529,32 @@ def test_text_publication(tmp_path, text_run, terminal):
     assert json.loads(run.stdout.strip().split("\n")[-1]) == terminal
 
 
+@pytest.mark.parametrize("problem", [
+    "progress", "item", "completion", "status", "error", "item-status", "item-error", "duplicate",
+])
+def test_text_publication_rejects_contradictory_final_evidence(tmp_path, text_run, problem):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+
+    start = {"type": "turn.started", "turn_id": "A"}
+    progress = {"type": "item.completed", "turn_id": "A", "item": {"type": "reasoning", "id": "p"}}
+    item = {"type": "agent_message", "id": "final", "phase": "final_answer", "text": "reply"}
+    final = {"type": "item.completed", "turn_id": "A", "item": item}
+    end = {"type": "turn.completed", "turn_id": "A"}
+    if problem in {"progress", "item", "completion"}:
+        {"progress": progress, "item": final, "completion": end}[problem]["turn_id"] = "B"
+    elif problem == "duplicate":
+        final = json.dumps(final).replace('"text": "reply"', '"text": "foreign", "text": "reply"')
+    else:
+        evidence = item if problem.startswith("item-") else end
+        evidence.update({"status": "failed"} if problem.endswith("status") else {"error": {"message": "failed"}})
+    args = text_run({"codex": [{"exec_frames": [start, progress, final, end]}, {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args, "--max-retries", "0")
+    assert run.returncode == 1 and "provider_final_text_missing" in run.stderr, run.stderr
+    assert len(shim_requests(tmp_path)) == 1
+    assert not memo_of(tmp_path)[3].active_commits
+
+
 def test_text_publication_readers_ignore_stray_bundle(tmp_path, text_run):
     from orchestrator.dashboard.projection import RunProjector
     from orchestrator.dashboard.scanner import RunScanner

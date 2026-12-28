@@ -1981,10 +1981,13 @@ when stopped or failed. Its value is the ordinary evaluator's final return,
 not an incidental operand or loop-seed completion. `:where NAME` prints one
 stdout line: the absolute path of the result file the named binding was read
 from, under the attached run root; `:where` alone does the same for the entry
-result. A binding that was computed rather than performed reports
-`repl_no_result_file`; an unknown name reports `name_unknown`. Expression and result
-values use two stdout lines: canonical UTF-8 compact sorted-key JSON, then
-exactly `: <rendered type>`. REPL and runtime errors print `[code] detail`
+result. Computed values and performed text results stored inline have no
+result file and report `repl_no_result_file`. An unknown name reports `name_unknown`.
+Expression and result values use two stdout lines: canonical UTF-8 compact
+sorted-key JSON, then exactly `: <rendered type>`. On a terminal, the JSON
+display also escapes terminal controls, bidirectional formatting and Unicode
+line separators. Piped output retains the canonical bytes.
+REPL and runtime errors print `[code] detail`
 on stderr. Frontend errors retain ordinary localized `render_diagnostic`
 output, including diagnostic code and `kind`/`form` context. A prompt and
 readline are enabled only for a TTY; piped input receives no prompt.
@@ -2009,7 +2012,7 @@ artifacts. `:run` remains the explicit exception using public execution.
 | `repl_name_unknown` | No matching supported module declaration; directs values to `:type`/`:bindings` | Session continues | None |
 | `repl_source_unavailable` | Any source match lacks a validated exact authored snapshot/span | Session continues; no partial source | None |
 | `repl_no_result` | Attached replay has no halted entry result | Session continues | None |
-| `repl_no_result_file` | `:where` names a computed binding or an entry result that no effect produced | Session continues | None |
+| `repl_no_result_file` | The binding or entry result has no result file, including computed values and inline text results | Session continues | None |
 | `repl_module_context_missing` | Module call or inspection needs unavailable transient compiler facts | Session continues | None |
 
 Reused `name_unknown`, `resume_program_changed`, `resume_request_missing`,

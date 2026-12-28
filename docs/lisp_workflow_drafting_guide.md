@@ -1264,8 +1264,10 @@ For a completed run of this module, `revised.steps` and `feedback.findings` have
 type `List[String]`. `:bindings`, ordinary expressions and `:result` inspect
 the checked captured frame; `:info` and `:source` continue to query declarations.
 Values print as compact sorted JSON on one line and `: <type>` on the next.
+Terminal output escapes control characters and Unicode line separators in the JSON.
 `:result` returns the entry result; a stopped/failed run instead reports
-`repl_no_result`. `:where` on a text result reports `repl_no_result_file`.
+`repl_no_result`. `:where` on a performed text result stored inline reports
+`repl_no_result_file`.
 For a checked binding, `:where revised` prints the path of the `result.json` that
 binding was read from (its directory also holds `prompt.txt`, `stdout.txt`
 and `stderr.txt`); `:where` alone does the same for the entry result, and a

@@ -720,25 +720,61 @@ def test_correlated_prior_usage_is_not_reported_as_new_turn_usage(tmp_path, monk
     assert usage["status"] == "unknown" and not usage.get("rows")
 
 
-@pytest.mark.parametrize("contradiction", ["rpc", "turn"])
+@pytest.mark.parametrize("contradiction", [
+    "rpc", "turn", "key", "item-turn", "item-thread", "nested-turn", "item-error", "item-status",
+    "failed-status", "duplicate-start", "wrong-end", "duplicate-final", "error", "response-id",
+    "rpc-id", "duplicate-input", "started-user-key", "response-turn", "nested-thread",
+    "wrong-end-alias", "duplicate-end", "rpc-error", "outer-status", "outer-error",
+    "start-turn", "outer-final-error", "wrong-end-thread", "duplicate-json",
+    "buffered-key", "buffered-wrong-end", "buffered-duplicate-start", "buffered-item-thread", "buffered-error",
+])
 @pytest.mark.parametrize("keep_capture", [False, True])
 def test_correlated_contradictory_protocol_refuses_initial_and_recovered_commit(
     tmp_path, monkeypatch, contradiction, keep_capture,
 ) -> None:
-    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], {"text": "reply", "contradiction": contradiction},
-                                              *_CORRELATED_PLAN["codex"][2:]]})
+    step = {"text": "reply", "contradiction": contradiction.removeprefix("buffered-")}
+    if contradiction.startswith("buffered-"):
+        step["cut_before_completion"] = "missing-response"
+    if step["contradiction"] == "key":
+        step["live_request_key"] = str(uuid4())
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
     run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
     assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
     run_root, _authority, classes, before = memo_of(tmp_path)
     assert set(turns(before, classes)) == {"checked1"}
     requests = shim_requests(tmp_path)
     assert len(requests) == 2
+    pending, = before.pending_starts.values()
+    completion = _receipt(run_root, pending)["completion"]
+    memo = run_root / "memo.jsonl"
+    saved = memo.read_bytes()
     if not keep_capture:
-        pending, = before.pending_starts.values()
         (run_root / pending.data["result_path"]).with_name("stdout.txt").unlink()
     refused = _correlated_resume(tmp_path, run_root.name)
+    assert completion == "conflicted"
     assert refused.returncode != 0 and "agent_turn_unresolved" in refused.stderr
     assert shim_requests(tmp_path) == requests and set(turns(memo_of(tmp_path)[3], classes)) == {"checked1"}
+    assert (tmp_path / "bin" / ".codex.calls").read_text() == ".."
+    assert memo.read_bytes() == saved
+
+
+@pytest.mark.parametrize("keep_capture", [False, True])
+@pytest.mark.parametrize("cut", ["eof", "torn", "missing-response"])
+def test_correlated_eof_before_completion_recovers_native_reply(tmp_path, monkeypatch, keep_capture, cut):
+    step = {"text": "reply", "cut_before_completion": cut}
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
+    run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
+    assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
+    run_root, _, classes, before = memo_of(tmp_path)
+    pending, = before.pending_starts.values()
+    assert _receipt(run_root, pending)["completion"] == "unknown"
+    if not keep_capture:
+        (run_root / pending.data["result_path"]).with_name("stdout.txt").unlink()
+    resumed = _correlated_resume(tmp_path, run_root.name)
+    assert resumed.returncode == 0, resumed.stderr
+    recovered = turns(memo_of(tmp_path)[3], classes)["text1"]
+    assert recovered["value"] == "reply" and recovered["attempt"] == 1
+    assert len(shim_requests(tmp_path)) == 4
 
 
 def test_correlated_fresh_replay_rejects_an_adapter_without_keyed_evidence(tmp_path, monkeypatch) -> None:

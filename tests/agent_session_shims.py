@@ -165,17 +165,44 @@ if app_server:
     log_request(session, request_key=request_key, sandbox=settings["sandbox"])
     turn_fields = {"threadId": session, "turn": {"id": turn_id, "status": "inProgress", "items": [], "error": None}}
     item_fields = {"threadId": session, "turnId": turn_id}
+    contradiction = step.get("contradiction")
     # Real apps may publish resumed counters, turn/started and the user item before the RPC response.
     if step.get("prior_usage") is not None:
         totals = step["prior_usage"]
         notice("thread/tokenUsage/updated", threadId=session, turnId=prior_turn,
                tokenUsage={"total": totals, "last": totals, "modelContextWindow": 10000})
+    if contradiction == "start-turn":
+        turn_fields["turnId"] = "foreign"
     notice("turn/started", **turn_fields)
+    if contradiction == "duplicate-start":
+        notice("turn/started", **turn_fields)
+    if contradiction == "started-user-key":
+        notice("item/started", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
+               "content": [contents], "clientId": "foreign"})
     notice("item/completed", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
            "content": [contents], "clientId": step.get("live_request_key", request_key)})
-    if step.get("contradiction") == "rpc":
+    if contradiction == "duplicate-input":
+        notice("item/completed", **item_fields, item={"type": "userMessage", "id": "other",
+               "content": [contents], "clientId": request_key})
+    if contradiction == "rpc":
         emit({"id": request["id"], "result": {"turn": turn_fields["turn"]},
               "error": {"code": -32000, "message": "RPC failure"}})
+    elif contradiction == "rpc-error":
+        emit({"id": request["id"], "error": {"code": -32000, "message": "RPC failure"}})
+    elif step.get("cut_before_completion") == "missing-response":
+        if contradiction == "wrong-end":
+            notice("turn/completed", threadId=session, turn={"id": "foreign", "status": "completed"})
+        if contradiction == "item-thread":
+            notice("turn/started", threadId="foreign", turn=turn_fields["turn"])
+        if contradiction == "error":
+            notice("error", **item_fields, error={"message": "failed"})
+        sys.exit(1)
+    elif contradiction == "response-id":
+        reply(request, turn={**turn_fields["turn"], "id": "foreign"})
+    elif contradiction == "response-turn":
+        reply(request, turn=turn_fields["turn"], turnId="foreign")
+    elif contradiction == "rpc-id":
+        emit({"id": 99, "result": {"turn": turn_fields["turn"]}})
     else:
         reply(request, turn=turn_fields["turn"])
     if mode in {"interrupted", "nonzero"}:
@@ -184,15 +211,57 @@ if app_server:
            "phase": "commentary"})
     notice("item/started", **item_fields, item={"type": "commandExecution", "id": "tool", "status": "inProgress"})
     notice("item/completed", **item_fields, item={"type": "commandExecution", "id": "tool", "status": "completed"})
-    notice("item/completed", **item_fields, item={"type": "agentMessage", "id": "a-" + turn_id, "text": step["text"],
-           "phase": "final_answer"})
+    final = {"type": "agentMessage", "id": "a-" + turn_id, "text": step["text"], "phase": "final_answer"}
+    if contradiction == "item-turn":
+        item_fields["turnId"] = "foreign"
+    if contradiction == "item-thread":
+        item_fields["threadId"] = "foreign"
+    if contradiction == "nested-turn":
+        final["turn_id"] = "foreign"
+    if contradiction == "nested-thread":
+        final["thread_id"] = "foreign"
+    if contradiction == "item-error":
+        final["error"] = {"message": "failed"}
+    if contradiction == "item-status":
+        final["status"] = "failed"
+    if contradiction == "outer-final-error":
+        item_fields["error"] = {"message": "failed"}
+    notice("item/completed", **item_fields, item=final)
+    if contradiction == "duplicate-final":
+        notice("item/completed", **item_fields, item={**final, "id": "other"})
+    if step.get("cut_before_completion"):
+        if step["cut_before_completion"] == "torn":
+            sys.stdout.write('{"method":"turn/completed","params":')
+            sys.stdout.flush()
+        sys.exit(1)
     if step.get("usage") is not None:
         totals = step["usage"]
         notice("thread/tokenUsage/updated", **item_fields, tokenUsage={"total": totals, "last": totals, "modelContextWindow": 10000})
     completed = {**turn_fields["turn"], "status": "completed"}
-    if step.get("contradiction") == "turn":
+    if contradiction == "turn":
         completed["error"] = {"message": "Turn failure", "codexErrorInfo": None, "additionalDetails": None}
-    notice("turn/completed", threadId=session, turn=completed)
+    if contradiction == "failed-status":
+        completed["status"] = "failed"
+    if contradiction == "wrong-end":
+        completed["id"] = "foreign"
+    if contradiction == "wrong-end-alias":
+        completed["turn_id"] = "foreign"
+    if contradiction == "wrong-end-thread":
+        completed["threadId"] = "foreign"
+    if contradiction == "duplicate-end":
+        notice("turn/completed", threadId=session, turn=completed)
+    if contradiction == "error":
+        notice("error", **item_fields, error={"message": "failed"})
+    end = {"threadId": session, "turn": completed}
+    if contradiction == "outer-status":
+        end["status"] = "failed"
+    if contradiction == "outer-error":
+        end["error"] = {"message": "failed"}
+    if contradiction == "duplicate-json":
+        line = json.dumps({"method": "turn/completed", "params": end})
+        print(line.replace('"status": "completed"', '"status": "failed", "status": "completed"'), flush=True)
+    else:
+        notice("turn/completed", **end)
     finish()
     assert sys.stdin.buffer.read() == b""
     sys.exit(0)
@@ -203,6 +272,13 @@ if "exec_text" in step:
 else:
     log_request(session)
 emit({"type": "thread.started", "thread_id": session})
+if "exec_frames" in step:
+    for frame in step["exec_frames"]:
+        if isinstance(frame, str):
+            print(frame, flush=True)
+        else:
+            emit(frame)
+    sys.exit(0)
 emit({"type": "turn.started"})
 if step.get("tool_activity"):
     if "exec_text" in step:

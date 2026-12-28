@@ -182,6 +182,54 @@ def test_codex_final_text_requires_one_final_candidate_in_one_started_turn(rows,
     assert _session_transport_module().terminal_assistant_text(accumulator, metadata) == expected
 
 
+@pytest.mark.parametrize("extra, expected", [
+    ({"turnId": "A"}, ""),
+    ({"turn_id": "A", "turn": {"id": "A"}}, ""),
+    ({"turn_id": "B"}, None),
+    ({"turnId": "B"}, None),
+    ({"turn": {"id": "B"}}, None),
+    ({"turn_id": ""}, None),
+    ({"turnId": None}, None),
+    ({"turn_id": "A", "turnId": "B"}, None),
+    ({"threadId": "thread-final"}, ""),
+    ({"threadId": "foreign"}, None),
+    ({"thread_id": "thread-final", "threadId": "foreign"}, None),
+    ({"session_id": "foreign"}, None),
+    ({"turn": {"id": "A", "thread_id": "foreign"}}, None),
+    ({"status": "completed", "error": None, "success": True}, ""),
+    ({"success": False}, None),
+    ({"status": "failed"}, None),
+    ({"error": {"message": "failure"}}, None),
+])
+def test_codex_final_text_requires_consistent_nested_evidence(extra, expected):
+    accumulator = _new_accumulator()
+    item = {"type": "agent_message", "id": "final", "text": "", "phase": "final_answer", **extra}
+    rows = [
+        {"type": "thread.started", "thread_id": "thread-final"},
+        {"type": "turn.started", "turn": {"id": "A"}},
+        {"type": "item.completed", "turnId": "A", "item": item},
+        {"type": "turn.completed", "turn": {"id": "A", "status": "completed", "error": None}},
+    ]
+    accumulator.feed(b"\n".join(_jsonl_event(**row) for row in rows) + b"\n")
+    metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
+    assert error is None and metadata["turns_completed"] == 1
+    assert accumulator.final_text == expected
+
+
+def test_codex_duplicate_text_disqualifies_reply_without_changing_checked_activity():
+    accumulator = _new_accumulator()
+    accumulator.feed(
+        b'{"type":"thread.started","thread_id":"thread-final"}\n'
+        b'{"type":"turn.started"}\n'
+        b'{"type":"item.completed","item":{"type":"agent_message","id":"final",'
+        b'"phase":"final_answer","text":"first","text":"second"}}\n'
+        b'{"type":"turn.completed"}\n'
+    )
+    metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
+    assert error is None and metadata["normalized_stdout"] == "second"
+    assert accumulator.final_text is None
+
+
 def test_codex_final_text_stays_invalid_after_failed_turn_and_replayed_prefix() -> None:
     accumulator = _new_accumulator()
     rows = (
