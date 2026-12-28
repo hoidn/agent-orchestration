@@ -1,14 +1,16 @@
 # `.orc` Workflows Versus A Single Agent Call
 
-Status: the best-of-N workflow of this kit, `best_of_n.orc`, is frozen at target
-2.35. The current release refuses that target; run its commands below on the
-release tagged `v0.2.1`. `reviewed_change.orc` is at target 2.41.
+The canonical [best-of-N workflow](workflows/best_of_n.orc) is frozen at
+target 2.35. Run its commands below with `v0.2.1`. The current tests use a
+[separate copy](../../tests/fixtures/workflow_lisp/current_examples/best_of_n.orc)
+with only the target header changed to 2.41.
 
-The canonical `reviewed_change.orc` also targets evaluated execution 2.35. Its
-independent review loop preserves READY, ESCALATED and UNRESOLVED outcomes,
-provider models, revision ordering and the three-round limit. Current public tests compile it unchanged and check interrupted and completed
-resume with deterministic providers. The accepted comparison against the prior
-2.28 source is historical evidence; current checks no longer run that executor.
+The canonical [reviewed change workflow](workflows/reviewed_change.orc)
+targets 2.41. Its independent review loop preserves READY, ESCALATED and
+UNRESOLVED outcomes, provider models, revision ordering and the three-round
+limit. Public tests compile this source unchanged and check interrupted
+and completed resume with deterministic providers. The accepted comparison
+against the prior 2.28 source is historical evidence.
 
 ## Run the maintained best-of-N workflow
 
