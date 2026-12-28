@@ -380,12 +380,13 @@ def test_shared_helper(tmp_path):
     source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defprompt message (:fills) -> String "shared")
+      (defprompt later (:fills) -> String "future")
       (defproc first () -> String (providers.review (message)))
       (defproc second () -> String (providers.review (message)))
       (defworkflow run () -> String
         (let* ((results (list/map-effect ((i (list 1 2 3 4))) :max 4 (first)))
                (also (second)))
-          (providers.review "future"))))"""
+          (providers.review (later)))))"""
     run = _run(tmp_path, source)
     starts = [row for row in map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
               if row["record"] == "started"]
@@ -604,8 +605,9 @@ def test_guard_release_and_c8(tmp_path, monkeypatch):
         name: {"stable_command": binding.stable_command, "closure": binding.closure, "must_not_repeat": True}
         for name, binding in commands.items()
     }))
-    text = source(f'(when-ready {CHECK} (let* ((first (h))) (providers.review "future")))')
-    text = text.replace("(defworkflow run ((guide Guide)) -> Bool", "(defworkflow run ((guide Guide)) -> String")
+    text = source(f'(when-ready {CHECK} (let* ((first (h))) (providers.review (later))))')
+    text = text.replace("(defworkflow run ((guide Guide)) -> Bool",
+                        '(defprompt later (:fills) -> String "future") (defworkflow run ((guide Guide)) -> String')
     run = _run(tmp_path, text, "--input", "guide=out/public/guide", "--command-boundaries-file", "commands.json")
     starts = [row for row in map(json.loads, (run / "memo.jsonl").read_bytes().splitlines())
               if row["record"] == "started"]
@@ -928,10 +930,11 @@ def test_future_edit_after_c8_checks_only_the_replacement_execution(tmp_path):
     }))
     source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
+      (defprompt later (:fills) -> String "future")
       (defworkflow run () -> String
         (let* ((a (command-result step :argv ("python" "step.py" "a" 1) :returns Int))
                (b (command-result step :argv ("python" "step.py" "b" a) :returns Int)))
-          (providers.review "future"))))"""
+          (providers.review (later)))))"""
     (tmp_path / "fail-a").touch()
     run = _run(tmp_path, source, "--command-boundaries-file", "commands.json", expected=1)
     initial = _orchestrator(tmp_path, "resume", run.name, "--no-chat")

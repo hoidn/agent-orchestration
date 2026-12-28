@@ -819,23 +819,24 @@ def test_pending_agent_turn_reached_next_with_its_input_unchanged_is_kept(tmp_pa
     assert (plan["cancelled"], plan["retired"], plan["runs first"]) == ([], [], ["workflow:pipe::run / b1"])
 
 
-def test_pre_change_pending_agent_turn_is_kept_under_an_edit_that_moves_positions():
+def test_pre_change_pending_agent_turn_is_kept_under_an_edit_that_moves_positions(tmp_path):
     """Comparison point 3: the pending `b1` of a run recorded under the earlier `declaration` rule is kept, because
     its digest is compared under the rule it was written with, over its node in the program that wrote it (and so
     are the committed turns before it, at point 1)."""
-    from tests.test_workflow_evaluated_edit_resume_baseline import _recorded, _recorded_workspace
-    with _recorded_workspace("agent_turn_pending") as root:
-        run_root, env = _recorded("agent_turn_pending", root)
-        edit(root, "  (defworkflow run", ";; an edit above every turn moves their source positions\n  (defworkflow run",
-             "main.orc")
-        edit(root, "           (b2 (provider-result reviewer :prompt (execute :text a2.text) :timeout-sec 60)))\n      b2",
-             "           (b2 (provider-result reviewer :prompt (execute :text a2.text) :timeout-sec 60))\n"
-             "           (last b2))\n      last", "main.orc")
+    from tests.test_workflow_evaluated_declaration_resume import _legacy_run
 
-        plan = printed_plan(refused_process(root, run_root, {**env, "AGENT_SHIM_PLAN": "{}"}).stderr)
+    root = tmp_path
+    run_root, env = _legacy_run("agent_turn_pending", root)
+    edit(root, "  (defworkflow run", ";; an edit above every turn moves their source positions\n  (defworkflow run",
+         "main.orc")
+    edit(root, "           (b2 (provider-result reviewer :prompt (execute :text a2.text) :timeout-sec 60)))\n      b2",
+         "           (b2 (provider-result reviewer :prompt (execute :text a2.text) :timeout-sec 60))\n"
+         "           (last b2))\n      last", "main.orc")
 
-        assert (plan["cancelled"], plan.get("retired")) == ([], [])
-        assert "workflow:main::run / b1" in plan["runs first"][0]
+    plan = printed_plan(refused_process(root, run_root, {**env, "AGENT_SHIM_PLAN": "{}"}).stderr)
+
+    assert (plan["cancelled"], plan.get("retired")) == ([], [])
+    assert "workflow:main::run / b1" in plan["runs first"][0]
 
 
 def run_ref_run(root: Path, *, pending: bool = False) -> tuple[Path, Path, Path]:
@@ -876,8 +877,9 @@ def test_pending_run_reference_that_is_not_kept_refuses(tmp_path):
 
 
 def test_committed_phased_provider_after_the_cut_refuses_and_one_before_it_is_kept(tmp_path):
-    from tests.test_workflow_evaluated_edit_resume_baseline import _recorded
-    run_root, env = _recorded("phased_committed", tmp_path)
+    from tests.test_workflow_evaluated_declaration_resume import _legacy_run
+
+    run_root, env = _legacy_run("phased_committed", tmp_path)
     source = tmp_path / "tests/fixtures/phased_239/main.orc"
     text = source.read_text()
     source.write_text(text.replace('review.approved)', 'review.approved "extra")'))
@@ -1072,10 +1074,12 @@ def test_token_journal_field_binds_the_last_record_not_only_the_length(completed
     assert token_difference(first, token_of(refused(root, run_root).stderr)) == ["journal"]
 
 
-def test_pending_phased_attempt_that_is_not_kept_refuses():
-    from tests.test_workflow_evaluated_edit_resume_baseline import _recorded, _recorded_workspace
-    with _recorded_workspace("phased_pending") as root:
-        run_root, env = _recorded("phased_pending", root)
-        edit(root, ':model "bound-model"', ':model "other-model"', "tests/fixtures/phased_239/main.orc")
+def test_pending_phased_attempt_that_is_not_kept_refuses(tmp_path):
+    from tests.workflow_evaluated_phased_helpers import public_case, public_kill, public_run_root
 
-        assert no_plan(refused_process(root, run_root, env).stderr) == "resume_program_changed"
+    case = public_case(tmp_path)
+    public_kill(case, "started")
+    run_root = public_run_root(tmp_path)
+    edit(tmp_path, ':model "bound-model"', ':model "other-model"', "tests/fixtures/phased_239/main.orc")
+
+    assert no_plan(refused_process(tmp_path, run_root, case[1]).stderr) == "resume_program_changed"

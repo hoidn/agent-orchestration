@@ -3472,10 +3472,9 @@ def _ran(done: subprocess.CompletedProcess, launches: int, leaks: int) -> tuple:
 
 
 def observe_printed_remedy(row_id: str, root: Path) -> tuple[tuple, str]:
-    """E27: the last two commands a refused `resume` prints (`invalidate`, `resume`), run on a recorded run as
+    """E27: the last two commands a refused `resume` prints (`invalidate`, `resume`), run on a fresh changed-input run as
     printed; the control runs the `resume` without its flag."""
-    run_id = prompt_file_fixture._pre_change_run(root)
-    (root / "one.md").write_bytes(b"")
+    run_id = prompt_file_fixture._changed_prompt_run(root)
     refused_resume = prompt_file_fixture._orchestrator(root, "resume", run_id)
     invalidate, resume = [words[words.index("-m") + 2:] for words in (
         shlex.split(line) for line in refused_resume.stderr.splitlines()

@@ -227,7 +227,7 @@ def test_invalid_max_is_refused_as_the_map_form(tmp_path, options):
     assert "[list_map_effect_max_invalid]" in result.stdout + result.stderr
 
 
-def test_run_recorded_before_the_change_resumes_to_the_same_cap_failure(tmp_path):
+def test_recorded_cap_failure_is_read_only(tmp_path):
     ws = tmp_path / "ws"
     shutil.copytree(FIXTURE, ws, ignore=shutil.ignore_patterns("runs", "README.md"))
     shutil.copytree(FIXTURE / "runs", ws / ".orchestrate" / "runs")
@@ -236,7 +236,8 @@ def test_run_recorded_before_the_change_resumes_to_the_same_cap_failure(tmp_path
 
     result = cli(ws, "resume", run_root.name)
 
-    assert "[list_map_effect_cap_exceeded]" in result.stderr, result.stderr
+    assert result.returncode == 2 and "[run_target_retired]" in result.stderr, result.stderr
+    assert b"list_map_effect_cap_exceeded" in memo
     assert effect_rows(result.stderr) == []
     assert (run_root / "memo.jsonl").read_bytes() == memo
     assert not (ws / "dispatches.log").exists()

@@ -232,7 +232,7 @@ PHASED_SHAPES = {
 def test_phased_provider_with_colliding_slots_is_refused_without_a_process(tmp_path, code):
     args, _env, root = case = public_case(tmp_path)
     source = root / "tests/fixtures/phased_239/main.orc"
-    text = source.read_text(encoding="utf-8").replace('"2.39"', '"2.40"')
+    text = source.read_text(encoding="utf-8").replace('"2.39"', '"2.41"')
     for old, new in PHASED_SHAPES[code]:
         assert old in text
         text = text.replace(old, new)
@@ -245,7 +245,7 @@ def test_phased_provider_with_colliding_slots_is_refused_without_a_process(tmp_p
 def _phased_source(root: Path, code: str | None) -> None:
     """The public phased fixture at 2.41 with `code`'s collision, or the fixture as it is (no collision)."""
     source = root / "tests/fixtures/phased_239/main.orc"
-    text = (REPO / "tests/fixtures/phased_239/main.orc").read_text(encoding="utf-8").replace('"2.39"', '"2.40"')
+    text = (REPO / "tests/fixtures/phased_239/main.orc").read_text(encoding="utf-8").replace('"2.39"', '"2.41"')
     for old, new in PHASED_SHAPES.get(code, []):
         text = text.replace(old, new)
     source.write_text(text, encoding="utf-8")
@@ -354,9 +354,57 @@ def _recorded(root: Path, fixture: Path, run_id: str | None = None) -> str:
     return run_id
 
 
+@pytest.mark.parametrize("fixture, run_id, attempts", [
+    (PRE_CHANGE, None, (2, 2)),
+    (OPEN_PRE_CHANGE, "20261114T185034Z-9aoawq", (1, 1)),
+    (OPEN_PRE_CHANGE, "20261114T185036Z-q87d4k", (1, 1)),
+])
+def test_recorded_collisions_are_read_only(tmp_path, fixture, run_id, attempts):
+    from tests.test_release_recovery import _snapshot
+
+    run_id = _recorded(tmp_path, fixture, run_id)
+    before = _snapshot(tmp_path)
+    refused = _orchestrator(tmp_path, "resume", run_id)
+    assert refused.returncode == 2 and "[run_target_retired]" in refused.stderr, refused.stderr
+    assert _snapshot(tmp_path) == before and _launches(tmp_path) == 0
+    assert _written(tmp_path) == attempts
+
+
+def _collision_run(root, state):
+    """Reproduce the pre-check attempts using the current compiler and the original stand-in."""
+    for name in ("providers.json", "prompts.json", "two.md"):
+        shutil.copy2(PRE_CHANGE / name, root / name)
+    _artifacts(root)
+    source = (PRE_CHANGE / "main.orc").read_text().replace('(:target-dsl "2.40")', '(:target-dsl "2.41")', 1)
+    (root / "main.orc").write_text(source)
+    shim = root / "bin" / "codex"
+    shim.parent.mkdir()
+    shim.write_text(f"#!{sys.executable}\n" + (PRE_CHANGE / "codex_shim.py").read_text())
+    shim.chmod(0o700)
+    from tests.agent_session_shims import closed_path
+    from tests.test_workflow_evaluated_agent_turn_recovery import STOP_AFTER_RECORD, _stopped
+
+    env = {"PATH": closed_path(shim.parent), "SHIM_FAIL_CALL": "2" if state == "committed" else "1"}
+    args = ("run", "main.orc", "--provider-externs-file", "providers.json",
+            "--prompt-externs-file", "prompts.json", "--input", "message=hi", "--input", "report=artifacts/report.txt")
+    bypass = ("from orchestrator.workflow.evaluated import effect_inputs\n"
+              "effect_inputs.check_output_slots = lambda *args, **kwargs: None\n")
+    if state == "pending":
+        _stopped(root, bypass + STOP_AFTER_RECORD, {**env, "STOP_RECORD": "started", "STOP_TURN": "/ one"}, *args)
+        (run_root,) = (root / ".orchestrate" / "runs").iterdir()
+        (start,) = [json.loads(line) for line in (run_root / "memo.jsonl").read_text().splitlines()]
+        (run_root / start["result_path"]).parent.mkdir(parents=True, exist_ok=True)
+    else:
+        done = subprocess.run([sys.executable, "-c", bypass + "from orchestrator.cli import main; raise SystemExit(main())",
+                               *args], cwd=root, env={**os.environ, **env, "PYTHONPATH": str(REPO)},
+                              capture_output=True, text=True, timeout=120, check=False)
+        assert done.returncode == 1 and "[provider_exit_nonzero]" in done.stderr, done.stderr
+        (root / "calls.log").unlink()
+    return _report(root)["run"]["run_id"]
+
+
 def test_resume_replays_two_slots_committed_on_one_path_before_the_check(tmp_path):
-    """Recorded before this check: step `one` committed slots `a` and `b` on one file, step `two` failed."""
-    resumed = _orchestrator(tmp_path, "resume", _recorded(tmp_path, PRE_CHANGE))
+    resumed = _orchestrator(tmp_path, "resume", _collision_run(tmp_path, "committed"))
     assert (resumed.returncode, _launches(tmp_path)) == (0, 1), resumed.stderr
 
 
@@ -371,7 +419,7 @@ def _finish_after_a_fix(root: Path, run_id: str) -> subprocess.CompletedProcess:
 
 
 def test_resume_at_a_pending_start_recorded_before_the_check_refuses_in_preflight(tmp_path):
-    run_id = _recorded(tmp_path, OPEN_PRE_CHANGE, "20261114T185034Z-9aoawq")
+    run_id = _collision_run(tmp_path, "pending")
     memo = tmp_path / ".orchestrate" / "runs" / run_id / "memo.jsonl"
     before = memo.read_bytes()
     refused = _orchestrator(tmp_path, "resume", run_id)
@@ -382,7 +430,7 @@ def test_resume_at_a_pending_start_recorded_before_the_check_refuses_in_prefligh
 
 
 def test_resume_after_a_failed_attempt_recorded_before_the_check_is_refused_without_a_launch(tmp_path):
-    run_id = _recorded(tmp_path, OPEN_PRE_CHANGE, "20261114T185036Z-q87d4k")
+    run_id = _collision_run(tmp_path, "failed")
     refused = _orchestrator(tmp_path, "resume", run_id)
     assert (refused.returncode, f"[{PATH_CLASH}]" in refused.stderr, _launches(tmp_path), _written(tmp_path)) \
         == (1, True, 0, (1, 1)), refused.stderr

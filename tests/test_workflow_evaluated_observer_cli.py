@@ -27,9 +27,7 @@ def fixture(root, monkeypatch, *, spelling='short', early=False, result='Unresol
     shim = root / 'bin' / 'codex'
     header, body = shim.read_text().split('\n', 1)
     shim.write_text(header + '\n' + PROBE + body)
-    text = LIVE.read_text().replace('(:target-dsl "2.40")', '(:target-dsl "2.41")')
-    text = text.replace('"Run $consistency-quality-pass if warranted. Defer work in progress."', '(review-inline)')
-    text = text.replace('(export run)', '(export run) (defprompt review-inline (:fills) -> String "Run $consistency-quality-pass if warranted. Defer work in progress.")')
+    text = LIVE.read_text()
     text = text.replace(':every "5m"', ':every "50ms"')
     if early:
         text = text.replace(':max 4', ':max 1')

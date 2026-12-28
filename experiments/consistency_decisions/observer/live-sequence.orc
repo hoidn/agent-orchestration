@@ -4,7 +4,7 @@
   (defprompt write-guide (:fills (brief :text)) -> String "{brief}")
   (defprompt revise-guide (:fills (draft :text)) -> String
     "Check and finish this guide: {draft}")
-  (defprompt review-inline (:fills) -> String "Run $consistency-quality-pass if warranted. Defer work in progress."
+  (defprompt review-inline (:fills) -> String "Run $consistency-quality-pass if warranted. Defer work in progress.")
   (defworkflow run ((brief String)) -> Observed
     (let* ((monitor (agent providers.codex :model "gpt-6-luna" :effort "medium"))
            (observed

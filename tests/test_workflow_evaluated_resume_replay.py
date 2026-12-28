@@ -33,7 +33,7 @@ from tests.agent_session_shims import closed_path
 def _create_completed_three_command_run(tmp_path: Path) -> Path:
     source = tmp_path / "replay.orc"
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule replay) (export run)
           (defworkflow run () -> Int
             (let* ((first (command-result first :argv ("python" "first.py") :returns Int))
@@ -106,7 +106,7 @@ def test_completed_resume_replays_ordered_commits_before_returning_terminal(tmp_
 def test_completed_terminal_halt_compares_bool_and_int_canonically(tmp_path: Path) -> None:
     source = tmp_path / "scalar.orc"
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule scalar) (export run) (defworkflow run () -> Int 1))''',
         encoding="utf-8",
     )
@@ -130,7 +130,7 @@ def test_completed_terminal_halt_compares_bool_and_int_canonically(tmp_path: Pat
 def test_completed_resume_does_not_sweep_an_unreached_command_closure(tmp_path: Path) -> None:
     source = tmp_path / "dormant.orc"
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule dormant) (export run)
           (defworkflow run () -> Int
             (if false
@@ -310,7 +310,7 @@ def test_public_pure_failure_resume_twice_preserves_failed_terminal(tmp_path: Pa
 
     source = tmp_path / "failure.orc"
     source.write_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         '(defmodule failure) (export run) '
         '(defworkflow run ((divisor Float)) -> Float (/ 1.0 divisor)))\n',
         encoding="utf-8",
@@ -331,7 +331,7 @@ def test_public_pure_failure_resume_twice_preserves_failed_terminal(tmp_path: Pa
     assert terminal.data["code"] == "pure_expr_division_by_zero"
 
 
-_TWO_PROVIDER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_TWO_PROVIDER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Review (ok Bool))
   (defworkflow run ((message String)) -> Review
@@ -530,16 +530,19 @@ _RECORDED_030 = Path(__file__).parent / "fixtures" / "bound_argument_v0_3_0"
 
 
 @pytest.mark.parametrize("flags", [(), ("--accept-changes",)])
-def test_run_recorded_by_v030_whose_digest_a_correction_moved_is_refused_by_the_digest_check(tmp_path, flags):
+def test_run_recorded_by_v030_refuses_before_the_digest_check(tmp_path, flags):
     """Rule 3 of `specs/versioning.md`, "Targets and identity": a run of row bound-argument-loop-state recorded by
-    the build `v0.3.0` names, never regenerated, is refused by `resume` with `resume_program_changed` here, with no
-    plan token given, and no recorded byte changes (the locks it takes aside)."""
+    the build `v0.3.0` names, never regenerated, is refused by `resume` with `run_target_retired` before
+    the digest check, without taking a lock or writing to the workspace."""
     root = tmp_path / "workspace"
     shutil.copytree(_RECORDED_030, root, ignore=shutil.ignore_patterns("README.md", "runs"))
     shutil.copytree(_RECORDED_030 / "runs", root / ".orchestrate" / "runs")
     (run_id,) = [path.name for path in (root / ".orchestrate" / "runs").iterdir()]
     (root / "ok").write_text("", encoding="utf-8")  # the recorded gate would now pass
-    before = _snapshot(root / ".orchestrate")
+    from tests.test_release_recovery import _snapshot as workspace_snapshot
+
+    before = workspace_snapshot(root)
     refused = _env_cli(root, ["resume", run_id, *flags], _env(root, provider=True))
-    assert (refused.returncode, "[resume_program_changed]" in refused.stderr) == (2, True), refused.stderr
-    assert _snapshot(root / ".orchestrate") == before
+    assert (refused.returncode, "[run_target_retired]" in refused.stderr) == (2, True), refused.stderr
+    assert "archive/last-2.40-b014f8486" in refused.stderr
+    assert workspace_snapshot(root) == before

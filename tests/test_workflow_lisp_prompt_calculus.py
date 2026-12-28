@@ -97,7 +97,7 @@ def _related_source_note(span) -> str:
 def test_prompt_output_position_parses_closed_role_and_retains_out_span() -> None:
     source = _module_source(
         "2.41",
-        '(defprompt p (:fills (report :path :out)) "{report}")',
+        '(defprompt p (:fills (report :path :out)) -> Value "{report}")',
     )
     module = syntax.build_syntax_module(
         read_sexpr_text(source, source_path="output_role.orc")
@@ -186,7 +186,7 @@ def test_prompt_output_position_q1_placeholder_validation_precedes_q2_refinement
         _catalog(
             """
             (defprompt p
-              (:fills (report :path :out ExistingReportPath))
+              (:fills (report :path :out ExistingReportPath)) -> Value
               "No rendered output path")
             """,
             target_dsl="2.41",
@@ -198,7 +198,7 @@ def test_prompt_output_position_q1_placeholder_validation_precedes_q2_refinement
         "2.41",
         """
         (defprompt p
-          (:fills (report :path :out ExistingReportPath))
+          (:fills (report :path :out ExistingReportPath)) -> Value
           "{report}")
         """,
     )
@@ -261,7 +261,7 @@ def test_prompt_output_position_defect_removal_exposes_each_next_frontend_phase(
         "2.41",
         """
         (defprompt review
-          (:fills (report :path :out String))
+          (:fills (report :path :out String)) -> Value
           "{report}")
         """,
     )
@@ -328,7 +328,7 @@ def test_prompt_output_position_defect_removal_exposes_each_next_frontend_phase(
         """,
         """
         (defprompt review
-          (:fills (report :path :out ReportPath))
+          (:fills (report :path :out ReportPath)) -> Value
           "{report}")
         """,
     )
@@ -544,7 +544,7 @@ def test_prompt_output_position_catalog_runs_all_q1_refinements_before_q2() -> N
         (defprompt review
           (:fills
             (report :path :out ExistingReportPath)
-            (later :path String))
+            (later :path String)) -> Value
           "{report} {later}")
         """,
     )
@@ -605,7 +605,7 @@ def _cross_slot_output_application(
     catalog = _catalog(
         (
             "(defprompt review "
-            f"(:fills (report :path :out) {second_declaration}) "
+            f"(:fills (report :path :out) {second_declaration}) -> Value "
             '"{report} {second}")'
         ),
         target_dsl="2.41",
@@ -654,7 +654,7 @@ def test_prompt_output_position_application_q1_discharge_precedes_q2_fill() -> N
     catalog = _catalog(
         """
         (defprompt review
-          (:fills (report :path :out) (second :text))
+          (:fills (report :path :out) (second :text)) -> Value
           "{report} {second}")
         """,
         target_dsl="2.41",
@@ -804,13 +804,14 @@ def test_defprompt_parses_immutable_slots_template_and_structured_return() -> No
         prompt.template.text = "changed"  # type: ignore[misc]
 
 
-def test_defprompt_omitted_return_defaults_to_exact_value() -> None:
+def test_defprompt_omitted_return_defaults_to_implicit_string() -> None:
     (prompt,) = _parse_prompts(
         "2.41",
         '(defprompt echo (:fills (message :text)) "Message: {message}")',
     )
 
-    assert prompt.return_spec.type_name == "Value"
+    assert prompt.return_spec.type_name == "String"
+    assert not prompt.return_contract_declared
     assert prompt.return_spec.guidance is None
 
 
@@ -945,7 +946,7 @@ def test_defprompt_forbids_document_placeholder() -> None:
 def test_defprompt_allows_document_only_template_without_placeholders() -> None:
     (prompt,) = _parse_prompts(
         "2.41",
-        '(defprompt p (:fills (target :doc DesignDocPath)) "Review the injected document.")',
+        '(defprompt p (:fills (target :doc DesignDocPath)) -> Value "Review the injected document.")',
     )
 
     assert prompt.template.placeholder_names == ()
@@ -1249,7 +1250,7 @@ def test_stage3_catalog_resolves_exported_prompt_imports(tmp_path: Path) -> None
             "2.41",
             "(defmodule demo/helper)",
             "(export review)",
-            '(defprompt review (:fills (message :text)) "Review {message}")',
+            '(defprompt review (:fills (message :text)) -> Value "Review {message}")',
         ),
         encoding="utf-8",
     )
@@ -1393,7 +1394,7 @@ def test_provider_prompt_application_is_fully_applied_and_prompt_owned() -> None
     )
 
 
-def test_fragment_provider_result_uses_exact_default_value_type() -> None:
+def test_fragment_provider_result_uses_implicit_string_type() -> None:
     catalog = _catalog(
         '(defprompt review (:fills (message :text)) "Review {message}")'
     )
@@ -1421,7 +1422,8 @@ def test_fragment_provider_result_uses_exact_default_value_type() -> None:
         prompt_catalog=catalog,
     )
 
-    assert typed.type_ref == PrimitiveTypeRef(name="Value")
+    assert typed.type_ref == PrimitiveTypeRef(name="String")
+    assert not typed.expr.prompt.prompt.declaration.return_contract_declared
 
 
 @pytest.mark.parametrize(
@@ -1454,7 +1456,7 @@ def test_prompt_application_closed_fill_and_redeclaration_refusals(
     code: str,
 ) -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (message :text)) "Review {message}")'
+        '(defprompt review (:fills (message :text)) -> Value "Review {message}")'
     )
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _elaborate_provider(
@@ -1467,7 +1469,7 @@ def test_prompt_application_closed_fill_and_redeclaration_refusals(
 
 def test_prompt_output_position_missing_fill_and_caller_override_keep_q1_codes() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (report :path :out)) "{report}")',
+        '(defprompt review (:fills (report :path :out)) -> Value "{report}")',
         target_dsl="2.41",
     )
     declaration = catalog.resolve("review").slots[0].declaration
@@ -1577,14 +1579,14 @@ def test_prompt_output_position_fill_compatibility_follows_q1_type_checks() -> N
     )
 
     typed = _typecheck_output_position(
-        declaration='(defprompt review (:fills (report :path :out ReportPath)) "{report}")',
+        declaration='(defprompt review (:fills (report :path :out ReportPath)) -> Value "{report}")',
         fill_type=output_path,
     )
     assert typed.expr.prompt.fills[0].renderer_id == "posix-path-line"
 
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _typecheck_output_position(
-            declaration='(defprompt review (:fills (report :path :out)) "{report}")',
+            declaration='(defprompt review (:fills (report :path :out)) -> Value "{report}")',
             fill_type=existing_path,
         )
     diagnostic = excinfo.value.diagnostics[0]
@@ -1600,7 +1602,7 @@ def test_prompt_output_position_fill_compatibility_follows_q1_type_checks() -> N
     assert diagnostic.notes == (
         _related_source_note(
             _catalog(
-                '(defprompt review (:fills (report :path :out)) "{report}")',
+                '(defprompt review (:fills (report :path :out)) -> Value "{report}")',
                 target_dsl="2.41",
             ).resolve("review").slots[0].declaration.span
         ),
@@ -1608,14 +1610,14 @@ def test_prompt_output_position_fill_compatibility_follows_q1_type_checks() -> N
 
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _typecheck_output_position(
-            declaration='(defprompt review (:fills (report :path :out ReportPath)) "{report}")',
+            declaration='(defprompt review (:fills (report :path :out ReportPath)) -> Value "{report}")',
             fill_type=existing_path,
         )
     assert _diagnostic_code(excinfo) == "prompt_slot_type_mismatch"
 
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _typecheck_output_position(
-            declaration='(defprompt review (:fills (report :path :out)) "{report}")',
+            declaration='(defprompt review (:fills (report :path :out)) -> Value "{report}")',
             fill_type=PrimitiveTypeRef(name="String"),
         )
     assert _diagnostic_code(excinfo) == "prompt_fill_renderer_unsupported"
@@ -1623,7 +1625,7 @@ def test_prompt_output_position_fill_compatibility_follows_q1_type_checks() -> N
 
 def test_prompt_application_fill_name_errors_precede_redeclaration_errors() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (message :text)) "Review {message}")'
+        '(defprompt review (:fills (message :text)) -> Value "Review {message}")'
     )
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _elaborate_provider(
@@ -1640,7 +1642,7 @@ def test_prompt_application_fill_name_errors_precede_redeclaration_errors() -> N
 
 def test_prompt_fill_type_errors_precede_return_redeclaration() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (message :text)) "Review {message}")'
+        '(defprompt review (:fills (message :text)) -> Value "Review {message}")'
     )
     expr = _elaborate_provider(
         """
@@ -1676,7 +1678,7 @@ def test_prompt_fill_type_errors_precede_return_redeclaration() -> None:
 
 def test_prompt_return_redeclaration_is_rejected_after_valid_fills() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (message :text)) "Review {message}")'
+        '(defprompt review (:fills (message :text)) -> Value "Review {message}")'
     )
     expr = _elaborate_provider(
         """
@@ -1720,7 +1722,7 @@ def test_prompt_name_coexists_with_lexical_procedure_and_proc_ref(
         _module_source(
             "2.41",
             "(defmodule demo/coexist)",
-            '(defprompt review (:fills (message :text)) "Review {message}")',
+            '(defprompt review (:fills (message :text)) -> Value "Review {message}")',
             """
             (defproc apply-runner
               ((runner ProcRef[String -> String]) (value String))
@@ -1769,7 +1771,7 @@ def test_prompt_value_or_proc_ref_attempt_is_rejected_in_prompt_position(
     prompt_operand: str,
 ) -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (message :text)) "Review {message}")'
+        '(defprompt review (:fills (message :text)) -> Value "Review {message}")'
     )
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _elaborate_provider(
@@ -1787,8 +1789,8 @@ def test_prompt_value_or_proc_ref_attempt_is_rejected_in_prompt_position(
 
 def test_nested_prompt_application_is_not_an_admitted_fill_identity() -> None:
     catalog = _catalog(
-        '(defprompt inner (:fills (message :text)) "Inner {message}")',
-        '(defprompt outer (:fills (payload :value)) "Outer {payload}")',
+        '(defprompt inner (:fills (message :text)) -> Value "Inner {message}")',
+        '(defprompt outer (:fills (payload :value)) -> Value "Outer {payload}")',
     )
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _elaborate_provider(
@@ -1828,7 +1830,7 @@ def test_prompt_fill_type_and_renderer_refusals(
     code: str,
 ) -> None:
     catalog = _catalog(
-        f'(defprompt review (:fills (message :{slot_kind})) "Review {{message}}")'
+        f'(defprompt review (:fills (message :{slot_kind})) -> Value "Review {{message}}")'
     )
     expr = _elaborate_provider(
         "(provider-result providers.review :prompt (review :message m))",
@@ -1865,7 +1867,7 @@ def test_prompt_value_fill_selects_current_union_renderer(
     renderer_id: str | None,
 ) -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (payload :value)) "Review {payload}")',
+        '(defprompt review (:fills (payload :value)) -> Value "Review {payload}")',
         target_dsl=target_dsl,
     )
     expr = _elaborate_provider(
@@ -1909,7 +1911,7 @@ def test_prompt_value_fill_selects_current_union_renderer(
 
 def test_prompt_slot_refinements_only_narrow_admitted_renderer_types() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (payload :value String)) "Review {payload}")'
+        '(defprompt review (:fills (payload :value String)) -> Value "Review {payload}")'
     )
     expr = _elaborate_provider(
         "(provider-result providers.review :prompt (review :payload payload))",
@@ -1954,7 +1956,7 @@ def test_prompt_doc_and_path_kinds_use_their_closed_path_contracts() -> None:
     catalog = _catalog(
         """
         (defprompt review
-          (:fills (document :doc) (report :path))
+          (:fills (document :doc) (report :path)) -> Value
           "Write the review to {report}")
         """
     )
@@ -2028,7 +2030,7 @@ def test_prompt_doc_and_path_kinds_use_their_closed_path_contracts() -> None:
 
 def test_closed_fill_identity_accepts_literal_name_and_field_path_but_not_call() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (message :text)) "Review {message}")'
+        '(defprompt review (:fills (message :text)) -> Value "Review {message}")'
     )
     for fill in ('"literal"', "message", "request.message"):
         expr = _elaborate_provider(
@@ -2100,7 +2102,7 @@ def test_closed_fill_identity_accepts_literal_name_and_field_path_but_not_call()
 
 def test_compiled_prompt_identity_is_order_stable_and_change_sensitive() -> None:
     catalog = _catalog(
-        '(defprompt review (:fills (left :text) (right :value)) "{left} {right}")'
+        '(defprompt review (:fills (left :text) (right :value)) -> Value "{left} {right}")'
     )
 
     def compile_identity(prompt_use: str) -> str:
@@ -2181,7 +2183,7 @@ _FROZEN_Q1_CARRIER_JSON = (
 
 def _compile_q1_identity_at_target(target_dsl: str):
     catalog = _catalog(
-        '(defprompt review (:fills (left :text) (right :value)) "{left} {right}")',
+        '(defprompt review (:fills (left :text) (right :value)) -> Value "{left} {right}")',
         target_dsl=target_dsl,
     )
     expr = _elaborate_provider(
@@ -2237,7 +2239,7 @@ def test_q2_prompt_fragment_identity_adds_output_role_to_every_declaration_slot_
             (
                 "(defprompt review "
                 "(:fills (message :text) "
-                f"(report :path{output_modifier})) "
+                f"(report :path{output_modifier})) -> Value "
                 '"{message} {report}")'
             ),
             target_dsl="2.41",

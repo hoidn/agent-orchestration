@@ -711,7 +711,9 @@ def test_provider_extern_can_be_called_with_a_typed_prompt(tmp_path, provider):
 
 
 def test_provider_extern_can_be_called_with_a_literal_string_prompt(tmp_path):
-    assert outcome(tmp_path, '(providers.a "Summarize the change.")', result="String")[0] == "builds"
+    program = build(tmp_path, '(providers.a "Summarize the change.")', result="String").program
+    (node,) = [node for node in _tree_nodes(program.tree) if node.get("class") == "provider"]
+    assert node["result_mode"] == "text" and "contract" not in node
 
 
 def test_callable_provider_accepts_a_prompt_parameter(tmp_path):

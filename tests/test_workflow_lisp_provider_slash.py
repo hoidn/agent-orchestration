@@ -13,7 +13,7 @@ from tests.workflow_lisp_closed_program_helpers import build
 def compile_call(root, call, *, declarations="", returns="String"):
     return build(root, f"""(workflow-lisp (:language "0.1") (:target-dsl "TARGET")
   (defmodule slash) (export run)
-  {declarations}
+  (defprompt task (:fills) -> String "work") {declarations}
   (defworkflow run ((focus String)) -> {returns}
     {call}))""", providers={"providers.codex": "codex"})
 
@@ -85,7 +85,7 @@ def test_slash_diagnostic_retains_macro_operand_provenance(tmp_path, policy, ope
 @pytest.mark.parametrize(("call", "code"), [
     ("(providers.codex /review 1)", "provider_slash_input_type_invalid"),
     ("(providers.codex /review focus focus)", "provider_slash_arity_invalid"),
-    ('(providers.codex /review (providers.codex "work"))', "provider_slash_input_effectful"),
+    ('(providers.codex /review (providers.codex (task)))', "provider_slash_input_effectful"),
     ("(providers.codex /review :delivery :two-turn)", "provider_slash_keyword_invalid"),
     ("(providers.codex /review :returns Int)", "provider_slash_keyword_invalid"),
     ("(let* ((reviewer (agent providers.codex))) (reviewer /review))", "provider_slash_provider_invalid"),
@@ -115,7 +115,7 @@ def test_authored_slash_call_survives_a_macro_argument_and_a_pure_string_express
 def test_observer_cannot_use_a_slash_command_as_its_reviewer(tmp_path):
     with pytest.raises(LispFrontendCompileError) as stopped:
         compile_call(tmp_path, """(let* ((reviewer (agent providers.codex)))
-          (with-observer (reviewer :every "1s" :max 2) /review (providers.codex "work")))""")
+          (with-observer (reviewer :every "1s" :max 2) /review (providers.codex (task))))""")
     assert stopped.value.diagnostics[0].code == "observer_slash_command"
 
 
@@ -124,6 +124,7 @@ def test_quoted_slash_and_lexical_slash_name_keep_ordinary_prompt_semantics(tmp_
     ordinary = compile_call(tmp_path, source)
     (node,) = provider_nodes(ordinary.tree)
     assert set(node["prompt"]) == {"template", "fills"}
+    assert node["result_mode"] == "text"
     declaration = """(defprompt ask (:fills (text :text)) -> String "{text}")
       (defproc wrap ((/review Prompt[String])) -> String (providers.codex /review))"""
     lexical = compile_call(tmp_path, "(wrap (ask :text focus))", declarations=declaration)
@@ -179,8 +180,9 @@ def test_closed_checker_refuses_a_forged_slash_command_effect(tmp_path, mutation
 
 
 def test_closed_checker_refuses_a_slash_command_on_an_agent_turn(tmp_path):
-    program = compile_call(tmp_path, '(let* ((a (agent providers.codex))) (a "work"))')
+    program = compile_call(tmp_path, '(let* ((a (agent providers.codex))) (a (task)))')
     (turn,) = [node for node in _ast_nodes(program.tree["body"]) if node.get("class") == "agent_turn"]
+    assert turn["result_mode"] == "checked"
     turn["prompt"] = {"slash_command": "/review"}
     with pytest.raises(ClosedProgramInvalid):
         ClosedProgram.from_artifact(program.artifact())
