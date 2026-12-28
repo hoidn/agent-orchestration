@@ -371,8 +371,8 @@ Unsupervised text Agent turns require fresh and continuation support. The
 built-in `codex_plain` also supports those turns. The
 `codex_exec_jsonl_stdout` metadata check gates a keyed app-server RPC bridge.
 It checks command, model and effort, saves the session locator before sending
-input and preserves the ordinary permission policy. Managed read-only turns
-have separate rules and require checked results. Keep the ordinary text
+input and uses the ordinary `danger-full-access` policy. Managed read-only
+turns have separate rules and require checked results. Keep the ordinary text
 publisher outside the lead scope and on its own allocation.
 
 Text is unavailable on Claude, Pi, workflow overrides, open input, forks,
@@ -391,7 +391,10 @@ path fails with `provider_bundle_path_source_invalid`. An unsupported
 adapter or mode fails preflight with `provider_final_text_unsupported` before
 launch. A missing or ambiguous terminal response after dispatch cannot
 commit. Inspect the transport error for `provider_final_text_missing`.
-A missing checked bundle fails with `provider_result_missing`.
+An ordinary provider call with a missing checked bundle fails with
+`provider_result_missing`. For a completed Agent turn with a missing or
+invalid checked bundle, the first turn fails with `provider_result_invalid`
+and a continuation fails with `agent_turn_result_invalid`.
 See [ordinary calls](../specs/dsl.md#ordinary-provider-and-agent-results)
 and [checked contracts](#8-structured-provider-results).
 
