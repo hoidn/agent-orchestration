@@ -231,7 +231,8 @@ def test_skill_checker_restarts_and_replays_offline(tmp_path, monkeypatch):
     monkeypatch.setattr(views, "publish_evaluated_view", observe_publication)
 
     body = skill_file(tmp_path).read_text()
-    visits, rows = run(tmp_path, monkeypatch, action=CHECKER, monitor="author", plan={"pause": True})
+    visits, rows = run(tmp_path, monkeypatch, action=CHECKER, monitor="author",
+                       plan={"pause": True, "user_start": "matching"})
     assert [visit["outcome"] for visit in visits] == [{"variant": "COMPLETED", "text": "checked"}] * 2
     starts = [row for row in requests(tmp_path) if row["method"] == "turn/start" and row.get("skill")]
     assert len({row["key"] for row in starts}) == len(starts) == 2
@@ -290,9 +291,12 @@ def test_skill_resource_preflight(tmp_path, monkeypatch, mode):
         assert not (tmp_path / "requests.jsonl").exists()
 
 
-@pytest.mark.parametrize("mode", ["missing", "substitute", "duplicate", "disabled", "plugin", "tools", "changed"])
+@pytest.mark.parametrize("mode", ["missing", "substitute", "duplicate", "disabled", "plugin", "tools", "changed",
+                                  "wrong-id", "wrong-text"])
 def test_skill_catalog_or_body_refused(tmp_path, monkeypatch, mode):
-    install(tmp_path, monkeypatch, pause=True, skill_fault=mode)
+    user_fault = mode in {"wrong-id", "wrong-text"}
+    fault = {"user_start": mode} if user_fault else {"skill_fault": mode}
+    install(tmp_path, monkeypatch, pause=True, **fault)
     skill_file(tmp_path)
     now = 1000
     monkeypatch.setattr(timing, "clock", lambda: ("test-boot", now))
@@ -309,7 +313,7 @@ def test_skill_catalog_or_body_refused(tmp_path, monkeypatch, mode):
         assert result[0] and errors or result[1][0]["outcome"]["variant"] == "FAILED"
         before = requests(tmp_path)
         starts = [row for row in before if row.get("skill")]
-        assert len(starts) == (1 if mode in {"missing", "changed"} else 0)
+        assert len(starts) == (1 if user_fault or mode in {"missing", "changed"} else 0)
         assert not any(row["record"] == "committed" and row["effect_class"] == "agent_turn"
                        for row in map(json.loads, authority.memo_path.read_text().splitlines()))
         if starts:

@@ -166,6 +166,11 @@ if app_server:
     turn_fields = {"threadId": session, "turn": {"id": turn_id, "status": "inProgress", "items": [], "error": None}}
     item_fields = {"threadId": session, "turnId": turn_id}
     contradiction = step.get("contradiction")
+    cut = step.get("cut_before_completion")
+    if cut in {"response-only", "response-first"}:
+        reply(request, turn=turn_fields["turn"])
+        if cut == "response-only":
+            sys.exit(1)
     # Real apps may publish resumed counters, turn/started and the user item before the RPC response.
     if step.get("prior_usage") is not None:
         totals = step["prior_usage"]
@@ -174,13 +179,29 @@ if app_server:
     if contradiction == "start-turn":
         turn_fields["turnId"] = "foreign"
     notice("turn/started", **turn_fields)
+    if cut == "notice-only":
+        sys.exit(1)
     if contradiction == "duplicate-start":
         notice("turn/started", **turn_fields)
-    if step.get("initial_user_start") or contradiction == "started-user-key":
-        notice("item/started", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
-               "content": [contents], "clientId": "foreign" if contradiction == "started-user-key" else request_key})
-    notice("item/completed", **item_fields, item={"type": "userMessage", "id": "u-" + turn_id,
-           "content": [contents], "clientId": step.get("live_request_key", request_key)})
+    user = {"type": "userMessage", "id": "u-" + turn_id, "content": [contents], "clientId": request_key}
+    if step.get("initial_user_start") or contradiction in {"started-user-key", "started-user-id", "started-user-text",
+                                                            "duplicate-user-start"}:
+        started = dict(user)
+        if contradiction == "started-user-key":
+            started["clientId"] = "foreign"
+        if contradiction == "started-user-id":
+            started["id"] = "other"
+        if contradiction == "started-user-text":
+            started["content"] = [{**contents, "text": "other"}]
+        notice("item/started", **item_fields, item=started)
+        if contradiction == "duplicate-user-start":
+            notice("item/started", **item_fields, item=started)
+    if cut == "user-start-only":
+        sys.exit(1)
+    user["clientId"] = step.get("live_request_key", request_key)
+    if contradiction == "completed-user-text":
+        user["content"] = [{**contents, "text": "other"}]
+    notice("item/completed", **item_fields, item=user)
     if contradiction in {"late-user-key", "late-user-repeat"}:
         notice("item/started", **item_fields, item={"type": "userMessage", "id": "other",
                "content": [contents], "clientId": request_key if contradiction == "late-user-repeat" else "foreign"})
@@ -192,7 +213,7 @@ if app_server:
               "error": {"code": -32000, "message": "RPC failure"}})
     elif contradiction == "rpc-error":
         emit({"id": request["id"], "error": {"code": -32000, "message": "RPC failure"}})
-    elif step.get("cut_before_completion") == "missing-response":
+    elif cut == "missing-response":
         if contradiction == "wrong-end":
             notice("turn/completed", threadId=session, turn={"id": "foreign", "status": "completed"})
         if contradiction == "item-thread":
@@ -206,7 +227,7 @@ if app_server:
         reply(request, turn=turn_fields["turn"], turnId="foreign")
     elif contradiction == "rpc-id":
         emit({"id": 99, "result": {"turn": turn_fields["turn"]}})
-    else:
+    elif cut != "response-first":
         reply(request, turn=turn_fields["turn"])
     if contradiction in {"post-response-user-key", "post-response-user-repeat"}:
         notice("item/started", **item_fields, item={"type": "userMessage", "id": "other",
@@ -235,8 +256,8 @@ if app_server:
     notice("item/completed", **item_fields, item=final)
     if contradiction == "duplicate-final":
         notice("item/completed", **item_fields, item={**final, "id": "other"})
-    if step.get("cut_before_completion"):
-        if step["cut_before_completion"] == "torn":
+    if cut in {"eof", "torn"}:
+        if cut == "torn":
             sys.stdout.write('{"method":"turn/completed","params":')
             sys.stdout.flush()
         sys.exit(1)
@@ -268,6 +289,8 @@ if app_server:
         print(line.replace('"status": "completed"', '"status": "failed", "status": "completed"'), flush=True)
     else:
         notice("turn/completed", **end)
+    if cut == "nonzero":
+        sys.exit(1)
     finish()
     assert sys.stdin.buffer.read() == b""
     sys.exit(0)

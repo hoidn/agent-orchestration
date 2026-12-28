@@ -575,6 +575,14 @@ Replay and settlement require neither the native store nor the receipt and
 never append another native turn. See [Agent recovery](../docs/design/workflow_lisp_agent_sessions.md#persistence-recovery-and-invalidation)
 and [attempt files](io.md#evaluated-command-and-provider-io-target-235).
 
+For keyed Codex turns, including managed Agents and skill checkers, retain
+the first observed turn ID and the SHA-256 digest of the completed final
+item's UTF-8 text in private transport evidence as they arrive. Compare
+each available fact with the proven native successor, even when the stream
+ends before completion. These observations carry no authority to publish
+text. Record a known conflict in the receipt on failure so it survives
+loss of the capture.
+
 ### Attempt directories
 
 Each attempt owns `effects/<sha256 hex of the identity's UTF-8 bytes>/attempt-N/`,

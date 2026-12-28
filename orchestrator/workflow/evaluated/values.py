@@ -8,6 +8,7 @@ import json
 from types import MappingProxyType
 from typing import Any
 
+from orchestrator.providers.observation import terminal_safe_json
 from orchestrator.workflow.pure_expr import (
     PureExprEvaluationError,
     canonical_json_for_pure_value,
@@ -288,9 +289,14 @@ def _evaluate_operator(
         )
     except PureExprEvaluationError as exc:
         raise _operator_error(exc, node, operands) from exc
-    if environment.print_sink is not None and payload["expr"].get("operator") == "print":
-        environment.print_sink.write(canonical_json_for_pure_value(evaluated.value) + "\n")
-        environment.print_sink.flush()
+    sink = environment.print_sink
+    if sink is not None and payload["expr"].get("operator") == "print":
+        if getattr(sink, "isatty", lambda: False)():
+            line = terminal_safe_json(evaluated.json_value(), sort_keys=True, separators=(",", ":"))
+        else:
+            line = canonical_json_for_pure_value(evaluated.value)
+        sink.write(line + "\n")
+        sink.flush()
     return evaluated
 
 

@@ -264,10 +264,76 @@ def test_managed_overload_requires_consistent_input_start(tmp_path, monkeypatch,
         assert dispositions == {"reply": "acknowledged", "steer": "uncertain" if fault == "unfinished" else "acknowledged"}
 
 
-def test_managed_success_accepts_existing_user_completion_evidence(tmp_path, monkeypatch):
-    result, errors, _, _ = launch(tmp_path, monkeypatch, plan={"user_start": "wrong-text",
+@pytest.mark.parametrize("start", ["wrong-id", "wrong-text", "duplicate"])
+def test_managed_success_accepts_existing_user_completion_evidence(tmp_path, monkeypatch, start):
+    result, errors, _, _ = launch(tmp_path, monkeypatch, plan={"user_start": start,
         "turn_overrides": {"response": {"itemsView": None}, "started": {"rootTurnId": "unrelated-turn"}}})
     assert result == (0, "done") and errors == []
+
+
+def _resume_interrupted_agent(root, monkeypatch):
+    from tests.test_live_recovery import _resume_completed
+
+    monkeypatch.setenv("CODEX_HOME", str(root / "codex-home"))
+    monkeypatch.setenv("PATH", closed_path(root / "bin"))
+    monkeypatch.setattr(runtime, "managed_adapter", lambda _: live_profiles.IntegratedManagedAdapter())
+    return _resume_completed(root)
+
+
+@pytest.mark.parametrize("plan", [
+    {"turn_overrides": {"response": {"status": "failed", "error": {"message": "failed"}}}},
+    {"turn_overrides": {"response": {"turnId": "foreign"}}},
+    {"turn_overrides": {"result": {"turnId": "foreign"}}, "response_order": "after-input"},
+    {"turn_overrides": {"result": {"success": False}}},
+    {"turn_overrides": {"response": {"error": {"message": "failed"}}}},
+    {"response_order": "missing", "failure": "wrong-key", "cut": "eof"},
+    {"response_order": "missing", "turn_overrides": {"started": {"turnId": "foreign"}}, "cut": "eof"},
+    {"response_order": "missing", "turn_overrides": {"started": {"success": False}}, "cut": "eof"},
+    *[{"cut": cut, "live_text": '"different"'} for cut in ("eof", "nonzero")],
+    {"response_order": "missing", "live_text": '"different"', "cut": "eof"},
+])
+@pytest.mark.parametrize("keep_capture", [True, False])
+def test_managed_contradictions_block_recovery(tmp_path, monkeypatch, plan, keep_capture):
+    with monkeypatch.context() as patch:
+        result, errors, _, snapshot = launch(tmp_path, patch, native=True, plan=plan)
+    assert result[0] != 0 and errors[0].code == "agent_turn_unresolved"
+    pending, = snapshot.pending_starts.values()
+    run = tmp_path / ".state/runs/run-1"
+    capture = (run / pending.data["result_path"]).with_name("stdout.txt")
+    if not keep_capture:
+        capture.unlink()
+    before = requests(tmp_path)
+    result, errors = _resume_interrupted_agent(tmp_path, monkeypatch)
+    assert result[0] != 0 and errors[0].code == "agent_turn_unresolved"
+    assert requests(tmp_path) == before and (run / "memo.jsonl").read_bytes() == snapshot.raw
+
+
+@pytest.mark.parametrize("plan", [
+    {"cut": "eof"}, {"cut": "nonzero"}, {"response_order": "missing", "cut": "eof"},
+])
+def test_managed_clean_interrupted_turn_recovers(tmp_path, monkeypatch, plan):
+    with monkeypatch.context() as patch:
+        result, errors, _, _ = launch(tmp_path, patch, native=True, plan=plan)
+    assert result[0] != 0 and errors[0].code == "agent_turn_unresolved"
+    before = requests(tmp_path)
+    result, errors = _resume_interrupted_agent(tmp_path, monkeypatch)
+    assert result == (0, "done") and errors == [] and requests(tmp_path) == before
+
+
+@pytest.mark.parametrize("order", ["after-input", "after-callback"])
+def test_managed_notices_before_start_response_preserve_questions(tmp_path, monkeypatch, order):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=True, answer=True,
+        plan={"response_order": order, "requests": ["ask"]})
+    assert result == (0, "done") and errors == []
+    assert [action.disposition for action in snapshot.live.actions.values()] == ["acknowledged"]
+
+
+def test_managed_missing_response_grants_no_early_question(tmp_path, monkeypatch):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, native=True, answer=True,
+        plan={"response_order": "missing", "requests": ["ask"], "failure": "unanswered"})
+    assert result[0] != 0 and errors[0].code == "agent_turn_unresolved"
+    assert not snapshot.live.bindings and not snapshot.live.requests
+    assert not any(row["method"] == "reply" for row in requests(tmp_path))
 
 
 def test_parent_eof_cannot_prove_a_confirmed_native_failure(capsys):

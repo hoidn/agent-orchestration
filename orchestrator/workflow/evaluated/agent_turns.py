@@ -508,6 +508,10 @@ def _after_launch(attempt, exc: Exception) -> Exception:
         return AgentTurnError(err.code, f"{attempt.identity}: {err}", keep_pending=True)
     if stored is None or stored.completion == "intent":
         return exc
+    if stored.schema in KEYED_RECEIPT_SCHEMAS and stored.completion == "launching":
+        conflict = _live_failure_conflict(attempt, stored)
+        if conflict is not None:
+            return conflict
     return _unresolved(attempt, stored.locator or _session_from_stdout(attempt), f"{type(exc).__name__} after launch")
 
 
@@ -562,6 +566,23 @@ def read_captured_reply(attempt_files, receipt):
     except FileNotFoundError:
         return None
     return captured_reply(stdout, thread_id=receipt.locator)
+
+
+def _native_failure_reply(attempt, receipt):
+    """A failed bridge can already have one independently proven native successor."""
+    resolved = attempt.resolved
+    before = None if receipt.position_before is None else NativePosition.from_record(receipt.position_before)
+    if receipt.schema == MANAGED_RECEIPT_SCHEMA:
+        from .live_codex import native_evidence
+
+        target = attempt.managed.key
+        # Without a registered turn, the writer could not have offered any actions.
+        live = None if target is None else attempt.managed.call(lambda writer: writer.snapshot().live)
+        evidence = native_evidence(resolved, receipt, before=before, target=target, live=live)
+        return None if evidence is None else (evidence.turn, evidence.text)
+    located = resolved.adapter.locate(receipt.locator)
+    if located.path is not None:
+        return correlated_receipt_turn(receipt, resolved, located.path, before)
 
 
 def _conflicted(attempt, detail):
@@ -626,14 +647,21 @@ def _proves_no_dispatch(resolved: ResolvedTurn, receipt: Receipt, exc: ProviderP
 
 def _live_failure_conflict(attempt, receipt):
     from orchestrator.providers.bundled.live_codex import AppServerConflict
+    from .agent_turn_recovery import quiesce
 
     try:
-        read_captured_reply(attempt.attempt_files, receipt)
+        captured = read_captured_reply(attempt.attempt_files, receipt)
+        if captured is None:
+            return None
+        if receipt.locator is not None and quiesce(receipt, probe_only=True) == "quiescent":
+            facts = _native_failure_reply(attempt, receipt)
+            if facts is not None and not captured.agrees(facts[0].position.turn_id, facts[1]):
+                return _conflicted(attempt, "native and captured live replies differ")
     except AppServerConflict as exc:
         return _conflicted(attempt, str(exc))
-    except (OSError, ValueError) as exc:
+    except (NativeStoreError, OSError, ValueError) as exc:
         return _unresolved(attempt, receipt.locator, f"could not read captured live evidence ({type(exc).__name__})")
-    return None
+    return _unresolved(attempt, receipt.locator, "live turn evidence requires native reconciliation")
 
 
 def _unresolved_or_failed(attempt, exc: ProviderPerformerError):

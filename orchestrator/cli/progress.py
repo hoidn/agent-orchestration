@@ -51,6 +51,9 @@ class _LineEndTracker(io.RawIOBase):
     def fileno(self) -> int:
         return self.fd
 
+    def isatty(self) -> bool:
+        return os.isatty(self.fd)
+
     def write(self, data) -> int:
         written = os.write(self.fd, data)
         if written:

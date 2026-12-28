@@ -106,7 +106,10 @@ for the session command. The ordinary bridge uses `danger-full-access`.
 It verifies the effective thread model, provider, working directory,
 approval policy and sandbox. The writer persists the native locator before
 releasing the prompt. The bridge matches the completed user item to the
-request key and verifies the terminal turn before emitting the normalized
+request key and checks any supplied text against the authorized input.
+An optional user start must precede that completion, agree with the input
+and identify the same item. This rule also applies to the periodic skill
+checker. The bridge verifies the terminal turn before emitting the normalized
 JSONL final reply and completion. See [native correlation](state.md#text-results-and-agent-recovery).
 
 A missing capability refuses with `provider_final_text_unsupported` before
@@ -2576,8 +2579,11 @@ turns pass no execution environments. The process tree enters the managed
 socket scope. A direct worker receives a
 fresh native turn. A managed Agent keeps its profile for the session and
 must prove each native successor against the original request, attempt
-marker, predecessor and checked terminal reply. The writer alone validates
-and publishes the bounded terminal JSON.
+marker, predecessor and checked terminal reply. The response to `turn/start`
+and the start notification must agree on the native turn. A conflicting
+identity, failure status or error prevents success. Check notices as they
+arrive and wait for the matching response before granting live controls.
+The writer alone validates and publishes the bounded terminal JSON.
 
 Codex question provenance comes from the reserved `orc_ask` tool and its
 checked question schema. Ordinary app-server user-input callbacks,

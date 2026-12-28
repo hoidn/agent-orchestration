@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import errno
+import json
+import os
+import pty
 import subprocess
 import sys
 
+from orchestrator.providers.observation import terminal_safe_json
+from tests.agent_session_shims import closed_path
 from tests.test_workflow_evaluated_repl import (
     FEEDBACK,
     PLAN,
@@ -41,6 +47,39 @@ PROPAGATION = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
 
 
 RESULT = '{"findings":[]}'
+
+
+def test_print_escapes_terminal_controls_and_keeps_pipe_bytes(tmp_path):
+    value = '\u009b\u202e\u2028\u2029é雪\n"quoted"'
+    source, providers, prompts, _ = _fixture(tmp_path, SOURCE.format(body=BODY))
+    command = [sys.executable, "-B", "-m", "orchestrator", "run", "--no-chat", str(source),
+               "--source-root", str(source.parent), "--provider-externs-file", str(providers),
+               "--prompt-externs-file", str(prompts), "--input", "task=x", "--input", "scale=1.5"]
+    env = {**_env(tmp_path, ({"steps": [value]}, FEEDBACK)), "PATH": closed_path(tmp_path / "bin"),
+           "PYTHONIOENCODING": "UTF-8"}
+    piped = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=20)
+    assert piped.returncode == 0, piped.stderr
+    exact = json.dumps([value], ensure_ascii=False, separators=(",", ":")).encode()
+    assert exact + b"\n" in piped.stdout
+    (tmp_path / "requests.jsonl").unlink()
+    master, slave = pty.openpty()
+    try:
+        terminal = subprocess.run(command, cwd=tmp_path, env=env, stdout=slave, stderr=subprocess.PIPE, timeout=20)
+        assert terminal.returncode == 0, terminal.stderr
+        os.close(slave)
+        slave = None
+        out = bytearray()
+        try:
+            while chunk := os.read(master, 4096):
+                out.extend(chunk)
+        except OSError as exc:
+            assert exc.errno == errno.EIO
+    finally:
+        if slave is not None:
+            os.close(slave)
+        os.close(master)
+    assert terminal_safe_json([value], separators=(",", ":")).encode() + b"\r\n" in out
+    assert exact not in out
 
 
 def _printed(stdout: str, *, result: str | None = None) -> list[str]:

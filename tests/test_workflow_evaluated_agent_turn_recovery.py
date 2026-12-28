@@ -728,14 +728,18 @@ def test_correlated_prior_usage_is_not_reported_as_new_turn_usage(tmp_path, monk
     "start-turn", "outer-final-error", "wrong-end-thread", "duplicate-json",
     "buffered-key", "buffered-wrong-end", "buffered-duplicate-start", "buffered-item-thread", "buffered-error",
     "late-user-key", "late-user-repeat", "post-response-user-key", "post-response-user-repeat",
+    *[order + fault for order in ("", "buffered-", "rpc-first-") for fault in (
+        "started-user-id", "started-user-text", "completed-user-text", "duplicate-user-start")],
 ])
 @pytest.mark.parametrize("keep_capture", [False, True])
 def test_correlated_contradictory_protocol_refuses_initial_and_recovered_commit(
     tmp_path, monkeypatch, contradiction, keep_capture,
 ) -> None:
-    step = {"text": "reply", "contradiction": contradiction.removeprefix("buffered-")}
+    step = {"text": "reply", "contradiction": contradiction.removeprefix("buffered-").removeprefix("rpc-first-")}
     if contradiction.startswith("buffered-"):
         step["cut_before_completion"] = "missing-response"
+    if contradiction.startswith("rpc-first-"):
+        step["cut_before_completion"] = "response-first"
     if step["contradiction"] == "key":
         step["live_request_key"] = str(uuid4())
     _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
@@ -760,9 +764,11 @@ def test_correlated_contradictory_protocol_refuses_initial_and_recovered_commit(
 
 
 @pytest.mark.parametrize("keep_capture", [False, True])
-@pytest.mark.parametrize("cut", ["eof", "torn", "missing-response"])
+@pytest.mark.parametrize("cut", [
+    "eof", "torn", "missing-response", "notice-only", "response-only", "user-start-only", "nonzero",
+])
 def test_correlated_eof_before_completion_recovers_native_reply(tmp_path, monkeypatch, keep_capture, cut):
-    step = {"text": "reply", "cut_before_completion": cut}
+    step = {"text": "reply", "cut_before_completion": cut, "initial_user_start": True}
     _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
     run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
     assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
@@ -778,8 +784,58 @@ def test_correlated_eof_before_completion_recovers_native_reply(tmp_path, monkey
     assert len(shim_requests(tmp_path)) == 4
 
 
-def test_correlated_initial_user_start_can_complete(tmp_path, monkeypatch):
-    _install(tmp_path, monkeypatch, {"codex": [{"text": "reply", "initial_user_start": True}]})
+@pytest.mark.parametrize("keep_capture", [False, True])
+@pytest.mark.parametrize(("cut", "changed"), [
+    *[(cut, {"native_turn_id": "other"}) for cut in ("notice-only", "response-only", "eof", "torn", "nonzero")],
+    *[(cut, {"native_text": "different"}) for cut in ("eof", "torn", "nonzero")],
+])
+def test_correlated_interrupted_live_evidence_blocks_divergent_successor(tmp_path, monkeypatch, keep_capture, cut, changed):
+    step = {"text": "reply", "cut_before_completion": cut, **changed}
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
+    run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
+    assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
+    run_root, _, classes, before = memo_of(tmp_path)
+    pending, = before.pending_starts.values()
+    assert set(turns(before, classes)) == {"checked1"}
+    requests = shim_requests(tmp_path)
+    assert len(requests) == 2
+    completion = _receipt(run_root, pending)["completion"]
+    if not keep_capture:
+        (run_root / pending.data["result_path"]).with_name("stdout.txt").unlink()
+    resumed = _correlated_resume(tmp_path, run_root.name)
+    assert resumed.returncode != 0 and "agent_turn_unresolved" in resumed.stderr
+    assert shim_requests(tmp_path) == requests and (run_root / "memo.jsonl").read_bytes() == before.raw
+    assert completion == "conflicted"
+
+
+@pytest.mark.parametrize(("cut", "changed"), [
+    ("eof", {"native_text": "different"}), ("notice-only", {"native_turn_id": "other"}),
+    ("response-only", {"native_turn_id": "other"}),
+])
+def test_correlated_recovery_checks_private_capture_before_failure_receipt(tmp_path, monkeypatch, cut, changed):
+    step = {"text": "private-final-marker", "cut_before_completion": cut, **changed}
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
+    _stopped(tmp_path, '''import os
+from orchestrator.workflow.evaluated import agent_turns
+agent_turns._live_failure_conflict = lambda *_: os._exit(75)
+from orchestrator.cli import main
+raise SystemExit(main())
+''', {}, "run", *fixture(tmp_path, _CORRELATED_SOURCE))
+    run_root, _, _, before = memo_of(tmp_path)
+    pending, = before.pending_starts.values()
+    assert _receipt(run_root, pending)["completion"] == "launching"
+    capture = (run_root / pending.data["result_path"]).with_name("stdout.txt")
+    assert step["text"].encode() not in capture.read_bytes()
+    requests = shim_requests(tmp_path)
+    resumed = _correlated_resume(tmp_path, run_root.name)
+    assert resumed.returncode != 0 and "agent_turn_unresolved" in resumed.stderr
+    assert shim_requests(tmp_path) == requests and (run_root / "memo.jsonl").read_bytes() == before.raw
+
+
+@pytest.mark.parametrize("order", [None, "response-first"])
+def test_correlated_initial_user_start_can_complete(tmp_path, monkeypatch, order):
+    _install(tmp_path, monkeypatch, {"codex": [{"text": "reply", "initial_user_start": True,
+                                                 "cut_before_completion": order}]})
     run = _correlated_run(tmp_path, _FRESH_CORRELATED_SOURCE)
     assert run.returncode == 0, run.stderr
     assert memo_of(tmp_path)[3].terminal.data["value"] == "reply"

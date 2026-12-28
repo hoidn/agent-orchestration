@@ -170,6 +170,8 @@ class AppServer:
                         internal_chat_message_metadata_passthrough={"turn_id": self.turn})
         for index, method in enumerate(self.plan.get("requests", []), start=1):
             self.ask(index, method)
+        if self.plan.get("response_order") == "after-callback":
+            reply(req, self.start_response)
 
     def open_turn(self, req, key, prompt):
         self.event("task_started")
@@ -180,7 +182,11 @@ class AppServer:
         if scenario == "start-response-missing-items":
             del started["items"]
         overrides = self.plan.get("turn_overrides", {})
-        reply(req, {"turn": {**started, **overrides.get("response", {})}})
+        response = {"turn": {**started, **overrides.get("response", {})}, **overrides.get("result", {})}
+        order = self.plan.get("response_order")
+        self.start_response = response
+        if not order:
+            reply(req, response)
         emit({"method": "turn/started", "params": {"threadId": self.thread,
               "turn": {**turn, **(conflicting if scenario == "started-items" else {}), **overrides.get("started", {})}}})
         self.user(str(uuid4()) if scenario == "wrong-key" else key, prompt, start=self.plan.get("user_start"))
@@ -190,6 +196,8 @@ class AppServer:
             self.notice("item/started", item={"type": "userMessage", "id": str(uuid4()),
                 "clientId": key if late == "reused-key" else str(uuid4()),
                 "content": [{"type": "text", "text": prompt, "text_elements": []}]})
+        if order == "after-input":
+            reply(req, response)
 
     def progress(self):
         self.notice("item/completed", item={"type": "reasoning", "id": str(uuid4()),
@@ -280,7 +288,7 @@ class AppServer:
 
     def complete(self):
         text = "checked" if self.checker else json.dumps(self.plan.get("result", "done"))
-        final = self.final_item(text)
+        final = self.final_item(self.plan.get("live_text", text))
         self.item(final,
                   {"type": "AgentMessage", "id": final["id"], "content": [{"type": "Text", "text": text}],
                    "phase": "final_answer"})
@@ -289,8 +297,12 @@ class AppServer:
         self.event("task_complete")
         if self.steer_reply is not None:
             emit(self.steer_reply)
+        if self.plan.get("cut") == "eof":
+            raise EOFError
         terminal = str(uuid4()) if self.plan.get("crossed_terminal") else self.turn
         self.notice("turn/completed", turn={"id": terminal, "status": "completed", "error": None})
+        if self.plan.get("cut") == "nonzero":
+            raise EOFError
 
     def fail(self, scenario):
         pause(self.plan, "pause_terminal")

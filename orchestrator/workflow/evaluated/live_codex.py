@@ -238,7 +238,7 @@ def native_evidence(resolved, receipt, *, before, target, live):
 
     evidence = managed_codex_turn(located.path, after=before, session_id=session_id,
         request_key=receipt.request_key, prompt=resolved.provider.prompt, steers=allowed)
-    if evidence is None or (target is not None and evidence.turn.position.turn_id != target.native_turn):
+    if evidence is None:
         return None
     return evidence if _actions_agree(evidence, actions, live) else None
 
@@ -272,8 +272,8 @@ def verify_completion(attempt, resolved, execution, before):
     evidence = native_evidence(resolved, receipt, before=before, target=target, live=snapshot.live)
     if target is None or evidence is None:
         raise _unresolved(attempt, receipt.locator, "managed Codex evidence lacks an exact native successor")
-    if (session.get("session_id"), session.get("native_turn_id"), live_text) != (
-            receipt.locator, target.native_turn, evidence.text):
+    if (session.get("session_id"), session.get("native_turn_id"), target.native_turn, live_text) != (
+            receipt.locator, evidence.turn.position.turn_id, evidence.turn.position.turn_id, evidence.text):
         raise _conflicted(attempt, "managed Codex native and wire terminal evidence differs")
     raw = live_text.encode("utf-8")
     if len(raw) > MAX_BYTES:
@@ -311,7 +311,7 @@ def classify_pending(authority, pending, snapshot, resolved, receipt):
                 captured_actions = _check_captured_actions(snapshot.live, target, receipt.locator, evidence, frames)
     except (NativeStoreError, OSError, TypeError, ValueError, RecursionError):
         evidence, captured = None, None
-    if not _pending_matches(evidence, receipt, captured):
+    if not _pending_matches(evidence, receipt, captured, target):
         return PendingTurn("unresolved", receipt, None, "managed Codex native successor or action proof is unavailable")
     proven = _recovered_actions(snapshot.live, target, evidence, captured_actions)
     return PendingTurn("recoverable", receipt, evidence.turn, "managed Codex native successor confirmed",
@@ -339,12 +339,15 @@ def _check_captured_actions(live, target, thread, evidence, frames):
     return confirmed
 
 
-def _pending_matches(evidence, receipt, captured):
+def _pending_matches(evidence, receipt, captured, target):
     if evidence is None or len(evidence.text.encode("utf-8")) > MAX_BYTES:
         return False
     if receipt.position_after is not None and receipt.position_after != evidence.turn.position.record():
         return False
-    return captured is None or captured == (evidence.turn.position.turn_id, evidence.text)
+    turn_id = evidence.turn.position.turn_id
+    if target is not None and turn_id != target.native_turn:
+        return False
+    return captured is None or captured.agrees(turn_id, evidence.text)
 
 
 def _recovered_actions(live, target, evidence, captured):

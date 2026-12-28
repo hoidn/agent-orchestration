@@ -242,13 +242,13 @@ def _classify_native(first_turn, receipt: Receipt, resolved, marker, result_pres
     head, turn, text = facts
     if turn is not None:
         return _classify_completed(first_turn, receipt, turn, text, result_present, live)
-    if _head_unchanged(receipt, head, before):
+    if live is None and _head_unchanged(receipt, head, before):
         return PendingTurn("not_dispatched", receipt, None, "head unchanged, process group quiescent")
     return _uncertain(first_turn, receipt, None, "native state advanced, open or uncertain without an intact result")
 
 
 def _classify_completed(first_turn, receipt, turn, text, result_present, live):
-    if live is not None and live != (turn.position.turn_id, text):
+    if live is not None and not live.agrees(turn.position.turn_id, text):
         return PendingTurn("unresolved", receipt, turn, "native and captured live replies differ")
     if _agrees(receipt, turn, text) and (text is not None or result_present or not first_turn):
         return PendingTurn("recoverable", receipt, turn, "native completion confirmed", text)
