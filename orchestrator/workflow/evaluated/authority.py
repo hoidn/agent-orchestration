@@ -592,6 +592,9 @@ def publish_run_authority(
     """
     from orchestrator.cli.run_ref_root import resolve_run_ref_root
 
+    target = program.tree.get("target")
+    if target_dsl_is_retired_label(target):
+        raise RunTargetRetiredError(run_id, target)
     effective_run_ref_root = resolve_run_ref_root(run_ref_root).as_posix()
     _validate_run_ref_root(effective_run_ref_root)
     validate_resume_request(resume_request)

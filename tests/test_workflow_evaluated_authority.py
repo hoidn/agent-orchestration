@@ -26,7 +26,7 @@ def program(tmp_path_factory):
     source = workspace / "authority" / "pure.orc"
     source.parent.mkdir()
     source.write_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         '(defmodule authority/pure) (export run) '
         '(defworkflow run () -> String "ok"))\n',
         encoding="utf-8",

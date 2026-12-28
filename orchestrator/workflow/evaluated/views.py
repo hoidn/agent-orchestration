@@ -125,6 +125,8 @@ def publish_evaluated_view(authority, entry, *, start_reached=False):
     replay could then only find that start pending: no value, no halt, and a ``next_effect``
     that ``_view`` clears for the in-flight start, so the view is published without it.
     """
+    if refusal := authority.retirement_error:
+        raise refusal
     try:
         files = authority.run_files
         snapshot = reduce_memo(files.read(MEMO_FILENAME)[:entry.end], site_classes(authority.program),

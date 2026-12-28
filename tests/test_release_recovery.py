@@ -402,3 +402,39 @@ def test_retired_library_writers_refuse_before_replay(tmp_path, monkeypatch):
     with pytest.raises(RunTargetRetiredError):
         confined_recovery.repair_failed_terminal(None, SimpleNamespace(child_root=run), None, None)
     assert _snapshot(workspace) == before
+
+
+@pytest.mark.parametrize("publication", ["view", "authority"])
+def test_retired_publication_refuses_before_lock_or_write(tmp_path, monkeypatch, publication):
+    from contextlib import closing
+
+    from orchestrator.workflow.evaluated import authority, memo, views
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+    workspace, run = _restore(tmp_path, "completed")
+    before = _snapshot(tmp_path)
+    with closing(WorkspaceFiles(run)) as files:
+        checked = authority.load_run_authority(run, run_files=files)
+        snapshot = memo.read_memo(checked.memo_path, site_classes(checked.program),
+                                  run_files=files, authority=checked)
+        assert snapshot.terminal is not None and snapshot.terminal.data["outcome"] == "completed"
+        assert views.load_evaluated_view(run)["workflow_outputs"] == 12
+
+        def unexpected_lock(*args, **kwargs):
+            pytest.fail("retired publication requested a writer lock")
+
+        monkeypatch.setattr(authority, "run_writer_lock", unexpected_lock)
+        with pytest.raises(authority.RunTargetRetiredError, match="archive/last-2.40-b014f8486") as refused:
+            if publication == "view":
+                views.publish_evaluated_view(checked, snapshot.entries[-1])
+            else:
+                header = checked.header
+                destination = workspace / "new" / "copied"
+                with authority.publish_run_authority(
+                        destination, checked.program, run_id=destination.name,
+                        workflow_file=header["workflow_file"], workflow_checksum=header["workflow_checksum"],
+                        bound_inputs=header["bound_inputs"], resume_request=header["resume_request"]):
+                    pytest.fail("published a retired program")
+    assert refused.value.code == "run_target_retired"
+    assert _snapshot(tmp_path) == before
