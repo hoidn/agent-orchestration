@@ -1,14 +1,14 @@
 # ORC roadmap for live workflows
 
-**Selected for implementation · 26 December 2026.** This roadmap owns
-the order and acceptance checks for the five live workflow plans. The
-[project roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md)
-tracks the wider program. Selection alone changes no public contract.
-Check [capability status](../capability_status_matrix.md) before using a feature.
+**All five plans verified locally.** The [project roadmap](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md)
+tracks the wider program. This page records scope, order and acceptance.
+Use the [capability matrix](../capability_status_matrix.md) for support
+by provider and the [drafting guide](../lisp_workflow_drafting_guide.md)
+for runnable workflows.
+
 The [architecture overview](../superpowers/specs/2026-12-26-live-workflows-design.md#what-changes-in-orc)
 assigns the changes to compiler, evaluator, adapters and clients. Each
-of the five plans owns its tasks and eventual evidence. For runnable
-workflows use the [current drafting guide](../lisp_workflow_drafting_guide.md).
+of the five plans records its own tests and limitations.
 
 ## What success looks like
 
@@ -35,38 +35,36 @@ is zero. A change in model quality is a separate research question.
 | L2 | **2, 3** · [Join and navigate](../design/live_workflow_sessions.md) · [plan](2026-12-26-live-sessions-plan.md) | Read-only projection independent. Live controls require L1. | Kill the attaching terminal, rejoin, steer the selected call, open an earlier exchange after a later turn. Show unavailable native actions honestly. | Verified locally with adapter limits |
 | L3 | **5, 8** · [Waiting and periodic intervention](../design/live_workflow_timing.md) · [plan](2026-12-26-live-timing-plan.md) | L1 writer and checked branch ownership | In `(when-ready condition body)`, two negative checks leave all body operands unstarted. A positive check admits the body once. Idle ticks, retries, late reviews and restarts preserve exact scope and cap. | Verified locally with adapter limits |
 | L4 | **4** · [Edit future work](../design/live_workflow_editing.md) · [plan](2026-12-26-live-editing-plan.md) | L1 writer and L2 selection plus terminal client | Change an imported literal during a blocked call. Show complete prefix reuse, refuse an earlier invalidation and recover on either side of publication. | Verified locally |
-| L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | In progress |
+| L5 | **6** · [Plain text results](../design/live_workflow_results.md) · [plan](2026-12-26-live-results-plan.md) | Transport and recovery proofs independent. Public cut requires migration and release evidence. | Implicit text and explicit checked strings stay distinct through one wrapper. Retired runs remain readable and cannot be rewritten. | Verified locally with adapter limits |
 
-**Execution.** Scoped interaction, session navigation, timed work and
-editing have passed independent review and local release checks. See the
-[provider evidence](2026-12-26-live-provider-compatibility.md) for
-installed capabilities and the limits of stand-in results. A local
-check does not publish a release.
+**Execution.** The [combined CLI check](2026-12-26-live-results-plan.md#combined-cli-scenario)
+covers all five plans with stand-ins. The [installed checks](2026-12-26-live-provider-compatibility.md)
+qualify individual capabilities. The [verified distributions](2026-12-26-live-results-plan.md#verified-241-build)
+are for target 2.41. Publication remains separate.
+To use the terminal, [join the lead or select another occurrence](../workflow_monitoring.md#launch-and-rejoin-a-workflow).
+ORC shows recorded exchanges. Native in-place viewing, exclusive input
+and steering a running turn with a skill remain unqualified. A completed
+value stays fixed. Consult the [adapter matrix](../capability_status_matrix.md)
+before relying on a provider-specific action such as a fork.
 
-**Parallel work.** L4 depends on selection and the terminal client from
-L2 Tasks 1–4. Its [compiler work](../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
-connects a source selection to every lowered use before the editor can
-safely offer replacement. L3 and L4 share a checkpoint rule. Never pause
-the work required to settle the group being drained. Verify that interaction
-again when both are present. Serialize changes to common compiler, memo
-and replay code and recheck the combined build.
+**Shared state.** Editing depends on the navigator. Its [compiler work](../design/live_workflow_editing.md#from-a-source-token-to-its-uses)
+connects a source selection to every lowered use. Timing and editing
+share a checkpoint rule. The writer must let a group finish while an
+edit waits on that group. The combined check exercises this handoff.
 
-**Optional adapter capabilities.** Separate support for ordinary question
-provenance, reply receipt, exact-turn steering, native viewing, exclusive
-input, historical cloning, restricted predicate execution and exact final
-text. Start with Codex for the structured interaction proof and one
-independent stand-in for the lead. No production adapter inherits another
-adapter's result. A safe transcript view remains useful if native attachment
-is unavailable. Keep the specific native goal open until demonstrated.
-Before L5 changes the default, require installed evidence for both an
-ordinary provider call and a native agent turn returning text.
+**Adapter capabilities.** A provider can expose a structured question
+without supporting native viewing or exclusive input. Check answer
+receipts, steering, cloning, predicate execution and final text
+independently for each adapter. The [ordinary call](2026-12-26-live-provider-compatibility.md#ordinary-terminal-extraction)
+and [native turn](2026-12-26-live-provider-compatibility.md#keyed-codex-session-after-correcting-resume)
+checks cover specific Codex paths.
 
-L3 Tasks 1–4 work with checked prompts and plain actions. Task 5 reuses
-the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands)
-with a separate argument. Verify live dispatch independently. Starting a
-skill in a distinct agent also needs L5 Tasks 1–2 for a receipt independent
-of output instructions. Steering an existing turn needs exact native
-acknowledgement. Neither requires the L5 public target change.
+Timed actions can use a checked prompt and plain text.
+[Starting a skill in a separate checker](../lisp_workflow_drafting_guide.md#179-let-a-reviewer-choose-a-skill-argument)
+uses the [headless command syntax](../design/workflow_lisp_frontend_specification.md#native-provider-commands)
+with a separate argument. The skill receipt is independent of output
+instructions. Steering an existing turn with a skill would require
+exact native acknowledgement.
 
 ## Contract decisions
 
@@ -78,15 +76,14 @@ acknowledgement. Neither requires the L5 public target change.
 | Change control | [L4](../design/live_workflow_editing.md#one-publication-point) owns the editable source snapshot. Only explicit application can replace future work. Require a fresh rerun if prior effects would be lost. |
 | Results | [L5](../design/live_workflow_results.md#one-public-cut) owns declaration origin, final text and compatibility. An explicit contract remains checked, including a checked string. |
 
-Apply [targets and identity](../../specs/versioning.md#targets-and-identity).
-Propose L1–L4 as additive extensions at the active target, currently 2.40,
-only if every previously accepted program keeps its meaning and identity.
-Preserve lexical precedence and artifact decoding. Guard changes to identity
-with prior-build recovery fixtures or the documented package transition.
-A source-meaning change must wait for a coordinated cut. L5 changes
-meaning by design, so integrate that default last in a single target
-migration. Do not keep two executable dialects. A private test fixture
-is no public compatibility commitment.
+[Targets and identity](../../specs/versioning.md#targets-and-identity)
+govern both source admission and recovery. L1–L4 extended target 2.40.
+Its [local recovery build](2026-12-26-live-editing-plan.md#local-recovery-build)
+and the [earlier release exceptions](../../specs/versioning.md#compatibility-table)
+matter for saved runs. L5 changed what an omitted result declaration
+means in an ordinary call. The [migration](../lisp_workflow_drafting_guide.md#migrating-from-an-older-target)
+requires one target, 2.41, across the entire source graph. The successor
+can inspect a 2.40 run. Use a compatible build to continue it.
 
 ## Verification
 
@@ -116,10 +113,9 @@ closed PATH. Use tmux for long commands.
 
 ## Combined acceptance
 
-Whichever lands last of L3 Task 4 and L4 Task 6 owns the first combined
-test. Create `tests/test_live_workflow_cli.py` using L1's worker and
-independent responder stand-ins, L2's pseudoterminal and L3's fake clock.
-Use ordinary text steering so the test does not depend on slash commands.
+The [combined test](../../tests/test_live_workflow_cli.py) uses L1's worker
+and independent responder stand-ins, L2's pseudoterminal and L3's
+controlled clock. It exercises ordinary text steering.
 
 1. Launch with `--join --editable`, distinct branch workspaces and four
    provider slots for two workers, the lead and a simultaneous review.
@@ -135,8 +131,9 @@ Use ordinary text steering so the test does not depend on slash commands.
 
 Collect with `pytest --collect-only -q tests/test_live_workflow_cli.py`.
 Require `pytest -q tests/test_live_workflow_cli.py::test_live_workflow_lifecycle`
-to pass. Repeat at L5 with migrated explicit prompts and one intentionally
-untyped result. Keep the trace, version and exclusions with the closing plan.
+to pass. L4 exercised the checked publisher. L5 repeated the scenario
+with one intentionally untyped result. The [comparison](2026-12-26-live-results-plan.md#combined-cli-scenario)
+records both traces, versions and exclusions.
 
 If attribution, input ownership, delivery or recovery remains uncertain,
 withhold the affected capability and preserve the evidence. Escalate to
