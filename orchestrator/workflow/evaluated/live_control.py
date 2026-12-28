@@ -696,7 +696,7 @@ class _Targets:
                 item["nonce"] = row["nonce"]
             yield item
 
-    def report(self, allowed, active, chat, statuses):
+    def report(self, allowed, active, chat, statuses, *, retired=False):
         for key, row in self.scopes.items():
             if row["scope"] not in self.live.scope_closes:
                 row["status"] = statuses.get(key, "unknown")
@@ -707,7 +707,7 @@ class _Targets:
                 elif key in allowed:
                     row["actions"].append(action)
                 else:
-                    row["write_exclusion"] = _exclusion(active, self.generation, chat, row)
+                    row["write_exclusion"] = _exclusion(active, self.generation, chat, row, retired=retired)
         return dict(generation=self.generation, requests=list(self.requests.values()), turns=list(self.turns.values()),
                     scopes=list(self.scopes.values()), deliveries=list(self.deliveries()),
                     recovery=_recovery(self.snapshot, active))
@@ -746,7 +746,9 @@ def _answerable(questions):
                for q in questions)
 
 
-def _exclusion(active, generation, chat, row):
+def _exclusion(active, generation, chat, row, *, retired=False):
+    if retired and active:
+        return "Inspection only for this retired target"
     if not active or generation is None:
         return "writer unavailable"
     if not chat:
@@ -801,7 +803,7 @@ def report_live(capture, files, *, workspace=None, history=None, operator=None):
     targets = _Targets(snapshot, history, generation)
     # Preserve the old writer's occurrence keys for inspection, but never grant its controls.
     refusal = capture.authority.retirement_error
-    report = targets.report(set() if refusal else allowed, capture.active, chat, statuses)
+    report = targets.report(set() if refusal else allowed, capture.active, chat, statuses, retired=bool(refusal))
     if refusal:
         report["generation"] = None
         report["recovery"] = str(refusal)

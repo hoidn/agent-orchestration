@@ -314,7 +314,7 @@ def test_retired_writer_grant_is_inspection_only(tmp_path, monkeypatch):
 
     from orchestrator.cli.commands import live_edit
     from orchestrator.workflow.evaluated import live_control, live_sessions
-    from orchestrator.workflow.evaluated.live_interaction import LiveMemo
+    from orchestrator.workflow.evaluated.live_interaction import LiveMemo, RequestState, TurnKey
     from orchestrator.workflow.evaluated.memo_reducer import JournalEntry
 
     workspace, run = _restore(tmp_path, "interrupted")
@@ -325,18 +325,39 @@ def test_retired_writer_grant_is_inspection_only(tmp_path, monkeypatch):
         live = LiveMemo()
         live.scopes["scope"] = JournalEntry(1, 2, {"agent": "lead"})
         lead = live_sessions.Node("key", "lead", history.revision, None, "lead", "running", identity="scope")
-        history = replace(history, nodes=(lead,))
+        turn = TurnKey("run", "revision", FINISH, FINISH, 1, 0, "native-turn")
+        live.bindings[(FINISH, 1)] = turn
+        live.routes[(FINISH, 1)] = ("codex",)
+        question = {"id": "choice", "prompt": "Choose one.", "options": ["yes", "no"], "free_text": False}
+        live.requests[(turn, "request")] = RequestState(JournalEntry(2, 3, {
+            "version": 1, "questions": [question], "deadline": 999.0, "route": ["pi"],
+        }))
+        attempt = live_sessions.Node("attempt-key", "attempt", history.revision, None, "worker", "running",
+                                     identity=FINISH, attempt=1)
+        history = replace(history, nodes=(lead, attempt))
         snapshot = replace(capture.snapshot, live=live)
         capture = replace(capture, snapshot=snapshot, active=True,
                           authority=replace(capture.authority, source_bundle=object()))
         generation = "a" * 64
-        key, = live_control._Targets(snapshot, history, generation).scopes
-        rights = dict(generation=generation, allowed=[key], statuses={key: "idle"},
+        targets = live_control._Targets(snapshot, history, generation)
+        turn_key, = targets.turns
+        request_key, = targets.requests
+        scope_key, = targets.scopes
+        rights = dict(generation=generation, allowed=[turn_key, request_key, scope_key], statuses={scope_key: "idle"},
                       chat=True, editable=True, workspace=live_control._digest(str(workspace)))
         monkeypatch.setattr(live_control, "_exchange", lambda files, **message: rights)
         report = live_control.report_live(capture, capture.files, history=history, workspace=workspace)
+        turn_row, = report["turns"]
+        request_row, = report["requests"]
         scope, = report["scopes"]
-        assert scope["key"] == key and scope["status"] == "idle" and not scope["actions"]
+        assert turn_row["key"] == turn_key and turn_row["status"] == "running" and not turn_row["actions"]
+        assert request_row["key"] == request_key and request_row["delivery"] == "open" and not request_row["actions"]
+        assert request_row["questions"] == [question]
+        assert scope["key"] == scope_key and scope["scope"] == "scope" and scope["status"] == "idle"
+        assert not scope["actions"]
+        assert {row["write_exclusion"] for row in (turn_row, request_row, scope)} == {
+            "Inspection only for this retired target"
+        }
         assert report["generation"] is None and "archive/last-2.40-b014f8486" in report["recovery"]
         assert live_edit.generation(capture, workspace) is None
         assert live_control.selection_generation(capture, workspace) is None
