@@ -450,3 +450,39 @@ def test_wrapper_edit_to_unavailable_text_has_no_plan_or_write(tmp_path, monkeyp
         assert result.returncode != 0 and "provider_final_text_unsupported" in result.stderr
         assert "orchestrator resume --accept-changes=" not in result.stderr
     assert authority.memo_path.read_bytes() == journal and len(shim_requests(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("text_first", [False, True])
+@pytest.mark.parametrize("receiver", ["alias", "separate"])
+def test_text_turn_refuses_the_managed_worker_allocation(tmp_path, monkeypatch, text_first, receiver):
+    checked = "(parallel ((work (expose (worker (exact))))) work)"
+    text = f"(read-brief {receiver})"
+    first, second = (text, checked) if text_first else (checked, text)
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule main) (export run)
+      (defprompt exact (:fills) -> String "Check.")
+      (defprompt brief (:fills) "Reply.")
+      (defproc read-brief ((recipient Agent)) -> String (recipient (brief)))
+      (defworkflow run ((task String)) -> String
+        (let* ((worker (agent providers.codex :model "gpt-6-luna" :effort "low"))
+               (separate (agent providers.codex :model "gpt-6-luna" :effort "low"))
+               (alias worker)
+               (first {first}))
+          {second})))'''
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+                        claude_home=tmp_path / "claude", plan={})
+    args = _agent_fixture(tmp_path, source)
+    (tmp_path / "providers.json").write_text(json.dumps({"providers.codex": "codex"}))
+
+    dry = _cli(tmp_path, "run", *args, "--dry-run")
+
+    if receiver == "alias":
+        assert dry.returncode == 2 and "[provider_final_text_unsupported]" in dry.stderr, dry.stderr
+        assert "invocation mode 'managed'" in dry.stderr
+        run = _cli(tmp_path, "run", *args)
+        assert run.returncode == 2 and "[provider_final_text_unsupported]" in run.stderr, run.stderr
+    else:
+        assert dry.returncode == 0, dry.stderr
+        assert " | text" in dry.stderr and " | checked" in dry.stderr
+    assert not list((tmp_path / "bin").glob(".*.calls"))
+    assert not (tmp_path / ".orchestrate" / "runs").exists()

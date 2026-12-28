@@ -474,8 +474,10 @@ def require_text_routes(program, *, chat=False):
         return
     registry = ProviderRegistry()
     authority = site_classes(program).authority
+    turns = _ScopeAllocations(program).turns if authority.managed or authority.scope_allocations else {}
     managed_agents = frozenset().union(*authority.scope_allocations.values())
-    turns = _ScopeAllocations(program).turns if managed_agents else {}
+    managed_agents |= frozenset(agent for site, agents in turns.items() if authority.manages_site(site)
+                                for agent in agents)
     observed = {id(node) for group in groups(program) for node in _ast_nodes(group["source"]["body"])}
     for identity, node in text_calls:
         managed = authority.manages_site(identity) or not managed_agents.isdisjoint(turns.get(identity, ()))
