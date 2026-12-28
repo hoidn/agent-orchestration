@@ -128,6 +128,53 @@ def test_plan_then_apply_with_a_stand_in_planner(tmp_path):
     assert len(runs(tmp_path)) == 2
 
 
+def test_apply_runs_an_approved_text_result_through_the_runtime(tmp_path):
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule plan) (export run)
+  (defprompt reply (:fills (job :text)) "Return {job}.")
+  (defworkflow run ((job String)) -> String
+    (provider-result providers.reviewer :model "gpt-6-luna" :effort "high" :prompt (reply :job job))))'''
+    env = setup(tmp_path, {"claude": [draft(source)], "codex": [{"exec_text": "applied answer"}]})
+
+    planned = cli(tmp_path, env, "plan", JOB)
+    assert planned.returncode == 0, planned.stderr
+    match = APPLY_LINE.match(planned.stdout.strip().splitlines()[-1].strip())
+    assert match, planned.stdout
+
+    applied = cli(tmp_path, env, *match.group(0).split()[1:])
+
+    assert applied.returncode == 0, applied.stderr
+    requests = [json.loads(line) for line in (tmp_path / "ws" / "requests.jsonl").read_text().splitlines()]
+    (request,) = [row for row in requests if row["tool"] == "codex"]
+    assert request["has_bundle"] is False
+    assert json.loads(applied.stdout.splitlines()[-1]) == "applied answer"
+
+
+def test_apply_does_not_dispatch_text_to_an_unqualified_provider(tmp_path):
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule plan) (export run)
+  (defprompt reply (:fills (job :text)) "Return {job}.")
+  (defworkflow run ((job String)) -> String
+    (provider-result providers.reviewer :model "gpt-6-luna" :effort "high" :prompt (reply :job job))))'''
+    env = setup(tmp_path, {"claude": [draft(source)], "codex": []})
+    bindings_path = tmp_path / "ws" / "plan-bindings.json"
+    bindings = json.loads(bindings_path.read_text(encoding="utf-8"))
+    bindings["roles"]["reviewer"]["template"] = "codex_plain"
+    bindings_path.write_text(json.dumps(bindings), encoding="utf-8")
+
+    planned = cli(tmp_path, env, "plan", JOB)
+    assert planned.returncode == 0, planned.stderr
+    match = APPLY_LINE.match(planned.stdout.strip().splitlines()[-1].strip())
+    assert match, planned.stdout
+
+    applied = cli(tmp_path, env, *match.group(0).split()[1:])
+
+    assert applied.returncode == 2 and "[provider_final_text_unsupported]" in applied.stderr
+    assert (tmp_path / "bin" / ".claude.calls").read_text().count(".") == 1
+    assert not (tmp_path / "bin" / ".codex.calls").exists()
+    assert len(runs(tmp_path)) == 1
+
+
 def test_a_planner_that_never_succeeds_is_called_five_times(tmp_path):
     wrong_field = demo_plan().replace("verdict.accept)", "verdict.accepted)")
     env = setup(tmp_path, {"claude": [draft(wrong_field)] * 6, "codex": []})

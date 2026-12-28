@@ -149,6 +149,15 @@ def test_a_provider_call_without_a_model_is_refused(tmp_path):
     assert refusal_code(tmp_path, source) == "plan_role_unknown"
 
 
+def test_a_text_result_does_not_bypass_the_bound_role(tmp_path):
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule plan) (export run)
+      (defprompt reply (:fills) "Reply.")
+      (defworkflow run ((job String)) -> String
+        (provider-result providers.worker :model "unbound-model" :effort "high" :prompt (reply))))'''
+    assert refusal_code(tmp_path, source) == "plan_role_unknown"
+
+
 def test_rules_report_nothing_for_the_demo_plan(tmp_path):
     directory, loaded = plan_dir(tmp_path, demo_plan())
     assert plan_rule_refusals(check_plan(directory, loaded).closed_program, loaded) == []

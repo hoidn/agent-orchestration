@@ -322,8 +322,10 @@ def test_wrapper_roles_fork_once_per_call(tmp_path, homes):
 
 # ---- 4: the executor ---------------------------------------------------------------------------------------------
 
-BUILTINS = ProviderRegistry()._builtin_providers
-FORKABLE = sorted(name for name, template in BUILTINS.items() if template.command[0] in {"claude", "codex"})
+REGISTRY = ProviderRegistry()
+FORKABLE = sorted(name for name in REGISTRY.list_providers()
+                   if (template := REGISTRY.get(name)) and template.command[0] in {"claude", "codex"})
+assert FORKABLE, "the public registry API returned no built-in Claude or Codex templates"
 
 
 @pytest.mark.parametrize("name", FORKABLE)
@@ -332,7 +334,7 @@ def test_prepared_argv_holds_the_fork_fragment(tmp_path, name):
     invocation, error = ProviderExecutor(tmp_path, ProviderRegistry()).prepare_invocation(
         name, ProviderParams(params={}), {}, prompt_content="P", fork_session=CLAUDE_ID,
         provider_call_policy={"model": "m", "effort": "low"})
-    argv, plain = invocation.command, BUILTINS[name].command
+    argv, plain = invocation.command, REGISTRY.get(name).command
     if plain[0] == "claude":
         assert (error, argv[-3:], argv.count(CLAUDE_ID)) == (None, ["--resume", CLAUDE_ID, "--fork-session"], 1)
     else:

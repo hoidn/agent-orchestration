@@ -470,7 +470,7 @@ def _name_problem(closed_program: Mapping[str, Any]) -> Refusal | None:
     return None
 
 PROVIDER_KEYS = {"@", "class", "contract", "dependencies", "inputs", "k", "policy", "provider", "prompt", "repeat",
-                 "result", "site"}
+                 "result", "result_mode", "site"}
 COMMAND_KEYS = {"@", "argv", "argv_transport", "boundary", "class", "closure", "command", "contract", "k", "repeat",
                 "result", "site"}
 
@@ -723,7 +723,10 @@ def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[st
     lines = [f"at most  {'step':<28} who or what"]
     for label, node in performs:
         count = bound(closed_program, lambda candidate, target=node: int(candidate is target))
-        lines.append(f"{count:>7}  {label:<28} {_who(node)}  -> {_type_text(node['result'])}")
+        result = _type_text(node["result"])
+        if result == "String" and node.get("result_mode") in {"text", "checked"}:
+            result += f" [{node['result_mode']}]"
+        lines.append(f"{count:>7}  {label:<28} {_who(node)}  -> {result}")
     models = sorted({_policy_text((node.get("policy") or {}).get("model")) for _, node in performs
                      if is_agent_step(node)})
     per_model = ", ".join(
