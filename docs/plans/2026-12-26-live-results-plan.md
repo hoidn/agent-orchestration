@@ -447,7 +447,7 @@ def test_retired_accepted_edit(refused, workspace, before):
     assert "[run_target_retired]" in refused.stderr and _snapshot(workspace) == before
 ```
 
-- [ ] Run `pytest -q tests/test_workflow_evaluated_prompt_values.py tests/test_{one_target_admission,release_recovery}.py`. Expect old defaults or continued 2.40 runs.
+- [x] Run `pytest -q tests/test_workflow_evaluated_prompt_values.py tests/test_{one_target_admission,release_recovery}.py`. Expect old defaults or continued 2.40 runs.
 - [ ] Review each maintained omission before changing headers. Preserve JSON with `-> Value` and checked literals with zero-fill `-> String` and escaped braces. Replace the old literal equivalence assertion with separate delivery checks. Migrate stdlib, generated examples, imports, children, Python defaults, REPL, LSP and fixtures together. Leave frozen records untouched.
 - [x] Record installed adapter evidence for at least one ordinary and one native agent text route before changing the default. Keep unproven modes closed. Missing evidence holds the release, without any provider launches in this plan.
 - [ ] Preserve frozen release recovery fixtures. Verify prior continuation and migration tests with the last compatible binary, and use the new binary to check read-only access and pre-lock refusal for the same 2.40 histories.
@@ -456,3 +456,45 @@ def test_retired_accepted_edit(refused, workspace, before):
 - [ ] Repeat the preceding selector plus `pytest -q tests/test_workflow_evaluated_{observer_cli,chat_launch,readers}.py tests/test_provider_two_turn.py`. Require green and reviewed differential, smoke and full release checks from shared verification.
 - [ ] Migrate and rerun `tests/test_live_workflow_cli.py` from the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) across the target transition.
 - [ ] Stage the reviewed migration inventory only. Inspect `git diff --cached --stat`, then `git commit -m "Migrate maintained calls and retire the previous target"`. Withhold the entire cut for unexplained changes, cross-mode reuse or mutated evidence.
+
+#### Read-only recovery in the checkout
+
+The first pass of the Task 5 selector had 59 passes and five failures
+when the recovery tests still asked the new compiler to continue 2.40
+runs. At `bbbcb714f` the same selector passed all 71. Fresh 2.41
+command runs exercise continuation and accepted edits. All 98 files
+in the eight frozen runs and their supporting fixtures remain intact.
+The 44 focused checks included the dashboard, live navigation, monitor,
+mailbox, invalidate smoke and confined child. An expanded check of
+current dashboard and monitor examples exposed 12 outstanding source
+migrations among 133 cases.
+
+A 2.40 writer under the archived full wheel and the successor checkout
+were exercised against the same temporary histories on Python 3.11.
+The new client read the active question and the prior turns. It
+could not steer, answer, open the editor connection, post a message
+or fork the last Pi checkpoint. The original client settled the
+question once and forked a copy in a separate test. The original
+three-field conversation replayed. The reader refused an extra
+generation field even when supplied a plausible value.
+
+The interaction, readiness and timer reports preserved the original
+history, results and usage. Recovery advice identified the matching
+archive. The successor refused all eight attempted changes on each
+run without writes. Additional checks covered host input, an applied
+plan signature, acceptance and cancellation of an edit, terminal
+attachment, dashboard and monitor reads. Direct execution, resume
+and invalidation left all eight frozen workspace copies unchanged.
+Review also found that a direct call could replace the cached view.
+A second check created a fresh run directory from a retired checked
+program. At `7f71e7d32` both API calls refuse before publication.
+The 29 selected checks passed, as did both publication checks on
+all eight archived histories.
+
+At `e79ccfbfa` the 11 selected checks and three paired controls
+confirmed the client explains why a retired run is inspection only.
+Before this correction it could describe an open question as expired
+or an idle lead as unavailable. Repeating the comparison on completed
+interaction, readiness and timer histories confirmed the same results
+and usage. Provider calls used closed-path stand-ins. These are
+checkout checks. Installed results are recorded separately.
