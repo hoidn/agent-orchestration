@@ -458,7 +458,7 @@ def test_retired_accepted_edit(refused, workspace, before):
 - [ ] Tag the last compatible build. Preserve `v0.2.1` for 2.35–2.39. Advance one package minor and one target (2.41 if replacing 2.40). Reject old source and mixed graphs with migration guidance. Test retired resume with and without accepted edits, invalidate, answer, cancel and REPL attach before lock, compilation or write. Check report, dashboard and monitor readability.
 - [ ] Publish `specs/{dsl,providers,io,state,cli,versioning}.md`, `docs/{lisp_workflow_drafting_guide,python_workflow_drafting_guide,capability_status_matrix}.md` and the corresponding frontend and evaluated execution design changes together.
 - [ ] Repeat the preceding selector plus `pytest -q tests/test_workflow_evaluated_{observer_cli,chat_launch,readers}.py tests/test_provider_two_turn.py`. Require green and reviewed differential, smoke and full release checks from shared verification.
-- [ ] Migrate and rerun `tests/test_live_workflow_cli.py` from the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) across the target transition.
+- [x] Migrate and rerun `tests/test_live_workflow_cli.py` from the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) across the target transition.
 - [ ] Stage the reviewed migration inventory only. Inspect `git diff --cached --stat`, then `git commit -m "Migrate maintained calls and retire the previous target"`. Withhold the entire cut for unexplained changes, cross-mode reuse or mutated evidence.
 
 #### Read-only recovery in the checkout
@@ -614,6 +614,17 @@ wrapper, target, recovery, observer, chat, reader, two-turn and
 modules passed 206. The combined CLI case and release checks have
 separate evidence below.
 
+The shell recipes from the committed [D22](../../tests/workflow_lisp_d22_differential_cases.py),
+[TD21](../../tests/workflow_lisp_td21_differential_cases.py),
+[staged authoring](../../tests/workflow_lisp_staged_authoring_differential_cases.py)
+and placement modules all reproduced their files in scratch on
+Python 3.13. The first three matched 1,912, 1,264 and 1,168 original
+outcomes, respectively. For TD21 and staged authoring, both the
+changed cases (194 and 351) and bound values (87 and 340) also
+matched byte for byte. The separate local capture and generated
+closure recordings matched all 568 and 65 outcomes. These checks
+used the original compilers with unchanged expected data.
+
 #### Reviewed compiler changes
 
 The independent [compiler check](../../scripts/ci/checks.py) used
@@ -651,3 +662,57 @@ a checked mode in the guarded body. Independent recomputation
 confirmed each checksum and all 24 substitutions across versions
 were rejected. No other normalized differences in sites, order,
 diagnostics or evaluated values were found.
+
+#### Combined CLI scenario
+
+At `cb00500c8` the [lifecycle test](../../tests/test_live_workflow_cli.py)
+and related Codex stand-in module passed 110 tests on Python 3.15. The original
+2.40 program failed source admission and the first migrated stand-in
+lacked the terminal phase. The corrected stand-in emits the Codex
+`final_answer` event. Production extraction is unchanged.
+
+On Python 3.11 the collected
+`pytest -q tests/test_live_workflow_cli.py::test_live_workflow_lifecycle`
+passed in three concurrent disposable workspaces. Independent readback
+of all three journals and the three from `b014f8486` checked both
+closed programs, the restart boundary and launch logs in each case.
+
+* Two workers raised questions. The lead answered one and handed off
+  the other. The terminal detached during a retry and rejoined on the
+  earlier attempt. The late review expired. The retry received zero
+  instructions for its predecessor.
+* The guard waited and then released. Confirmation preserved nine
+  commits. After `live_scope_closed` the writer published one
+  `rebased` record and was killed before execution. Resume appended
+  one start, one commit and the terminal record. All six journals
+  had 77 rows. The original source stayed fixed.
+* Each trace had three managed Codex worker attempts, four Pi
+  launches and one ordinary Codex invocation. The publisher's actual
+  input digest matched the edited prompt. Service usage was positive
+  and complete. The eight attempts summed to 55 input, 17 output,
+  18 cache reads and zero cache writes. Replay added no launches,
+  usage or journal rows.
+
+In 2.40 the publisher used a checked string. In 2.41 it is the
+only text node. Four other sites still carry checked contracts.
+The final JSON-shaped string kept the original whitespace in the
+commit, terminal value and report. The stand-in received no bundle
+path. No file appeared at the reserved result location and the
+inherited stale file was unchanged. These are closed-path CLI
+checks with a pseudoterminal and controlled clock. Installed adapter
+claims remain limited to the [separate checks](2026-12-26-live-provider-compatibility.md).
+
+#### Recovery builds
+
+With the [release runbook](../release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback)
+on Python 3.11, the checksums of all six archived 0.4.1
+distributions matched. A fresh installation of the full wheel with
+the tests from `archive/last-2.40-b014f8486` passed all ten cases
+on copies of the frozen runs.
+
+A separate fresh installation from `v0.2.1` (`b8ad856ff`,
+package metadata 0.2.0) read and resumed copies of the five
+completed runs at 2.35 through 2.39. Each returned 12 and retained
+its original report, history and dispatch log. The only workspace
+changes were the lock and guard files. No original fixture changed.
+These five cases test completed replay only.
