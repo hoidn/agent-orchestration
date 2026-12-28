@@ -452,11 +452,11 @@ def test_retired_accepted_edit(refused, workspace, before):
 ```
 
 - [x] Run `pytest -q tests/test_workflow_evaluated_prompt_values.py tests/test_{one_target_admission,release_recovery}.py`. Expect old defaults or continued 2.40 runs.
-- [ ] Review each maintained omission before changing headers. Preserve JSON with `-> Value` and checked literals with zero-fill `-> String` and escaped braces. Replace the old literal equivalence assertion with separate delivery checks. Migrate stdlib, generated examples, imports, children, Python defaults, REPL, LSP and fixtures together. Leave frozen records untouched.
+- [x] Review each maintained omission before changing headers. Preserve JSON with `-> Value` and checked literals with zero-fill `-> String` and escaped braces. Replace the old literal equivalence assertion with separate delivery checks. Migrate stdlib, generated examples, imports, children, Python defaults, REPL, LSP and fixtures together. Leave frozen records untouched.
 - [x] Record installed adapter evidence for at least one ordinary and one native agent text route before changing the default. Keep unproven modes closed. Missing evidence holds the release, without any provider launches in this plan.
 - [ ] Preserve frozen release recovery fixtures. Verify prior continuation and migration tests with the last compatible binary, and use the new binary to check read-only access and pre-lock refusal for the same 2.40 histories.
 - [ ] Tag the last compatible build. Preserve `v0.2.1` for 2.35–2.39. Advance one package minor and one target (2.41 if replacing 2.40). Reject old source and mixed graphs with migration guidance. Test retired resume with and without accepted edits, invalidate, answer, cancel and REPL attach before lock, compilation or write. Check report, dashboard and monitor readability.
-- [ ] Publish `specs/{dsl,providers,io,state,cli,versioning}.md`, `docs/{lisp_workflow_drafting_guide,python_workflow_drafting_guide,capability_status_matrix}.md` and the corresponding frontend and evaluated execution design changes together.
+- [x] Publish `specs/{dsl,providers,io,state,cli,versioning}.md`, `docs/{lisp_workflow_drafting_guide,python_workflow_drafting_guide,capability_status_matrix}.md` and the corresponding frontend and evaluated execution design changes together.
 - [ ] Repeat the preceding selector plus `pytest -q tests/test_workflow_evaluated_{observer_cli,chat_launch,readers}.py tests/test_provider_two_turn.py`. Require green and reviewed differential, smoke and full release checks from shared verification.
 - [x] Migrate and rerun `tests/test_live_workflow_cli.py` from the [combined CLI scenario](2026-12-26-live-workflows-roadmap.md#combined-acceptance) across the target transition.
 - [ ] Stage the reviewed migration inventory only. Inspect `git diff --cached --stat`, then `git commit -m "Migrate maintained calls and retire the previous target"`. Withhold the entire cut for unexplained changes, cross-mode reuse or mutated evidence.
@@ -716,3 +716,121 @@ completed runs at 2.35 through 2.39. Each returned 12 and retained
 its original report, history and dispatch log. The only workspace
 changes were the lock and guard files. No original fixture changed.
 These five cases test completed replay only.
+
+#### Remaining callers and guides
+
+With the new delivery rules, the live selector at `6bb85c662`
+exposed one failure and seven setup errors. An editor fixture still
+expected file delivery from a literal. A writer-thread test tried to
+inject a private mode that the compiler now declares. A separate
+consumer selector also found a source offset expectation counting
+a digit in the target header.
+
+At `0902edf4b` the editor stand-in returned final text and recorded
+three launches. A two-turn skill scenario checks both keyed receipts
+on the writer thread. Removing that path in a disposable copy caused
+both checks to fail. The editor position check now uses just the four
+UTF-8 positions in the body. The five affected modules passed 142
+checks. On Python 3.11
+
+```sh
+pytest -q -n 8 --dist=worksteal tests/test_live_*.py tests/test_provider_two_turn.py \
+  tests/test_workflow_evaluated_{prompt_values,observer_cli,chat_launch,readers,invalidate_smoke}.py \
+  tests/test_workflow_lisp_{live,timing}.py
+```
+
+passed 1,023 with one former duplicate test consolidated. The
+Python 3.15 sweep of 20 modules containing direct literals and
+implicit prompts passed 1,601 with one empty parameter set. A further
+28 compiler and runtime modules passed 1,530 checks.
+
+The version-table check failed when a new separator broke the reader
+for recovery ranges. `49c57cd13` restored the ASCII separator and
+clarified the keyed transport, the evidence required for native
+recovery and which phased-call errors appear. All 39 checks passed.
+The standalone table check and 32 admission cases passed again.
+
+A wider check at `b2fa4ddd1` passed 1,719 and failed 20. The tutorial
+had the retired header. Five tests had also migrated the authoring kit's
+input even though its isolated environment installs `22dfb9738`.
+The planner rejected the compiler's new `result_mode` before
+checking roles or command flags. After updating the tutorial and
+reference the focused planner and kit run still failed 33 of 142.
+
+At `96fa2a5ca` the kit again used its 2.40 input. This reverses one
+of the 314 Python header migrations above. The planner admitted
+`result_mode` on provider nodes and distinguished `String [text]` and
+`String [checked]` on the approval card. All 80 planner, card and
+approval cases passed. In independent public CLI checks a mode-only edit
+invalidated the prior approval in both directions. Restoring the
+approved declaration produced one provider launch and the expected
+value. Applying an approved text plan with the ineligible `codex_plain`
+binding launched no worker. These checks used stand-ins on a closed
+path. The first readback tried to decode streamed stdout as one JSON
+document. Using the final line as documented verified exact whitespace.
+The fork invocation test now enumerates the public registry instead of
+reading an unpopulated cache. All 24 cases ran and passed on Python
+3.15. They check argument preparation only.
+
+The same wider set of 72 modules passed 1,741. A file guard
+found concurrent editor help changes on the first passing run. The
+repeat on stable code at `121bc2cbf` passed all 1,741 again. The ten guide and
+integration modules passed 269 with the updated tutorial and
+planner. A first guide rerun included an assertion change during the test.
+The repeat passed with matching before and after hashes. After independent
+review of the guides, `762b7af4a` distinguished missing checked results
+by turn position and named the ordinary Agent's access policy. The five
+focused error cases passed.
+
+#### Finding and using the current route
+
+At `121bc2cbf` the entry points, version and capability tables, recovery
+instructions, editor descriptions and planner card agreed with the revised
+guides. The registry check
+
+```sh
+python -m orchestrator workflow-lisp-route-readiness \
+  --registry docs/workflow_lisp_route_readiness_registry.json --check
+```
+
+found no issues. The nine evaluated or preferred programs each declared
+2.41. The 20 distinct registered test paths and selectors passed 31
+cases. The guide, hover, reader and admission selection passed 1,122,
+with 73 closed campaign cases excluded. Running
+`ORCHESTRATE_CAMPAIGN_TESTS=1 pytest -q tests/experiments/test_orc_structural_search_qualification.py`
+passed all 73 offline. All 1,675 links from 331 other pages into the
+80 changed Markdown files resolved.
+
+From the guides and frontend specification, 17 standalone examples
+compiled. Two more blocks were a retired example and a fragment
+requiring an import. Both new dry runs showed text then checked
+delivery. The first checker passed the dotted declaration as an explicit
+entry. Trying both spellings with both filenames and all three entry
+choices confirmed the canonical `example/module::run` spelling. The
+frontend specification now gives the matching path.
+
+The two README program digests matched their source files. The first
+steps ran and the illustrated fill mismatch refused as documented.
+The planner and reference blocks matched their packaged assets. Five
+design entries compiled and two historical blocks stayed at 2.40.
+Eight periodic examples and the named command, question, readiness and
+editor paths ran with stand-ins, including an actual Neovim edit.
+Replay launched nothing further.
+
+The [two 3D examples](../../workflows/README.md#the-vent-workshop) live in
+a separate project at `9f3ce4633`. Both compiled with the archived 0.4.1
+and were refused as retired by 0.5.0. Changing only the target in
+disposable copies allowed both to compile. The scenes and the other checkout stayed untouched.
+
+
+At `222c4307d`, independent review distinguished the frozen best-of-N
+workflow from its test copy and the current reviewed-change example.
+The capability matrix and registry record the exhausted PQ-1c budget.
+All 50 focused checks passed. A further 36 registry checks passed
+with the revised wording. No new experiment was run.
+
+At `56ea5e6c8` the two-turn recipe, provider table and entry points
+distinguished a fresh headless task, an eligible native terminal
+task and a closed `agy` fork. Each checked contract goes to its task
+session. The 24 delivery and refusal cases passed. Rechecking the
+nine registered examples passed 31 cases again.
