@@ -146,6 +146,7 @@ class Projection:
     nodes: tuple[Node, ...]
     sessions: tuple[Session, ...]
     controls: Mapping | None = None
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -444,9 +445,9 @@ def _project_history(authority, snapshot, workspace, *, active, status, edit_fil
         replace(node, uses=tuple(uses[node.key])) for revision in revisions for node in revision.sources.values()
     )
     sessions = tuple(Session(agent, key, tuple(turns)) for key, (agent, turns) in history.sessions.items())
-    edits = _edit_sources(edit_files, authority, revisions[-1], attempts)
+    edits = () if authority.retired else _edit_sources(edit_files, authority, revisions[-1], attempts)
     return Projection(authority.program.digest, snapshot.complete_bytes, status,
-                      (*scopes, *leads, *attempts, *sources, *edits), sessions)
+                      (*scopes, *leads, *attempts, *sources, *edits), sessions, retired=authority.retired)
 
 
 @contextmanager
@@ -492,7 +493,8 @@ def _fork_source(capture, node, workspace):
 
     snapshot = capture.snapshot
     commit = snapshot.active_commits.get(node.identity)
-    if (capture.active or capture.status != "completed" or commit is None or commit.offset != node.outcome_offset
+    if (capture.authority.retired or capture.active or capture.status != "completed"
+            or commit is None or commit.offset != node.outcome_offset
             or node.status != "completed" or node.effect_class != "agent_turn"):
         return None
     row = commit.data
@@ -529,7 +531,7 @@ def _fork_source(capture, node, workspace):
 
 
 def _with_forks(capture, projection, workspace):
-    if capture.active or capture.status != "completed":
+    if capture.authority.retired or capture.active or capture.status != "completed":
         return projection
     heads = {session.turns[-1] for session in projection.sessions if session.turns}
 

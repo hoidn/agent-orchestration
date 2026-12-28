@@ -24,7 +24,7 @@ from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal, 
 from orchestrator.workflow.evaluated.operator_messages import attempt_directory, counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthority, RunAuthorityError,
-    load_run_authority_from_bytes, _require_retained_root,
+    RunTargetRetiredError, load_run_authority_from_bytes, refuse_retired_run_target, _require_retained_root,
 )
 from orchestrator.workflow.evaluated.machine import evaluate_closed_program, site_classes
 from orchestrator.workflow.evaluated.memo import JournalEntry, MemoError, MemoSnapshot, earlier_tables, reduce_memo
@@ -566,7 +566,13 @@ def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
     if os.path.lexists(attempt / "messages"):
         return {}
     terminal = attempt_terminal(attempt)
-    return {} if terminal is None or turn_ended(attempt) else {"terminal": terminal.type}
+    if terminal is None or turn_ended(attempt):
+        return {}
+    try:
+        refuse_retired_run_target(run_root)
+    except RunTargetRetiredError:
+        return {}
+    return {"terminal": terminal.type}
 
 
 def last_output(run_root: Path, row: Mapping[str, Any]) -> dict[str, str | None]:

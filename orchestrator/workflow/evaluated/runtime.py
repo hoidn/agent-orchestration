@@ -138,6 +138,16 @@ class _SerialEffects:
                 self.context['site_classes'], run_files=self.authority.run_files).active_commits)
 
 
+def _execution_refusal(authority, confined):
+    if not isinstance(authority, RunAuthority):
+        raise TypeError("authority must be a checked RunAuthority")
+    if refusal := authority.retirement_error:
+        return refusal
+    if authority.confined and confined is None and site_classes(authority.program):
+        return ConfinedDispatchRefusal(EFFECT_UNSUPPORTED)
+    return None
+
+
 @signals_end_calls()
 def execute_pure_run(
     authority: RunAuthority,
@@ -167,10 +177,8 @@ def execute_pure_run(
     SIGINT, SIGTERM and SIGHUP end every running call's process group and raise `RunSignal` (a
     `KeyboardInterrupt`) out of this function; the interrupted attempts stay pending for `resume`.
     """
-    if not isinstance(authority, RunAuthority):
-        raise TypeError("authority must be a checked RunAuthority")
-    if authority.confined and confined is None and site_classes(authority.program):
-        return _reported_refusal(ConfinedDispatchRefusal(EFFECT_UNSUPPORTED), on_error)
+    if refusal := _execution_refusal(authority, confined):
+        return _reported_refusal(refusal, on_error)
     workspace = Path(workspace).resolve(strict=True)
     run_files = authority.run_files or WorkspaceFiles(authority.run_root)
     owns_run_files = authority.run_files is None
@@ -401,10 +409,8 @@ def execute_pure_resume(
     `on_error` (here and in `execute_pure_run`) receives each exception turned into exit 1 or 2,
     after it is logged.
     """
-    if not isinstance(authority, RunAuthority):
-        raise TypeError("authority must be a checked RunAuthority")
-    if authority.confined and confined is None and site_classes(authority.program):
-        return _reported_refusal(ConfinedDispatchRefusal(EFFECT_UNSUPPORTED), on_error)
+    if refusal := _execution_refusal(authority, confined):
+        return _reported_refusal(refusal, on_error)
     workspace = Path(workspace).resolve(strict=True)
     checked_site_classes = site_classes(authority.program)
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from orchestrator.run_lock import run_writer_lock
-from orchestrator.workflow.evaluated.authority import load_run_authority
+from orchestrator.workflow.evaluated.authority import load_run_authority, refuse_retired_run_target
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import append_record, read_memo, reduce_memo
 from orchestrator.workflow.evaluated.replay import discover_prefix
@@ -209,6 +209,7 @@ def validate_failed_terminal_evidence(request, layout):
 def repair_failed_terminal(request, layout, row, state):
     """Validate captured evidence first, then append only its exact missing suffix."""
     from orchestrator.workflow.evaluated.memo import repair_torn_tail
+    refuse_retired_run_target(layout.child_root)
     with run_writer_lock(layout.child_root):
         with closing(WorkspaceFiles(layout.child_root)) as files:
             authority = load_run_authority(layout.child_root, run_files=files)
@@ -226,6 +227,7 @@ def fail_exhausted_retained(request, layout, rows, budget, side):
         raise RunRefRuntimeError('run_ref_budget_exhausted', 'child wall budget exhausted before release')
     from .confinement import _read_recipe
     provisioned = SimpleNamespace(layout=layout, recipe_bytes=canonical_json_bytes(_read_recipe(layout)))
+    refuse_retired_run_target(layout.child_root)
     with run_writer_lock(layout.child_root):
         with closing(WorkspaceFiles(layout.child_root)) as files:
             authority = load_run_authority(layout.child_root, run_files=files)

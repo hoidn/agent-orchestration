@@ -99,6 +99,16 @@ class RunAuthority:
     source_bundle: SourceBundle | None = field(default=None, compare=False, repr=False)
     source_lineage: tuple[tuple[int, str, str], ...] = field(default=(), repr=False)
 
+    @property
+    def retired(self) -> bool:
+        return target_dsl_is_retired_label(self.program.tree["target"])
+
+    @property
+    def retirement_error(self) -> RunTargetRetiredError | None:
+        if self.retired:
+            return RunTargetRetiredError(self.run_root.name, self.program.tree["target"])
+        return None
+
     def program_at(self, offset: int) -> ClosedProgram:
         """The program in force when the journal row at `offset` was written."""
         return next((program for program, end in self.earlier if offset < end), self.program)

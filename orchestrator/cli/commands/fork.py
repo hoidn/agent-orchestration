@@ -131,12 +131,13 @@ def _refused(exc: Exception) -> int:
 
 def prepare(args, workspace: Path) -> Prepared:
     """Every refusal of F5 that the parent decides, in the order of the design's table."""
-    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.authority import load_run_authority, refuse_retired_run_target
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
     if not (run_root / "run.json").is_file():
         raise ForkRefusal("fork_run_not_found", f"{run_root} holds no run (fork reads the working directory's "
                           ".orchestrate/runs only; a run under --state-dir cannot be forked)")
+    refuse_retired_run_target(run_root)
     from orchestrator.planning import applied_run_refusal
     if why := applied_run_refusal(run_root, "fork"):
         raise ForkRefusal("plan_applied_run_refused", why)
@@ -430,7 +431,14 @@ def continue_fork(into: Path) -> int:
 
     record = json.loads((into / "fork.json").read_text(encoding="utf-8"))
     run_id, workspace = record["parent"]["run_id"], Path(record["parent"]["workspace"])
-    journal = (into / "workspace" / ".orchestrate" / "runs" / run_id / "memo.jsonl").read_bytes()
+    from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
+
+    run_root = into / "workspace" / ".orchestrate" / "runs" / run_id
+    try:
+        refuse_retired_run_target(run_root)
+    except RunTargetRetiredError as exc:
+        return _refused(exc)
+    journal = (run_root / "memo.jsonl").read_bytes()
     accepted = any(json.loads(line)["record"] == "rebased" for line in journal.splitlines())
     accept = [f"--accept-changes={record['token']}"] if record["token"] and not accepted else []
     process = subprocess.Popen(namespace(workspace, into, record["binds"], [str(into / "fork.json")],

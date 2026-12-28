@@ -296,13 +296,14 @@ def execute_confined_child(admission, provisioned, *, run_ref_root, session=None
     failed child raises `run_ref_child_launch_failed:workflow_execution_failed`.
     """
     from orchestrator.run_lock import run_writer_lock
-    from orchestrator.workflow.evaluated.authority import load_run_authority, publish_run_authority
+    from orchestrator.workflow.evaluated.authority import load_run_authority, publish_run_authority, refuse_retired_run_target
     from orchestrator.workflow.evaluated.interpreters import check_image_interpreter
     from orchestrator.workflow.evaluated.runtime import execute_pure_resume, execute_pure_run
 
     from .runtime import RunRefRuntimeError
 
     layout = provisioned.layout
+    refuse_retired_run_target(layout.child_root)
     from .confined_evidence import retain_image
     retain_image(layout, admission.image)
     program = admission.program

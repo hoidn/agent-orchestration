@@ -661,6 +661,8 @@ def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, work
     services controls. `before_write` then checks the writer's boundary before publication.
     `report(plan)` runs once the record is durable. A failed sync, or any failure after the record, carries
     `change_in_force` ("may" or "is"): the caller stops, dispatches nothing and says so."""
+    if refusal := authority.retirement_error:
+        raise refusal
     live = source_bundle is not None
     if live != (authority.source_bundle is not None) or live != (before_write is not None) or live != (read_proof is not None):
         raise PlanRefusal("live_edit_conflict", "a pinned rebase requires the writer's source and boundary proof")

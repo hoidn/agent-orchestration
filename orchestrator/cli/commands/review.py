@@ -223,10 +223,18 @@ def resume_review(folder: Path, cap: float | None, no_prompts: bool, signals: Si
     if not (folder / "review.json").is_file():     # written last when the folder is prepared
         print(f"Error: {folder} is not a review folder", file=sys.stderr)
         return 2
+    from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
+
+    run_dir = _run_dir(folder)
+    if run_dir is not None:
+        try:
+            refuse_retired_run_target(run_dir)
+        except RunTargetRetiredError as exc:
+            return _refuse(f"[{exc.code}] {exc}")
     if no_prompts:
         facts = json.loads((folder / "review.json").read_text(encoding="utf-8"))
         (folder / "review.json").write_text(json.dumps({**facts, "prompts": False}, indent=2) + "\n", encoding="utf-8")
-    capped, run_dir = ([] if cap is None else ["--max-cost-usd", repr(cap)]), _run_dir(folder)
+    capped = [] if cap is None else ["--max-cost-usd", repr(cap)]
     if run_dir is None:
         return _run_panel(folder, capped, signals)
     code, lines = _engine(folder, signals, "resume", run_dir.name, *capped)

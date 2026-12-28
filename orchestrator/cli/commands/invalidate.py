@@ -47,12 +47,12 @@ def invalidate_run(run_id: str, identity: str, state_dir: str | None = None) -> 
     else:
         runs_root = workspace / ".orchestrate" / "runs"
     run_root = runs_root / run_id
-    if why := applied_run_refusal(run_root, "invalidate"):
-        raise MemoError("plan_applied_run_refused", why)
     if not run_root.exists():
         raise MemoError("memo_inconsistent", f"run directory not found: {run_root}")
     _refuse_without_authority(run_root)
     refuse_retired_run_target(run_root)
+    if why := applied_run_refusal(run_root, "invalidate"):
+        raise MemoError("plan_applied_run_refused", why)
 
     with memo_writer_lock(run_root) as fd:
         run_files = WorkspaceFiles(run_root, root_fd=fd)

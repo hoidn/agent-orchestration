@@ -169,12 +169,13 @@ def _interrupted(_signum, _frame):
 # ---- the parent --------------------------------------------------------------------------------------------------
 
 def prepare(args, workspace: Path) -> Tune:
-    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.authority import load_run_authority, refuse_retired_run_target
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
     if not (run_root / "run.json").is_file():
         raise TuneRefusal("tune_run_not_found", f"{run_root} holds no run (tune reads the working directory's "
                           ".orchestrate/runs only)")
+    refuse_retired_run_target(run_root)
     from orchestrator.planning import applied_run_refusal
     if why := applied_run_refusal(run_root, "tune"):
         raise TuneRefusal("plan_applied_run_refused", why)

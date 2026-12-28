@@ -18,7 +18,7 @@ from tests.test_workflow_evaluated_resume import _snapshot
 from tests.workflow_inprocess_cli_helpers import cli_inprocess
 
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Plan (steps List[String]))
   (defrecord Feedback (findings List[String]))

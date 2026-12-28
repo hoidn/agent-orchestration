@@ -59,9 +59,16 @@ def _render_body(event: MonitorEvent, config: MonitorConfig) -> str:
                 f"Deadline: {request.get('deadline') if request.get('deadline') is not None else 'none'}",
                 "Input commands:",
                 f"- {_launch(event)} input get {event.run.run_dir_id}",
-                f"- {_launch(event)} input answer {event.run.run_dir_id} {request.get('request_id', '')} --value JSON --by PRINCIPAL",
-                f"- {_launch(event)} input cancel {event.run.run_dir_id} {request.get('request_id', '')} --by PRINCIPAL",
             ])
+            try:
+                refuse_retired_run_target(event.run.run_root)
+            except RunTargetRetiredError:
+                pass
+            else:
+                lines.extend([
+                    f"- {_launch(event)} input answer {event.run.run_dir_id} {request.get('request_id', '')} --value JSON --by PRINCIPAL",
+                    f"- {_launch(event)} input cancel {event.run.run_dir_id} {request.get('request_id', '')} --by PRINCIPAL",
+                ])
     lines.extend(_attempt_lines(state, step_name))
     error = _error_summary(state, step_name)
     if error:

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator.cli.recovery import in_workspace, state_dir_flag
-from orchestrator.workflow.evaluated.authority import load_run_header
+from orchestrator.workflow.evaluated.authority import load_run_header, refuse_retired_run_target
 from orchestrator.workflow.evaluated.views import duration_text, load_evaluated_view
 
 _STOPPED = ("failed", "interrupted")
@@ -75,6 +75,10 @@ def _stopped_run(candidates) -> tuple[dict[str, Any], dict[str, Any], list[dict[
             continue
         if view["status"] == "completed":
             return None
+        try:
+            refuse_retired_run_target(root)
+        except _UNREADABLE:
+            continue
         committed = [row for row in view["steps"].values() if row["status"] == "completed"]
         if view["status"] in _STOPPED and committed:
             return header, view, committed

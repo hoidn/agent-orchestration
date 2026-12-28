@@ -11,6 +11,7 @@ from typing import Any
 
 from orchestrator.host_input import answer, cancel, pending
 from orchestrator.workflow.human_input import get_human_input
+from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
 from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, addressed_row, attempt_ended,
                                                                send_and_wait, sender_name)
 from orchestrator.workflow.evaluated.views import has_evaluated_authority, load_evaluated_view
@@ -150,9 +151,13 @@ def message_command(args: Any) -> int:
     try:
         if not has_evaluated_authority(run_root):
             raise MessageRefused("unknown_run", f"no evaluated run {args.run_id} under {run_root.parent}")
+        refuse_retired_run_target(run_root)
         row = addressed_row(load_evaluated_view(run_root), run_root, args.step)
         number, status, reason = send_and_wait(run_root, row, args.text, by=args.by or sender_name(), via="cli",
                                                ended=partial(_attempt_ended, run_root, row))
+    except RunTargetRetiredError as exc:
+        print(f"message: [{exc.code}] {exc}", file=sys.stderr)
+        return 2
     except MessageRefused as exc:
         print(f"message: [{exc.code}] {exc}", file=sys.stderr)
         return 1

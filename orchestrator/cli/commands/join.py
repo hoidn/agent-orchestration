@@ -32,7 +32,8 @@ from . import live_edit
 from .human_input import _run_root
 
 
-HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
+INSPECTION_HELP = "list | select N or KEY | refresh | activity | exchange | help | quit"
+HELP = INSPECTION_HELP + """
 steer TEXT | answer N CHOICE... | converse TEXT
 expressions lists private selections for an authorized editable run.
 edit prepares a private draft. propose requests a dispatch hold.
@@ -184,7 +185,8 @@ class Navigator:
                 and (self.focus is None or any(n.key == self.focus for n in private))):
             return replace(view, nodes=private), owner
         self._switch_index(False)
-        _print("Inspection only · offline edits on ordinary runs use resume --accept-changes")
+        _print("Inspection only" if view.retired else
+               "Inspection only · offline edits on ordinary runs use resume --accept-changes")
         return replace(view, nodes=tuple(n for n in view.nodes if n.edit_origin is None)), None
 
     def _render(self, files, view, exchange):
@@ -468,7 +470,7 @@ class Navigator:
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
                 _print("invalid · fork refused or incomplete · check separate spend before retrying")
         elif action == "help":
-            _print(HELP)
+            _print(INSPECTION_HELP if self.view and self.view.retired else HELP)
         elif action not in {"refresh", "activity", "exchange", ""}:
             _print("invalid · unknown action · help")
             return True
@@ -605,8 +607,8 @@ def navigate(run, workspace, selection=None, *, finished=None, lead=None, detach
 def _navigate(navigator, fd, finished, detached):
     if detached is not None and detached.is_set():
         return 0
-    _print(HELP)
     navigator.refresh(force=True)
+    _print(INSPECTION_HELP if navigator.view.retired else HELP)
     while True:
         _write("> ", end="")
         try:
