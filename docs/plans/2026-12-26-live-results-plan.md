@@ -360,7 +360,7 @@ def test_bad_result_modes(rejections, malformed_nodes):
 - [x] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check}.py -k 'keep_origin or bad_result_modes'`. Expect missing modes.
 - [x] Mark literals implicit and resolve omitted arrows to `String`. Preserve `return_contract_declared` through specialization. An expected type cannot supply an arrow. Keep extern `:inputs` and `:returns`, `prompt_return_redeclaration_forbidden`, host questions, command behavior and mandatory Python `returns=`. Reject text with `:out`, phased, two-turn or materialization options at their spans.
 - [x] Skip generated contracts only for text. Independently require exactly `{"kind":"primitive","name":"String"}` there and matching contracts for checked results. Reject `provider-bundle-path` for text in `typecheck_provider_bundle_path_expr`, through aliases and specialization, and at closed `result_path` readback. Assert `text_projection_refused and forged_projection_refused and checked_projection_ok`. Preserve retired node decoding. Verify mode changes the program digest and appears in dry-run.
-- [ ] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check,agent_turn_admission}.py tests/test_workflow_python_imports.py`. Require green on migrated cases.
+- [x] Run `pytest -q tests/test_workflow_lisp_{prompt_values,closed_program_check,agent_turn_admission}.py tests/test_workflow_python_imports.py`. Require green on migrated cases.
 - [x] Commit with `git commit -m "Retain ordinary result declarations through checking" -- $L/{prompts,prompt_values,typecheck_effects,typecheck_agents,wcc/elaborate,closed/effects,closed/agent_effects,closed/build}.py $C/{check,check_agents}.py orchestrator/{cli/commands/evaluated,py/emit}.py tests/{test_workflow_lisp_prompt_values,test_workflow_lisp_closed_program_check,test_workflow_python_imports}.py`.
 
 **Evidence** — Before the change, the declaration, projection and
@@ -391,6 +391,10 @@ regressions and 80 active tests passed. Independent checks with
 `with-observer` and `watch` confirmed zero writes on refusal,
 one headless acceptance and unchanged replay. Re-review approved
 the correction. All CLI checks used closed-path stand-ins.
+
+At `39ec88f04` the full four-module selector above passed 387
+tests, including the 41 former digest failures and the new control
+for the [historical comparison](#historical-compiler-comparisons).
 
 ### Task 5. Replace the sole target atomically
 
@@ -436,7 +440,7 @@ open input, forks and separate observation transports unavailable.
 
 **Interfaces** — Replace the single retirement tag with `retired_release(target: str) -> str` for source and run diagnostics. Follow [targets and identity](../../specs/versioning.md#targets-and-identity).
 
-- [ ] Exercise `lib::wrap` in `tests/test_workflow_evaluated_prompt_values.py` with independent reply and bundle values for omission, explicit `String` and explicit `Value`. Repeat Task 2 through the CLI. Extend retirement checks on copies of frozen completed, interrupted and failed 2.40 runs in `tests/fixtures/release_recovery/`.
+- [x] Exercise `lib::wrap` in `tests/test_workflow_evaluated_prompt_values.py` with independent reply and bundle values for omission, explicit `String` and explicit `Value`. Repeat Task 2 through the CLI. Extend retirement checks on copies of frozen completed, interrupted and failed 2.40 runs in `tests/fixtures/release_recovery/`.
 
 ```python
 def test_wrapper_modes(outputs, missing_bundle):
@@ -498,3 +502,152 @@ or an idle lead as unavailable. Repeating the comparison on completed
 interaction, readiness and timer histories confirmed the same results
 and usage. Provider calls used closed-path stand-ins. These are
 checkout checks. Installed results are recorded separately.
+
+#### Source inventory and continuity checks
+
+Two commits, `2d4405150` and `e18cdc214`, changed 426 maintained
+ORC inputs and 314 Python files. Eight package inputs had already
+moved. Of the 434 sources, 431 changed only the target and one also
+updated a comment. Substituting the two zero-fill observer declarations
+back into their call sites exactly restored both original reader trees
+after header migration. All 19 excluded 2.40 source files stayed
+unchanged. The prior migration tool still targets its original release.
+Only the three current compiler inputs in its test module changed.
+All 55 tests passed.
+
+The 1,296-case authoring, admission and dashboard selector cleared all
+12 failures from the initial wider dashboard pass. The offline campaign
+selector passed 422 checks. A provider version check hit the test suite's
+blocking shim on the first run. Both affected callers now provide their
+own closed path. No provider ran.
+
+Compare `tests/test_workflow_evaluated_{loops,provider_timeout,prompt_source_unreadable,output_slot_collisions,edit_resume_baseline,declaration_resume,lineage_resume,edit_resume_plan,resume_replay}.py`,
+`tests/test_workflow_lisp_map_effect_general_body.py` and
+`tests/test_workflow_lisp_defect_backlog.py::test_printed_remedy_row`.
+The predecessor passed 269 checks. The first successor pass at
+`e18cdc214` passed 273, including fresh 2.41 journaling with prior
+declaration hashes and the original E27 result and control. On copies
+of 23 historical runs the installed predecessor and the successor
+checkout produced identical JSON reports. All nine mutation and attach
+commands per run refused with `run_target_retired`. All 207 attempts
+left bytes and modification times unchanged.
+
+Review found the target comparison guard still failing and two lost
+current recovery cases. At `568b3ef7d` four checks and their messages
+use [the target definitions](../../orchestrator/contracts/closed_program/targets.py).
+The list of remaining comparison sites shrank from 23 to 18. Across 14
+target labels the six checked examples retained all 84 decisions,
+diagnostics, sites and digest values. Current CLI controls verified
+that a moved pending agent turn cannot resume and a missing
+phased transport cannot be reconstructed. Neither dispatched.
+Returning to the original workspace or restoring the reservation
+allowed continuation.
+
+The same selector exposed a timing assumption in the join tests.
+When an idle lead was already available, the initial help banner
+separated its action from the prompt. A later refresh placed them
+together. At `ac83901ff` the tests wait for the action on a line
+of its own and a prompt. Both terminal traces delivered one
+follow-up. The two-lead case passed three times from a fresh
+archive. The 63-test module and the 970-test group both passed.
+
+#### Historical compiler comparisons
+
+At `62e85c463` the [test helper](../../tests/workflow_lisp_closed_program_helpers.py)
+verifies the actual program and digest, reloads a copy, changes the
+single target and removes only ordinary checked mode labels. It
+strictly decodes that copy before a historical comparison. The
+negative checks reject text, a missing label and a stale digest. A
+changed declaration still changes the digest. Execution and recorded
+CLI comparisons always use the real program.
+
+An independent comparison started with successful programs from
+`b014f8486` and predicted the 2.41 digests, preserving the full
+execution tree except for those same two changes. All 2,917 actual
+builds matched. The first pass checked 2,914 cases. Three further
+spellings of a provider value through a call shared a single prior
+digest. The 41 prompt cases include those three. The 65 generated
+closures also matched the predicted artifact hashes.
+
+| Group | Successful comparisons |
+| --- | ---: |
+| TD21, D22 and staged authoring | 973 + 36 + 1,084 |
+| Direct spellings of local captures | 491 |
+| Generated and tracked effect placements | 167 + 20 |
+| Prompt values and generic references | 41 + 3 |
+| Defect backlog and variant fields | 18 + 10 |
+| Generated closures, closure control and fork control | 65 + 1 + 1 |
+| Provider usage and long-horizon seeds | 3 + 4 |
+
+Across the 21 changed modules all 71 original digest literals
+remain. The additional V1 workflow hash in
+[qualification](../../experiments/orc_structural_search/qualification_measure.py)
+matches the original 2.35 and 2.40 scoring sources after changing
+only their header. All nine named and runtime combinations passed.
+A one-byte change on either side failed. The V2 verifier and existing
+receipts are unchanged. There was no model dispatch or comparison
+of solution quality.
+
+Of 8,000 selected tests, 7,999 passed and an empty fork parameter
+set skipped. The seed and qualification checks passed 47 and 186
+respectively. The four seeds ran on temporary copies. Separate
+`compile` checks under both hash seeds verified the eight CLI
+summaries and reloaded artifacts, preserving 19 providers and six
+agent turns across the four programs.
+
+Review caught a command that could overwrite the effect placement
+fixture and shell variables that could select the same filename for
+three records. At `39ec88f04` the obsolete writer is removed.
+The [placement instructions](../../tests/test_workflow_lisp_effect_placement_corpus.py)
+use a disposable checkout of `5551bb0b9` and only the compiler
+from `6a646c74`. Python 3.13 reproduced the historical file byte
+for byte. Python 3.11 could not parse the original grid tests.
+The 435 stored grid entries are carried through by the original
+writer. It rebuilt 410 programs, eight runs and 21 tracked rows.
+The current comparison retains the 20 still eligible paths. Only
+`phase_scope_stdlib_targets.orc` had already diverged.
+
+All 4,951 focused cases passed after the corrections. On Python
+3.11 the four Task 4 modules passed 387 tests, and the requested
+wrapper, target, recovery, observer, chat, reader, two-turn and
+[invalidation smoke](../../tests/test_workflow_evaluated_invalidate_smoke.py)
+modules passed 206. The combined CLI case and release checks have
+separate evidence below.
+
+#### Reviewed compiler changes
+
+The independent [compiler check](../../scripts/ci/checks.py) used
+`aaf60a98e` as base and `62e85c463` as the migrated tree. Both sides
+used the current recorder and imported only the exported compiler.
+A fresh base recording matched the original tables byte for byte.
+Independent review reconstructed the digests and approved all
+three [fingerprints](../../scripts/ci/expected_compiler_delta.json)
+before `eff6bcc9e` recorded them.
+
+* The 65 generated closures changed only the target in their canonical
+  bytes, including the imported case. We checked both the semantic
+  digests and the artifact hashes with the temporary root normalized.
+* Of the 740 tracked inputs on the base, 598 kept identical refusals
+  and six changed only the migration advice. Eighteen frozen 2.40 inputs
+  that once compiled and one module without a workflow now refuse at
+  the header. The other 117 builds changed only the program digest
+  and build key in CLI output. Reloading and comparing their trees
+  preserved 267 sites, including 181 checked provider calls and seven
+  checked agent turns. Only target labels and explicit checked modes
+  changed after excluding source positions. This accounts for all
+  142 changed base rows. The new `std/timing.orc` has no standalone
+  entry and correctly returns `entry_workflow_required`. New sources
+  are outside the base comparison.
+* All 58 corpus exports retained their outcomes. The 12 builds
+  preserved all checked contracts across 36 provider calls and four
+  agent turns. All 46 refusals matched. The protected file inventory
+  matched on 2,245 files including all 98 recovery files.
+
+A separate comparison with the final 2.40 build covered 220 ordinary,
+36 interaction, 80 scope and 204 timing examples. All 431 successful
+builds reloaded. The 109 refusals held. Twelve ordinary quoted
+literals now return final text. Twelve guard checksums incorporate
+a checked mode in the guarded body. Independent recomputation
+confirmed each checksum and all 24 substitutions across versions
+were rejected. No other normalized differences in sites, order,
+diagnostics or evaluated values were found.
