@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 import pytest
 
+from orchestrator.cli.commands import join
 from orchestrator.dashboard.commands import chat_state
 from orchestrator.run_lock import run_writer_active
 from orchestrator.workflow.evaluated import live_control
@@ -44,6 +45,11 @@ from tests.test_workflow_evaluated_observer_cli import cli, command, environment
 tmux_stand_in = terminals.tmux_stand_in
 
 
+def has_granted_converse(output):
+    lines = output.splitlines()
+    return lines and lines[-1] == b"> " and b"converse TEXT" in lines[:-1]
+
+
 def run_dir(root):
     run = _run_dir(root)
     wait((run / "run.json").is_file)
@@ -60,6 +66,7 @@ def joined(root, run, selection=None, *, pause_refresh=False, pause_output=False
         # Pause the actual CLI at the requested capture or output boundary.
         argv = [sys.executable, "-c", """
 from pathlib import Path
+import json
 from tests.test_live_cli import wait
 from orchestrator.cli.commands import join
 from orchestrator.cli.main import entry
@@ -67,7 +74,18 @@ from orchestrator.workflow.evaluated import live_control
 
 exchange = live_control._exchange
 def checked_exchange(files, **message):
-    if message.get("command", {}).get("request") == Path("drop-response").read_text():
+    command = message.get("command", {})
+    marker = Path("drop-response")
+    mode = marker.read_text() if marker.exists() else None
+    if command.get("action") == "converse" and mode in {"before", "after"}:
+        Path("dropped-command.json").write_text(json.dumps(command))
+        if mode == "before":
+            Path("response-lost-before-writer").touch()
+            raise ValueError("incomplete live control frame")
+        exchange(files, **message)
+        Path("response-lost-after-writer").touch()
+        raise ValueError("incomplete live control frame")
+    if command.get("request") == mode:
         Path("stale-sent").touch()
         raise ValueError("incomplete live control frame")
     return exchange(files, **message)
@@ -151,6 +169,72 @@ def executor_pid(operator):
     assert os.getsid(child) == child
     assert os.readlink(f"/proc/{child}/fd/0") == "/dev/null"
     return child
+
+
+TERMINAL_LOSS_HOOK = """
+from pathlib import Path
+import sys
+from tests.test_live_cli import wait
+from orchestrator.cli.commands import join
+from orchestrator.cli.main import entry
+import signal
+
+mode = Path("loss-mode").read_text()
+display = join._print
+if mode == "setup":
+    tcgetattr = join.termios.tcgetattr
+    def pause_setup(fd):
+        Path("terminal-boundary").touch()
+        wait(Path("release-output").is_file)
+        return tcgetattr(fd)
+    join.termios.tcgetattr = pause_setup
+elif mode == "teardown":
+    close = join.Navigator.close
+    def pause_teardown(self):
+        Path("terminal-boundary").touch()
+        try:
+            wait(Path("release-output").is_file)
+        finally:
+            close(self)
+    join.Navigator.close = pause_teardown
+if mode == "failure":
+    write_line = join.write_stderr_line
+    def pause_diagnostic(line):
+        write_line(line)
+        Path("diagnostic-written").touch()
+        wait(Path("release-output").is_file)
+    def fail_attachment(*args, **kwargs):
+        raise ValueError("attachment failure")
+    join.write_stderr_line = pause_diagnostic
+    join.navigate = fail_attachment
+def pause_output(message):
+    started = Path("output-started")
+    if mode in {"startup", "navigation"} and not started.exists():
+        sys.stdout.write("pending terminal output")
+        started.touch()
+        wait(Path("release-output").is_file)
+    elif mode == "recovery" and " join " in message and not started.exists():
+        started.touch()
+        wait(Path("release-output").is_file)
+    elif mode == "flush" and not started.exists():
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        sys.stdout.write("pending terminal output")
+        started.touch()
+        wait(Path("release-output").is_file)
+        sys.stdout.flush()
+    display(message)
+
+join._print = pause_output
+entry()
+"""
+EXECUTOR_STARTUP_HOOK = """
+import sys
+from pathlib import Path
+if sys.flags.safe_path and sys.argv[0] == "-c":
+    from tests.test_live_cli import wait
+    Path("starting").touch()
+    wait(Path("continue").is_file)
+"""
 
 
 def test_disconnect_then_rejoin(tmp_path):
@@ -245,14 +329,7 @@ if sys.flags.safe_path:
 def test_joined_sigint_during_startup(tmp_path, monkeypatch, failure):
     setup(tmp_path, monkeypatch, DIRECT)
     worker(tmp_path, pause=True)
-    (tmp_path / "sitecustomize.py").write_text("""
-import sys
-from pathlib import Path
-if sys.flags.safe_path and sys.argv[0] == "-c":
-    from tests.test_live_cli import wait
-    Path("starting").touch()
-    wait(Path("continue").is_file)
-""")
+    (tmp_path / "sitecustomize.py").write_text(EXECUTOR_STARTUP_HOOK)
     args = ("run", "missing.orc") if failure else ARGS
     path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
     with launching(tmp_path, *args, PYTHONPATH=path) as operator:
@@ -272,11 +349,160 @@ if sys.flags.safe_path and sys.argv[0] == "-c":
                 assert os.readlink(f"/proc/{child}/fd/{fd}").encode() in operator.output
             assert run_writer_active(run)
             (tmp_path / "release").touch()
-            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
-            assert project(run).status == "completed"
         finally:
             (tmp_path / "continue").touch()
             (tmp_path / "release").touch()
+        if not failure:
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+
+
+def test_joined_sigint_during_initial_recovery_display_keeps_rejoin(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "loss-mode").write_text("recovery")
+    with launching(tmp_path, *ARGS, launcher=[sys.executable, "-c", TERMINAL_LOSS_HOOK]) as operator:
+        try:
+            wait((tmp_path / "output-started").is_file)
+            run = run_dir(tmp_path)
+            child = executor_pid(operator)
+            logs = [os.readlink(f"/proc/{child}/fd/{fd}").encode() for fd in (1, 2)]
+            operator.process.send_signal(signal.SIGINT)
+            (tmp_path / "release-output").touch()
+            assert operator.finish() == 0
+            assert b" join " in operator.output and run.name.encode() in operator.output
+            assert all(log in operator.output for log in logs)
+            assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+        finally:
+            (tmp_path / "release-output").touch()
+            (tmp_path / "release").touch()
+
+
+@pytest.mark.parametrize(
+    ("mode", "marker", "status"),
+    [("startup", "output-started", 0), ("failure", "diagnostic-written", 2)],
+    ids=["startup", "attach-failure"],
+)
+def test_joined_terminal_loss_at_launch_output_keeps_writer_running(tmp_path, monkeypatch, mode, marker, status):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "loss-mode").write_text(mode)
+    with launching(tmp_path, *ARGS, launcher=[sys.executable, "-c", TERMINAL_LOSS_HOOK]) as operator:
+        try:
+            wait((tmp_path / marker).is_file)
+            run = run_dir(tmp_path)
+            child = executor_pid(operator)
+            assert run_writer_active(run)
+            operator.close()
+            (tmp_path / "release-output").touch()
+            assert operator.finish() == status
+            if status == 2:
+                assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+            assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
+        finally:
+            (tmp_path / "release-output").touch()
+            (tmp_path / "release").touch()
+
+
+@pytest.mark.parametrize("mode", ["navigation", "flush"])
+def test_join_terminal_loss_during_navigation_keeps_writer_running(tmp_path, monkeypatch, mode):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    with launching(tmp_path, *ARGS) as operator:
+        operator.wait_for(b"> ")
+        child = executor_pid(operator)
+        run = run_dir(tmp_path)
+        wait((tmp_path / "ready").is_file)
+        operator.write(b"\x03")
+        assert operator.finish() == 0
+        assert run_writer_active(run)
+        (tmp_path / "loss-mode").write_text(mode)
+        client = Pty([sys.executable, "-c", TERMINAL_LOSS_HOOK, "join", run.name, "--state-dir", str(run.parent)],
+                     cwd=tmp_path, env=environment(tmp_path))
+        try:
+            wait((tmp_path / "output-started").is_file)
+            client.close()
+            (tmp_path / "release-output").touch()
+            assert client.finish() == 0
+            assert run_writer_active(run)
+            (tmp_path / "release").touch()
+            wait(lambda: not run_writer_active(run))
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+            assert project(run).status == "completed"
+            assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
+        finally:
+            (tmp_path / "release-output").touch()
+            (tmp_path / "release").touch()
+            client.kill()
+
+
+@pytest.mark.parametrize("mode", ["setup", "teardown"])
+def test_standalone_join_terminal_loss_during_attach_lifecycle_detaches(tmp_path, monkeypatch, mode):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path)
+    assert cli(tmp_path, *ARGS).returncode == 0
+    run = run_dir(tmp_path)
+    (tmp_path / "loss-mode").write_text(mode)
+    client = Pty([sys.executable, "-c", TERMINAL_LOSS_HOOK, "join", run.name, "--state-dir", str(run.parent)],
+                 cwd=tmp_path, env=environment(tmp_path))
+    try:
+        if mode == "teardown":
+            client.wait_for(b"> ")
+            client.write(b"quit\n")
+        wait((tmp_path / "terminal-boundary").is_file)
+        client.close()
+        (tmp_path / "release-output").touch()
+        assert client.finish() == 0
+    finally:
+        (tmp_path / "release-output").touch()
+        client.kill()
+
+
+def test_edit_action_output_loss_escapes_its_oserror_handler(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path)
+    assert cli(tmp_path, *ARGS).returncode == 0
+    run = run_dir(tmp_path)
+    input_fd, input_writer = os.pipe()
+    output_reader, output_writer = os.pipe()
+    os.close(output_reader)
+    output = os.fdopen(output_writer, "w", buffering=1)
+    monkeypatch.setattr(join.sys, "stdout", output)
+    navigator = join.Navigator(run, tmp_path, None, input_fd)
+    refreshed = []
+    monkeypatch.setattr(navigator, "refresh", lambda **_: refreshed.append(True))
+    monkeypatch.setattr(join.Navigator, "_edit", lambda self, action: join._print("draft"))
+    try:
+        with pytest.raises(join._TerminalDetached):
+            navigator.dispatch("edit")
+        assert not refreshed
+    finally:
+        output.close()
+        os.close(input_fd)
+        os.close(input_writer)
+
+
+def test_joined_prepublication_terminal_loss_keeps_child_failure_status(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, DIRECT)
+    worker(tmp_path, pause=True)
+    (tmp_path / "sitecustomize.py").write_text(EXECUTOR_STARTUP_HOOK)
+    path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
+    with launching(tmp_path, "run", "missing.orc", PYTHONPATH=path) as operator:
+        try:
+            wait((tmp_path / "starting").is_file)
+            operator.close()
+            (tmp_path / "continue").touch()
+            assert operator.finish() == 1
+        finally:
+            (tmp_path / "continue").touch()
 
 
 @pytest.mark.parametrize("action", ["quit", "eof", "sigint", "hup", "sigterm", "finish"])
@@ -818,14 +1044,15 @@ def test_joined_conversation_shows_exact_operator_outcome(tmp_path, monkeypatch,
         # Expire the queued conversation before any service reservation exists.
         (tmp_path / "sitecustomize.py").write_text("""
 from orchestrator.workflow.evaluated.live_routing import Routes
-def expire(self, agent, scope, expected, nonce, prompt):
+def expire(self, agent, scope, expected, nonce, prompt, writer_generation):
     self.expire_queued_operator(scope, agent)
 Routes._offer_operator = expire
 """)
         path = os.pathsep.join([path, str(tmp_path)])
     with launching(tmp_path, *ARGS, PYTHONPATH=path) as operator:
         try:
-            operator.wait_for(b"converse TEXT\r\n> ")
+            operator.wait_for(b"\r\nconverse TEXT\r\n")
+            wait(lambda: has_granted_converse(operator.output))
             run = run_dir(tmp_path)
             wait((tmp_path / "ready").is_file)
             (tmp_path / ".orc-live-pi.json").write_text(json.dumps({"terminal": reply}))
@@ -844,7 +1071,7 @@ Routes._offer_operator = expire
                 operator.wait_for(b"unique operator reply [redacted]", timeout=5)
                 assert b"Sensitive provider output" in operator.output
                 assert b"/private/file" not in operator.output and b"lead result" not in operator.output
-                wait(lambda: b"converse TEXT" in operator.output.rsplit(service.key.encode(), 1)[-1])
+                wait(lambda: has_granted_converse(operator.output.rsplit(service.key.encode(), 1)[-1]))
             else:
                 operator.wait_for(b"agent_turn_result_invalid", timeout=5)
                 assert b"failed" in operator.output.rsplit(service.key.encode(), 1)[-1]
@@ -852,6 +1079,167 @@ Routes._offer_operator = expire
             assert operator.finish() == int(not isinstance(reply, str))
         finally:
             (tmp_path / "release").touch()
+
+
+@pytest.mark.parametrize("drop_phase", ["before", "after"])
+def test_uncertain_conversation_follows_only_its_exact_nonce(tmp_path, monkeypatch, drop_phase):
+    body = f'''(let* ((lead {LEAD}))
+        (with-lead lead (let* ((initial (lead (draft-work :brief brief))) (result {WORK})) initial)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    (tmp_path / "drop-response").write_text(drop_phase)
+    with launching(tmp_path, *ARGS) as executor:
+        try:
+            executor.wait_for(b"\r\nconverse TEXT\r\n")
+            wait(lambda: has_granted_converse(executor.output))
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            live = poll(tmp_path, run, lambda state: state["generation"] and state["scopes"])
+            scope, = live["scopes"]
+            with joined(tmp_path, run, scope["selection"], drop_response=drop_phase) as operator:
+                operator.wait_for(scope["selection"].encode())
+                operator.write(b"converse exact follow-up\n")
+                operator.wait_for(b"Delivery unknown. Inspect the report before any further action.", timeout=5)
+                dropped = wait(lambda: json.loads((tmp_path / "dropped-command.json").read_text())
+                                if (tmp_path / "dropped-command.json").is_file() else None)
+                nonce = dropped["nonce"]
+                assert dropped["action"] == "converse" and dropped["target"] == scope["key"]
+                assert dropped["predecessor"] == scope["predecessor"]
+                if drop_phase == "after":
+                    wait(lambda: len(captures(tmp_path)) == 2)
+                    service_row = wait(lambda: next((row for row in rows(run)
+                        if row["record"] == "live_turn_reserved"
+                        and (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce), None))
+                    assert service_row["service_input"]["payload"]["writer_generation"] == dropped["generation"]
+                    service = next(node for node in project(run).nodes
+                                   if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
+                    operator.wait_for(f"Operator turn {service.key}".encode(), timeout=5)
+                    assert len([row for row in rows(run)
+                                if (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce]) == 1
+                    previous = operator.output.count(f"Operator turn {service.key}".encode())
+                    operator.write(b"refresh\n")
+                    wait(lambda: operator.output.count(f"Operator turn {service.key}".encode()) > previous)
+                    assert len(captures(tmp_path)) == 2
+                else:
+                    operator.wait_for(f"Conversation {nonce} · unknown".encode(), timeout=5)
+                    assert len(captures(tmp_path)) == 1
+                    other = send(tmp_path, run, "converse", scope["key"], "different exact follow-up")
+                    assert other["disposition"] == "queued" and other["nonce"] != nonce
+                    wait(lambda: len(captures(tmp_path)) == 2)
+                    service_row = wait(lambda: next((row for row in rows(run)
+                        if row["record"] == "live_turn_reserved"
+                        and (row.get("service_input") or {}).get("payload", {}).get("nonce") == other["nonce"]), None))
+                    service = next(node for node in project(run).nodes
+                                   if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
+                    assert not any((row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce
+                                   for row in rows(run))
+                    needle = f"Conversation {nonce} · unknown".encode()
+                    previous = operator.output.count(needle)
+                    operator.write(b"refresh\n")
+                    wait(lambda: operator.output.count(needle) > previous)
+                    assert f"Operator turn {service.key}".encode() not in operator.output
+                    assert len(captures(tmp_path)) == 2
+                    (tmp_path / "release").touch()
+                    assert executor.finish() == 0
+                    resumed = cli(tmp_path, "resume", run.name)
+                    assert resumed.returncode == 0, resumed.stderr
+                    previous = operator.output.count(needle)
+                    operator.write(b"refresh\n")
+                    wait(lambda: operator.output.count(needle) > previous)
+                    assert f"Operator turn {service.key}".encode() not in operator.output
+                    assert len(captures(tmp_path)) == 2
+                operator.write(b"quit\n")
+                assert operator.finish() == 0
+            if drop_phase == "after":
+                (tmp_path / "release").touch()
+                assert executor.finish() == 0
+        finally:
+            (tmp_path / "release").touch()
+
+
+def test_same_nonce_from_another_lead_does_not_change_followed_status(tmp_path, monkeypatch):
+    body = f'''(let* ((first {LEAD}) (second {LEAD}))
+        (with-lead first
+          (let* ((first-turn (first (draft-work :brief brief)))
+                 (result (with-lead second
+                   (let* ((second-turn (second (draft-work :brief brief))) (work {WORK})) second-turn))))
+            first-turn)))'''
+    setup(tmp_path, monkeypatch, body)
+    worker(tmp_path, pause=True)
+    (tmp_path / "drop-response").write_text("before")
+    (tmp_path / "sitecustomize.py").write_text("""
+from pathlib import Path
+from orchestrator.workflow.evaluated.live_routing import Routes
+
+offer = Routes._offer_operator
+def hold(self, agent, scope, expected, nonce, prompt, writer_generation):
+    marker = Path("hold-operator-nonce")
+    if marker.exists() and nonce == marker.read_text() and not Path("release-operator").exists():
+        Path("operator-held").touch()
+        return
+    return offer(self, agent, scope, expected, nonce, prompt, writer_generation)
+Routes._offer_operator = hold
+""")
+    path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
+    with launching(tmp_path, *ARGS, PYTHONPATH=path) as executor:
+        try:
+            executor.wait_for(b"> ")
+            run = run_dir(tmp_path)
+            wait((tmp_path / "ready").is_file)
+            live = poll(tmp_path, run, lambda state: len(state["scopes"]) == 2
+                        and all("converse" in scope["actions"] for scope in state["scopes"]))
+            first, second = live["scopes"]
+            wait(lambda: len(captures(tmp_path)) == 2)
+            with joined(tmp_path, run, first["selection"], drop_response="before") as operator:
+                operator.wait_for(b"\r\nconverse TEXT\r\n")
+                wait(lambda: has_granted_converse(operator.output))
+                operator.wait_for(first["selection"].encode())
+                operator.write(b"converse first lead prompt\n")
+                operator.wait_for(b"Delivery unknown. Inspect the report before any further action.", timeout=5)
+                dropped = wait(lambda: json.loads((tmp_path / "dropped-command.json").read_text())
+                                if (tmp_path / "dropped-command.json").is_file() else None)
+                nonce = dropped["nonce"]
+                assert dropped["target"] == first["key"]
+                assert dropped["predecessor"] == first["predecessor"]
+                (tmp_path / "hold-operator-nonce").write_text(nonce)
+                before = len(operator.output)
+                other = send(tmp_path, run, "converse", second["key"], "different second lead prompt", nonce)
+                assert other == {"nonce": nonce, "disposition": "queued"}
+                wait((tmp_path / "operator-held").is_file)
+                needle = f"Conversation {nonce} · unknown".encode()
+                operator.write(b"refresh\n")
+                queued = f"Conversation {nonce} · queued".encode()
+                wait(lambda: needle in operator.output[before:] or queued in operator.output[before:])
+                assert needle in operator.output[before:] and queued not in operator.output[before:]
+                (tmp_path / "release-operator").touch()
+                wait(lambda: len(captures(tmp_path)) == 3)
+                service_row = wait(lambda: next((row for row in rows(run)
+                    if row["record"] == "live_turn_reserved"
+                    and (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce), None))
+                service = next(node for node in project(run).nodes
+                               if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
+                wait(lambda: resolve(run, service.key, "inspect").status == "completed")
+                before = len(operator.output)
+                operator.write(b"refresh\n")
+                status = f"Conversation {nonce} · completed".encode()
+                wait(lambda: needle in operator.output[before:] or status in operator.output[before:])
+                assert f"Operator turn {service.key}".encode() not in operator.output[before:]
+                assert needle in operator.output[before:] and status not in operator.output[before:]
+                operator.write(b"quit\n")
+                assert operator.finish() == 0
+            (tmp_path / "release").touch()
+            assert executor.finish() == 0
+        finally:
+            (tmp_path / "release-operator").touch()
+            (tmp_path / "release").touch()
+
+
+def test_operator_fingerprint_binds_all_route_fields():
+    exact = ("scope", "predecessor", "nonce", "prompt", "a" * 64)
+    expected = live_control.operator_fingerprint(*exact)
+    for index in range(len(exact)):
+        variant = (*exact[:index], "b" * 64, *exact[index + 1:])
+        assert live_control.operator_fingerprint(*variant) != expected
 
 
 @pytest.mark.parametrize("drop_response", [False, True])

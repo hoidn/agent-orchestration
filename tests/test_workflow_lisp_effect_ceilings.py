@@ -11,7 +11,7 @@ from orchestrator.workflow_lisp.effects import CallsWorkflowEffect, UsesCommandE
 from tests.workflow_lisp_closed_program_helpers import install
 
 
-def _compile(root, declarations, body="(helper)", *, target="2.40", sources=None, imports=""):
+def _compile(root, declarations, body="(helper)", *, target="2.41", sources=None, imports=""):
     source = f'''(workflow-lisp (:language "0.1") (:target-dsl "{target}")
       (defmodule el1/entry) {imports} (export run)
       {declarations}
@@ -154,7 +154,7 @@ def test_loop_call_private_override_respects_definition_origin(tmp_path):
 
 
 def test_workflow_ceiling_resolves_alias_and_unused_workflow(tmp_path):
-    lib = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    lib = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule el1/lib) (export target unused)
       (defworkflow target () -> Int 7) (defworkflow unused () -> Int 8))'''
     typed = _compile(tmp_path, '''(defproc helper () -> Int
@@ -167,7 +167,7 @@ def test_workflow_ceiling_resolves_alias_and_unused_workflow(tmp_path):
 
 
 def test_imported_restriction_keeps_definition_scope_under_shadowing(tmp_path):
-    lib = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    lib = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule el1/lib) (export invoke)
       (defworkflow target () -> Int 7)
       (defproc invoke () -> Int :effects ((calls-workflow target)) (call target)))'''
@@ -364,7 +364,7 @@ def test_new_inspection_uses_inferred_facts_and_marks_generic_calls_incomplete(t
     from orchestrator.workflow_lisp.compiler import compile_stage3_entrypoint
     from orchestrator.workflow_lisp.repl_expr import LoadedModule
 
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule el1/inspect) (export run)
       (defrecord Box (n Int))
       (defworkflow boxed ((n Int)) -> Box (record Box :n n))
@@ -456,7 +456,7 @@ def test_public_omitted_generic_wrapper_runs_and_completed_resume_reuses_result(
     from tests.test_workflow_evaluated_cli import _run_cli
     from tests.test_workflow_evaluated_resume import _resume_cli
 
-    source = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule el1/runtime) (export run)
       (defproc leaf () -> Int
         (command-result probe :argv ("python" "probe.py") :returns Int))

@@ -58,7 +58,7 @@ IMPORT_LINE = "  (import std/improve :only (Decision Improvement improve))\n"
 
 ENTRY = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
 """ + IMPORT_LINE + """  (export run)
   (defrecord Candidate (title String) (score Int))
@@ -85,7 +85,7 @@ ENTRY = """(workflow-lisp
 
 BARE_IMPORT = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
 """ + IMPORT_LINE + """  (export run)
   (defrecord Out (n Int))
@@ -118,7 +118,7 @@ ASSESS_LIB = (
 # Its review hook lives in `grt/assess`; its match arms remain effectful (see I1).
 UNNAMED_UNION_CALLER = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (import std/improve :only (improve))
   (import grt/assess :only (Candidate Feedback assess))

@@ -142,7 +142,7 @@ PROGRAMS = {
     "reviewed_change": Program(
         f"{COMPARISON}/reviewed_change.orc", "reviewed_change::reviewed-change", COMPARISON,
         {"providers": f"{COMPARISON}/reviewed_change.providers.json"}, prepare=lambda root: _repository(root / "repo")),
-    # The frozen smoke source stays at 2.35 (closed at the one-target cut); tests run its 2.40 copy.
+    # The frozen smoke source stays at 2.35 (closed at the one-target cut); tests run a copy at the current target.
     "best_of_n": Program(
         f"{COMPARISON}/best_of_n.orc", "best_of_n::best-of-n", COMPARISON,
         {"providers": f"{COMPARISON}/best_of_n.providers.json"}, prepare=_candidates,

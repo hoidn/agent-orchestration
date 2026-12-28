@@ -520,7 +520,7 @@ def test_k3_missing_receipt_revalidates_owner_after_negative_read(tmp_path, monk
 
 
 def test_sequential_helper_in_bounded_loop_commits_each_activation(tmp_path, monkeypatch):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule phased239) (export run)
       (defpath Note :kind relpath :under "docs" :must-exist true)
       (defpath Report :kind relpath :under "outputs" :must-exist false)
@@ -680,6 +680,50 @@ def test_public_phased_committed_kills_reconcile_without_dispatch(tmp_path, cut)
     assert result.returncode == 0, result.stdout + result.stderr
     assert public_events(tmp_path) == before
     assert_public_completed(case, run_root, ordinal=1, processes=1, turns=1)
+
+
+def test_public_phased_missing_namespace_refuses_until_restored(tmp_path):
+    import os
+    from orchestrator._common.io_atomic import rename_noreplace_at
+    from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
+    from tests.test_release_recovery import _snapshot as workspace_snapshot
+    from tests.workflow_evaluated_phased_helpers import (public_case, public_kill, public_run_root,
+        public_snapshot, public_events, public_cli, assert_public_completed)
+
+    case = public_case(tmp_path)
+    marker = public_kill(case, "receipt-after-rename")
+    run_root = public_run_root(tmp_path)
+    assert json.loads((run_root / "closed_program.json").read_bytes())["target"] == "2.41"
+    snapshot = public_snapshot(run_root)
+    assert snapshot.pending_starts and not snapshot.active_commits
+    (start,) = snapshot.latest_starts.values()
+    receipt_path = (run_root / start.data["result_path"]).with_name("phased-attempt.json")
+    assert json.loads(receipt_path.read_bytes())["transport"] == marker["reservation"]
+    reservation = trusted_reservation(Path("/tmp"), marker["reservation"])
+    assert reservation is not None
+    assert not public_events(tmp_path)
+    before = workspace_snapshot(tmp_path, ignore_workspace_locks=True)
+
+    # Move only this reservation on its own filesystem. Never replace a new occupant on restoration.
+    parent = os.open(reservation.root, os.O_RDONLY | os.O_DIRECTORY)
+    held = reservation.namespace + ".held"
+    try:
+        rename_noreplace_at(parent, reservation.namespace, parent, held)
+        try:
+            refused = public_cli(case, ["resume", run_root.name])
+            assert refused.returncode == 2 and "[provider_phased_cleanup_failed]" in refused.stderr, refused.stderr
+            assert not reservation.path.exists() and not public_events(tmp_path)
+            assert workspace_snapshot(tmp_path, ignore_workspace_locks=True) == before
+        finally:
+            saved = os.stat(held, dir_fd=parent, follow_symlinks=False)
+            assert (saved.st_dev, saved.st_ino) == (reservation.namespace_dev, reservation.namespace_ino)
+            rename_noreplace_at(parent, held, parent, reservation.namespace)
+    finally:
+        os.close(parent)
+
+    recovered = public_cli(case, ["resume", run_root.name])
+    assert recovered.returncode == 0, recovered.stderr
+    assert_public_completed(case, run_root, ordinal=2, processes=1)
 
 
 @pytest.mark.parametrize("damage", ["torn", "foreign-binding", "foreign-proof", "candidate-symlink", "active-command"])

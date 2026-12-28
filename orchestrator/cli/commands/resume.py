@@ -88,18 +88,18 @@ def resume_workflow(
         logger.error(f"Run directory not found: {run_root}")
         print(f"Error: No run found with ID '{run_id}'", file=sys.stderr)
         return 1
-    from orchestrator.planning import applied_resume_refusal
-    if refusal := applied_resume_refusal(run_root, kwargs.get("max_retries"), kwargs.get("accept_changes"),
-                                         force_restart):
-        print(refusal, file=sys.stderr)
-        return 2
-
     try:
         if not _has_authority_header(run_root, None):
             from orchestrator.workflow.evaluated.memo import MemoError
             raise MemoError("workflow_execution_profile_retired", "historical workflow execution is retired; use a separately retained complete release/environment qualified for this run")
         from orchestrator.workflow.evaluated.authority import refuse_retired_run_target
         refuse_retired_run_target(run_root)      # before the locks, which create files (stage 4, R3)
+        from orchestrator.planning import applied_resume_refusal
+        if refusal := applied_resume_refusal(run_root, kwargs.get("max_retries"), kwargs.get("accept_changes"),
+                                             force_restart):
+            print(refusal, file=sys.stderr)
+            return 2
+
         with ExitStack() as writer_locks:
             import uuid
             restart_run_id = uuid.uuid4().hex if force_restart else None

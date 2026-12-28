@@ -60,7 +60,7 @@ def _defmacro_source(target: str) -> str:
 
 
 def test_cond_is_reserved_at_current_target() -> None:
-    spec = _form_registry().get_form_spec("cond", target_dsl_version="2.40")
+    spec = _form_registry().get_form_spec("cond", target_dsl_version="2.41")
     assert spec is not None
     assert spec.macro_bindable is False
     assert spec.elaboration_route == "cond"
@@ -75,7 +75,7 @@ def test_cond_syntax_elaborates_special_form_at_current_target() -> None:
     expr = elaborate_expression(
         _expression_syntax('(cond (true "yes") (else "no"))'),
         bound_names=frozenset(),
-        target_dsl_version="2.40",
+        target_dsl_version="2.41",
     )
 
     assert isinstance(expr, cond_expr_type)
@@ -103,7 +103,7 @@ def test_cond_syntax_no_else_elaborates_with_has_else_false() -> None:
     expr = elaborate_expression(
         _expression_syntax('(cond (true "yes") (false "no"))'),
         bound_names=frozenset(),
-        target_dsl_version="2.40",
+        target_dsl_version="2.41",
     )
 
     assert isinstance(expr, cond_expr_type)
@@ -129,7 +129,7 @@ def test_cond_syntax_retains_source_spans() -> None:
     expr = elaborate_expression(
         node,
         bound_names=frozenset(),
-        target_dsl_version="2.40",
+        target_dsl_version="2.41",
     )
 
     assert isinstance(expr, cond_expr_type)
@@ -143,7 +143,7 @@ def test_cond_syntax_retains_source_spans() -> None:
 
 def test_cond_reservation_blocks_defmacro_at_current_target(tmp_path: Path) -> None:
     source = tmp_path / "cond_macro.orc"
-    source.write_text(_defmacro_source("2.40"), encoding="utf-8")
+    source.write_text(_defmacro_source("2.41"), encoding="utf-8")
     with pytest.raises(LispFrontendCompileError) as excinfo:
         compile_stage1_module(source)
     assert excinfo.value.diagnostics[0].code == "macro_reserved_name"
@@ -151,13 +151,13 @@ def test_cond_reservation_blocks_defmacro_at_current_target(tmp_path: Path) -> N
 
 def test_cond_reservation_rejects_imported_macro_at_current_target(tmp_path: Path) -> None:
     (tmp_path / "condlib.orc").write_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         "(defmodule condlib) (export cond) (defmacro cond (x) x))\n",
         encoding="utf-8",
     )
     importer = tmp_path / "importer.orc"
     importer.write_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         "(defmodule importer) (import condlib :only (cond)) "
         '(export run) (defworkflow run () -> String "ok"))\n',
         encoding="utf-8",
@@ -187,7 +187,7 @@ def test_cond_malformed_clauses_diagnose(source: str, code: str) -> None:
         elaborate_expression(
             _expression_syntax(source),
             bound_names=frozenset(),
-            target_dsl_version="2.40",
+            target_dsl_version="2.41",
         )
 
     assert excinfo.value.diagnostics[0].code == code
@@ -212,7 +212,7 @@ def test_cond_non_final_else_with_invalid_nested_result_reports_else_clause() ->
         elaborate_expression(
             node,
             bound_names=frozenset(),
-            target_dsl_version="2.40",
+            target_dsl_version="2.41",
         )
 
     diagnostic = excinfo.value.diagnostics[0]
@@ -270,7 +270,7 @@ def test_strict_linear_extraction_normalizes(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule linear)",
                 "  (export decide)",
                 "  (defenum ReviewDecision",
@@ -314,7 +314,7 @@ def test_short_circuit_and_normalizes_to_nested_if(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule sc_and)",
                 "  (defworkflow gate",
                 "    ()",
@@ -354,7 +354,7 @@ def test_short_circuit_or_normalizes_to_nested_if(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule sc_or)",
                 "  (defworkflow gate",
                 "    ()",
@@ -392,7 +392,7 @@ def test_nested_control_value_binds_once(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule nested)",
                 "  (defworkflow route",
                 "    ()",
@@ -451,7 +451,7 @@ def test_strict_non_bool_conditions_rejected(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule reject)",
             "  (export reject)",
             f"  {prelude}" if prelude else "  (defrecord Ignored (approved Bool))",
@@ -486,7 +486,7 @@ def test_strict_direct_workflow_bool_admitted(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule direct_call)",
                 "  (export outer)",
                 "  (defworkflow inner",
@@ -523,7 +523,7 @@ def test_short_circuit_helper_argument_effectful_and_normalized(tmp_path: Path) 
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule helper_arg)",
                 "  (export outer)",
                 "  (defun identity-bool",
@@ -561,7 +561,7 @@ def test_short_circuit_match_arm_effectful_and_normalized(tmp_path: Path) -> Non
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule match_arm)",
                 "  (export outer)",
                 "  (defunion Subject",
@@ -602,7 +602,7 @@ def test_strict_macro_cloned_effect_distinct_bindings(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule macro_clone)",
                 "  (export outer)",
                 "  (defmacro twice (x)",
@@ -646,7 +646,7 @@ def test_strict_no_effectful_and_or_reaches_pure_op(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule invariant)",
                 "  (export outer)",
                 "  (defun identity-bool",
@@ -697,7 +697,7 @@ def test_strict_helper_body_and_or_normalized(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule helper_body)",
                 "  (export outer)",
                 "  (defun both",
@@ -731,7 +731,7 @@ def test_strict_direct_procedure_bool_admitted(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule direct_proc)",
                 "  (export outer)",
                 "  (defproc ready-proc",
@@ -767,7 +767,7 @@ def test_strict_nested_helper_call_in_procedure_arg_expands(tmp_path: Path) -> N
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule nested_helper)",
                 "  (export outer)",
                 "  (defun both",
@@ -810,7 +810,7 @@ def test_strict_effectful_not_normalized(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule not_effect)",
                 "  (export outer)",
                 "  (defworkflow outer",
@@ -856,7 +856,7 @@ def test_strict_union_value_rejected(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule reject)",
             "  (export reject)",
             f"  {prelude}",
@@ -889,7 +889,7 @@ def test_strict_value_condition_rejected(tmp_path: Path) -> None:
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule reject_value)",
             "  (export reject)",
             "  (defworkflow reject ((payload Value)) -> Bool",
@@ -920,7 +920,7 @@ def test_strict_nested_let_shadowing_preserved(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule shadow)",
                 "  (export decide)",
                 "  (defworkflow decide () -> Bool",
@@ -976,7 +976,7 @@ def test_strict_list_map_binder_scope_preserved(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule list_scope)",
                 "  (export gate)",
                 "  (defworkflow gate ((bools List[Bool])) -> Bool",
@@ -1012,7 +1012,7 @@ def test_strict_effectful_callee_body_and_or_stays_atomic(tmp_path: Path) -> Non
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule callee_and)",
             "  (export outer)",
             "  (defworkflow gate () -> Bool",
@@ -1072,7 +1072,7 @@ def test_strict_loop_body_and_exhaustion_normalize_in_scope(tmp_path: Path) -> N
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule loop_bool)",
                 "  (export gate)",
                 "  (defworkflow gate () -> Bool",
@@ -1130,7 +1130,7 @@ def test_strict_with_phase_body_normalizes_in_scope(tmp_path: Path) -> None:
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule phase_bool)",
             "  (import std/phase :only (with-phase))",
             "  (export gate)",
@@ -1188,7 +1188,7 @@ def test_strict_loop_body_if_branch_effect_stays_inside(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule loop_branch)",
                 "  (export gate)",
                 "  (defworkflow gate () -> Bool",
@@ -1234,7 +1234,7 @@ def test_strict_loop_body_match_arm_binding_stays_inside(tmp_path: Path) -> None
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule loop_match)",
                 "  (export gate)",
                 "  (defunion Subject (A (flag Bool)) (B (flag Bool)))",
@@ -1342,7 +1342,7 @@ def test_current_target_admits_effectful_and_nonprojectable_if(
 
     for forms in (_EFFECTFUL_IF_FORMS, _NONPROJECTABLE_IF_FORMS):
         path = tmp_path / "if_admitted.orc"
-        path.write_text(_module_for_target("2.40", forms), encoding="utf-8")
+        path.write_text(_module_for_target("2.41", forms), encoding="utf-8")
         result = compile_stage3_module(
             path,
             command_boundaries={
@@ -1365,7 +1365,7 @@ _PROOF_TYPES_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule proof)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
         "  (defenum BlockerClass missing_resource unavailable_hardware)",
@@ -1394,7 +1394,7 @@ def _check_226(type_env: FrontendTypeEnvironment, source: str, value_env: dict):
     expr = elaborate_expression(
         _expression_syntax(source),
         bound_names=frozenset(value_env),
-        target_dsl_version="2.40",
+        target_dsl_version="2.41",
     )
     return typecheck_expression(expr, type_env=type_env, value_env=value_env)
 
@@ -1726,7 +1726,7 @@ _LOCAL_UNION_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule local_union_lowering)",
         "  (export gate)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -1750,7 +1750,7 @@ _COMPOSED_CONDITION_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule composed_condition_lowering)",
         "  (export gate)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -1777,7 +1777,7 @@ _TWO_UNION_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule two_union_lowering)",
         "  (export gate)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -1812,7 +1812,7 @@ _SHADOWED_ATTEMPT_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule shadowed_attempt_lowering)",
         "  (export gate)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -1855,7 +1855,7 @@ _NESTED_IF_CONDITION_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule nested_if_condition_lowering)",
         "  (export gate)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -1884,7 +1884,7 @@ _MATCH_ATTEMPT_MODULE = "\n".join(
     [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defmodule match_attempt_restore)",
         "  (export gate)",
         '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -2137,7 +2137,7 @@ def test_cond_exhaustive_terminal_shadowed_discriminant_not_folded(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule cond_shadow)",
                 "  (export decide)",
                 '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -2251,7 +2251,7 @@ def test_cond_mid_list_true_erases_dead_terminal_from_typed_body(tmp_path: Path)
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule dead_terminal_lowering)",
             "  (export gate)",
             '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',

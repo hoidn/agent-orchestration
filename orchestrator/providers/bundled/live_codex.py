@@ -235,23 +235,37 @@ class CodexAppServer:
         for line in self.process.stdout:
             if not line.endswith(b"\n"):
                 raise AppServerError("truncated Codex app-server frame")
-            yield _object(json.loads(line, object_pairs_hook=_unique_object))
+            try:
+                event = _object(json.loads(line, object_pairs_hook=_unique_object))
+            except (ValueError, RecursionError) as exc:
+                raise AppServerConflict("malformed complete Codex app-server frame") from exc
+            yield event
 
-    def response(self, request_id):
+    def response(self, request_id, *, on_notice=None):
         notices = []
         for event in self.events():
             if type(event.get("id")) is int and event["id"] == request_id and "method" not in event:
-                if "result" in event and "error" in event:
-                    raise AppServerConflict("Codex app-server RPC response carries both a result and an error")
+                if "error" in event:
+                    raise AppServerConflict("Codex app-server RPC response carries an error")
                 return _object(event.get("result")), notices
-            notices.append(_notification(event))
+            notice = _notification(event)
+            if on_notice is None:
+                notices.append(notice)
+            else:
+                on_notice(*notice)
         raise AppServerError("Codex app-server response is missing")
 
 
 def _notification(event):
-    if "id" in event or "error" in event:
-        raise AppServerError("unexpected Codex app-server request or response")
+    if event.keys() & {"id", "error", "result"}:
+        raise AppServerConflict("unexpected Codex app-server request or response")
     return _identity(event.get("method")), _object(event.get("params", {}))
+
+
+def _require_success(row):
+    if (row.get("status", "completed") != "completed" or row.get("error") is not None
+            or row.get("success", True) is not True):
+        raise AppServerConflict("Codex app-server completion carries a failure")
 
 
 class _Turn:
@@ -261,28 +275,62 @@ class _Turn:
         self.started = self.user_seen = self.complete = False
         self.final = self.usage = None
         self.item_ids = set()
+        self.early_usage = []
+
+    def bind_start(self, turn):
+        # A start notice can arrive before the RPC response, which may never arrive.
+        if self.turn_id is None:
+            self.turn_id = _identity(turn.get("id"))
+            for row in self.early_usage:
+                self._record_usage(row)
+            self.early_usage.clear()
+        self._check_identity(turn)
+        if (turn.get("id") != self.turn_id or turn.get("status", "inProgress") != "inProgress"
+                or turn.get("error") is not None):
+            raise AppServerConflict("unexpected Codex app-server turn start")
 
     def observe(self, method, row):
         if method == "error":
-            raise AppServerError("Codex app-server reported a turn error")
+            raise AppServerConflict("Codex app-server reported a turn error")
         if method in {"turn/started", "turn/completed"}:
+            turn = _object(row.get("turn"))
+            if method == "turn/started":
+                self.bind_start(turn)
             self._require_context(row, turn=False)
-            self._boundary(method, _object(row.get("turn")))
+            if method == "turn/completed":
+                _require_success(row)
+            self._boundary(method, turn)
         elif method == "thread/tokenUsage/updated":
             self._record_usage(row)
         elif method.startswith("item/"):
             self._require_context(row)
             if method in {"item/started", "item/completed"}:
-                self._item(method, _object(row.get("item")))
+                item = _object(row.get("item"))
+                self._check_identity(item)
+                if method == "item/completed" and item.get("phase") == "final_answer":
+                    _require_success(row)
+                self._item(method, item)
             elif self.final is not None:
-                raise AppServerError("Codex app-server emitted item activity after the final reply")
+                raise AppServerConflict("Codex app-server emitted item activity after the final reply")
 
     def _require_context(self, row, *, turn=True):
         if row.get("threadId") != self.thread_id or (turn and row.get("turnId") != self.turn_id):
-            raise AppServerError("Codex app-server event names another turn or thread")
+            raise AppServerConflict("Codex app-server event names another turn or thread")
+        self._check_identity(row, turn=turn or "turn" in row)
+
+    def _check_identity(self, row, *, turn=True):
+        if any(row.get(key, self.thread_id) != self.thread_id for key in ("threadId", "thread_id")):
+            raise AppServerConflict("Codex app-server event names another thread")
+        if turn and any(row.get(key, self.turn_id) != self.turn_id for key in ("turnId", "turn_id")):
+            raise AppServerConflict("Codex app-server event names another turn")
+        if "turn" in row and _object(row["turn"]).get("id") != self.turn_id:
+            raise AppServerConflict("Codex app-server event names another nested turn")
 
     def _record_usage(self, row):
         self._require_context(row, turn=False)
+        if self.turn_id is None:
+            self.early_usage.append(row)
+            return
         observed_turn = _identity(row.get("turnId"))
         # Resuming a thread can deliver its previous turn's counters before the new start.
         if self.resumed and not self.started and observed_turn != self.turn_id:
@@ -291,24 +339,26 @@ class _Turn:
         self.usage = _object(_object(row["tokenUsage"])["total"])
 
     def _boundary(self, method, turn):
+        self._check_identity(turn)
         if turn.get("id") != self.turn_id or self.complete:
-            raise AppServerError("unexpected Codex app-server turn boundary")
+            raise AppServerConflict("unexpected Codex app-server turn boundary")
         if method == "turn/started":
             if self.started:
-                raise AppServerError("duplicate Codex app-server turn start")
+                raise AppServerConflict("duplicate Codex app-server turn start")
             self.started = True
             _emit("turn.started")
-        elif turn.get("status") == "completed" and turn.get("error") is not None:
-            raise AppServerConflict("Codex app-server completed turn carries an error")
-        elif not self.started or not self.user_seen or self.final is None or turn.get("status") != "completed":
-            raise AppServerError("Codex app-server turn lacks keyed successful final evidence")
         else:
+            _require_success(turn)
+            if not self.started or not self.user_seen or self.final is None or "status" not in turn:
+                raise AppServerConflict("Codex app-server turn lacks keyed successful final evidence")
             self.complete = True
 
     def _item(self, method, item):
         if not self.started or self.complete or self.final is not None:
-            raise AppServerError("Codex app-server item outside the unsettled turn")
+            raise AppServerConflict("Codex app-server item outside the unsettled turn")
         kind, item_id = _string(item.get("type")), _identity(item.get("id"))
+        if kind == "userMessage":
+            self._user(method, item)
         if hasattr(self, "checker_prompt"):
             if kind not in {"userMessage", "agentMessage", "reasoning"}:
                 raise AppServerConflict("checker received unexpected tool activity")
@@ -316,23 +366,29 @@ class _Turn:
                 raise AppServerConflict("checker user input differs from the authorized mention")
         if method == "item/completed":
             if item_id in self.item_ids:
-                raise AppServerError("duplicate completed Codex app-server item")
+                raise AppServerConflict("duplicate completed Codex app-server item")
             self.item_ids.add(item_id)
-            if kind == "userMessage":
-                if self.user_seen or item.get("clientId") != self.request_key:
-                    raise AppServerError("Codex app-server user item does not bind the request")
-                self.user_seen = True
-            elif kind == "agentMessage":
+            if kind == "agentMessage":
                 self._assistant(item, item_id)
         if kind in _TOOL_TYPES:
             _emit(method.replace("/", "."), item={"type": _TOOL_TYPES[kind], "id": item_id,
                                                    "status": item.get("status")})
 
+    def _user(self, method, item):
+        if self.user_seen or any(item.get(key, self.request_key) != self.request_key
+                                 for key in ("clientId", "client_id")):
+            raise AppServerConflict("Codex app-server user item does not bind the request")
+        if method == "item/completed":
+            if item.get("clientId") != self.request_key:
+                raise AppServerConflict("Codex app-server user item does not bind the request")
+            self.user_seen = True
+
     def _assistant(self, item, item_id):
         event = {"type": "agent_message", "id": item_id, "text": _string(item.get("text")), "phase": item.get("phase")}
         if event["phase"] == "final_answer":
             if not self.user_seen:
-                raise AppServerError("Codex app-server final reply precedes the keyed user item")
+                raise AppServerConflict("Codex app-server final reply precedes the keyed user item")
+            _require_success(item)
             self.final = event
         else:
             _emit("item.completed", item=event)
@@ -444,13 +500,12 @@ def _turn(rpc, args, thread_id):
     rpc.send("turn/start", {"threadId": thread_id, "clientUserMessageId": args.key, "model": args.model,
                             "effort": args.effort, "input": [{"type": "text", "text": _string(prompt)}],
                             **settings}, request_id=3)
-    result, notices = rpc.response(3)
-    turn = _Turn(thread_id, _identity(_object(result.get("turn")).get("id")), args.key,
-                 resumed=args.thread is not None)
+    turn = _Turn(thread_id, None, args.key, resumed=args.thread is not None)
     if settings:
         turn.checker_prompt = prompt
-    for method, row in notices:
-        turn.observe(method, row)
+    result, _ = rpc.response(3, on_notice=turn.observe)
+    turn.bind_start(_object(result.get("turn")))
+    turn._check_identity(result)
     if turn.complete:
         rpc.process.stdin.close()
     for event in rpc.events():
@@ -775,6 +830,11 @@ class _ManagedTurn(_Turn):
             self._track_overload_user_item(item, completed=completed_user)
         if method == "item/completed" and kind == "dynamicToolCall":
             self._tool_completed(item)
+
+    def _user(self, method, item):
+        # Managed steer starts use the existing overload checks and keyed completion proof.
+        if method != "item/started" or not self.user_seen:
+            super()._user(method, item)
 
     def _track_overload_user_item(self, item, *, completed):
         key, item_id = item.get("clientId"), item["id"]

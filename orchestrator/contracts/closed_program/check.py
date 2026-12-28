@@ -57,7 +57,10 @@ from orchestrator.workflow.view_renderer import (
 from orchestrator.workflow.type_descriptor import _named_type_basename
 from .targets import READABLE_PROGRAM_TARGET_DSL_VERSIONS, target_dsl_uses_evaluated_execution, target_dsl_supports_parallel_map
 
-from .targets import PATH_MODE_RUN_REF_TARGET_DSL_VERSION
+from .targets import (
+    PATH_MODE_RUN_REF_TARGET_DSL_VERSION, PHASED_PROVIDER_TARGET_ERROR, requires_ordinary_result_mode,
+    supports_phased_provider,
+)
 from . import check_agents
 from .node_walk import _ast_nodes, _effect_value_children, control_children, control_has_effect, group_branches
 from .names import (
@@ -119,7 +122,7 @@ _VALUE_KEYS = {
     "call": {"k", "callee", "args", "type", "boundary", "frame", "@"},
     "perform": {
         "k", "class", "result", "repeat", "site", "@", "boundary", "command",
-        "closure", "contract", "argv", "document", "argv_transport", "provider", "prompt", "inputs",
+        "closure", "contract", "result_mode", "argv", "document", "argv_transport", "provider", "prompt", "inputs",
         "dependencies", "policy", "config", "arm_inputs", "question", "commit", "agent", "origins", "observation", "answer", "show", "timeout_sec", "expose", "timing_role", "timer_site",
     },
 }
@@ -3540,7 +3543,7 @@ class _Checker:
             self._validate_descriptor(result, node=node)
             self.performs.setdefault(owner, []).append(node)
             self._check_effect_node(node, env, owner=owner, loops=loops, scope=scope, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
-            return result, node.get("class") in {"provider", "provider_phased", "agent_turn"}
+            return result, node.get("class") in {"provider", "provider_phased", "agent_turn"} and node.get("result_mode") != "text"
         if kind == "call":
             return self._call(node, env, owner=owner, loops=loops, scope=scope, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index), False
         return self._value(node, env, owner=owner, loops=loops, scope=scope, allow_effect=True, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index), False
@@ -4617,6 +4620,42 @@ class _Checker:
         if not isinstance(policy, Mapping) or set(policy) - {"model", "effort", "timeout_sec"}:
             self.fail("effect_shape", "a slash command accepts only model, effort and timeout policies", node)
 
+    def _check_provider_result_mode(self, node) -> None:
+        prompt = node["prompt"]
+        slash = isinstance(prompt, Mapping) and "slash_command" in prompt
+        ordinary = node["class"] == "provider" and not slash
+        mode_required = ordinary and requires_ordinary_result_mode(self.tree["target"])
+        mode = node.get("result_mode")
+        if mode_required:
+            if mode not in ("text", "checked"):
+                self.fail("effect_shape", "ordinary provider requires a text or checked result mode", node)
+        elif "result_mode" in node:
+            self.fail("effect_shape", "provider result mode is unavailable for this effect or target", node)
+        if mode == "text":
+            self._check_text_provider_result(node, prompt)
+            return
+        if "contract" not in node:
+            self.fail("effect_shape", "checked provider requires a result contract", node)
+        contract = node["contract"]
+        if (not isinstance(contract, Mapping) or set(contract) != {"kind", "payload"}
+                or not isinstance(contract["kind"], str) or not isinstance(contract["payload"], Mapping)):
+            self.fail("effect_contract", "provider output contract is malformed", node)
+        self._check_effect_result_contract(node)
+
+    def _check_text_provider_result(self, node, prompt) -> None:
+        if node["result"] != _STRING_DESCRIPTOR or "contract" in node:
+            self.fail("effect_shape", "text provider requires a plain String result without an output contract", node)
+        if not isinstance(prompt, Mapping) or set(prompt) != {"template", "fills"}:
+            self.fail("effect_shape", "text provider requires an inline prompt", node)
+        fills = prompt["fills"]
+        if isinstance(fills, list) and any(
+                isinstance(fill, Mapping) and fill.get("output_role") == "required_string_file" for fill in fills):
+            self.fail("effect_shape", "text provider cannot carry output slots", node)
+        policy = node["policy"]
+        delivery = policy.get("delivery") if isinstance(policy, Mapping) else None
+        if isinstance(delivery, Mapping) and delivery.get("v") == "two-turn":
+            self.fail("effect_shape", "text provider cannot use two-turn delivery", node)
+
     def _check_effect_node(
         self,
         node: Mapping[str, Any],
@@ -4643,18 +4682,16 @@ class _Checker:
                 command_roots=command_roots, command_index=command_index)
             return
         if effect_class in {"provider", "provider_phased"}:
-            if set(node) - {"k", "class", "result", "repeat", "site", "@", "provider", "prompt", "inputs", "dependencies", "policy", "contract", "expose"}:
+            if set(node) - {"k", "class", "result", "repeat", "site", "@", "provider", "prompt", "inputs", "dependencies", "policy", "contract", "result_mode", "expose"}:
                 self.fail("effect_shape", "provider effect has class-inappropriate fields", node)
-            if not {"provider", "prompt", "inputs", "dependencies", "policy", "contract", "repeat"}.issubset(node):
+            if not {"provider", "prompt", "inputs", "dependencies", "policy", "repeat"}.issubset(node):
                 self.fail("effect_shape", "provider effect is missing a required field", node)
             appends = isinstance(node.get("policy"), Mapping) and "continue_session" in node["policy"]
             if not isinstance(node.get("repeat"), str) or node["repeat"] != ("never" if appends else "rerun"):
                 self.fail("effect_repeat", "provider repeat must be never with continue_session, else rerun", node)
             if not isinstance(node.get("provider"), str) or not node["provider"].strip():
                 self.fail("effect_shape", "provider id must be a nonempty string", node)
-            if not isinstance(node.get("contract"), Mapping) or set(node["contract"]) != {"kind", "payload"} or not isinstance(node["contract"]["kind"], str) or not isinstance(node["contract"]["payload"], Mapping):
-                self.fail("effect_contract", "provider output contract is malformed", node)
-            self._check_effect_result_contract(node)
+            self._check_provider_result_mode(node)
             if effect_class == "provider_phased":
                 expected = self._checked_effect_result_contract(node["result"])
                 payload = expected["payload"]
@@ -4729,7 +4766,7 @@ class _Checker:
                     self._check_timeout_operand(value, effect_class, node)
                 if "delivery" in policy:
                     value = policy["delivery"]
-                    expected_delivery = {"phased"} if effect_class == "provider_phased" else {"composed", "two-turn"}
+                    expected_delivery = ("phased",) if effect_class == "provider_phased" else ("composed", "two-turn")
                     if not isinstance(value, Mapping) or value.get("k") != "lit" or value.get("v") not in expected_delivery:
                         self.fail("effect_shape", f"{effect_class} delivery policy is mismatched", node)
                     if value["v"] == "two-turn" and "continue_session" in policy:
@@ -4755,8 +4792,8 @@ class _Checker:
             if slash:
                 return
             if effect_class == "provider_phased":
-                if self.tree["target"] not in {"2.39", "2.40"}:
-                    self.fail("effect_class", "phased provider requires target 2.39", node)
+                if not supports_phased_provider(self.tree["target"]):
+                    self.fail("effect_class", PHASED_PROVIDER_TARGET_ERROR, node)
                 if not isinstance(prompt, Mapping) or set(prompt) != {"template", "fills"}:
                     self.fail("effect_shape", "phased provider requires a fragment-backed prompt", node)
             if not isinstance(prompt, Mapping):

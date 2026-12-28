@@ -25,7 +25,7 @@ def _expression(source: str) -> SyntaxNode:
     )
 
 
-def _type_env(span, target: str = "2.40") -> FrontendTypeEnvironment:
+def _type_env(span, target: str = "2.41") -> FrontendTypeEnvironment:
     return FrontendTypeEnvironment.from_module(
         WorkflowLispModule(
             language_version="0.1",
@@ -43,7 +43,7 @@ def test_request_input_requires_a_string_question() -> None:
     expr = elaborate_expression(
         _expression("(request-input false :returns String)"),
         bound_names=frozenset(),
-        target_dsl_version="2.40",
+        target_dsl_version="2.41",
     )
 
     with pytest.raises(LispFrontendCompileError) as excinfo:

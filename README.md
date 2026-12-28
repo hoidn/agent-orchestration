@@ -9,7 +9,8 @@ replayable programs.
 A greenhouse vent jams just past 4°. Two inspectors check the same animated
 file. Follow the failed fit check to the revised crank. A separate recovery
 drill shows which work survives an interrupted inspection. This example
-uses the [3D project](https://github.com/hoidn/3dmodeling) and runs offline after setup. In the
+uses [a 2.40 installation](workflows/README.md#the-vent-workshop) with the
+[3D project](https://github.com/hoidn/3dmodeling) and runs offline after setup. In the
 [second rehearsal](workflows/README.md#one-spare-for-two-roofs), one crank
 has to clear two roofs. See which design calls survive a restart.
 
@@ -17,9 +18,9 @@ A workflow is a program in Workflow Lisp (`.orc`), authored directly or generate
 from the [typed Python frontend](docs/python_workflow_drafting_guide.md).
 Its steps invoke coding agents and shell commands. The compiler checks, before
 anything runs, what each step must produce, which provider and command effects
-it can invoke, and how its outcome routes the rest of the program. The runtime validates what
-the agents produce, commits no result that fails its contract, and can resume
-a run from its last committed effect. There is no service: a run is a directory
+it can invoke, and how its outcome routes the rest of the program. The runtime
+validates declared results, verifies the source of plain text replies
+and can resume a run from its last committed effect. Each run has a directory
 under `.orchestrate/runs/<run_id>/` holding state, composed prompts, logs,
 and the checked program with the source location of every node.
 
@@ -47,14 +48,18 @@ invoke, and what can be reused when a run dies halfway. Those obligations live
 in glue code and prompts, and they surface at run time, one failure at a time.
 
 Here the pipeline is the program, and the program is checked as a whole
-before it runs. Each step declares the type of its result. The compiler checks
+before it runs. Each step has a known result type. The compiler checks
 that every prompt is filled only with values that exist and have the right
 shape, that every outcome is routed somewhere, and that workflow iteration
 is bounded. It also resolves provider and command effects, enforcing authored
-restrictions where present. During the run, what the agent actually returns is
-validated against the same type before any later step can read it; a result
-that fails is never committed, and a run that stops can resume from its last
-committed result.
+restrictions where present. During execution, the writer checks the result
+before committing it for use by later steps.
+
+With `providers.codex` bound to the built-in `codex` provider, an ordinary
+call such as `(providers.codex "Summarize the draft.")` returns the final
+assistant text. Quotation marks and whitespace survive. Declare `-> String`
+on a named prompt for a checked string or `-> Value` for JSON. See [plain text and checked results](docs/lisp_workflow_drafting_guide.md#plain-text-and-checked-results)
+for supported bindings and an example through the same helper.
 
 ## Example
 
@@ -68,7 +73,7 @@ keeps it as a markdown file under `docs/design/` and passes its typed path.
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule plan_review_execute)
   (export run)
 
@@ -132,7 +137,7 @@ and it compiles with the command in its header.
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule panel_review)
   (import std/ask :only (ask))
   (export run)
@@ -200,18 +205,18 @@ explains the contract.
 
 | Obligation | Discharged by | When |
 | --- | --- | --- |
-| The shape of an agent's result | Declared record or union type, rendered as the output contract and validated on return | compile time for the declaration; run time, before any consumer sees the value |
+| The shape of an agent's result | A declaration supplies a checked contract. For [plain text](docs/lisp_workflow_drafting_guide.md#plain-text-and-checked-results) the adapter identifies the final reply of that turn. | The compiler records the choice. The runtime verifies the result before any consumer sees it. |
 | Routing on an outcome | Tagged unions; exhaustive `match`; variant fields unreachable without proof | compile time, with a runtime guard in the lowered program |
 | Which effects a procedure may invoke | Inferred provider and command identities, checked against the definition's effect contract; imported procedures retain theirs | compile time |
 | Identity of a command's declared dependencies | A closure declaration binds the bytes of declared implementation files; it does not restrict access to undeclared files or OS resources | declaration checked at compile time; byte evidence checked at run/resume from target 2.35 |
 | Which artifact paths are accepted | Path types with a root and an existence requirement | compile time, and at run time when a result carrying the path is validated |
 | Bounded workflow iteration | Bounded loops with a typed exhaustion outcome; no unbounded source recursion | compile time |
 | Pure computation | A closed operator set whose failures are refusals rather than exceptions; compile-time folding must agree with the runtime evaluator on shared golden vectors | both |
-| "Done" means done | Validate, write to a temporary location, atomic rename; nothing else becomes canonical state | run time |
+| Publishing a result | The writer validates the result and commits the effect to the journal. A reader can reconstruct the view from that history. | run time |
 | Resume | Every effect has a semantic identity; a committed result is taken from the memo rather than rerun | run time |
 
-Reports, logs, dashboards, and the agent's own prose summaries are views.
-Nothing routes on them.
+Reports, logs and dashboards are views. A later step reads the committed
+result. In plain text mode that value is the final assistant reply.
 
 Path validation does not confine a provider process or roll back its edits.
 Loop bounds do not impose a timeout on an external call. The
@@ -236,12 +241,12 @@ typed Python source -> generated .orc source (optional authoring route)
   atoms, `let`, effect performs, variant inject and case, join points, bounded
   recursion, calls, halt.
 - **The compiled artifact is a closed program.** Loops are bounded, there are
-  no runtime closures, and the effect vocabulary is fixed, so every effect site
-  and its contract is known before a run starts.
-- **Evaluated execution** (target 2.40): values are computed in a
-  lexical environment and have no stored copy. An effect is identified by its
-  site and the path of activations that reached it, and nothing else. An
-  effect runs only when the memo holds no committed result for that identity.
+  no runtime closures, and the effect vocabulary is fixed. The compiler records
+  every effect site and how each ordinary provider call returns its result.
+- **Evaluated execution** at target 2.41 computes values in a
+  lexical environment. Pure intermediate values need no stored copy. The
+  evaluator can reuse a committed effect only when the recorded inputs and
+  result still match the checked program.
   Resume evaluates the program again from its entry and takes each committed
   result from the memo. What a reader sees as "steps" is a view derived from
   the memo and the program. An agent keeps its native conversation
@@ -278,7 +283,7 @@ and the normative [spec index](specs/index.md).
 | Commits through the measured snapshot | 6,416 |
 | Python in `orchestrator/` | 189,753 code lines; 220,821 total lines in 388 files |
 | Test source | 690 test modules; 11,738 test function definitions |
-| Contract history at the measured snapshot | DSL v1.1 through v2.40; one target, 2.40, is compiled today ([versions](#versions-and-compatibility)) |
+| Contract history at the measured snapshot | DSL v1.1 through v2.40. See [current versions](#versions-and-compatibility). |
 | Agent CLIs driven | Codex, Claude Code, Google Antigravity (`agy`), Gemini CLI, oh-my-pi |
 | Runtime dependencies | `jsonschema`, `PyYAML`, and for the dashboard's rendering `markdown-it-py` and `latex2mathml`; Python 3.11+ and `bash` |
 
@@ -313,6 +318,10 @@ for what works today.
   [`when-ready`](docs/lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work).
   For feedback while a named branch runs, try
   [`every`](docs/lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals).
+  Start with `run --join --editable` to [follow the lead](docs/workflow_monitoring.md#launch-and-rejoin-a-workflow)
+  and [edit a future expression](docs/workflow_monitoring.md#edit-a-future-expression).
+  The ORC navigator shows recorded exchanges. Native viewing and exclusive
+  typing into a managed turn remain unavailable.
   Check [adapter support](docs/capability_status_matrix.md) and the
   [roadmap](docs/plans/2026-12-26-live-workflows-roadmap.md) for other actions.
 - **Interactive calls in more agent CLIs** (built for Claude Code, Codex and
@@ -442,8 +451,8 @@ contracts before changing prompts.
 
 ## Versions and compatibility
 
-Releases are tagged. A workflow names its target in its header
-(`(:target-dsl "2.40")`), and each release executes a fixed set of targets:
+Each workflow names a target in its header. The current header uses
+`(:target-dsl "2.41")`. The table records earlier tagged releases.
 
 | Release | Executes |
 | --- | --- |
@@ -453,22 +462,19 @@ Releases are tagged. A workflow names its target in its header
 | `v0.2.0` | Targets 2.35 and 2.36; 2.37 adds parallel `list/map-effect` and 2.38 adds agent sessions and command-only confined child workflows |
 | `v0.1.0` (2026-10-13) | Targets 2.14 through 2.34 on the earlier flat runtime, and 2.35 through 2.37 |
 
-The current checkout (package version 0.4.1) compiles one target, 2.40, and
-Python generation defaults to it; the table above records release history.
+The current checkout (package version 0.5.0) compiles only target 2.41.
+Python uses it by default. Source, imports, REPL and language server
+analysis require that target throughout the module graph. Before changing
+a header, [check any omitted return declarations](docs/lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
+Use `run --dry-run` to inspect delivery without calling a provider.
 
-Compiling a workflow checks it against the installed release without running
-anything. A target the release no longer executes is refused at its header
-with `workflow_execution_target_retired`; migrate the source
-([guide](docs/lisp_workflow_drafting_guide.md#migrating-from-an-older-target)),
-or check out the release that executes it (`git checkout v0.2.1` for 2.35
-through 2.39, `v0.1.0` below that) and reinstall. Retiring a target bumps the minor
-version, and the previous release stays tagged.
-Current source compilation, typed imports and REPL/LSP analysis also require
-every module to target 2.40. A run recorded at 2.35 through 2.39 is still read
-by `report`, the dashboard and the monitor, and is continued only with
-`v0.2.1`. Older source and saved run data remain
-historical evidence; `report` and the dashboard refuse flat-profile runs (targets through 2.34; the old
-readers are kept at the git tag `archive/retired-run-readers-2026-11-11`).
+`report`, the dashboard and the monitor still read evaluated runs at
+2.35 through 2.40. To continue one, keep the original source and use
+a separate [compatible installation](docs/release_runbook.md#verify-the-installed-wheels-and-rehearse-rollback).
+For 2.40 the verified local recovery tag is `archive/last-2.40-b014f8486`.
+For 2.35 through 2.39 use `v0.2.1`. See the table above for older
+compiler-specific exceptions. For flat-profile runs through 2.34, use
+`archive/retired-run-readers-2026-11-11`.
 [`specs/versioning.md`](specs/versioning.md#version-gating-summary) records
 what each target admits.
 

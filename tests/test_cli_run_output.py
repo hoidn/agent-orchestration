@@ -21,7 +21,7 @@ from tests.agent_session_shims import closed_path
 REPO = Path(__file__).parents[1]
 
 PIPELINE = '''\
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (total Int) (first Int))
   (defworkflow run ((n Int)) -> Result
@@ -252,7 +252,7 @@ def test_the_waiting_command_runs_from_another_directory(tmp_path: Path) -> None
 
 
 WARNED = '''\
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule warn) (export run)
   (defunion Outcome (A) (B))
   (defworkflow run () -> Outcome
@@ -287,7 +287,7 @@ def test_failed_step_prints_no_contract_pointer(tmp_path: Path) -> None:
 
 
 LOOP_WITHOUT_EXHAUSTED = '''\
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule counter) (export run)
   (defworkflow run () -> Int
     (loop/recur ((n 0)) :max 3 (if (>= n 2) (done n) (continue (+ n 1))))))
@@ -347,7 +347,7 @@ def test_an_sdk_run_prints_nothing_to_stdout(tmp_path: Path) -> None:
     assert printed(result.stderr, "run") == []
 
 
-PROVIDER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROVIDER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
@@ -422,7 +422,7 @@ def test_ctrl_c_during_a_step_prints_the_resume_command(tmp_path: Path, flags: t
 
 
 ECHO = '''\
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule echo) (export run)
   (defworkflow run ((text String)) -> String text))
 '''
@@ -467,7 +467,7 @@ def test_a_write_error_on_a_live_descriptor_leaves_the_descriptor_alone(monkeypa
 
 
 RECORD_INPUT = '''\
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Pair (a Int) (b Int))
   (defworkflow run ((p Pair) (n Int)) -> Int
@@ -492,7 +492,7 @@ def test_an_input_binding_failure_names_the_input_and_why(tmp_path: Path, inputs
 
 
 PARALLEL_ITEMS = '''\
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run () -> List[Int]
     (list/map-effect ((repo (list "a" "b"))) :max 2 :parallel 2 :workspace repo

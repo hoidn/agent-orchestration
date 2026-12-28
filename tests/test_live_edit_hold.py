@@ -54,11 +54,13 @@ def _draft(root, run, operator, *, editor_open=None):
 
 def _serial(root, monkeypatch):
     _fixture(root)
-    (root / "main.orc").write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    (root / "main.orc").write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
+      (defprompt initial (:fills) -> String "first")
+      (defprompt later (:fills) -> String "future")
       (defworkflow run () -> String
-        (let* ((first (providers.review "first")))
-          (providers.review "future"))))''')
+        (let* ((first (providers.review (initial))))
+          (providers.review (later)))))''')
     shim = root / "bin/codex"
     shim.write_text(shim.read_text().replace('Path(os.environ', '''
 if calls == 1:
@@ -513,7 +515,8 @@ def test_hold_drains_retry_before_final_preview(tmp_path, monkeypatch):
 def test_terminal_can_win_during_drain(tmp_path, monkeypatch):
     args = _serial(tmp_path, monkeypatch)
     source = tmp_path / "main.orc"
-    source.write_text(source.read_text().replace('(providers.review "future")', '(string/concat first "future")'))
+    source.write_text(source.read_text().replace('(defprompt later (:fills) -> String "future")', '')
+                      .replace('(providers.review (later))', '(string/concat first "future")'))
     with launch(tmp_path, *args) as proc:
         run = run_dir(tmp_path)
         wait((tmp_path / "calls.log").is_file)
@@ -582,8 +585,9 @@ live_control.Listener.handle = lose_writer
 def _two_blocked_serial(root, monkeypatch):
     args = _serial(root, monkeypatch)
     source = root / "main.orc"
-    source.write_text(source.read_text().replace('((first (providers.review "first")))',
-        '((first (providers.review "first")) (middle (providers.review "middle")))'))
+    source.write_text(source.read_text().replace('(defworkflow run',
+        '(defprompt second (:fills) -> String "middle") (defworkflow run').replace('((first (providers.review (initial))))',
+        '((first (providers.review (initial))) (middle (providers.review (second))))'))
     shim = root / "bin/codex"
     shim.write_text(shim.read_text().replace('if calls == 1:', 'if calls < 3:').replace(
         'Path("release").exists()', 'Path("release" if calls == 1 else "release-middle").exists()'))

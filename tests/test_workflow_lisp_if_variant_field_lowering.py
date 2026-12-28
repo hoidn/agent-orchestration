@@ -20,7 +20,9 @@ import pytest
 
 import orchestrator
 from orchestrator.contracts.closed_program.check import CheckedFormError, validate
+from orchestrator.contracts.closed_program.program import ClosedProgram
 from tests.agent_session_shims import closed_path
+from tests.workflow_lisp_closed_program_helpers import for_240_pin
 
 ROOT = Path(orchestrator.__file__).parents[1]
 UNION = "(defunion A (OK (n Int)) (BAD (why String)))"
@@ -39,7 +41,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(result
 
 def _source(declarations: str, workflow: str) -> str:
     return (
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n (defmodule m)\n (export run)\n'
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n (defmodule m)\n (export run)\n'
         f" {declarations}\n {workflow})\n"
     )
 
@@ -60,13 +62,14 @@ def _write(tmp_path: Path, declarations: str, workflow: str) -> None:
         {"c": {"kind": "external_tool", "stable_command": ["python", "c.py"], "closure": ["c.py"]}}))
 
 
-def _compile(tmp_path: Path, declarations: str, workflow: str) -> dict:
+def _compile(tmp_path: Path, declarations: str, workflow: str) -> ClosedProgram:
     _write(tmp_path, declarations, workflow)
     result = _cli(tmp_path, "compile")
     assert result.returncode == 0, result.stderr
     summary = json.loads(result.stdout)
-    tree = json.loads((Path(summary["build_root"]) / "closed_program.json").read_text())
-    return {"digest": summary["program_digest"], "tree": tree.get("tree", tree)}
+    program = ClosedProgram.from_artifact(Path(summary["artifact_paths"]["closed_program"]).read_text())
+    assert summary["program_digest"] == program.digest
+    return program
 
 
 def _refusal(tmp_path: Path, declarations: str, workflow: str) -> str:
@@ -162,7 +165,7 @@ def test_field_with_variant_dependent_types_runs(tmp_path):
 
 def test_field_shared_with_one_type_keeps_the_plain_conditional(tmp_path):
     built = _compile(tmp_path, "(defunion A (OK (n Int)) (BAD (n Int)))", INPUT)
-    assert "case" not in _kinds(built["tree"]["body"])
+    assert "case" not in _kinds(built.tree["body"])
 
 
 def test_three_variants_with_pure_else_runs(tmp_path):
@@ -212,7 +215,7 @@ def test_direct_and_let_star_shapes_differ_only_by_the_authored_binding(tmp_path
     direct = _compile(tmp_path / "direct", UNION, INPUT)
     bound = _compile(tmp_path / "bound", UNION,
                      "(defworkflow run ((a A)) -> Int (if (= a.variant OK) (let* ((x a.n)) x) 0))")
-    direct_case, bound_case = (_case(_unlocated(built["tree"]["body"])) for built in (direct, bound))
+    direct_case, bound_case = (_case(_unlocated(built.tree["body"])) for built in (direct, bound))
     ok_direct, ok_bound = direct_case["arms"][0]["body"], bound_case["arms"][0]["body"]
     assert (ok_bound["k"], ok_bound["value"], ok_bound["body"]["value"]["n"]) == ("let", ok_direct["value"], ok_bound["name"])
     assert direct_case["arms"][1] == bound_case["arms"][1]
@@ -236,7 +239,7 @@ def _case(node):
 
 def test_checker_refuses_a_stored_variant_field_read_without_case(tmp_path):
     match = "(defworkflow run ((a A)) -> Int (match a ((OK o) o.n) ((BAD b) 0)))"
-    tree = deepcopy(_compile(tmp_path, UNION, match)["tree"])
+    tree = deepcopy(_compile(tmp_path, UNION, match).tree)
     tree["body"] = {"k": "if", "cond": {"k": "lit", "v": True, "type": {"kind": "primitive", "name": "Bool"}},
                     "then": {"k": "halt", "value": {"k": "field", "base": {"k": "name", "n": "a"}, "path": ["n"]}},
                     "else": {"k": "halt", "value": {"k": "lit", "v": 0, "type": {"kind": "primitive", "name": "Int"}}}}
@@ -301,7 +304,7 @@ def test_a_binder_that_rebinds_the_tested_name_hides_the_proof(tmp_path, binder)
     built = _compile(tmp_path, declarations, workflow)
     assert [_run(tmp_path, row) for row in inputs or (OK_INPUT, BAD_INPUT)] == values
     if digest is not None:
-        assert built["digest"] == digest
+        assert for_240_pin(built).digest == digest
 
 
 def test_a_rebinding_branch_with_effects_keeps_its_effect_sites(tmp_path):
@@ -309,7 +312,7 @@ def test_a_rebinding_branch_with_effects_keeps_its_effect_sites(tmp_path):
                 ' (x (command-result c :argv ("python" "c.py" a.n "x") :returns Int))'
                 ' (y (command-result c :argv ("python" "c.py" "1" "x") :returns Int))) (+ x y)) 0))')
     built = _compile(tmp_path, REC, workflow)
-    assert (built["digest"], built["tree"]["sites"]) == (
+    assert (for_240_pin(built).digest, built.tree["sites"]) == (
         "sha256:b37f1a9e54189f33c4f8db80040ec4bd6621e7eae892709ce870582a1f0edeb4", [["workflow:m::run", "then / x"], ["workflow:m::run", "then / y"]])
 
 
@@ -360,7 +363,7 @@ def _refused_at(tmp_path: Path, declarations: str, workflow: str, read: str) -> 
     return stderr.split(location, 1)[1].split("]", 1)[0]
 
 
-PROMPT_SOURCE = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROMPT_SOURCE = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule m) (export run)
   (defrecord Result (ok Bool))
   (defunion A (OK (msg String)) (BAD (why String)))

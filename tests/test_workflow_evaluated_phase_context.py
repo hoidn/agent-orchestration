@@ -23,7 +23,7 @@ from tests.source_edits import replace_exact
 # only the target header is parameterized. Keep progress before execution.
 _FIXED_PHASE_TARGET_SOURCE = '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule phase_targets_swapped)
   (import std/phase :only (with-phase))
   (defenum BlockerClass

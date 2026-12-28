@@ -10,7 +10,7 @@ from tests.test_workflow_lisp_improve_stdlib import _public_run, _public_run_fil
 
 
 
-def _source(body: str, *, signature: str = "() -> Int", target: str = "2.40") -> str:
+def _source(body: str, *, signature: str = "() -> Int", target: str = "2.41") -> str:
     return "\n".join(
         (
             "(workflow-lisp",
@@ -82,7 +82,7 @@ def test_public_list_map_effect_cap_records_failed_terminal(
         (
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule grt/entry)",
             "  (export run)",
             "  (defworkflow child ((value Int)) -> Int value)",
@@ -143,7 +143,7 @@ def test_public_transport_byte_refusal_prints_observed_size_and_cap(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule grt/entry)",
                 "  (export run)",
                 "  (defrecord Item (label String))",

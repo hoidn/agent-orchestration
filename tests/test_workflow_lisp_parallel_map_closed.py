@@ -55,7 +55,7 @@ def test_parallel_helper_bodies_roundtrip(tmp_path, kind):
     if kind == 'imported-workflow':
         text = {'parallel.orc': source(replace_exact(MAP, command, '(call h.worker :repo repo)'),
             imports='(import helper :as h :only (worker Box))', result='List[h.Box]'),
-            'helper.orc': f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+            'helper.orc': f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
                 (defmodule helper) (export worker Box) (defrecord Box (n Int)) {declaration})'''}
         kwargs['entry_path'] = 'parallel.orc'
     program = checked(tmp_path, text, **kwargs)
@@ -152,7 +152,7 @@ def test_imported_provider_carrier_under_parallel_map(tmp_path):
         selected.write_text(PRODUCER)
         imports[side] = replace(staged, _io_source_paths={"cp/producer": selected})
     original.unlink()
-    text = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    text = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run) (defrecord Box (n Int))
       (defworkflow worker ((input Box)) -> Box
           (let* ((a (call left :input input)) (b (call right :input a))) b))
@@ -223,7 +223,7 @@ def test_public_cli_compiles_actual_parallel_control(tmp_path):
     artifact = json.loads(completed.stdout)['build_root']
     program = ClosedProgram.from_artifact((tmp_path / artifact / 'closed_program.json').read_text())
     assert len(maps(program)) == 1
-    assert program.tree['target'] == '2.40'
+    assert program.tree['target'] == '2.41'
 
 
 def test_effectful_bound_capture_keeps_creation_binding_under_map(tmp_path):
@@ -241,7 +241,7 @@ def test_effectful_bound_capture_keeps_creation_binding_under_map(tmp_path):
     assert program.tree['definitions'][call['callee']]['key'][7]
 
 
-PURE_NESTED_INLINE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PURE_NESTED_INLINE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule parallel) (export run)
   (defproc identity ((value String)) -> String value)
   (defproc worker ((root String)) -> List[String]

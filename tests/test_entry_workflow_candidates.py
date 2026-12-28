@@ -19,7 +19,7 @@ MESSAGE = "[entry_workflow_required] `--entry-workflow` is required when the ent
 
 def module(names: list[str], exports: list[str]) -> str:
     workflows = "".join(f"\n  (defworkflow {name} () -> Int 1)" for name in names)
-    return (f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule pick) (export {" ".join(exports)})'
+    return (f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule pick) (export {" ".join(exports)})'
             f"{workflows})\n")
 
 
@@ -50,7 +50,7 @@ def test_a_long_list_of_candidates_is_cut_after_twenty(tmp_path: Path) -> None:
 @pytest.mark.parametrize("declarations", ["(defmodule lib) (export helper)", ""], ids=["module", "no-defmodule"])
 def test_a_file_without_workflows_is_told_so(tmp_path: Path, declarations: str) -> None:
     source = tmp_path / "lib.orc"
-    source.write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  {declarations}\n'
+    source.write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  {declarations}\n'
                       "  (defproc helper ((x String)) -> String x))\n", encoding="utf-8")
 
     with pytest.raises(LispFrontendCompileError) as refused:

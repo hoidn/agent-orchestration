@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule nested/implementation-phase)
   (import std/phase :only (BlockerClass ReviewDecision ReviewFindings ReviewReportPath review-revise-loop))
   (defpath WorkReport

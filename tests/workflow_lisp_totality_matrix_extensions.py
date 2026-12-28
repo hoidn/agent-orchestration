@@ -4,7 +4,7 @@ from __future__ import annotations
 
 _HEADER = '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (export run)
 '''

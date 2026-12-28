@@ -153,7 +153,7 @@ def _closed_perform_payload(perform, builder):
         return _closed_slash_payload(perform, payload)
     allowed = {"prompt_application", "prompt_dependencies", "model", "effort", "timeout_sec", "fork_session",
         "continue_session", "delivery",
-        "session_artifact", "context_expr", "capture_context", "materialization_attempts", "expose"}
+        "session_artifact", "context_expr", "capture_context", "materialization_attempts", "expose", "result_mode"}
     if kind == "agent_turn":
         allowed.update({"agent_origins", "observation_source", "timing_role", "show"})
     _payload_fields(payload, {"return_spec"}, allowed, "provider")

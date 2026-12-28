@@ -3,7 +3,7 @@
 - **Kind:** current feature architecture and component contract
 - **Authority:** evaluated execution, retained frontend types and the normative
   state, CLI, IO, security and observability specifications
-- **Target:** DSL 2.40 on the evaluated execution profile
+- **Target:** DSL 2.41 on the evaluated execution profile, introduced at 2.40
 - **Companion:** [Python authoring frontend](python_workflow_frontend.md)
 
 This component contract is integrated with the [evaluated baseline](workflow_lisp_evaluated_execution.md#95-durable-host-requests-at-target-240)
@@ -48,7 +48,7 @@ Historical `HumanReply` data does not admit an evaluated request.
 | Boundary | Existing owner and required extension |
 | --- | --- |
 | Authored form and inferred effect | `workflow_lisp/expressions.py`, `typecheck_effects.py`, `effects.py`; extend retained `RequestInputExpr` and subject-free `HostInputEffect` |
-| Checked closed form | `workflow_lisp/closed/effects.py`, `closed/build.py`, `contracts/closed_program/check.py`; replace the located unsupported-effect refusal only at 2.40 |
+| Checked closed form | `workflow_lisp/closed/effects.py`, `closed/build.py`, `contracts/closed_program/check.py` for host requests from 2.40 onward |
 | Sites and dynamic identity | `contracts/closed_program/sites.py`, `workflow/evaluated/machine.py`; ordinary procedure activation, local site and loop indices |
 | Input preparation and replay | `workflow/evaluated/effect_inputs.py`, `replay.py`, `resume_prefix.py`; integrate request inputs and recovery with existing prefix validation |
 | Attempt and publication | `workflow/evaluated/runtime.py`, `attempts.py`, `memo.py`, `memo_reducer.py`; retain exact existing row fields and extend the strict reducer |
@@ -57,7 +57,7 @@ Historical `HumanReply` data does not admit an evaluated request.
 | Reports/dashboard | `workflow/evaluated/views.py`, `dashboard/*`, `cli/commands/report.py`; derive pending request and attribution from checked memo |
 | Monitor | `monitor/models.py`, `classifier.py`, `ledger.py`, `messages.py`; one suspension notification per request using existing delivery |
 
-The reducer admits `suspended` only for checked target-2.40 host requests. An
+The reducer admits `suspended` only for checked host requests from 2.40 onward. An
 ordinary commit closes its pending start without a coordinator settlement.
 Host input uses that ordinary commit rule: there is no separate
 external system to reconcile after publishing the reply, and no `settled` row.
@@ -82,7 +82,7 @@ The standard module exports an ordinary first-order generic union:
   (EXPIRED))
 ```
 
-`request-input` has this grammar at 2.40:
+The `request-input` grammar introduced at 2.40 remains in force.
 
 ```lisp
 (request-input question
@@ -106,9 +106,9 @@ in the checked program or the memo. At an authored call to an
 imported prompt, the answer type, including its generic head and nested type
 arguments, must be available through the caller's normal imports. Inference
 neither exposes private types nor rebinds them to caller-local names. Typed
-producer capsules retain their own type environment. A prompt's implicit/default
-return is not an answer contract; no type is inferred from question text, answers
-or surrounding expected types.
+producer capsules retain their own type environment. A prompt without an arrow needs explicit host `:returns` even though an
+ordinary provider call would yield text as `String`. No type is inferred
+from question text, answers or surrounding expected types.
 The ordinary transportability and explicit-mismatch checks still apply. The
 host question does not append provider-specific output-file instructions.
 
@@ -146,9 +146,8 @@ The effect summary contains the existing subject-free `(host-input)` effect.
 At targets 2.39 and later, omission infers procedure effects; an explicit
 `:effects` declaration is a checked restriction. Thus `:effects ((host-input))`
 is optional, and `:effects ()` refuses a procedure that asks directly or
-transitively. Imports retain their defining source's target rules. Target 2.40
-must preserve capabilities already admitted at 2.39, including phased providers;
-exact comparisons with `"2.39"` must not accidentally exclude the new target.
+transitively. Imports retain their defining source's target rules. Target 2.41
+retains the 2.39 phased provider contract.
 
 The checker rejects host input transitively in `par-map`, pure functions and
 every child program invoked by `run-ref`, including confined children. Child
@@ -448,8 +447,8 @@ or settles the run; tests use a recording email transport, never real mail.
 
 ## Compatibility And Required Documentation
 
-Target 2.40 is added at every source/import/checked-program admission owner,
-including `contracts/closed_program/targets.py` and `workflow/run_ref/config.py`.
+Source and imports require 2.41. The checker retains host requests in 2.40
+histories for inspection. See [admission](../../specs/versioning.md#targets-and-identity).
 Do not change the historical `HumanReply = ANSWERED(text String) | CANCELLED`
 contract or reinterpret its stored state. Old targets continue refusing new
 host-input execution. New generic `HostReply` belongs to `std/host`; Python

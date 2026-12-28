@@ -201,6 +201,8 @@ def _checked_writer_context(path, run_files, authority):
         raise _inconsistent("publication requires checked authority and its retained file owner")
     if path != authority.memo_path or run_files.workspace != authority.run_root:
         raise _inconsistent("publication authority and journal root disagree")
+    if refusal := authority.retirement_error:
+        raise refusal
 
 
 def _preflight_live_append(authority, kind: str, encoded: bytes) -> None:
@@ -347,7 +349,10 @@ def validate_invalidation_snapshot(snapshot, identity: str, *, run_files: Worksp
 def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
                       checked_authority=None) -> dict[str, Any]:
     """Append one C8 range after validating its active commit suffix; caller owns the lock."""
+    from .authority import refuse_retired_run_target
+
     path = Path(path)
+    refuse_retired_run_target(path.parent, run_files)
     snapshot = read_memo(path, site_classes, run_files=run_files)
     chosen = validate_invalidation_snapshot(snapshot, identity, run_files=run_files,
                                             checked_authority=checked_authority)

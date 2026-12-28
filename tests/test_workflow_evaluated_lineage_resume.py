@@ -43,7 +43,7 @@ def cmd(name: str, arg: str, tool: str = "step") -> str:
 
 
 def source(lets: list[str], result: str) -> str:
-    return ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule pipe) (export run)\n'
+    return ('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule pipe) (export run)\n'
             '  (defworkflow run ((n Int :default 0)) -> Int\n    (let* (' + "\n           ".join(lets)
             + f')\n      {result})))\n')
 
@@ -287,7 +287,7 @@ def test_later_program_with_an_unpinned_interpreter_is_refused(serial_base, tmp_
     assert not (workspace / "log.txt").read_text().count("s5")
 
 
-GATE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+GATE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule gate) (import std/host :only (HostReply)) (export run)
   (defenum Approval APPROVED DENIED)
   (defworkflow run ((question String :default "Approve?")) -> Int
@@ -319,7 +319,7 @@ def test_host_reply_committed_before_a_record_is_kept(tmp_path):
     assert fx.rows(run_root)[-1] == {"record": "terminal", "outcome": "completed", "value": 12}
 
 
-AGENT = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+AGENT = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Feedback (notes List[String]))
   (defprompt review (:fills (text :text)) -> Feedback "Review: {text}")

@@ -17,7 +17,9 @@ attempt or the [live commands](#answer-a-live-question) to answer a
 managed question from a second terminal.
 For ordinary calls the available controls depend on the launch mode.
 They include `orchestrator message`, the dashboard under `--write` and
-the browser terminal.
+the browser terminal. For [text delivery](lisp_workflow_drafting_guide.md#plain-text-and-checked-results),
+input stays closed. Before launching, [check provider access](../specs/providers.md#provider-access-decision)
+and [review workspace trust](../specs/security.md#provider-access-threat-model).
 
 - **The console.** `run` and `resume` stream each provider call's output to
   the terminal by default (`--quiet` turns it off; `--stream-output` is
@@ -41,7 +43,7 @@ the browser terminal.
   characters, ending in `…` when cut, with your home directory written `~`),
   nothing more when the call succeeds, `✗ <tool> failed` when it fails, and one
   `Provider error: <message>` line when the CLI reports a failure only in its
-  stream. For a plain, unmetered launch, bind `<name>_plain`
+  stream. For an ordinary checked call with unmetered CLI output, bind `<name>_plain`
   (`{"providers.review": "claude_plain"}`): its plain-text `stdout.txt` is the
   stream, with no `activity.txt` and no usage, and `claude -p` prints nothing
   until it ends. A command's stream is its `stdout.txt`. `stdout.txt` and
@@ -217,9 +219,16 @@ for it, so the cost is unknown and the figure a lower bound):
 - model: `gemini-3.8-flash-high (requested stand-in)`
 ```
 
+For a [text result](lisp_workflow_drafting_guide.md#plain-text-and-checked-results),
+look for the committed string in the report. The attempt can finish without
+`result.json`. Replay uses the inline value and dispatches no new call for
+that commit. Display views escape untrusted control sequences. Logs,
+activity and exchanges can contain sensitive data. Treat them as evidence
+and keep the run private. Text delivery uses closed input.
+
 The last-output time is the newest modification time of the attempt's
-non-empty `stdout.txt`, `stderr.txt` and `result.json`. A plain-text call
-such as `claude_plain` prints nothing until it ends, so it reads
+non-empty `stdout.txt`, `stderr.txt` and `result.json`. The unmetered CLI
+template `claude_plain` prints nothing until it ends, so it reads
 `no output yet` while it runs; a call of a built-in name streams events and
 its time moves while it works. The task turn of an interactive call
 (`run --chat`) runs in its CLI's own terminal and writes nothing to
@@ -239,8 +248,9 @@ the workflow writer. Direct access to a managed provider's terminal is
 unavailable. For an eligible ordinary call, use
 [`--chat`](#type-into-a-live-call) to work in its native terminal.
 
-This example assumes `main.orc` and `inputs.json` in the workspace and
-keeps state in a directory with a space in its name.
+This example assumes a 2.41 `main.orc`, `inputs.json` and any required
+manifests in the workspace. It keeps state in a directory with a space
+in its name.
 
 ```bash
 python -m orchestrator run main.orc --input-file inputs.json --state-dir 'saved runs' --join
@@ -285,6 +295,15 @@ conversation adds context to the lead. To direct a worker, select the
 worker and use `steer`. If the scope closes or the predecessor advances
 before dispatch, the writer can report that the queued conversation
 expired.
+
+At 2.41 a queued `converse` submission belongs to the writer generation
+that accepted it. The reservation binds `writer_generation` with the scope,
+predecessor, nonce and prompt. The navigator can reconcile that submission
+after the writer exits. A later writer's matching text and ID cannot
+confirm delivery. On restart, refresh and inspect the recorded turn before
+taking further action. Replay retains settled exchanges without sending the
+message again. A 2.40 history keeps the original three-field payload.
+See [the journal rules](../specs/state.md#live-interaction-journal-target-240).
 
 To return, paste the printed command into a terminal or substitute
 your run ID and runs directory here.
@@ -527,7 +546,7 @@ way) at a repository from elsewhere whose `.agents/` you have not read
 A call with one provider bound in `providers.json` beside the source:
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule review) (export run)
   (defrecord Review (findings List[String]))
   (defprompt review-repo (:fills (task :text)) -> Review
@@ -540,6 +559,7 @@ A call with one provider bound in `providers.json` beside the source:
 
 ```sh
 echo '{"providers.review": "claude_unrestricted_workspace"}' > providers.json
+orchestrator run review.orc --input task="Find dead code in src/." --dry-run
 orchestrator run review.orc --chat --input task="Find dead code in src/."
 ```
 
@@ -739,7 +759,7 @@ is captured by strict-xfail test
 ## Provider Observation And Peer Messaging Are Different Surfaces
 
 Runtime provider observation panes are ephemeral, process-local execution
-views. The evaluated runtime opens them only for a program with target-2.38
+views. The evaluated runtime opens them only for a program with
 agent sessions, best-effort, and degrades safely if observation is
 unavailable; in a program without agent sessions no pane is opened. The target-2.16
 `with-live-providers` and target-2.17 `with-live-provider-peers` groups are
@@ -748,8 +768,8 @@ panes, endpoints, member ledgers and `provider_peer_group` state records
 occur only in historical flat-route runs.
 
 No pane is monitor, result, checkpoint, or resume authority.
-Pane bytes and transcripts do not replace provider transport or validated
-output bundles, and live tmux targets do not enter persisted workflow state.
+The verified terminal response or validated bundle supplies the provider
+result. Live tmux targets stay outside persisted workflow state.
 Use `orchestrator report` and the run's derived `state.json` view for workflow
 state. Avoid raw tmux `send-keys`. For an ordinary call with chat input
 open, use [orchestrator message](#watch-a-running-run). For a managed
@@ -865,7 +885,7 @@ tmux -S /tmp/claude-tmux-sockets/claude.sock capture-pane -p -J -t orchestrator-
 
 ## Event Meanings
 
-- `SUSPENDED`: an evaluated checked view has an active target-2.40 host request.
+- `SUSPENDED`: an evaluated checked view has an active host request.
   The deliberate stop is never a crash just because its writer exited. Email
   includes request ID, frozen deadline and inspect/answer/cancel/resume command
   shapes, excluding question/evidence bodies, attestations and log previews.
@@ -915,11 +935,13 @@ reports `FAILED`, `CRASHED`, or `STALLED`. For a historical flat-route run,
 read its `state.json` directly, or run the old readers from a worktree of the
 git tag `archive/retired-run-readers-2026-11-11`.
 
-For a run recorded at target 2.35–2.39 the message and the dashboard's run page
-still offer `report`, and in place of the `resume` command they show the
-`run_target_retired` refusal that `resume` would print: this release reads such
-a run and does not continue it. Finish it with the release tagged `v0.2.1`
-([migration](lisp_workflow_drafting_guide.md#migrating-from-an-older-target)).
+For a run recorded at target 2.35–2.40, the message and the dashboard's
+run page offer `report` and explain `run_target_retired`. Package 0.5.0
+permits inspection only. An open question or idle lead can remain visible
+with the retirement reason. Messaging, steering, settlement, editing and
+forking are unavailable. To continue in the original workspace use
+`v0.2.1` for 2.35–2.39 or `archive/last-2.40-b014f8486` (local package
+0.4.1) for 2.40. See [migration and recovery](lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
 
 ## Tokens And Cost Of A Run
 

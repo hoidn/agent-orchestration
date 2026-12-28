@@ -89,13 +89,14 @@ read.
 
 ### Probes
 
-The probe files were scratch and are removed. They are small enough to repeat: one workflow, one
+The original 2.40 probe files were scratch and are removed. The following
+2.41 version keeps the checked calls for a repeat with stand-ins. The files include one workflow, one
 stand-in installed as `claude`, and a wrapper that runs the worktree's `orchestrator` in an empty
 environment whose `PATH` holds the stand-in and no real CLI. `$S` is the scratch directory and
 `$REPO` the checkout.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result

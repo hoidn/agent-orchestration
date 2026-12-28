@@ -3,13 +3,15 @@ from collections.abc import Mapping
 
 from orchestrator.workflow.type_descriptor import is_transportable_type_descriptor
 
+from .targets import HOST_INPUT_TARGET_ERROR, supports_live_control
+
 _STRING = {"kind": "primitive", "name": "String"}
 _INT = {"kind": "primitive", "name": "Int"}
 
 
 def check_request_input(checker, node, env, **walk):
-    if checker.tree['target'] != '2.40':
-        checker.fail('effect_class', 'host input requires target 2.40', node)
+    if not supports_live_control(checker.tree['target']):
+        checker.fail('effect_class', HOST_INPUT_TARGET_ERROR, node)
     required = {'k', 'class', 'result', 'answer', 'repeat', 'show'}
     if not required <= set(node) or set(node) - required - {'site', '@', 'question', 'prompt', 'timeout_sec'}:
         checker.fail('effect_shape', 'host request has missing or unexpected fields', node)

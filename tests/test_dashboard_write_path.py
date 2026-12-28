@@ -8,8 +8,10 @@ import base64
 import html
 import http.client
 import io
+import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -17,8 +19,8 @@ import sys
 import tarfile
 import threading
 import time
-import json
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
@@ -168,12 +170,18 @@ class Dashboard:
     """`python -P -m orchestrator dashboard --workspace W --port 0 ARGUMENTS` with `PYTHONPATH` the given tree; its
     standard output read line by line, its standard error kept in a file."""
 
-    def __init__(self, workspace: Path, tree: Path, capture: Path, *arguments: str) -> None:
+    def __init__(self, workspace: Path, tree: Path, capture: Path, *arguments: str, now: str | None = None) -> None:
         self.err_path = capture / f"{os.getpid()}-{id(self)}.err"
+        command = [sys.executable, "-P", "-m", "orchestrator", "dashboard", "--workspace", str(workspace), "--port",
+                   "0", *arguments]
+        if now is not None:
+            command = [sys.executable, "-P", "-c",
+                       "import sys; from functools import partial; from orchestrator.dashboard import server; "
+                       "server.DashboardApp = partial(server.DashboardApp, now=sys.argv.pop(1)); "
+                       "from orchestrator.cli.main import entry; entry()", now, *command[4:]]
         with self.err_path.open("wb") as err:
             self.process = subprocess.Popen(
-                [sys.executable, "-P", "-m", "orchestrator", "dashboard", "--workspace", str(workspace), "--port", "0",
-                 *arguments], env={**os.environ, "PYTHONPATH": str(tree), "PYTHONUNBUFFERED": "1"}, cwd=capture,
+                command, env={**os.environ, "PYTHONPATH": str(tree), "PYTHONUNBUFFERED": "1"}, cwd=capture,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, text=True)
         self.lines: list[str] = []
 
@@ -199,8 +207,8 @@ def dashboards(tmp_path):
     """Starts `Dashboard`s and kills any left running at the end."""
     started: list[Dashboard] = []
 
-    def start(workspace: Path, *arguments: str, tree: Path = REPO) -> Dashboard:
-        started.append(Dashboard(workspace, tree, tmp_path, *arguments))
+    def start(workspace: Path, *arguments: str, tree: Path = REPO, now: str | None = None) -> Dashboard:
+        started.append(Dashboard(workspace, tree, tmp_path, *arguments, now=now))
         return started[-1]
     yield start
     for dashboard in started:
@@ -251,6 +259,27 @@ def _base_tree(root: Path) -> Path:
     return tree
 
 
+def _target_version(tree: Path) -> str:
+    source = (tree / "orchestrator" / "contracts" / "closed_program" / "targets.py").read_text(encoding="utf-8")
+    match = re.search(r'^CURRENT_TARGET_DSL_VERSION = "([^"]+)"$', source, re.MULTILINE)
+    assert match
+    return match[1]
+
+
+def _base_dashboard_with_current_reader(root: Path, base: Path) -> Path:
+    """Use main whole when its reader target matches; otherwise keep its dashboard with this branch's reader."""
+    if _target_version(base) == _target_version(REPO):
+        return base
+    tree = root / "base-dashboard-current-reader"
+    tree.mkdir()
+    shutil.copytree(REPO / "orchestrator", tree / "orchestrator",
+                    ignore=shutil.ignore_patterns("__pycache__", "dashboard"))
+    shutil.copytree(base / "orchestrator" / "dashboard", tree / "orchestrator" / "dashboard")
+    assert ((tree / "orchestrator" / "dashboard" / "server.py").read_bytes()
+            == (base / "orchestrator" / "dashboard" / "server.py").read_bytes())
+    return tree
+
+
 def _served(port: int, targets: list[str], run_root: Path) -> list:
     """Each GET of `targets`, then a POST, a HEAD and a PUT, as (status, headers but `Date`, body); then the bytes of
     the server's answers to `_malformed`'s requests, but their `Date`."""
@@ -258,20 +287,22 @@ def _served(port: int, targets: list[str], run_root: Path) -> list:
     responses = [request(port, "GET", target) for target in targets]
     responses += [request(port, "POST", write, body=b"text=x", headers={"Content-Length": "6"}),
                   request(port, "POST", targets[2]), request(port, "HEAD", "/runs"), request(port, "PUT", "/runs")]
-    served = [(status, [pair for pair in pairs if pair[0] != "Date"], body) for status, pairs, body in responses]
+    served = [(status, [pair for pair in pairs if pair[0].lower() != "date"], body) for status, pairs, body in responses]
     return served + [re.sub(rb"\r\nDate: [^\r]*", b"", _raw(port, data)) for data in _malformed(port).values()]
 
 
-def _compare_with_base(tmp_path, dashboards, workspace: Path, run_root: Path, extra: list[str], normal=lambda b: b):
+def _compare_with_base(tmp_path, dashboards, workspace: Path, run_root: Path, extra: list[str]):
     targets = _run_targets(run_root) + extra
+    base = _base_dashboard_with_current_reader(tmp_path, _base_tree(tmp_path))
+    now = datetime.now(timezone.utc).isoformat()
     seen = []
-    for tree in (_base_tree(tmp_path), REPO):
-        dashboard = dashboards(workspace, tree=tree)
+    for tree in (base, REPO):
+        dashboard = dashboards(workspace, tree=tree, now=now)
         seen.append(_served(int(dashboard.read_until(LISTENING.pattern)[1]), targets, run_root))
         dashboard.stop()
-    before, after = ([normal(item) if isinstance(item, bytes) else (item[0], item[1], normal(item[2])) for item in side]
-                     for side in seen)
-    assert [index for index, pair in enumerate(zip(before, after)) if pair[0] != pair[1]] == []
+    before, after = seen
+    assert len(before) == len(after)
+    assert [index for index, pair in enumerate(zip(before, after, strict=True)) if pair[0] != pair[1]] == []
 
 
 def test_without_write_every_response_of_an_ended_run_is_byte_identical_to_main_s(ended, tmp_path, dashboards):
@@ -285,8 +316,7 @@ def test_without_write_every_response_of_a_live_chat_run_is_as_main_s(chat_live,
     kit, run_root, _process = chat_live
     identity = quote(_names(run_root)["item0"], safe="")
     _compare_with_base(tmp_path, dashboards, kit.ws, run_root,
-                       [f"/runs/w0/{quote(run_root.name)}?step={identity}&tab=chat&refused=call_ended"],
-                       normal=lambda body: re.sub(rb"[0-9]+", b"0", body))     # elapsed times move between requests
+                       [f"/runs/w0/{quote(run_root.name)}?step={identity}&tab=chat&refused=call_ended"])
 
 
 # T4.2: S4, S5, B2: `POST /runs/<workspace>/<run>/chat/messages`

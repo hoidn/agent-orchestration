@@ -21,6 +21,8 @@ import itertools
 import json
 from pathlib import Path
 
+from orchestrator.contracts.closed_program.targets import CURRENT_TARGET_DSL_VERSION
+
 SOURCES = {
     "once": "(defworkflow run () -> Int (command-result c :argv (\"python\" \"c.py\") :returns Int))",
     "loop": ("(defworkflow run () -> Int (loop/recur ((n 0)) :max 3 :on-exhausted n"
@@ -33,7 +35,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "frozen_closure_differential_main
 
 
 def _source(body: str) -> str:
-    return f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m) (export run)\n  {body})\n'
+    return f'(workflow-lisp (:language "0.1") (:target-dsl "{CURRENT_TARGET_DSL_VERSION}")\n  (defmodule m) (export run)\n  {body})\n'
 
 
 def _manifest(shape: str, closure: list[str], repeat: bool, unused: bool, frozen: bool) -> dict:
@@ -98,10 +100,10 @@ def observe_import(root: Path, *, frozen: bool = False, consumer_frozen: bool = 
     producer_root.mkdir(parents=True)
     consumer_root.mkdir()
     producer = producer_root / "p.orc"
-    producer.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule p) (export get)\n'
+    producer.write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "{CURRENT_TARGET_DSL_VERSION}")\n  (defmodule p) (export get)\n'
                         '  (defworkflow get () -> Int (command-result shared :argv ("python" "p.py") :returns Int)))\n')
     consumer = consumer_root / "m.orc"
-    consumer.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m) (export run)\n'
+    consumer.write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "{CURRENT_TARGET_DSL_VERSION}")\n  (defmodule m) (export run)\n'
                         '  (defworkflow run () -> Int (call dep)))\n')
     binding = {"name": "shared", "stable_command": ("python", "p.py"), "closure": ("p.py",),
                **({"frozen": True} if frozen else {})}
@@ -142,17 +144,29 @@ def _defs_by_key(tree: dict) -> dict:
 if __name__ != "__main__":
     import pytest
 
+    from tests.source_edits import replace_exact
+    from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
     MAIN = json.loads(FIXTURE.read_text(encoding="utf-8"))
 
     def test_the_recorded_outcomes_cover_every_case() -> None:
         assert sorted(MAIN) == sorted([*CASES, "import"])
 
+    def _assert_historical_artifact(program, root: Path, case_id: str) -> None:
+        old = for_240_pin(program)
+        assert old.artifact() == replace_exact(program.artifact(), '"target":"2.41"', '"target":"2.40"')
+        assert _outcome(old, root) == MAIN[case_id]
+
     @pytest.mark.parametrize("case_id", sorted(CASES))
     def test_a_manifest_without_the_key_builds_as_before(tmp_path: Path, case_id: str) -> None:
-        assert observe(case_id, tmp_path / "case")[0] == MAIN[case_id]
+        root = tmp_path / "case"
+        _, program = observe(case_id, root)
+        _assert_historical_artifact(program, root, case_id)
 
     def test_an_import_without_the_key_builds_as_before(tmp_path: Path) -> None:
-        assert observe_import(tmp_path / "case")[0] == MAIN["import"]
+        root = tmp_path / "case"
+        _, program = observe_import(root)
+        _assert_historical_artifact(program, root, "import")
 
     @pytest.mark.parametrize("case_id", sorted(CASES))
     def test_the_key_changes_its_row_and_nothing_else(tmp_path: Path, case_id: str) -> None:

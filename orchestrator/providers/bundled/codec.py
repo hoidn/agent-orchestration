@@ -42,6 +42,39 @@ class _CodexFinalReply:
     def __init__(self) -> None:
         self._state = "before"
         self._text: str | None = None
+        self._identities: dict[str, str] = {}
+
+    def decode_object(self, pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # Ambiguous fields disqualify text evidence without changing checked-call activity.
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            self._state = "invalid"
+        return obj
+
+    def _matches_context(self, event: Mapping[str, Any]) -> bool:
+        for row in (event, event.get("item")):
+            if not isinstance(row, Mapping):
+                continue
+            turn = row.get("turn", {})
+            if not isinstance(turn, Mapping) or ("id" in turn and not self._bind("turn", turn["id"])):
+                return False
+            for source in (row, turn):
+                if not self._matches_ids(source):
+                    return False
+        return True
+
+    def _matches_ids(self, row: Mapping[str, Any]) -> bool:
+        return (all(self._bind("turn", row[key]) for key in ("turn_id", "turnId") if key in row)
+                and all(self._bind("thread", row[key]) for key in (*_IDENTITY_KEYS, "threadId", "sessionId")
+                        if key in row))
+
+    def _bind(self, kind: str, value: Any) -> bool:
+        return isinstance(value, str) and bool(value) and self._identities.setdefault(kind, value) == value
+
+    @staticmethod
+    def _successful(row: Mapping[str, Any]) -> bool:
+        return (row.get("status", "completed") == "completed" and row.get("error") is None
+                and row.get("success", True) is True)
 
     @property
     def text(self) -> str | None:
@@ -49,16 +82,18 @@ class _CodexFinalReply:
 
     def observe(self, event: Mapping[str, Any]) -> None:
         event_type = event.get("type")
-        if self._state in {"complete", "invalid"}:
+        if self._state in {"complete", "invalid"} or not self._matches_context(event):
             self._state = "invalid"
-        elif event_type in (_FAILED_TERMINAL_EVENT_TYPE, "response.completed"):
+        elif event_type in (_FAILED_TERMINAL_EVENT_TYPE, "response.completed", "error"):
             self._state = "invalid"
         elif event_type == "turn.started":
             self._state = "started" if self._state == "before" else "invalid"
         elif event_type == "turn.completed":
+            turn = event.get("turn", {})
             self._state = (
                 "complete"
                 if self._state == "candidate" and extract_codex_assistant_text(event) is None
+                and self._successful(event) and isinstance(turn, Mapping) and self._successful(turn)
                 else "invalid"
             )
         elif self._is_final_message(event):
@@ -85,6 +120,8 @@ class _CodexFinalReply:
             or not isinstance(item_id, str)
             or not item_id
             or not isinstance(text, str)
+            or not self._successful(event)
+            or not self._successful(item)
         ):
             self._state = "invalid"
         else:
@@ -529,7 +566,7 @@ class CodexExecJsonlAccumulator:
             return None, None
 
         try:
-            event = json.loads(decoded_line)
+            event = json.loads(decoded_line, object_pairs_hook=self._final_reply.decode_object)
         except json.JSONDecodeError as exc:
             self._invalidate(
                 "Session transport is not valid JSONL",

@@ -26,7 +26,7 @@ DECLARATIONS = """(defproc apply-int ((hook ProcRef[Int -> Int]) (value Int)) ->
 
 def _program(root: Path, body: str, *, template: str = "", extra: str = "") -> ClosedProgram:
     macro = f"{extra} (defmacro m (x) {template})" if template else extra
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule probe) (export run)
   {DECLARATIONS}
   {macro}

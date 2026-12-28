@@ -1,6 +1,10 @@
 # Prompt Index
 
 This is a catalog of reusable prompt text and its actual consumer scope.
+For target 2.41, use an explicit contract for checked output. An ordinary
+callable literal or `defprompt` without an arrow selects
+[plain text on eligible routes](../docs/lisp_workflow_drafting_guide.md#plain-text-and-checked-results).
+A prompt extern in a long-form provider call requires `:inputs` and `:returns`.
 Prompt availability does not establish executable workflow admission. Start
 runnable work with [Which example should I copy?](../workflows/README.md#which-example-should-i-copy)
 and the entry's manifests, inputs and provider prerequisites.
@@ -17,7 +21,7 @@ and the entry's manifests, inputs and provider prerequisites.
 
 | Asset | Purpose | Consumer and prerequisites |
 | --- | --- | --- |
-| [Work](../workflows/library/prompts/verified_iteration_drain/work.md), [iteration review](../workflows/library/prompts/verified_iteration_drain/review_iteration.md), [done review](../workflows/library/prompts/verified_iteration_drain/review_done.md) | Work and review inputs for the verified-iteration drain. | Evaluated 2.35; use the [catalog launch recipe](../workflows/README.md#verified-iteration-drain-launch), provider/prompt/command manifests and target-owned design/check paths. Compatibility verdict/decision files remain consumed by its Prepare/Record scripts. |
+| [Work](../workflows/library/prompts/verified_iteration_drain/work.md), [iteration review](../workflows/library/prompts/verified_iteration_drain/review_iteration.md), [done review](../workflows/library/prompts/verified_iteration_drain/review_done.md) | Work and review inputs for the verified-iteration drain. | Evaluated 2.41; use the [catalog launch recipe](../workflows/README.md#verified-iteration-drain-launch), provider/prompt/command manifests and target-owned design/check paths. Compatibility verdict/decision files remain consumed by its Prepare/Record scripts. |
 
 ## Retained Phase Prompt Contracts
 
@@ -31,7 +35,7 @@ retains the following task and output contracts for explicit manual adaptation:
 | [implement_plan.md](../workflows/library/prompts/design_plan_impl_stack_v2_call/implement_plan.md), [review_implementation.md](../workflows/library/prompts/design_plan_impl_stack_v2_call/review_implementation.md), [fix_implementation.md](../workflows/library/prompts/design_plan_impl_stack_v2_call/fix_implementation.md) | Execute an approved plan, review the full target and apply required corrections. | [implementation phase](../workflows/library/design_plan_impl_implementation_phase.orc) |
 
 Those sources target 2.14 and are retired for both execution and typed imports;
-current source and typed-program graphs must use registered targets 2.35–2.40.
+every module in a current source or typed-program graph must target 2.41.
 The prompt text remains available for explicit manual adaptation. Existing `design_plan_impl_stack.prompts.json` and
 `kiss_backlog_item/prompts.json` mappings do not establish current entry
 admission. Consumed Artifacts, output pointers, structured findings and

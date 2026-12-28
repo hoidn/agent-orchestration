@@ -96,7 +96,7 @@ def _write_provider_bundle_projection_module(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 f"  (defmodule {module_name})",
                 "  (import std/phase :only (with-phase))",
                 f"  (export {workflow_name})",
@@ -159,7 +159,7 @@ def _write_provider_bundle_projection_module(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 f"  (defmodule {module_name})",
                 f"  (export {workflow_name})",
                 "  (defpath DesignDocPath",
@@ -217,7 +217,7 @@ def _walk_lowered_steps(steps: list[dict[str, object]]):
 
 
 def test_typed_effect_inference_descends_through_phase_inside_same_file_procedure(tmp_path: Path) -> None:
-    path = _write_module(tmp_path / "phase_procedure.orc", '(workflow-lisp\n  (:language "0.1") (:target-dsl "2.40")\n  (defmodule phase_procedure)\n  (import std/phase :only (with-phase))\n  (defrecord RunCtx (run-id RunId) (state-root Path.state-root) (artifact-root Path.artifact-root))\n  (defrecord PhaseCtx (run RunCtx) (phase-name Symbol) (state-root Path.state-root) (artifact-root Path.artifact-root))\n  (defproc helper ((ctx PhaseCtx)) -> Bool\n    (with-phase ctx implementation\n      (provider-result providers.execute :prompt prompts.execute :inputs () :returns Bool)))\n  (defworkflow run ((ctx PhaseCtx)) -> Bool (helper ctx)))\n')
+    path = _write_module(tmp_path / "phase_procedure.orc", '(workflow-lisp\n  (:language "0.1") (:target-dsl "2.41")\n  (defmodule phase_procedure)\n  (import std/phase :only (with-phase))\n  (defrecord RunCtx (run-id RunId) (state-root Path.state-root) (artifact-root Path.artifact-root))\n  (defrecord PhaseCtx (run RunCtx) (phase-name Symbol) (state-root Path.state-root) (artifact-root Path.artifact-root))\n  (defproc helper ((ctx PhaseCtx)) -> Bool\n    (with-phase ctx implementation\n      (provider-result providers.execute :prompt prompts.execute :inputs () :returns Bool)))\n  (defworkflow run ((ctx PhaseCtx)) -> Bool (helper ctx)))\n')
     result = compile_stage3_module(path, provider_externs={"providers.execute": "test-provider"},
         prompt_externs={"prompts.execute": "prompt.md"}, workspace_root=tmp_path)
     effects = result.typed_workflows[0].typed_body.effect_summary.transitive_effects
@@ -234,7 +234,7 @@ def _write_workflow_param_default_module(path: Path) -> Path:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defenum Status",
                 "    ready",
                 "    blocked)",
@@ -274,7 +274,7 @@ def test_typed_root_guidance_preserves_provider_and_command_contracts(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow guided-provider ()",
                 '    -> (result Bool :description "Public provider decision." :example true)',
                 "    (provider-result providers.execute",
@@ -333,7 +333,7 @@ def test_typed_root_guidance_covers_record_union_and_private_procedures(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ReviewResult",
                 '    (approved Bool :description "Payload approval." :example true))',
                 "  (defunion Decision",
@@ -394,7 +394,7 @@ def test_typed_root_guidance_covers_record_union_and_private_procedures(
 def test_shared_root_contracts_preserve_transportable_return_types() -> None:
     span = SourceSpan(start=SourcePosition(path="contracts.orc", line=1, column=1, offset=0),
         end=SourcePosition(path="contracts.orc", line=1, column=2, offset=1))
-    type_env = FrontendTypeEnvironment({}, target_dsl_version="2.40")
+    type_env = FrontendTypeEnvironment({}, target_dsl_version="2.41")
     for type_ref, kind, wire_type in ((PrimitiveTypeRef(name="Bool"), "scalar", "bool"),
         (PrimitiveTypeRef(name="Int"), "scalar", "integer"),
         (PrimitiveTypeRef(name="String"), "scalar", "string"),
@@ -453,7 +453,7 @@ def test_provider_bundle_path_projection_non_path_target(tmp_path: Path) -> None
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule provider_bundle_projection_non_path_target)",
                 "  (export project-non-path)",
                 "  (defpath DesignDocPath",
@@ -527,7 +527,7 @@ def test_typed_provider_inputs_preserve_binding_order_types_and_default_renderer
         """
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule typed_carriage)
   (export PhaseOneResult TrialResult run)
   (defpath TaskFile
@@ -595,7 +595,7 @@ def test_typed_provider_record_input_uses_canonical_default_renderer(
         """
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule typed_record_carriage)
   (export PromptRequest TrialResult run)
   (defrecord PromptRequest
@@ -645,7 +645,7 @@ def test_typed_provider_inputs_preserve_types_with_distinct_renderer_eligibility
         """
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule mixed_typed_carriage)
   (export TrialResult run)
   (defrecord TrialResult
@@ -694,7 +694,7 @@ def test_typed_provider_literal_inputs_preserve_types_values_and_order(
         """
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule literal_typed_carriage)
   (export TrialResult run)
   (defrecord TrialResult
@@ -740,7 +740,7 @@ def test_typed_provider_profile_configuration_retains_list_input(
         """
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule profile_list_carriage)
   (export TrialResult run)
   (defrecord TrialResult
@@ -865,7 +865,7 @@ def test_build_workflow_catalog_reconstructs_imported_param_defaults_from_typed_
                 [
                     "(workflow-lisp",
                     '  (:language "0.1")',
-                    '  (:target-dsl "2.40")',
+                    '  (:target-dsl "2.41")',
                     "  (defenum Status",
                     "    ready",
                     "    blocked)",
@@ -889,7 +889,7 @@ def test_build_workflow_catalog_reconstructs_imported_param_defaults_from_typed_
         validate_shared=True,
         workspace_root=tmp_path,
     )
-    assert compiled.typed_program.target == "2.40"
+    assert compiled.typed_program.target == "2.41"
     assert compiled.typed_program.entry_module == "entry"
     caller_types = _write_module(
         tmp_path / "caller_types.orc",
@@ -897,7 +897,7 @@ def test_build_workflow_catalog_reconstructs_imported_param_defaults_from_typed_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defenum Status",
                 "    ready",
                 "    blocked)",
@@ -934,7 +934,7 @@ def test_typed_loop_plans_preserve_root_and_nested_collection_descriptors(tmp_pa
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Task",
                 "    (task_id String))",
                 "  (defunion TaskOutcome",
@@ -1004,7 +1004,7 @@ def test_lowering_rich_list_union_exhaustion_return_keeps_typed_outcome(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Task (task_id String))",
                 "  (defunion TaskOutcome (PENDING (task Task)) (BLOCKED (reason String)))",
                 "  (defrecord Progress (remaining List[TaskOutcome]) (label String))",
@@ -1049,7 +1049,7 @@ def test_lowering_outer_record_exhaustion_variant_keeps_typed_result(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Task (task_id String))",
                 "  (defrecord Progress (remaining List[Task]))",
                 "  (defunion Outcome",
@@ -1092,7 +1092,7 @@ def test_lowering_nested_rich_loop_state_keeps_typed_tasks(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Task (task_id String))",
                 f"  (defrecord Progress (tasks {list_type}))",
                 "  (defworkflow legacy-nested ((tasks " + list_type + ") (finish Bool)) -> Progress",
@@ -1129,7 +1129,7 @@ def test_lowering_rich_return_admission_retains_unsupported_leaf_refusals(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defunion InnerChoice (YES (value String)) (NO))",
                 "  (defunion OuterChoice (NESTED (choice InnerChoice)) (PLAIN))",
                 f"  (defrecord Summary (prior_choice OuterChoice) (notes List[String]) (work List[{bad_type}]))",
@@ -1165,7 +1165,7 @@ def test_build_workflow_catalog_reconstructs_imported_typed_rich_union_return_at
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Task (task_id String))",
                 "  (defunion TaskOutcome",
                 "    (PENDING (task Task))",
@@ -1187,7 +1187,7 @@ def test_build_workflow_catalog_reconstructs_imported_typed_rich_union_return_at
         validate_shared=True,
         workspace_root=tmp_path,
     )
-    assert imported.typed_program.target == "2.40"
+    assert imported.typed_program.target == "2.41"
     assert imported.typed_program.entry_module == "entry"
     caller_types = _write_module(
         tmp_path / "caller_rich_union_return_types.orc",
@@ -1195,7 +1195,7 @@ def test_build_workflow_catalog_reconstructs_imported_typed_rich_union_return_at
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Task (task_id String))",
                 "  (defunion TaskOutcome",
                 "    (PENDING (task Task))",
@@ -1251,7 +1251,7 @@ def test_typed_effect_inference_descends_through_if_expr(tmp_path: Path) -> None
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -1299,7 +1299,7 @@ def test_derived_phase_context_eligibility_refuses_generic_caller_without_item_c
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule generic_child_phase_context_without_item_ctx)",
                 "  (import std/phase :only (with-phase))",
                 "  (export entry)",
@@ -1384,7 +1384,7 @@ def test_compile_stage3_entrypoint_rejects_hidden_context_omission_for_unselecte
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule selected_later_exported_entry)",
                 "  (import std/phase :only (with-phase))",
                 "  (export first-entry second-entry helper ResumeInputs WorkflowOutput PhaseCtx RunCtx WorkReport)",
@@ -1449,7 +1449,7 @@ def test_compile_stage3_entrypoint_rejects_hidden_context_omission_for_unselecte
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule leak_hidden_context)",
                 "  (import std/phase :only (with-phase))",
                 "  (export run-entry selected-entry helper ResumeInputs WorkflowOutput PhaseCtx RunCtx WorkReport)",
@@ -1514,7 +1514,7 @@ def test_compile_stage3_entrypoint_names_the_denied_gate_for_unexported_non_magi
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule entry_bootstrap_gate_diagnostic_probe)",
                 "  (import std/phase :only (with-phase))",
                 "  (export helper ResumeInputs WorkflowOutput PhaseCtx RunCtx WorkReport)",
@@ -1611,7 +1611,7 @@ def test_shared_result_contract_rejects_unsupported_collection_element_types(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 *field_defs,
                 "  (defrecord InvalidResult",
                 f"    (payloads List[{field_type}]))",
@@ -1657,7 +1657,7 @@ def test_stage3_entrypoint_coexists_with_explicit_imported_typed_program(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -1722,7 +1722,7 @@ def test_compile_stage3_module_supports_helper_match_after_provider_binding(tmp_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defenum BlockerClass",
                 "    missing_resource",
                 "    unavailable_hardware)",
@@ -1779,7 +1779,7 @@ def test_compile_stage3_module_supports_helper_alias_then_match_lowering(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defenum BlockerClass",
                 "    missing_resource",
                 "    unavailable_hardware)",
@@ -1835,7 +1835,7 @@ def test_lower_workflow_definitions_distinguish_forwarded_proc_ref_bindings_with
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -1909,7 +1909,7 @@ def test_lower_workflow_definitions_distinguish_forwarded_proc_ref_bindings_with
 ), ids=("record", "union"))
 def test_shared_result_contract_accepts_nested_collection_payloads(tmp_path: Path, definition: str) -> None:
     source = _write_module(tmp_path / "nested_result.orc",
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         + definition + ' (defrecord Result (payloads List[NestedPayload])) '
         '(defworkflow run () -> Result (provider-result p :prompt q :inputs () :returns Result)))')
     result = compile_stage3_module(source, provider_externs={"p": "test"},

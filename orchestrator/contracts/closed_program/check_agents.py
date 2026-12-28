@@ -25,8 +25,8 @@ AGENT_DESCRIPTOR = {"kind": "primitive", "name": "Agent"}
 _STRING = {"kind": "primitive", "name": "String"}
 _AGENT_KEYS = {"k", "class", "result", "repeat", "site", "@", "provider", "policy"}
 _TURN_KEYS = {"k", "class", "result", "repeat", "site", "@", "agent", "origins",
-              "prompt", "inputs", "dependencies", "policy", "contract", "observation", "expose", "show", "timing_role", "timer_site"}
-_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "observation", "expose", "show", "timing_role", "timer_site"}
+              "prompt", "inputs", "dependencies", "policy", "contract", "result_mode", "observation", "expose", "show", "timing_role", "timer_site"}
+_TURN_REQUIRED = _TURN_KEYS - {"k", "class", "result", "site", "@", "contract", "result_mode", "observation", "expose", "show", "timing_role", "timer_site"}
 
 
 def check_agent_target(checker, descriptor, node=None) -> None:

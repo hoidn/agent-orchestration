@@ -52,7 +52,7 @@ def live_program(root, *, exposed=True, continued=False, sibling=False, native=F
     body = f'(with-lead lead (parallel {branches} work))'
     if continued:
         body = f'(let* ((before (lead (job))) (result {body}) (after (lead (job)))) result)'
-    return build(root, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return build(root, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule scoped-pi) (export run)
       (defprompt job (:fills) -> String "Run the job.")
       (defworkflow run () -> String
@@ -260,7 +260,7 @@ def test_recovery_checks_the_retained_pi_startup_witness(tmp_path, monkeypatch, 
     install_live_pi(tmp_path, monkeypatch)
     plan = tmp_path / ".orc-live-pi.json"
     plan.write_text(json.dumps({"case": "interrupted", "program_tool": True}))
-    program = build(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    program = build(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule recover-pi) (export run)
       (defprompt job (:fills) -> String "Run the job.")
       (defworkflow run () -> String
@@ -418,7 +418,7 @@ def test_queued_pi_steer_rechecks_the_responder_generation_at_offer(tmp_path, mo
 
 
 def continued_pi_program(root):
-    return build(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return build(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule pi-continuation) (export run)
       (defprompt job (:fills) -> String "Run the job.")
       (defworkflow run () -> String

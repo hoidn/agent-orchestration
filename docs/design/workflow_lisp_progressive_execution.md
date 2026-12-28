@@ -145,7 +145,7 @@ This starts a new invocation with explicit inputs. The planner checks the
 current workspace before relying on prior completion claims.
 
 For a required decision within the same run, use [typed host input](../lisp_workflow_drafting_guide.md#durable-host-input)
-at target 2.40 instead. Provide `:returns` or a prompt with a declared answer
+at target 2.41 instead. Provide `:returns` or a prompt with a declared answer
 type. The [CLI](../../specs/cli.md#evaluated-host-input-target-240) records the
 answer or cancellation. Resume explicitly and handle `ANSWERED`, `CANCELLED`
 and `EXPIRED`. The old single-argument text request and fixed `HumanReply`

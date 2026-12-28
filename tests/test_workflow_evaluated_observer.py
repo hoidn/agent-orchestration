@@ -13,6 +13,7 @@ from orchestrator.workflow.evaluated import observer, parallel, runtime
 from orchestrator.workflow.evaluated.machine import site_classes
 from orchestrator.workflow.evaluated.memo import read_memo
 from tests.agent_session_shims import install_agent_shims, shim_requests
+from tests.source_edits import replace_exact
 from tests.test_workflow_evaluated_command_lifecycle import _publish as _publish_lifecycle
 from tests.test_workflow_lisp_observer import source, SHORT
 from tests.workflow_lisp_closed_program_helpers import build
@@ -335,7 +336,7 @@ def test_unresolved_interim_review_preserves_pending_turn_and_writer_commit(tmp_
             'emit({"type": "thread.started", "thread_id": session})\ntime.sleep(8)', 1))
         # Use an authored deadline so the normal timeout/receipt path remains active.
         from tests.test_workflow_lisp_observer import LONG
-        text = source(LONG.replace('(monitor "Review." :context ctx)',
+        text = source(replace_exact(LONG, '(monitor (consistency-check) :context ctx)',
             '(provider-result monitor :prompt (consistency-check) :context ctx :timeout-sec 1)'))
         program = build(tmp_path, text, providers={'provider': 'codex', 'writer': 'codex'})
     from orchestrator.workflow.evaluated import agent_turns

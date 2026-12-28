@@ -1312,7 +1312,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
 
 
 # ---------------------------------------------------------------------------------------------
-# Programs: the body of one module `m` at target 2.40, entry `run`.
+# Each program supplies the body of one module `m` with entry `run`.
 
 def E(label: str, result, type_: str) -> str:
     return f'(command-result c :argv ("python" "c.py" "{label}" "{result}") :returns {type_})'
@@ -1350,7 +1350,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(sys.argv[2], enco
 
 def module(run: str, *definitions: str, name: str = "m", head: str = "(export run)") -> str:
     forms = "\n  ".join((*definitions, f"(defworkflow run {run})"))
-    return f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule {name}) {head}\n  {forms})\n'
+    return f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule {name}) {head}\n  {forms})\n'
 
 
 @dataclass(frozen=True)
@@ -1567,7 +1567,7 @@ E9_RUN = "((n Int)) -> Int (apply1 (proc-ref h) n)"
 E18_MM = "(defmacro mm (x) (let* ((v (list x x))) (list/length (list/map ((BINDER v)) (+ BINDER 1)))))"
 E23_BIND = "(apply1 (bind-proc (proc-ref add) :n NAME) 1)"
 E24_VALUE = {"p": "artifacts/work/x.json"}
-E24_LIB = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m/lib) (export P Box mk)\n'
+E24_LIB = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule m/lib) (export P Box mk)\n'
            '  (defpath P :kind relpath :under "artifacts/work" :must-exist false)\n  (defrecord Box (p P))\n'
            '  (defproc mk () -> Box (record Box :p (path/join-under P "x.json"))))\n')
 
@@ -2955,7 +2955,7 @@ ROWS: dict[str, Row] = {
 
 
 # ---------------------------------------------------------------------------------------------
-# A2: the confined controller of the run-reference tests, at 2.40.
+# A2 uses the confined controller from the run-reference tests.
 
 A2_ROUTES = '''
   (defproc hide1r ((n Int)) -> Int (call one :seed n :revision "r"))
@@ -2977,10 +2977,10 @@ A2_ROWS: dict[str, tuple[tuple, str]] = {
 
 
 # ---------------------------------------------------------------------------------------------
-# Provider rows: the fixture of the evaluated provider tests, its source at 2.40, a stand-in `codex`.
+# Provider rows use the evaluated provider fixture and a stand-in `codex`.
 
 OUTSIDE = "TEXT OF A FILE OUTSIDE THE WORKSPACE"
-SLOTS = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SLOTS = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Report :kind relpath :under "artifacts" :must-exist false)
   (defrecord Result FIELDS)
@@ -3019,7 +3019,7 @@ SLOT_NAMES_A_FIELD = refused_before_launch("duplicate_artifact_name")
 SLOTS_SHARE_A_PATH = refused_before_launch("prompt_output_position_destination_collision")
 ASSET_LEAVES_SOURCE_TREE = refused_before_launch("asset_file_read_failed")
 # Row let-proc-provider-parameter-capture-forwarded and its neighbours.
-PROVIDER_FORWARDED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROVIDER_FORWARDED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
@@ -3038,7 +3038,7 @@ def role_local(f2_body: str, who: str, *, call: str = '(g "x")', forwarded: bool
     calling `f2` with an extern, or forwarded, through `f3` passing its own `Provider` parameter on."""
     local = f"(let-proc ((g ((t String)) -> Result (role {who} m 60 (work :task t)))) {call})"
     f3 = "  (defproc f3 ((w Provider) (m String)) -> Result (f2 w m))\n" if forwarded else ""
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {{task}}.")
   (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
@@ -3054,7 +3054,7 @@ def captured_result_map(result: str, *, in_procedure: bool, use: str = "(each (p
     body = (f"(let* ((r {result})) (let-proc ((f ((x Int)) -> Bool r.ok)) "
             f"(let* ((n {use})) (record Result :ok (= n 2)))))")
     run = "(f2 providers.review message)" if in_procedure else replace_exact(body, " w ", " providers.review ")
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {{task}}.")
   (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
@@ -3066,7 +3066,7 @@ def captured_result_map(result: str, *, in_procedure: bool, use: str = "(each (p
   (defworkflow run ((message String)) -> Result {run}))'''
 
 
-ROLE_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+ROLE_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
@@ -3116,7 +3116,7 @@ CAPTURED_PROVIDER_RESULT = '(provider-result w :prompt prompts.base :inputs (mes
 CAPTURED_ROLE_CALL = '(role w "m" 60 (work :task message))'
 
 # A role bound outside a local with a provider extern's name; the local never called.
-EXTERN_ROLE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+EXTERN_ROLE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
@@ -3127,7 +3127,7 @@ EXTERN_ROLE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
 
 PROVIDER_ROWS: dict[str, ProviderRow] = {
     # A computed `String` bound to a provider's `:effort` through `bind-proc` (bound-value review): no refusal.
-    "D27": ProviderRow(refused("provider_result_policy_operand_not_inline_lowerable"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "D27": ProviderRow(refused("provider_result_policy_operand_not_inline_lowerable"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Box (n Int))
   (defproc ap ((hook ProcRef[Box -> Box]) (input Box)) -> Box (hook input))
   (defproc role ((effort String) (input Box)) -> Box
@@ -3160,7 +3160,7 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # outside the source tree, is the row `A4-asset-dotdot`.
     "E15-missing": ProviderRow(("ran", 2, 0, 0, "prompt_asset_missing"), prompt=("asset_file", "missing.md")),
     # D18: the provider extern bound by `let*` in the entry's body; fixed by Task P1 of the staged-authoring plan.
-    "D18": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "D18": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
     (let* ((p providers.review)) (provider-result providers.review :prompt prompts.base :inputs (message) :returns Result))))'''),
@@ -3170,12 +3170,12 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # (`procedure_typecheck._bind_captured_references`); the call is then refused as the same call outside a local
     # is, a reference over a procedure that is not generic taking a provider as a value (`AMENDED_WANTED`). The role
     # idiom of P3 (row let-proc-role-capture) runs.
-    "let-proc-provider-capture": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "let-proc-provider-capture": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defproc take ((w Provider) (k Int)) -> Int k)
   (defworkflow run ((message String)) -> Int
     (let* ((f (bind-proc (proc-ref take) :w providers.review))) (let-proc ((g ((q Int)) -> Int (f q))) (g 1)))))'''),
-    "let-proc-role-capture": ProviderRow(COMMITTED, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "let-proc-role-capture": ProviderRow(COMMITTED, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
@@ -3186,7 +3186,7 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # Found by the review of the staged-authoring documents task (2026-11-29): a role bound from a `Provider`
     # parameter and called where an inner `let*` binds that parameter's name to another value. The operand kept as
     # written is read where the call is made; wanted: the refusal the same shape gives over an extern's name.
-    "role-provider-parameter-shadowed": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "role-provider-parameter-shadowed": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
@@ -3199,7 +3199,7 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # (a direct call of the role with it crashes the same way). Wanted, by the coordinator's ruling (2026-11-30): the
     # refusal of a provider used as a value. Fixed the same day where the closed build lowers the capture and finds
     # no binder for it (`CommandScopeContext.bind`, `prompt_values.refuse_captured_provider`).
-    "let-proc-provider-parameter-capture": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "let-proc-provider-parameter-capture": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
@@ -3225,7 +3225,7 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
         PROVIDER_FORWARDED, "(defworkflow run ((message String)) -> Result (f3 providers.review message))",
         "(defproc f4 ((w Provider) (m String)) -> Result (f3 w m))\n"
         "  (defworkflow run ((message String)) -> Result (f4 providers.review message))")),
-    "let-proc-provider-parameter-capture-take": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    "let-proc-provider-parameter-capture-take": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defproc take ((w Provider) (k Int)) -> Int k)
   (defproc f2 ((w Provider) (n Int)) -> Int (let-proc ((g ((k Int)) -> Int (take w k))) (g n)))
@@ -3472,10 +3472,9 @@ def _ran(done: subprocess.CompletedProcess, launches: int, leaks: int) -> tuple:
 
 
 def observe_printed_remedy(row_id: str, root: Path) -> tuple[tuple, str]:
-    """E27: the last two commands a refused `resume` prints (`invalidate`, `resume`), run on a recorded run as
+    """E27: the last two commands a refused `resume` prints (`invalidate`, `resume`), run on a fresh changed-input run as
     printed; the control runs the `resume` without its flag."""
-    run_id = prompt_file_fixture._pre_change_run(root)
-    (root / "one.md").write_bytes(b"")
+    run_id = prompt_file_fixture._changed_prompt_run(root)
     refused_resume = prompt_file_fixture._orchestrator(root, "resume", run_id)
     invalidate, resume = [words[words.index("-m") + 2:] for words in (
         shlex.split(line) for line in refused_resume.stderr.splitlines()
@@ -3589,13 +3588,15 @@ MAIN_DIGESTS = {
 
 @pytest.mark.parametrize("row_id", sorted(MAIN_DIGESTS))
 def test_row_keeps_its_main_digest(row_id, tmp_path):
+    from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
     if row_id in PROVIDER_ROWS:
         tmp_path.joinpath("workspace").mkdir()
         request = provider_fixture._fixture(tmp_path / "workspace", PROVIDER_ROWS[row_id].source)[3]
         program = build_closed_program_bundle(request).program
     else:
         program = _build(tmp_path, ROWS[row_id].source).program
-    assert program.digest == MAIN_DIGESTS[row_id]
+    assert for_240_pin(program).digest == MAIN_DIGESTS[row_id]
 
 
 @pytest.mark.parametrize("row_id", sorted(A2_ROWS))

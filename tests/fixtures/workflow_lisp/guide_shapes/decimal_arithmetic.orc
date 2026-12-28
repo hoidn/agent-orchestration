@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule guide_shapes/decimal_arithmetic)
   (export run)
   (defworkflow run ((total Float) (visits Int) (all-visits Int)) -> Float

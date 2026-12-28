@@ -468,15 +468,16 @@ def test_replay_refuses_a_tampered_committed_proof(tmp_path, monkeypatch, field,
     assert resumed.returncode == 2 and "memo_inconsistent" in resumed.stderr, resumed.stderr
 
 
-_CORRELATED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_CORRELATED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defprompt same (:fills (task :text)) -> String "{task}")
+  (defprompt inline (:fills (task :text)) "{task}")
   (defworkflow run ((task String)) -> String
     (let* ((agent1 (agent providers.codex :model "gpt-6-luna" :effort "low"))
            (checked1 (provider-result agent1 :prompt (same :task task) :timeout-sec 20))
-           (text1 (provider-result agent1 :prompt (same :task task) :timeout-sec 20))
+           (text1 (provider-result agent1 :prompt (inline :task task) :timeout-sec 20))
            (checked2 (provider-result agent1 :prompt (same :task task) :timeout-sec 20))
-           (text2 (provider-result agent1 :prompt (same :task task) :timeout-sec 20)))
+           (text2 (provider-result agent1 :prompt (inline :task task) :timeout-sec 20)))
       text2)))'''
 _CORRELATED_REPLY = '  "yes"\r\n⌘  '
 def _tokens(input_tokens, output_tokens, cache_read):
@@ -489,9 +490,6 @@ _CORRELATED_PLAN = {"codex": [
     {"result": "checked again", "usage": _tokens(120, 10, 60)},
     {"text": _CORRELATED_REPLY, "usage": _tokens(150, 12, 70), "prior_usage": _tokens(120, 10, 60)},
 ]}
-_PRIVATE_TEXT_TURNS = """from tests.test_workflow_evaluated_agent_turn_recovery import _private_text_turns
-_private_text_turns()
-"""
 _STOP_BEFORE_PREPARATION = r'''import os, sys
 from orchestrator.workflow.evaluated import agent_turns
 verify = agent_turns._verify_completion
@@ -506,27 +504,8 @@ sys.exit(main())
 '''
 
 
-def _private_text_turns():
-    from dataclasses import replace
-    from hashlib import sha256
-    from orchestrator.workflow.evaluated import agent_turns, effect_inputs
-
-    resolve = agent_turns.resolve_turn_input
-
-    def private_resolve(authority, node, operands, identity, *args, **kwargs):
-        if identity.rsplit("/ ", 1)[-1] not in {"text1", "text2"}:
-            return resolve(authority, node, operands, identity, *args, **kwargs)
-        # The compiler and public rendering are owned by later tasks. Exercise the real runtime from a private text node.
-        resolved = resolve(authority, {**node, "result_mode": "text"}, operands, identity, *args, **kwargs)
-        prompt = resolved.provider.canonical_cut.task_slice.decode("utf-8")
-        digest = "sha256:" + sha256(prompt.encode()).hexdigest()
-        return replace(resolved, input_parts={**resolved.input_parts, "prompt": digest},
-                       provider=replace(resolved.provider, prompt=prompt, digested_prompt=prompt))
-    agent_turns.resolve_turn_input = effect_inputs.resolve_turn_input = private_resolve
-
-
 def _correlated_resume(root, run_id):
-    return subprocess.run([sys.executable, "-c", _FAKE_OBSERVATION + _PRIVATE_TEXT_TURNS
+    return subprocess.run([sys.executable, "-c", _FAKE_OBSERVATION
                            + "from orchestrator.cli import main\nraise SystemExit(main())", "resume", run_id],
                           cwd=root, capture_output=True, text=True,
                           env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"})
@@ -540,19 +519,21 @@ def _stop_correlated(root, stop_at):
         driver, env["STOP_AT_COMPLETION"] = STOP_AFTER_RECEIPT, "proof"
     else:
         driver, env["STOP_RECORD"] = STOP_AFTER_RECORD, stop_at
-    _stopped(root, _PRIVATE_TEXT_TURNS + driver, env, "run", *fixture(root, _CORRELATED_SOURCE))
+    _stopped(root, driver, env, "run", *fixture(root, _CORRELATED_SOURCE))
 
 
 @pytest.mark.parametrize("stop_at", ["native", "proof", "committed", "settled"])
 def test_correlated_resume_commits_one_inline_result(tmp_path, monkeypatch, stop_at) -> None:
     from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
+    monkeypatch.setenv("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", str(tmp_path / "inherited.json"))
     _install(tmp_path, monkeypatch, _CORRELATED_PLAN)
     _stop_correlated(tmp_path, stop_at)
     run_root, _authority, _classes, before = memo_of(tmp_path)
     start = next(e for key, e in before.latest_starts.items() if key.endswith("/ text2"))
     receipt = _receipt(run_root, start)
     assert receipt["schema"] == "agent_turn_receipt.v2"
+    assert start.data["input_parts"]["delivery"] == canonical_sha256("text/1")
     path = run_root / start.data["result_path"]
     assert not path.exists()
     usage = json.loads(path.with_name("usage.json").read_text())
@@ -627,25 +608,35 @@ def test_crossed_pending_correlated_receipts_refuse_without_appending(tmp_path, 
 
 
 def _correlated_run(root, source):
-    return subprocess.run([sys.executable, "-c", _FAKE_OBSERVATION + _PRIVATE_TEXT_TURNS
+    return subprocess.run([sys.executable, "-c", _FAKE_OBSERVATION
                            + "from orchestrator.cli import main\nraise SystemExit(main())", "run", *fixture(root, source)],
                           cwd=root, capture_output=True, text=True,
                           env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"})
 
 
-_FRESH_CORRELATED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_FRESH_CORRELATED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
-  (defprompt same (:fills (task :text)) -> String "{task}")
+  (defprompt inline (:fills (task :text)) "{task}")
   (defworkflow run ((task String)) -> String
     (let* ((agent1 (agent providers.codex :model "gpt-6-luna" :effort "low"))
-           (text1 (provider-result agent1 :prompt (same :task task) :timeout-sec 20)))
+           (text1 (provider-result agent1 :prompt (inline :task task) :timeout-sec 20)))
       text1)))'''
+
+
+def test_correlated_text_refuses_unproven_agent_before_turn_start(tmp_path, monkeypatch) -> None:
+    _install(tmp_path, monkeypatch, {})
+    source = _FRESH_CORRELATED_SOURCE.replace("agent providers.codex", "agent providers.claude")
+    run = _correlated_run(tmp_path, source)
+    assert run.returncode != 0 and "provider_final_text_unsupported" in run.stderr
+    assert "fresh_session" in run.stderr and "claude" in run.stderr
+    assert not (tmp_path / ".orchestrate" / "runs").exists()
+    assert not list((tmp_path / "bin").glob(".*.calls"))
 
 
 @pytest.mark.parametrize("keeps_live_terminal", [False, True])
 def test_correlated_fresh_recovers_after_append_before_preparation(tmp_path, monkeypatch, keeps_live_terminal) -> None:
     _install(tmp_path, monkeypatch, {"codex": [{"text": ""}]})
-    _stopped(tmp_path, _PRIVATE_TEXT_TURNS + _STOP_BEFORE_PREPARATION, {"STOP_TURN": "/ text1"},
+    _stopped(tmp_path, _STOP_BEFORE_PREPARATION, {"STOP_TURN": "/ text1"},
              "run", *fixture(tmp_path, _FRESH_CORRELATED_SOURCE))
     run_root, _authority, _classes, before = memo_of(tmp_path)
     pending, = before.pending_starts.values()
@@ -669,7 +660,7 @@ def test_correlated_live_native_disagreement_refuses_on_resume(tmp_path, monkeyp
     _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], {"text": "reply", **changed},
                                               *_CORRELATED_PLAN["codex"][2:]]})
     if crash != "none":
-        _stopped(tmp_path, _PRIVATE_TEXT_TURNS + _STOP_BEFORE_PREPARATION, {"STOP_TURN": "/ text1"},
+        _stopped(tmp_path, _STOP_BEFORE_PREPARATION, {"STOP_TURN": "/ text1"},
                  "run", *fixture(tmp_path, _CORRELATED_SOURCE))
     else:
         run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
@@ -729,25 +720,70 @@ def test_correlated_prior_usage_is_not_reported_as_new_turn_usage(tmp_path, monk
     assert usage["status"] == "unknown" and not usage.get("rows")
 
 
-@pytest.mark.parametrize("contradiction", ["rpc", "turn"])
+@pytest.mark.parametrize("contradiction", [
+    "rpc", "turn", "key", "item-turn", "item-thread", "nested-turn", "item-error", "item-status",
+    "failed-status", "duplicate-start", "wrong-end", "duplicate-final", "error", "response-id",
+    "rpc-id", "duplicate-input", "started-user-key", "response-turn", "nested-thread",
+    "wrong-end-alias", "duplicate-end", "rpc-error", "outer-status", "outer-error",
+    "start-turn", "outer-final-error", "wrong-end-thread", "duplicate-json",
+    "buffered-key", "buffered-wrong-end", "buffered-duplicate-start", "buffered-item-thread", "buffered-error",
+    "late-user-key", "late-user-repeat", "post-response-user-key", "post-response-user-repeat",
+])
 @pytest.mark.parametrize("keep_capture", [False, True])
 def test_correlated_contradictory_protocol_refuses_initial_and_recovered_commit(
     tmp_path, monkeypatch, contradiction, keep_capture,
 ) -> None:
-    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], {"text": "reply", "contradiction": contradiction},
-                                              *_CORRELATED_PLAN["codex"][2:]]})
+    step = {"text": "reply", "contradiction": contradiction.removeprefix("buffered-")}
+    if contradiction.startswith("buffered-"):
+        step["cut_before_completion"] = "missing-response"
+    if step["contradiction"] == "key":
+        step["live_request_key"] = str(uuid4())
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
     run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
     assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
     run_root, _authority, classes, before = memo_of(tmp_path)
     assert set(turns(before, classes)) == {"checked1"}
     requests = shim_requests(tmp_path)
     assert len(requests) == 2
+    pending, = before.pending_starts.values()
+    completion = _receipt(run_root, pending)["completion"]
+    memo = run_root / "memo.jsonl"
+    saved = memo.read_bytes()
     if not keep_capture:
-        pending, = before.pending_starts.values()
         (run_root / pending.data["result_path"]).with_name("stdout.txt").unlink()
     refused = _correlated_resume(tmp_path, run_root.name)
+    assert completion == "conflicted"
     assert refused.returncode != 0 and "agent_turn_unresolved" in refused.stderr
     assert shim_requests(tmp_path) == requests and set(turns(memo_of(tmp_path)[3], classes)) == {"checked1"}
+    assert (tmp_path / "bin" / ".codex.calls").read_text() == ".."
+    assert memo.read_bytes() == saved
+
+
+@pytest.mark.parametrize("keep_capture", [False, True])
+@pytest.mark.parametrize("cut", ["eof", "torn", "missing-response"])
+def test_correlated_eof_before_completion_recovers_native_reply(tmp_path, monkeypatch, keep_capture, cut):
+    step = {"text": "reply", "cut_before_completion": cut}
+    _install(tmp_path, monkeypatch, {"codex": [_CORRELATED_PLAN["codex"][0], step, *_CORRELATED_PLAN["codex"][2:]]})
+    run = _correlated_run(tmp_path, _CORRELATED_SOURCE)
+    assert run.returncode != 0 and "agent_turn_unresolved" in run.stderr
+    run_root, _, classes, before = memo_of(tmp_path)
+    pending, = before.pending_starts.values()
+    assert _receipt(run_root, pending)["completion"] == "unknown"
+    if not keep_capture:
+        (run_root / pending.data["result_path"]).with_name("stdout.txt").unlink()
+    resumed = _correlated_resume(tmp_path, run_root.name)
+    assert resumed.returncode == 0, resumed.stderr
+    recovered = turns(memo_of(tmp_path)[3], classes)["text1"]
+    assert recovered["value"] == "reply" and recovered["attempt"] == 1
+    assert len(shim_requests(tmp_path)) == 4
+
+
+def test_correlated_initial_user_start_can_complete(tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch, {"codex": [{"text": "reply", "initial_user_start": True}]})
+    run = _correlated_run(tmp_path, _FRESH_CORRELATED_SOURCE)
+    assert run.returncode == 0, run.stderr
+    assert memo_of(tmp_path)[3].terminal.data["value"] == "reply"
+    assert len(shim_requests(tmp_path)) == 1
 
 
 def test_correlated_fresh_replay_rejects_an_adapter_without_keyed_evidence(tmp_path, monkeypatch) -> None:
@@ -855,7 +891,7 @@ def test_keyed_handshake_rejection_closes_input_and_quiesces_without_timeout(tmp
     plan = [_CORRELATED_PLAN["codex"][0]] if resumed_thread else []
     _install(tmp_path, monkeypatch, {"codex": [*plan, {"text": "unexpected append"}]})
     source = _CORRELATED_SOURCE if resumed_thread else _FRESH_CORRELATED_SOURCE
-    script = _FAKE_OBSERVATION + _PRIVATE_TEXT_TURNS + _REJECT_KEYED_HANDSHAKE
+    script = _FAKE_OBSERVATION + _REJECT_KEYED_HANDSHAKE
     script += "from orchestrator.cli import main\nraise SystemExit(main())"
     run = subprocess.run([sys.executable, "-c", script, "run", *fixture(tmp_path, source)],
                          cwd=tmp_path, capture_output=True, text=True, timeout=12,

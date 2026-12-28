@@ -262,13 +262,20 @@ def _check_reservation_metadata(reducer, row, service):
             raise _inconsistent("restricted profile requires a checked allocation")
     else:
         _enforce_profile(reducer, row["agent"], profile)
-    if "service_input" in row:
-        if service is None:
+    if service is None:
+        if "service_input" in row:
             raise _inconsistent("ordinary turn carries service inputs")
-        _check_service_input(row, service.group("kind"), reducer)
+        return
+    kind = service.group("kind")
+    authority = getattr(reducer.site_classes, "authority", None)
+    require_generation = kind == "operator" and getattr(authority, "operator_generation", False)
+    if require_generation and "service_input" not in row:
+        raise _inconsistent("operator reservation lacks checked service input")
+    if "service_input" in row:
+        _check_service_input(row, kind, reducer, require_generation)
 
 
-def _check_service_input(row, kind, reducer):
+def _check_service_input(row, kind, reducer, require_generation):
     from .live_protocol import STRING, bounded_json, text
 
     service = _object(row["service_input"], "service inputs")
@@ -280,7 +287,7 @@ def _check_service_input(row, kind, reducer):
     if kind == "responder":
         _check_responder_input(row, service, reducer)
     else:
-        _check_operator_input(service, row["predecessor"], STRING)
+        _check_operator_input(service, row["predecessor"], STRING, require_generation)
 
 
 def _check_responder_input(row, service, reducer):
@@ -313,11 +320,17 @@ def _check_steering_targets(reducer, scope, targets):
         raise _inconsistent("frozen steering target lacks a checked exposure to the responder")
 
 
-def _check_operator_input(service, predecessor, result):
+def _check_operator_input(service, predecessor, result, require_generation):
     from .live_protocol import text
 
     payload = _object(service["payload"], "operator service payload")
-    _shape(payload, {"prompt", "nonce", "expected_predecessor"})
+    fields = {"prompt", "nonce", "expected_predecessor"}
+    if require_generation:
+        fields.add("writer_generation")
+        generation = payload.get("writer_generation")
+        if not isinstance(generation, str) or not re.fullmatch("[0-9a-f]{64}", generation):
+            raise _inconsistent("invalid operator writer generation")
+    _shape(payload, fields)
     contract = {"kind": "output_bundle", "payload": {
         "fields": [{"json_pointer": "", "name": "__result__", "type": "string"}]}}
     if (not text(payload["nonce"], 128) or not text(payload["prompt"])

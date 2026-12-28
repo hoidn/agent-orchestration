@@ -22,7 +22,7 @@ from tests.workflow_lisp_closed_program_helpers import TARGET
 def test_loop_literal_result_retains_choices_without_reading_unused_state(
     tmp_path: Path, decisions: tuple[bool, ...], expected: int,
 ) -> None:
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule loop_choices) (export run)
       (defproc check ((n Int)) -> Bool
         (command-result check :argv ("python" "probe.py" n) :returns Bool))
@@ -142,7 +142,7 @@ def test_loop_continue_done_and_parser_ordered_seed_budget(tmp_path: Path) -> No
 
 
 def test_loop_exhaustion_returns_the_last_committed_state(tmp_path: Path) -> None:
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule exhaustion_machine) (export run)
       (defworkflow run () -> Int
         (loop/recur ((state (loop-state (i Int 0)))) :max 2
@@ -160,7 +160,7 @@ def test_loop_exhaustion_returns_the_last_committed_state(tmp_path: Path) -> Non
 def test_loop_budget_result_dependency_does_not_leak_into_body_effect_inputs(
     tmp_path: Path,
 ) -> None:
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule loop_budget_dependencies) (export run)
       (defproc get-budget ((n Int)) -> Int
         (command-result get-budget :argv ("python" "probe.py" n) :returns Int))
@@ -225,7 +225,7 @@ PRE_TAKE_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
       (command-result step :argv ("./step.py" x) :returns Int))))
 '''
 PRE_TAKE_FIXTURE = Path(__file__).parent / "fixtures" / "map_effect_cap_before_take"
-TAKE_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+TAKE_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run ((xs List[Int])) -> List[Int]
     (list/map-effect ((x (list/take xs 8))) :max 8
@@ -254,7 +254,7 @@ def test_take_keeps_a_long_list_under_the_map_cap(tmp_path: Path) -> None:
     assert result.stdout.splitlines()[-1] == "[10,20,30,40,50,60,70,80]"
 
 
-def test_run_that_failed_at_the_cap_before_the_change_resumes_to_the_same_code(tmp_path: Path) -> None:
+def test_run_that_failed_at_the_cap_before_the_change_is_read_only(tmp_path: Path) -> None:
     import shutil
 
     from tests.rebased_fixture import cli
@@ -267,6 +267,7 @@ def test_run_that_failed_at_the_cap_before_the_change_resumes_to_the_same_code(t
     result = cli(ws, "resume", run_root.name)
 
     assert result.returncode == 2, result.stdout + result.stderr
-    assert "[list_map_effect_cap_exceeded]" in result.stderr
+    assert "[run_target_retired]" in result.stderr
+    assert b"list_map_effect_cap_exceeded" in memo
     assert (run_root / "memo.jsonl").read_bytes() == memo
     assert not (ws / "dispatches.log").exists()

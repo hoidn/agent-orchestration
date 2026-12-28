@@ -9,11 +9,16 @@ import time
 import pytest
 
 from tests.agent_session_shims import closed_path, install_agent_shims, shim_requests
+from tests.test_workflow_evaluated_edit_resume_accept import TOKEN, accept_command
 from tests.test_workflow_evaluated_observer import PROBE, wait_path
 from tests.test_workflow_lisp_observer import source, SHORT, LONG
 
 ROOT = Path(__file__).parents[1]
 LIVE = ROOT / 'experiments/consistency_decisions/observer/live.orc'
+OBSERVED_TEXT = source(SHORT.replace(':max 4', ':max 1')).replace('write-guide (:fills) -> String', 'write-guide (:fills)')
+MANAGED_CHECKED = source('''(let* ((value (parallel
+    ((work (expose (provider-result writer :prompt (write-guide) :model "gpt-6-luna" :effort "low")))) work)))
+    (record Observed :value value :reviews (list)))''')
 
 
 def fixture(root, monkeypatch, *, spelling='short', early=False, result='Unresolved contradiction at handoff.'):
@@ -22,7 +27,8 @@ def fixture(root, monkeypatch, *, spelling='short', early=False, result='Unresol
     shim = root / 'bin' / 'codex'
     header, body = shim.read_text().split('\n', 1)
     shim.write_text(header + '\n' + PROBE + body)
-    text = LIVE.read_text().replace(':every "5m"', ':every "50ms"')
+    text = LIVE.read_text()
+    text = text.replace(':every "5m"', ':every "50ms"')
     if early:
         text = text.replace(':max 4', ':max 1')
     if spelling == 'explicit':
@@ -30,7 +36,7 @@ def fixture(root, monkeypatch, *, spelling='short', early=False, result='Unresol
         end = text.index('))))\n', start)
         text = text[:start] + '''(parallel
           ((work (providers.codex (write-guide :brief brief)))
-           (reviews (watch (ctx work) :every "50ms" :max 4 (monitor "Review." :context ctx))))
+           (reviews (watch (ctx work) :every "50ms" :max 4 (monitor (review-inline) :context ctx))))
           (record Observed :value work :reviews reviews))''' + text[end + 2:]
     (root / 'live.orc').write_text(text)
     (root / 'providers.json').write_text(json.dumps({'providers.codex': 'codex'}))
@@ -155,7 +161,7 @@ def test_timeout_refuses_before_writer(tmp_path, monkeypatch, side):
         body = body.replace('(writer (write-guide))', '(provider-result writer :prompt (write-guide) :timeout-sec limit)')
     else:
         body = LONG.replace(':every "5m"', ':every "50ms"').replace(
-            '(monitor "Review." :context ctx)', '(provider-result monitor :prompt (consistency-check) :context ctx :timeout-sec limit)')
+            '(monitor (consistency-check) :context ctx)', '(provider-result monitor :prompt (consistency-check) :context ctx :timeout-sec limit)')
     (root / 'live.orc').write_text(source(body).replace('run ()', 'run ((limit Int))').replace('(defmodule observer)', '(defmodule live)'))
     (root / 'providers.json').write_text(json.dumps({'provider': 'codex', 'writer': 'codex'}))
     done = cli(root, 'run', '--no-chat', 'live.orc', '--input', 'limit=0')
@@ -232,6 +238,110 @@ def test_interactive_source_refuses_before_writer(tmp_path, monkeypatch):
     done = cli(root, 'run', '--chat', 'live.orc', '--input', 'brief=Write a guide.')
     assert done.returncode != 0 and 'observer_source_unsupported' in done.stderr
     assert not shim_requests(root) and not (root / 'review-started').exists()
+
+
+def _start_edit(root, monkeypatch, candidate, *, writer='codex'):
+    install_agent_shims(root / 'bin', monkeypatch, codex_home=root / 'codex', claude_home=root / 'claude',
+        plan={'codex': [{'exec_text': 'saved'}, {'result': 'reviewed'}]})
+    (root / 'providers.json').write_text(json.dumps({'provider': 'codex', 'writer': writer}))
+    workflow = root / 'observer.orc'
+    workflow.write_text(source('(record Observed :value "original" :reviews (list))'))
+    done = cli(root, 'run', '--no-chat', 'observer.orc')
+    assert done.returncode == 0, done.stderr
+    run_root, _ = memo(root)
+    workflow.write_text(candidate)
+    return run_root
+
+
+@pytest.mark.parametrize('accept', [False, True], ids=['preview', 'accept'])
+@pytest.mark.parametrize(('candidate', 'diagnostic'), [
+    (OBSERVED_TEXT, 'observer_source_unsupported'),
+    (MANAGED_CHECKED, 'live_transport_unsupported'),
+], ids=['observation', 'managed'])
+def test_interactive_resume_edit_checks_launch_mode(tmp_path, monkeypatch, candidate, diagnostic, accept):
+    run_root = _start_edit(tmp_path, monkeypatch, candidate)
+    journal = run_root / 'memo.jsonl'
+    before = journal.read_bytes()
+    resume = ['resume', run_root.name]
+    fresh = cli(tmp_path, 'run', '--chat', 'observer.orc', '--dry-run')
+    assert fresh.returncode == 2 and f'[{diagnostic}]' in fresh.stderr, fresh.stderr
+    headless = cli(tmp_path, *resume, '--no-chat')
+    assert headless.returncode == 2 and '--accept-changes=plan-' in headless.stderr, headless.stderr
+    command = accept_command(headless.stderr)
+
+    refused = cli(tmp_path, *(command if accept else resume), '--chat')
+
+    assert journal.read_bytes() == before, refused.stderr
+    assert not list(run_root.glob('closed_program.*.json'))
+    assert not list((tmp_path / 'bin').glob('.*.calls'))
+    assert refused.returncode == 2 and f'[{diagnostic}]' in refused.stderr, refused.stderr
+    assert '--accept-changes=plan-' not in refused.stderr
+    if accept and candidate == OBSERVED_TEXT:
+        invalid = cli(tmp_path, *resume, '--no-chat', '--accept-changes=invalid')
+        assert invalid.returncode == 2 and journal.read_bytes() == before, invalid.stderr
+        stale = cli(tmp_path, *resume, '--no-chat', f'--accept-changes={TOKEN}')
+        assert stale.returncode == 2 and '[resume_program_changed]' in stale.stderr, stale.stderr
+        assert journal.read_bytes() == before and not list(run_root.glob('closed_program.*.json'))
+        done = cli(tmp_path, *command, '--no-chat')
+        assert done.returncode == 0, done.stderr
+        _, rows = memo(tmp_path)
+        assert sum(row['record'] == 'rebased' for row in rows) == 1
+        assert rows[-1]['value'] == {'value': 'saved', 'reviews': ['reviewed']}
+        after = journal.read_bytes()
+        again = cli(tmp_path, *resume, '--no-chat')
+        assert again.returncode == 0 and journal.read_bytes() == after, again.stderr
+
+
+def test_headless_observed_text_edit_reports_unsupported_text_route(tmp_path, monkeypatch):
+    run_root = _start_edit(tmp_path, monkeypatch, OBSERVED_TEXT, writer='codex_plain')
+    journal = run_root / 'memo.jsonl'
+    before = journal.read_bytes()
+    resume = ('resume', run_root.name, '--no-chat')
+    for args in (('run', '--no-chat', 'observer.orc', '--dry-run'), resume, (*resume, f'--accept-changes={TOKEN}')):
+        result = cli(tmp_path, *args)
+        assert result.returncode == 2 and '[provider_final_text_unsupported]' in result.stderr, result.stderr
+        assert "provider 'codex_plain' adapter 'codex' invocation mode 'plain+observation'" in result.stderr
+        assert '--accept-changes=plan-' not in result.stderr
+    assert journal.read_bytes() == before
+
+
+def test_interactive_resume_cannot_accept_diverged_input_in_observed_program(tmp_path, monkeypatch):
+    install_agent_shims(tmp_path / 'bin', monkeypatch, codex_home=tmp_path / 'codex', claude_home=tmp_path / 'claude',
+        plan={'codex': [{'result': 'first'}, {'result': 'second'}]})
+    (tmp_path / 'providers.json').write_text(json.dumps({'provider': 'codex', 'writer': 'codex'}))
+    program = source(f'(if defer (record Observed :value original :reviews (list)) {LONG})', '''
+        (defpath Note :kind relpath :under "notes" :must-exist true)
+        (defprompt read-note (:fills (file :doc Note)) -> String "Review.")''')
+    program = program.replace('(defworkflow run ()', '(defworkflow run ((note Note) (defer Bool))')
+    program = program.replace('((monitor', '((original (writer (read-note :file note))) (monitor')
+    (tmp_path / 'observer.orc').write_text(program)
+    note = tmp_path / 'notes' / 'doc.md'
+    note.parent.mkdir()
+    note.write_text('first')
+    done = cli(tmp_path, 'run', '--no-chat', 'observer.orc', '--input', 'note=notes/doc.md', '--input', 'defer=true')
+    assert done.returncode == 0, done.stderr
+    run_root, _ = memo(tmp_path)
+    journal = run_root / 'memo.jsonl'
+    before = journal.read_bytes()
+    resume = ['resume', run_root.name]
+    no_change = cli(tmp_path, *resume, '--chat', f'--accept-changes={TOKEN}')
+    assert no_change.returncode == 2 and '[resume_preflight_failed]' in no_change.stderr, no_change.stderr
+    note.write_text('second')
+    headless = cli(tmp_path, *resume, '--no-chat')
+    assert headless.returncode == 2 and '--accept-changes=plan-' in headless.stderr, headless.stderr
+    command = accept_command(headless.stderr)
+
+    for args in (resume, command):
+        refused = cli(tmp_path, *args, '--chat')
+        assert refused.returncode == 2 and '[observer_source_unsupported]' in refused.stderr, refused.stderr
+        assert '--accept-changes=plan-' not in refused.stderr
+        assert journal.read_bytes() == before and len(shim_requests(tmp_path)) == 1, refused.stderr
+    accepted = cli(tmp_path, *command, '--no-chat')
+    assert accepted.returncode == 0, accepted.stderr
+    _, rows = memo(tmp_path)
+    assert sum(row['record'] == 'invalidated' for row in rows) == 1
+    assert rows[-1]['value'] == {'value': 'second', 'reviews': []}
+    assert len(shim_requests(tmp_path)) == 2
 
 
 def test_sequential_scope_through_public_cli(tmp_path, monkeypatch):

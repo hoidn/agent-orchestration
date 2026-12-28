@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[1]
 CONFIG = {"provider_externs": {"provider": "provider-id"},
           "prompt_externs": {"prompt": {"asset_file": "prompt.md"}}, "command_boundaries": {}}
 
-HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Box (n Int))
 '''
 FOO = "  (defproc foo ((runner WorkflowRef[Box -> Box]) (input Box)) -> Box (call runner :input input))\n"
@@ -80,7 +80,7 @@ def _workflow_ref_macro(body: str, definitions: str = "") -> str:
 
 
 def _pure(definitions: str, body: str) -> str:
-    return replace_exact(INT_HEAD, "TARGET", "2.40") + definitions + f"  (defworkflow run ((n Int)) -> Int {body}))\n"
+    return replace_exact(INT_HEAD, "TARGET", "2.41") + definitions + f"  (defworkflow run ((n Int)) -> Int {body}))\n"
 
 
 A_THEN_B = "(let* ((a (cw c1 input)) (b (cw c2 input))) (+ a.n (* 1000 b.n)))"
@@ -122,9 +122,9 @@ PROGRAMS = {
         "  (defworkflow right ((input Box)) -> Box (record Box :n (+ input.n 10)))\n" + FOO + INVOKE_ADDS_ONE
         + f"  (defworkflow run ((input Box)) -> Box\n    (let* ((a (invoke {_chain('left')} input))\n"
         f"           (b (invoke {_chain('right')} a))) b)))\n", ({"input": {"n": 4}}, {"n": 24})),
-    "macro-local": (replace_exact(INT_HEAD, "TARGET", "2.40") + f"  (defmacro with-loop (x k)\n    {LOCAL})\n" + TWICE,
+    "macro-local": (replace_exact(INT_HEAD, "TARGET", "2.41") + f"  (defmacro with-loop (x k)\n    {LOCAL})\n" + TWICE,
         ({"n": 3}, 705)),
-    "macro-local-captured": (replace_exact(INT_HEAD, "TARGET", "2.40")
+    "macro-local-captured": (replace_exact(INT_HEAD, "TARGET", "2.41")
         + f"  (defmacro with-loop (x kk)\n    (let* ((k kk)) {LOCAL}))\n" + TWICE, ({"n": 3}, 705)),
     "macro-proc-ref": (replace_exact(_pure("  (defproc one () -> Int 1)\n  (defproc two () -> Int 2)\n"
         "  (defproc apply ((hook ProcRef[() -> Int])) -> Int (hook))\n  (defmacro invoke (h) (apply (proc-ref h)))\n",
@@ -206,7 +206,7 @@ def _value(program: ClosedProgram, inputs: dict):
 
 
 def _harness(root: Path) -> ClosedProgram:
-    """The provider I/O module's `nested-bound` shape at 2.40: two imports of one producer program, each
+    """The provider I/O module's `nested-bound` shape at 2.41: two imports of one producer program, each
     reached through `invoke` bound over `foo`, so the two outer specializations share one closed key."""
     from tests import test_workflow_evaluated_provider_io as provider_io
 

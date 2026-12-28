@@ -27,6 +27,7 @@ from typing import Any
 from orchestrator.providers.types import OpenInputRefused
 from orchestrator.run_lock import run_writer_active
 from orchestrator.workflow.workspace_files import WorkspaceFiles
+from .authority import RunTargetRetiredError, refuse_retired_run_target
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,10 @@ def counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 def open_for_delivery(run_root: Path, row: Mapping[str, Any]) -> WorkspaceFiles | None:
     """Open only the latest ordinary attempt from a checked view, even if a managed call planted a mailbox."""
     if row.get("managed"):
+        return None
+    try:
+        refuse_retired_run_target(run_root)
+    except RunTargetRetiredError:
         return None
     return open_messages(run_root, attempt_directory(row["result_path"]))
 

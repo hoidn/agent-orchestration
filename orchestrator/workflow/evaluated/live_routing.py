@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 from math import ceil
+from secrets import token_hex
 from uuid import uuid4
 
 from orchestrator.providers.types import Question, RestrictedProfile
@@ -26,6 +27,7 @@ class Routes:
         self.selection_keys = {}
         self.operators = {}
         self.operator_nonces = {}
+        self._local_generation = token_hex(32)
         self.uncertain = set()
 
     def _now(self):
@@ -470,11 +472,13 @@ class Routes:
         if not all(text(value, limit) for value, limit in ((scope, 8192), (expected_predecessor, 8192),
                 (nonce, 128), (prompt, 8192))):
             return Decision("", "invalid")
-        command = (scope, expected_predecessor, nonce, prompt)
+        listener = getattr(self.writer.coordinator, "listener", None)
+        generation = listener.generation if listener is not None else self._local_generation
+        command = (scope, expected_predecessor, nonce, prompt, generation)
         return self._queue_operator(command)
 
     def _queue_operator(self, command):
-        scope, expected, nonce, _ = command
+        scope, expected, nonce, _, _ = command
         snapshot = self.writer.snapshot()
         if nonce in snapshot.live.actions:
             return Decision(nonce, "nonce_conflict")
@@ -506,7 +510,7 @@ class Routes:
                      or snapshot.live.turns[(identity, commit.data["attempt"])].data["anchor"] is None)
                 for identity, commit in snapshot.active_commits.items()))
 
-    def _offer_operator(self, agent, scope, expected, nonce, prompt):
+    def _offer_operator(self, agent, scope, expected, nonce, prompt, writer_generation):
         from .agent_turns import AgentTurnError
         from .effect_inputs import _PreflightRefusal
         from .spend_cap import SpendCapRefusal
@@ -514,11 +518,13 @@ class Routes:
         if scope in self.writer.closing or not self._conversation_ready(self.writer.snapshot(), agent, expected):
             self._finish_operator(agent, nonce, "expired")
             return
+        payload = {"prompt": prompt, "nonce": nonce, "expected_predecessor": expected}
+        if self.writer.coordinator.context["site_classes"].authority.operator_generation:
+            payload["writer_generation"] = writer_generation
         try:
             started = self.writer.schedule_service(scope, "operator", {"scope": scope}, prompt, STRING,
                 lambda result, error: self._operator_status(nonce, "committed" if error is None else "failed"),
-                timeout_sec=_INTERACTION_LIMIT, service_input={"prompt": prompt, "nonce": nonce,
-                                                               "expected_predecessor": expected})
+                timeout_sec=_INTERACTION_LIMIT, service_input=payload)
         except (AgentTurnError, _PreflightRefusal, SpendCapRefusal):
             self._finish_operator(agent, nonce, "unavailable")
             return

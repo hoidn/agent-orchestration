@@ -11,7 +11,7 @@ import pytest
 from orchestrator.cli.commands import join
 from orchestrator.workflow.evaluated import live_source
 from orchestrator.workflow.evaluated.live_sessions import _inspection, project
-from tests.agent_session_shims import closed_path
+from tests.agent_session_shims import closed_path, shim_requests
 from tests.test_live_cli import ARGS, DIRECT, WORK, launch, poll, run_dir, setup, worker
 from tests.test_live_codex import requests
 from tests.test_live_join import joined
@@ -93,7 +93,8 @@ def test_preview_rebuilds_pinned_graph_without_dispatch(imported_expressions):  
     run, request, bundle, module, raw, view = imported_expressions
     workspace = request.workspace_root
     before = _tree_bytes(run)
-    calls = (workspace / "calls.log").read_bytes()
+    calls = shim_requests(workspace)
+    assert len(calls) == 3
     node = next(n for n in view.nodes if n.selected_bytes == '"α"'.encode() and n.sites)
     with _inspection(run, workspace, edits=True) as (capture, _):
         preview = live_source.preview(capture, workspace, node, '"β"\n'.encode())
@@ -112,7 +113,7 @@ def test_preview_rebuilds_pinned_graph_without_dispatch(imported_expressions):  
             live_source.preview(capture, workspace, node, b'"other"')
     assert _tree_bytes(run) == before
     assert not module.exists()
-    assert (workspace / "calls.log").read_bytes() == calls
+    assert shim_requests(workspace) == calls
     assert bundle.sources[module] == raw
 
 
@@ -248,7 +249,7 @@ def test_preview_preserves_reviewer_evidence_paths(tmp_path, monkeypatch):
 
     install(tmp_path, monkeypatch, [True])
     guard = CHECK.replace("((path guide))", "(guide)")
-    (tmp_path / "live.orc").write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    (tmp_path / "live.orc").write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule live) (import std/timing :only (when-ready)) (export run)
         (defpath Guide :kind relpath :under "out/public" :must-exist false)
         (defworkflow run ((guide Guide) (other Guide)) -> Bool

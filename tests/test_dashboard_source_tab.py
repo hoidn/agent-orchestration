@@ -25,7 +25,7 @@ from pathlib import Path
 arg = sys.argv[2]
 Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(int(arg) + 1 if arg.isdigit() else 0))
 '''
-MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (import helper :as h) (export run)
   ; <script>alert(1)</script> & co: a step, a loop, a map, a call into helper
   (defworkflow run ((n Int :default 0)) -> Int
@@ -41,7 +41,7 @@ MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
         (command-result step :argv ("python" "t.py" "never" c) :returns Int)
         c))))
 '''
-HELPER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HELPER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule helper) (export twice)
   (defproc twice ((x Int)) -> Int
     (let* ((u (command-result step :argv ("python" "t.py" "u" x) :returns Int)))

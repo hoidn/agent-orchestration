@@ -64,7 +64,7 @@ NESTED_BINDER = _source('''(loop/recur ((outer 0)) :max 2 :on-exhausted outer
         (continue (loop/recur ((inner (seed outer))) :max 3 :on-exhausted inner
           (if (< 2 inner) (done inner) (continue (step inner)))))))''')
 BUDGET_FIRST = _source('''(loop/recur :max (budget 3) :state (seed 0) :on-exhausted s
-      (fn (s) (if (< 2 s) (done s) (continue (step s)))))''')
+      (fn (s) (if (< 2 s) (done s) (continue (step s)))))''', target="2.41")
 
 
 def _migrate(*args: object) -> subprocess.CompletedProcess[str]:
@@ -227,7 +227,7 @@ def test_body_shallower_than_its_first_line_keeps_its_indentation(tmp_path: Path
 
 
 def test_verify_compiles_syntactic_rewrites(tmp_path: Path) -> None:
-    path = _write(tmp_path / "probe.orc", NESTED_FN)
+    path = _write(tmp_path / "probe.orc", NESTED_FN.replace('"2.40"', '"2.41"'))
 
     result = _migrate("--check", "--verify", path)
 
@@ -407,7 +407,7 @@ def test_a_multiline_state_split_over_literals_is_reindented_as_in_a_file(tmp_pa
 
 
 def test_a_loop_in_a_macro_template_is_compared_by_compiling(tmp_path: Path) -> None:
-    source = _source("(grow 1)").replace(
+    source = _source("(grow 1)", target="2.41").replace(
         "  (defworkflow run",
         "  (defmacro grow (x) (let* ((tmp (seed x))) (loop/recur :max 2 :state tmp :on-exhausted s\n"
         "      (fn (s) (if (< 1 s) (done s) (continue (step s)))))))\n  (defworkflow run")

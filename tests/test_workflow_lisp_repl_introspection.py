@@ -80,7 +80,7 @@ def _normalize_newlines(source: str) -> str:
     return source.replace("\r\n", "\n").replace("\r", "\n")
 
 
-@pytest.mark.parametrize("target", ["2.40"])
+@pytest.mark.parametrize("target", ["2.41"])
 def test_existing_introspection_substrate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -218,7 +218,7 @@ def test_existing_introspection_substrate(
     )
 
 
-@pytest.fixture(params=["2.40"])
+@pytest.fixture(params=["2.41"])
 def loaded_catalog(tmp_path, request):
     import json
     from orchestrator.workflow_lisp.build import FrontendBuildRequest

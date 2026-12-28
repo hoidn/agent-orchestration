@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule guide_shapes/effect_argument_bound)
   (export run)
   (defrecord Box (n Int))

@@ -184,7 +184,7 @@ def _elaborate_inline_procedures(return_source: str):
                 [
                     "(workflow-lisp",
                     '  (:language "0.1")',
-                    '  (:target-dsl "2.40")',
+                    '  (:target-dsl "2.41")',
                     f"  (defproc approved () -> {return_source} true))",
                 ]
             ),
@@ -267,7 +267,7 @@ def test_elaborate_defproc_parses_structured_where_metadata(tmp_path: Path) -> N
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -305,7 +305,7 @@ def test_elaborate_defproc_rejects_duplicate_type_params(tmp_path: Path) -> None
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc carry",
             "    :forall (T T)",
             "    ((value T))",
@@ -327,7 +327,7 @@ def test_elaborate_defproc_rejects_invalid_parametric_clause_order(tmp_path: Pat
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc carry",
             "    ((value T))",
             "    :forall (T)",
@@ -349,7 +349,7 @@ def test_elaborate_defproc_parses_has_union_variant_field_requirements(tmp_path:
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -384,7 +384,7 @@ def test_elaborate_defproc_rejects_unknown_where_subject_type_param(tmp_path: Pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc carry",
             "    :forall (T)",
             "    ((value T))",
@@ -407,7 +407,7 @@ def test_elaborate_defproc_rejects_malformed_where_variant_field_requirements(tm
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -438,7 +438,7 @@ def test_build_procedure_catalog_resolves_type_params_inside_nested_proc_ref_and
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defrecord WorkflowOutput",
@@ -474,7 +474,7 @@ def test_build_procedure_catalog_resolves_type_param_refs(tmp_path: Path) -> Non
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc identity",
             "    :forall (T)",
             "    ((value T))",
@@ -500,7 +500,7 @@ def test_compile_generic_identity_with_description_only_return_guidance(tmp_path
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc identity",
             "    :forall (T)",
             "    ((value T))",
@@ -523,7 +523,7 @@ def test_compile_generic_identity_defers_example_until_type_param_specialization
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc identity",
             "    :forall (T)",
             "    ((value T))",
@@ -546,7 +546,7 @@ def test_generic_specialization_revalidates_deferred_return_guidance_example(tmp
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc identity",
             "    :forall (T)",
             "    ((value T))",
@@ -581,7 +581,7 @@ def test_type_param_substitution_rewrites_nested_proc_ref_and_workflow_ref_types
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defrecord WorkflowOutput",
@@ -629,7 +629,7 @@ def test_nonempty_where_metadata_is_preserved_when_header_validation_succeeds(tm
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -661,7 +661,7 @@ def test_compile_stage3_specializes_generic_defproc_before_lowering(tmp_path: Pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc apply-runner",
@@ -702,7 +702,7 @@ def test_compile_stage3_reuses_equivalent_parametric_specializations(tmp_path: P
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc apply-runner",
@@ -742,7 +742,7 @@ def test_compile_stage3_rejects_ambiguous_type_argument_bindings(tmp_path: Path)
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord LeftValue",
             "    (report String))",
             "  (defrecord RightValue",
@@ -773,7 +773,7 @@ def test_compile_stage3_rejects_unbindable_type_parameters(tmp_path: Path) -> No
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc identity",
@@ -800,7 +800,7 @@ def test_compile_stage3_accepts_is_record_and_has_field_constraints(tmp_path: Pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc apply-runner",
@@ -841,7 +841,7 @@ def test_compile_stage3_accepts_has_union_variant_with_field_requirements(tmp_pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -898,7 +898,7 @@ def test_compile_stage3_rejects_unknown_structural_constraint(tmp_path: Path) ->
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc identity",
@@ -926,7 +926,7 @@ def test_compile_stage3_rejects_unsatisfied_has_field_constraint(tmp_path: Path)
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (status String))",
             "  (defproc identity",
@@ -959,7 +959,7 @@ def test_compile_stage3_rejects_unsatisfied_has_union_variant_constraint(tmp_pat
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defunion ReviewResult",
             "    (BLOCKED",
             "      (report String)))",
@@ -994,7 +994,7 @@ def test_compile_stage3_rejects_unsatisfied_shared_union_field_constraint(tmp_pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defunion ReviewResult",
             "    (APPROVED",
             "      (report String))",
@@ -1102,7 +1102,7 @@ def _has_field_projection_module_lines(*, body_projection: str) -> list[str]:
     return [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defrecord Inner",
         "    (marker String))",
         "  (defrecord Ctx",
@@ -1185,7 +1185,7 @@ def test_compile_stage3_accepts_generic_shared_union_field_projection(tmp_path: 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -1234,7 +1234,7 @@ def _compile_constraint_owner_homonym(tmp_path: Path, *, call: str):
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule helper)",
             "  (export Inner Choice Output project check read pick)",
             "  (defrecord Inner",
@@ -1285,7 +1285,7 @@ def _compile_constraint_owner_homonym(tmp_path: Path, *, call: str):
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import helper :as h)",
             "  (export orchestrate)",
@@ -1397,7 +1397,7 @@ def test_compile_stage3_validates_generic_where_workflow_bundle(tmp_path: Path) 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -1446,7 +1446,7 @@ def test_generic_specialization_substitutes_return_type_and_preserves_guidance(t
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc identity",
             "    :forall (T)",
             "    ((value T))",
@@ -1478,7 +1478,7 @@ def test_generic_specialization_identity_excludes_return_guidance(tmp_path: Path
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defproc identity",
             "    :forall (T)",
             "    ((value T))",
@@ -1512,7 +1512,7 @@ def test_compile_stage3_preserves_effect_visibility_for_constrained_generic_proc
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -1568,7 +1568,7 @@ def _selected_hook_lowering_module_lines() -> list[str]:
     lines = [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defpath WorkReport",
         "    :kind relpath",
         '    :under "artifacts/work"',
@@ -1630,7 +1630,7 @@ def test_compile_stage3_rejects_parametric_specialization_cycles(tmp_path: Path)
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc loop",
@@ -1657,7 +1657,7 @@ def test_compile_stage3_supports_type_params_nested_inside_proc_ref_signatures(t
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc apply-runner",
@@ -1695,7 +1695,7 @@ def test_compile_stage3_specializes_nested_generic_defproc_calls_transitively(tm
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord WorkflowInput",
             "    (report String))",
             "  (defproc invoke-runner",
@@ -1743,7 +1743,7 @@ def test_compile_stage3_retypechecks_specialized_generic_body_instead_of_reusing
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defunion ReviewResult",
             "    (APPROVED",
             "      (status String)",
@@ -1821,7 +1821,7 @@ def _proc_ref_return_match_module_lines(*, where_clauses: list[str]) -> list[str
     return [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defrecord SelectorCtx",
         "    (seed String))",
         "  (defunion SelectionResult",
@@ -1973,7 +1973,7 @@ def test_elaboration_rejects_unknown_same_file_procedure_call_heads(tmp_path: Pa
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -2015,7 +2015,7 @@ def test_auto_lowering_stays_inline_when_call_sites_cannot_bind_through_stage3_s
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord Flagged",
             "    (flag Bool))",
             "  (defproc make-flag",
@@ -2089,7 +2089,7 @@ def test_auto_lowering_counts_distinct_same_file_call_sites_not_reachable_paths(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord Flagged",
             "    (flag Bool))",
             "  (defproc make-flag",
@@ -2172,7 +2172,7 @@ def test_auto_lowering_call_binding_body_stays_inline_outside_iteration_scopes(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defrecord Payload",
             "    (flag Bool))",
             "  (defworkflow make-payload",
@@ -2251,7 +2251,7 @@ def test_direct_command_result_procedure_effects_do_not_require_hidden_bundle_wr
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -2289,7 +2289,7 @@ def test_procedure_calls_keep_callee_effects_out_of_body_local_direct_effects(tm
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -2332,7 +2332,7 @@ def test_direct_provider_result_procedure_effects_do_not_require_hidden_bundle_w
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -2371,7 +2371,7 @@ def test_procedure_effect_validation_includes_nested_workflow_effects(tmp_path: 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -2444,7 +2444,7 @@ def test_compile_stage3_imported_generic_loop_state_seed_specializes_completed_f
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/types)",
             "  (export ReviewReportPath ReviewFindings)",
             "  (defpath ReviewReportPath",
@@ -2461,7 +2461,7 @@ def test_compile_stage3_imported_generic_loop_state_seed_specializes_completed_f
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/loop_state)",
             "  (import stdlib/types :only (ReviewFindings ReviewReportPath))",
             "  (export seed-completed)",
@@ -2485,7 +2485,7 @@ def test_compile_stage3_imported_generic_loop_state_seed_specializes_completed_f
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import stdlib/types :only (ReviewFindings ReviewReportPath))",
             "  (import stdlib/loop_state :as loop-state :only (seed-completed))",
@@ -2539,7 +2539,7 @@ def test_compile_stage3_imported_generic_loop_state_update_reuses_specialized_ca
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/types)",
             "  (export ReviewReportPath ReviewFindings)",
             "  (defpath ReviewReportPath",
@@ -2556,7 +2556,7 @@ def test_compile_stage3_imported_generic_loop_state_update_reuses_specialized_ca
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/loop_state)",
             "  (import stdlib/types :only (ReviewFindings ReviewReportPath))",
             "  (export update-completed)",
@@ -2583,7 +2583,7 @@ def test_compile_stage3_imported_generic_loop_state_update_reuses_specialized_ca
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import stdlib/types :only (ReviewFindings ReviewReportPath))",
             "  (import stdlib/loop_state :as loop-state :only (update-completed))",
@@ -2638,7 +2638,7 @@ def test_compile_stage3_imported_generic_loop_state_consumer_specializes_without
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/types)",
             "  (export WorkReport ReviewReportPath ReviewFindingsJsonPath ReviewFindings BlockerClass ReviewDecision ReviewReportResult ReviewLoopResult)",
             "  (defpath WorkReport",
@@ -2691,7 +2691,7 @@ def test_compile_stage3_imported_generic_loop_state_consumer_specializes_without
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/review_loop_consumer)",
             "  (import stdlib/types :only (BlockerClass ReviewDecision ReviewReportPath ReviewFindings ReviewLoopResult))",
             "  (export consume-review-loop)",
@@ -2753,7 +2753,7 @@ def test_compile_stage3_imported_generic_loop_state_consumer_specializes_without
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
                 "  (import stdlib/types :only (BlockerClass WorkReport ReviewReportPath ReviewFindingsJsonPath ReviewFindings ReviewDecision ReviewReportResult ReviewLoopResult))",
             "  (import stdlib/review_loop_consumer :as review-loop :only (consume-review-loop))",
@@ -2852,7 +2852,7 @@ def test_compile_stage3_imported_std_phase_review_loop_specialization_keeps_owne
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule helper)",
             "  (import std/phase :only (ReviewDecision ReviewFindings ReviewFindingsJsonPath ReviewLoopResult ReviewReportPath review-revise-loop-proc))",
             "  (export CallCtx CompletedSurface InputsSurface run-review)",
@@ -2912,7 +2912,7 @@ def test_compile_stage3_imported_std_phase_review_loop_specialization_keeps_owne
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import std/phase :only (ReviewLoopResult))",
             "  (import helper :as helper :only (CallCtx CompletedSurface InputsSurface run-review))",
@@ -2953,7 +2953,7 @@ def test_compile_stage3_imported_std_phase_review_loop_managed_write_root_bundle
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule helper)",
             "  (import std/phase :only (ReviewDecision ReviewFindings ReviewFindingsJsonPath ReviewLoopResult ReviewReportPath review-revise-loop-proc))",
             "  (export CallCtx CompletedSurface InputsSurface run-review)",
@@ -3006,7 +3006,7 @@ def test_compile_stage3_imported_std_phase_review_loop_managed_write_root_bundle
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import std/phase :only (ReviewLoopResult))",
             "  (import helper :as helper :only (CallCtx CompletedSurface InputsSurface run-review))",
@@ -3042,7 +3042,7 @@ def test_compile_stage3_imported_std_phase_review_loop_multiple_specializations_
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule helper)",
             "  (import std/phase :only (ReviewDecision ReviewFindings ReviewFindingsJsonPath ReviewLoopResult ReviewReportPath review-revise-loop-proc))",
             "  (export CallCtx PlanCompleted PlanInputs ImplCompleted ImplInputs plan-run-review impl-run-review)",
@@ -3132,7 +3132,7 @@ def test_compile_stage3_imported_std_phase_review_loop_multiple_specializations_
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import std/phase :only (ReviewLoopResult))",
             "  (import helper :as helper :only (CallCtx PlanCompleted PlanInputs ImplCompleted ImplInputs plan-run-review impl-run-review))",
@@ -3179,7 +3179,7 @@ def test_compile_stage3_imported_generic_loop_state_consumer_preserves_custom_sc
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/types)",
             "  (export WorkReport ReviewReportPath ReviewFindingsJsonPath CustomFindings ReviewDecision ReviewReportResult ReviewLoopResult)",
             "  (defpath WorkReport",
@@ -3221,7 +3221,7 @@ def test_compile_stage3_imported_generic_loop_state_consumer_preserves_custom_sc
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule stdlib/review_loop_consumer)",
             "  (import stdlib/types :only (ReviewDecision ReviewReportPath CustomFindings ReviewLoopResult))",
             "  (export consume-review-loop)",
@@ -3275,7 +3275,7 @@ def test_compile_stage3_imported_generic_loop_state_consumer_preserves_custom_sc
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry)",
             "  (import stdlib/types :only (WorkReport ReviewReportPath ReviewFindingsJsonPath CustomFindings ReviewDecision ReviewReportResult ReviewLoopResult))",
             "  (import stdlib/review_loop_consumer :as review-loop :only (consume-review-loop))",
@@ -3350,7 +3350,7 @@ def test_procedures_can_call_pure_helpers_without_introducing_extra_effects(tmp_
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3388,7 +3388,7 @@ def test_compile_stage3_elaborates_authored_union_variant_constructor_to_union_v
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3427,7 +3427,7 @@ def test_typecheck_authored_union_variant_constructor_rejects_non_union_target(t
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3457,7 +3457,7 @@ def test_typecheck_authored_union_variant_constructor_rejects_unknown_variant(tm
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3490,7 +3490,7 @@ def test_typecheck_authored_union_variant_constructor_rejects_missing_required_f
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3522,7 +3522,7 @@ def test_typecheck_authored_union_variant_constructor_rejects_unknown_field(tmp_
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3554,7 +3554,7 @@ def test_typecheck_authored_union_variant_constructor_rejects_duplicate_field(tm
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3586,7 +3586,7 @@ def test_typecheck_authored_union_variant_constructor_rejects_field_type_mismatc
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3619,7 +3619,7 @@ def test_compile_stage3_supports_pure_helper_authored_union_variant_constructor(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3729,7 +3729,7 @@ def test_let_proc_generated_names_change_when_local_body_changes(tmp_path: Path)
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -3778,7 +3778,7 @@ def test_let_proc_generated_names_are_stable_across_workspace_roots(tmp_path: Pa
     lines = [
         "(workflow-lisp",
         '  (:language "0.1")',
-        '  (:target-dsl "2.40")',
+        '  (:target-dsl "2.41")',
         "  (defpath WorkReport",
         "    :kind relpath",
         '    :under "artifacts/work"',
@@ -3829,7 +3829,7 @@ def test_failed_compile_cannot_contaminate_fresh_generated_local_state(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3905,7 +3905,7 @@ def test_compile_rejects_let_proc_name_collision_in_same_scope(tmp_path: Path) -
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3938,7 +3938,7 @@ def test_compile_rejects_let_proc_return_type_mismatch_with_v1_code(tmp_path: Pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -3990,7 +3990,7 @@ def test_compile_rejects_let_proc_scope_escape_wrapped_in_if(tmp_path: Path) -> 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4023,7 +4023,7 @@ def test_compile_rejects_let_proc_scope_escape_nested_in_bind_proc_binding(tmp_p
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4060,7 +4060,7 @@ def test_compile_rejects_let_proc_scope_escape_forwarded_through_proc_return(tmp
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4098,7 +4098,7 @@ def test_compile_rejects_let_proc_scope_escape_forwarded_through_helper_return(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4154,7 +4154,7 @@ def test_compile_stage3_rejects_bind_proc_unknown_keywords(tmp_path: Path) -> No
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4190,7 +4190,7 @@ def test_compile_stage3_rejects_bind_proc_duplicate_keywords(tmp_path: Path) -> 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4227,7 +4227,7 @@ def test_compile_stage3_rejects_nested_bind_proc_duplicate_keywords(tmp_path: Pa
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4265,7 +4265,7 @@ def test_compile_stage3_rejects_bind_proc_mistyped_bound_values(tmp_path: Path) 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',
@@ -4336,7 +4336,7 @@ def test_wcc_anonymous_effect_terminal_pure_op_compiles_cleanly(tmp_path: Path) 
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defpath WorkReport",
             "    :kind relpath",
             '    :under "artifacts/work"',

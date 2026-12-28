@@ -74,7 +74,7 @@ def _write_with_phase_provider_fixture(tmp_path: Path) -> Path:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule with_phase_provider_result)",
                 "  (import std/phase :only (with-phase))",
                 "  (defpath WorkReport",

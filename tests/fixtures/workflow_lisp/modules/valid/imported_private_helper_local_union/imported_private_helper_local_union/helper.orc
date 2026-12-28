@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule imported_private_helper_local_union/helper)
   (export HelperInput PublicDecision run-helper)
 

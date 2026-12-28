@@ -171,7 +171,7 @@ def restrict_probe_to_source(root, program):
 
 
 def test_existing_reviewer_session_continues_inside_group(tmp_path, monkeypatch):
-    text = source(SHORT).replace('(observed ', '(previous (monitor "before"))\n               (observed ', 1)
+    text = source(SHORT, '(defprompt prior (:fills) -> String "before")').replace('(observed ', '(previous (monitor (prior)))\n               (observed ', 1)
     program = setup_case(tmp_path, monkeypatch, early=True, text=text)
     restrict_probe_to_source(tmp_path, program)
     with _publish(tmp_path, program) as authority:
@@ -285,7 +285,7 @@ def test_bootstrap_retry_reuses_frozen_visit_and_counts_budget_once(tmp_path, mo
 
 
 def test_uncertain_continuation_blocks_resume_and_preserves_source(tmp_path, monkeypatch):
-    text = source(SHORT).replace('(observed ', '(previous (monitor "before"))\n               (observed ', 1)
+    text = source(SHORT, '(defprompt prior (:fills) -> String "before")').replace('(observed ', '(previous (monitor (prior)))\n               (observed ', 1)
     program = setup_case(tmp_path, monkeypatch, early=True, text=text)
     restrict_probe_to_source(tmp_path, program)
     monkeypatch.setenv('AGENT_SHIM_PLAN', json.dumps({'codex': [

@@ -8,7 +8,7 @@ from orchestrator.workflow_lisp.closed.build import build_closed_program
 from tests.workflow_lisp_closed_program_helpers import install
 
 
-def _compile(root: Path, *, answer="Approval", question='question', options=':timeout-sec 60', declarations='', target='2.40', effects='', extra_params='', extra_args='', include_returns=True):
+def _compile(root: Path, *, answer="Approval", question='question', options=':timeout-sec 60', declarations='', target='2.41', effects='', extra_params='', extra_args='', include_returns=True):
     returns = f':returns {answer} ' if include_returns else ''
     source = f'''(workflow-lisp (:language "0.1") (:target-dsl "{target}")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
@@ -147,16 +147,16 @@ def test_source_free_checker_refuses_tampered_requests(tmp_path, mutation):
         ClosedProgram.from_artifact(json.dumps(tree))
 
 
-def test_target_240_inherits_phased_delivery(tmp_path):
+def test_target_241_inherits_phased_delivery(tmp_path):
     from tests.test_workflow_lisp_phased_239 import _compile as compile_phased, _source, _provider_effect
-    program = compile_phased(tmp_path / 'phased239.orc', _source('2.40'))
+    program = compile_phased(tmp_path / 'phased239.orc', _source('2.41'))
     assert _provider_effect(program)['class'] == 'provider_phased'
     assert ClosedProgram.from_artifact(program.artifact()).digest == program.digest
 
 
 def _graph_source(*, call='(leaf question)', result='HostReply[Approval]', pure=False, parallel=False):
     body = f'(list/map-effect ((worker (list "a"))) :max 1 :parallel 1 :workspace worker {call.replace("question", "worker")})' if parallel else call
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defenum Approval APPROVED DENIED)
       (defproc leaf ((question String)) -> HostReply[Approval]
@@ -192,7 +192,7 @@ def test_pure_function_transitive_host_input_refuses(tmp_path):
 def test_reply_match_refinement(tmp_path, projection):
     answered = projection if projection.startswith('answer.') else 'answer.value'
     cancelled = projection if projection.startswith('cancel.') else 'cancel.by'
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defworkflow run () -> String
         (let* ((reply (request-input "Explain" :returns String)))
@@ -203,7 +203,7 @@ def test_reply_match_refinement(tmp_path, projection):
 
 @pytest.mark.parametrize('field', ['text', 'absent'])
 def test_answered_does_not_expose_historical_or_unknown_fields(tmp_path, field):
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defworkflow run () -> String
         (let* ((reply (request-input "Explain" :returns String)))
@@ -213,14 +213,14 @@ def test_answered_does_not_expose_historical_or_unknown_fields(tmp_path, field):
 
 
 def test_imported_helper_and_same_memo_workflow_keep_host_type(tmp_path):
-    helper = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    helper = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/helper) (import std/host :as host :only (HostReply)) (export Approval ask run)
       (defenum Approval APPROVED DENIED)
       (defproc ask ((question String)) -> host.HostReply[Approval]
         (request-input question :returns Approval))
       (defworkflow run ((question String)) -> host.HostReply[Approval] (ask question)))'''
     install(tmp_path, helper)
-    main = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    main = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply))
       (import host/helper :as helper :only (Approval ask run)) (export run)
       (defworkflow run () -> HostReply[helper.Approval]
@@ -236,13 +236,13 @@ def test_imported_helper_and_same_memo_workflow_keep_host_type(tmp_path):
 
 @pytest.mark.parametrize("unrelated_union", [False, True])
 def test_compiled_capsule_retains_canonical_host_reply_without_source(tmp_path, unrelated_union):
-    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/producer) (import std/host :only (HostReply)) (export run)
       (defworkflow run () -> HostReply[String] (request-input "Explain" :returns String)))''')
     producer = compile_typed_program(producer_path, entry_workflow='run', command_boundaries={}, source_roots=(tmp_path,), workspace_root=tmp_path)
     producer_path.unlink()
     local = '(defunion LocalReply (ANSWERED (value String) (by String)) (CANCELLED (by String)) (EXPIRED))' if unrelated_union else ''
-    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       {local}
       (defworkflow run () -> HostReply[String] (call child)))''')
@@ -271,7 +271,7 @@ def test_external_child_admission_refuses_checked_host_sites(tmp_path, erase_sum
 
 
 def test_nested_reply_payload_match_and_field_constraints(tmp_path):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defenum Approval APPROVED DENIED)
       (defunion Decision (APPROVE (approval Approval)) (DENY (reason String)))
@@ -332,7 +332,7 @@ def test_prompt_explicit_value_return_does_not_match_enum_answer(tmp_path):
 
 
 def test_raw_host_question_still_requires_returns(tmp_path):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defworkflow run () -> HostReply[String] (request-input "Explain")))'''
     with pytest.raises(LispFrontendCompileError) as caught:
@@ -361,11 +361,11 @@ def test_declared_invalid_prompt_return_is_not_inferred_as_host_answer(tmp_path)
 
 
 def test_imported_aliased_prompt_infers_its_canonical_answer_type(tmp_path):
-    install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/prompts) (export approval Approval)
       (defenum Approval PROMPT_YES PROMPT_NO)
       (defprompt approval (:fills (summary :text)) -> Approval "{summary}"))''')
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply))
       (import host/prompts :as p :only (approval Approval)) (export run)
       (defenum Approval CALLER_ONLY)
@@ -381,7 +381,7 @@ def test_imported_aliased_prompt_infers_its_canonical_answer_type(tmp_path):
 @pytest.mark.parametrize('owner', ['producer', 'third-module'])
 def test_imported_prompt_generic_answer_keeps_argument_owners(tmp_path, argument, owner):
     if owner == 'third-module':
-        install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule host/types) (export Approval Report)
           (defenum Approval PROMPT_YES PROMPT_NO)
           (defpath Report :kind relpath :under "reports" :must-exist true))''')
@@ -400,12 +400,12 @@ def test_imported_prompt_generic_answer_keeps_argument_owners(tmp_path, argument
         caller_argument = argument.replace('Approval', 'p.Approval').replace('Report', 'p.Report')
         owner_module = 'host/prompts'
         exported_types = 'Approval Report'
-    install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/prompts) {producer_import} (export approval Box {exported_types})
       {producer_types}
       (defunion Box :forall (T) (SOME (value T)) (NONE))
       (defprompt approval (:fills (summary :text)) -> Box[{producer_argument}] "{{summary}}"))''')
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply))
       (import host/prompts :as p :only (approval Box {exported_types})) {caller_types} (export run)
       (defenum Approval CALLER_ONLY)
@@ -435,13 +435,13 @@ def test_imported_prompt_generic_answer_keeps_argument_owners(tmp_path, argument
 
 @pytest.mark.parametrize('answer', ['Approval', 'Box[Approval]'])
 def test_imported_prompt_private_answer_cannot_rebind_to_caller_type(tmp_path, answer):
-    install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/prompts) (export approval Box)
       (defenum Approval YES NO)
       (defunion Box :forall (T) (SOME (value T)) (NONE))
       (defprompt approval (:fills (summary :text)) -> {answer} "{{summary}}"))''')
     caller_answer = answer.replace('Box', 'p.Box')
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply))
       (import host/prompts :as p :only (approval Box)) (export run)
       (defenum Approval YES NO)
@@ -485,13 +485,13 @@ def test_erased_reply_contract_still_refuses_ambiguous_authored_types(tmp_path):
 @pytest.mark.parametrize("collision", ["", "(defunion Box (OTHER (count Int)))",
     "(defunion Box :forall (T) (OTHER (count T)))"])
 def test_capsule_generic_nominal_type_absent_in_caller_keeps_erased_matching(tmp_path, collision):
-    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule producer) (export run)
       (defunion Box :forall (T) (SOME (value T)) (NONE))
       (defworkflow run () -> Box[String] (variant Box[String] SOME :value "ok")))''')
     producer = compile_typed_program(producer_path, entry_workflow='run', command_boundaries={}, source_roots=(tmp_path,), workspace_root=tmp_path)
     producer_path.unlink()
-    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule consumer) (export run)
       {collision}
       (defunion Local (SOME (value String)) (NONE))
@@ -505,13 +505,13 @@ def test_capsule_generic_nominal_type_absent_in_caller_keeps_erased_matching(tmp
 
 
 def test_capsule_generic_argument_absent_in_caller_keeps_erased_matching(tmp_path):
-    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/producer) (import std/host :only (HostReply)) (export run)
       (defenum Private YES NO)
       (defworkflow run () -> HostReply[Private] (request-input "Decide" :returns Private)))''')
     producer = compile_typed_program(producer_path, entry_workflow='run', command_boundaries={}, source_roots=(tmp_path,), workspace_root=tmp_path)
     producer_path.unlink()
-    path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defenum Public YES NO)
       (defunion LocalReply (ANSWERED (value Public) (by String)) (CANCELLED (by String)) (EXPIRED))
@@ -530,13 +530,13 @@ def test_capsule_generic_argument_absent_in_caller_keeps_erased_matching(tmp_pat
 @pytest.mark.parametrize('route', ['direct', 'helper', 'workflow-ref'])
 @pytest.mark.parametrize('include_returns', [True, False])
 def test_typed_capsule_keeps_shared_nominal_answer_after_producer_source_removal(tmp_path, answer, route, include_returns):
-    install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/types) (export Approval Decision Report)
       (defpath Report :kind relpath :under "reports" :must-exist true)
       (defenum Approval APPROVED DENIED)
       (defunion Decision (ACCEPT (approval Approval)) (DECLINE (reason String))))''')
     returns_clause = f':returns p.{answer}' if include_returns else ''
-    producer_path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer_path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/producer) (import std/host :only (HostReply))
       (import host/types :as p :only (Approval Decision Report)) (export run)
       (defprompt decision (:fills (summary :text) (evidence :doc p.Report)) -> p.{answer} "{{summary}}")
@@ -544,7 +544,7 @@ def test_typed_capsule_keeps_shared_nominal_answer_after_producer_source_removal
         (request-input (decision :summary "Decide" :evidence report) {returns_clause} :show (report))))''')
     producer = compile_typed_program(producer_path, entry_workflow='run', command_boundaries={}, source_roots=(tmp_path,), workspace_root=tmp_path)
     producer_path.unlink()
-    install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/utility) (export one) (defun one () -> Int 1))''')
     helper_import = ''
     call = '(call child :n 1)'
@@ -552,13 +552,13 @@ def test_typed_capsule_keeps_shared_nominal_answer_after_producer_source_removal
         helper_import = '(import host/caller :only (ask))'
         call = '(ask report)'
         helper_body = '(call child :n 1 :report report)' if route == 'helper' else '(invoke (workflow-ref child) report)'
-        install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule host/caller) (import std/host :only (HostReply))
           (import host/types :as t :only (Approval Decision Report)) (export ask)
           (defproc invoke ((hook WorkflowRef[(Int t.Report) -> HostReply[t.{answer}]]) (report t.Report)) -> HostReply[t.{answer}]
             (call hook :n 1 :report report))
           (defproc ask ((report t.Report)) -> HostReply[t.{answer}] {helper_body}))''')
-    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply))
       (import host/types :as c :only (Approval Decision Report))
       (import host/utility :only (one)) {helper_import} (export run)
@@ -595,7 +595,7 @@ def test_typed_capsule_keeps_shared_nominal_answer_after_producer_source_removal
 
 
 def _retained_host_capsule(root):
-    path = install(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/producer) (import std/host :only (HostReply)) (export run)
       (defenum Approval APPROVED DENIED)
       (defworkflow run () -> HostReply[Approval] (request-input "Decide" :returns Approval)))''')
@@ -619,12 +619,12 @@ def test_capsule_reference_discovery_preserves_lexical_and_source_precedence(tmp
         definitions += '(defworkflow child ((n Int)) -> Number (record Number :n n))'
         body = '(call child :n 7)'
     else:
-        install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule host/source) (export child Number) (defrecord Number (n Int)) (defworkflow child ((n Int)) -> Number (record Number :n n)))''')
         imports = '(import host/source :only (child Number))'
         definitions = ''
         body = '(call child :n 7)'
-    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) {imports} (export run) {definitions}
       (defworkflow run () -> Number {body}))''')
     typed = compile_typed_program(path, entry_workflow='run', command_boundaries={}, imported_programs={'child': producer},
@@ -645,7 +645,7 @@ def test_capsule_reference_discovery_preserves_lexical_and_source_precedence(tmp
 def test_capsule_reference_discovery_covers_run_ref_program_selection(tmp_path, monkeypatch, mode):
     from orchestrator.workflow_lisp import workflows
     from tests.test_workflow_lisp_run_ref_workflow_program import POLICY
-    path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/producer) (export run) (defworkflow run ((n Int)) -> Int n))''')
     producer = compile_typed_program(path, entry_workflow='run', command_boundaries={}, source_roots=(tmp_path,), workspace_root=tmp_path)
     path.unlink()
@@ -656,7 +656,7 @@ def test_capsule_reference_discovery_covers_run_ref_program_selection(tmp_path, 
         return original(alias, program, type_env=type_env)
     monkeypatch.setattr(workflows, '_signature_from_imported_typed_program', observe)
     policy = '(:setup ())' if mode == 'bundle' else POLICY
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (export run)
       (defworkflow run () -> Int
         (let* ((result (run-ref :source (:repo "file:///srv/project.git" :commit "{'a' * 40}")

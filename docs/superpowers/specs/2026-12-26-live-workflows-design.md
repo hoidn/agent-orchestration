@@ -359,8 +359,8 @@ undo writes to the workspace or external systems.
 
 Choose transport from the author's declaration before lowering. Carry
 that decision through prompt values, higher-order calls, checking,
-dry-run, effect identity and replay. The proposed new target uses these
-rules for ordinary provider and agent results.
+dry-run, delivery identity and replay. [Target 2.41](../../design/live_workflow_results.md)
+uses these rules for ordinary provider and agent results.
 
 | Source | Result and transport |
 | --- | --- |
@@ -371,11 +371,13 @@ rules for ordinary provider and agent results.
 Omission spells the untyped case. There is no need to add an `Any` type.
 Use `:returns` only where the call grammar already allows it. A named
 prompt owns its arrow and cannot receive a second declaration at the call.
-Today [literal lowering](../../../orchestrator/workflow_lisp/prompts.py)
-synthesizes a string declaration and an omitted prompt arrow defaults to
-`Value`. Preserve declaration origin. Migrate callers relying on implicit
-JSON to explicit `Value` before switching the language target. Keep older
-runs pinned to their original semantics or reject incompatible resume.
+The [frontend](../../../orchestrator/workflow_lisp/prompts.py) preserves
+this distinction even through a `Prompt[String]` parameter. When
+[migrating](../../lisp_workflow_drafting_guide.md#migrating-from-an-older-target)
+an earlier source, write `-> Value` to keep implicit JSON or use an
+explicit zero-fill `-> String` prompt to keep a checked literal. Older
+saved runs keep their original interpretation and require a compatible
+build to continue.
 
 Text mode adds no output instruction, result file, parsing turn or JSON
 repair. Preserve the adapter's final assistant text verbatim, including
@@ -420,9 +422,11 @@ routes and decisions without polling a live terminal or rerunning handlers.
 
 ## What must be demonstrated
 
-These combinations remain open feasibility requirements. Change the
-[DSL](../../../specs/dsl.md), state and adapter contracts when each
-capability is accepted. Keep unsupported operations visible as unavailable.
+The [roadmap](../../plans/2026-12-26-live-workflows-roadmap.md#order-and-dependencies)
+links each acceptance check to the implementation evidence. Check
+[adapter support](../../capability_status_matrix.md) separately. Native
+terminal viewing, exclusive typing and earlier-position forks remain
+unavailable for managed calls.
 
 * **First vertical slice.** Run two simultaneous calls under a lead with
   stand-in providers. Ask from both, pass one question outward, race a
@@ -446,7 +450,8 @@ capability is accepted. Keep unsupported operations visible as unavailable.
   of revision publication and verify no completed call repeats.
 * **Compatibility.** Compare implicit text with explicit checked strings
   and structured values through the same helper. Exercise existing
-  observer, batch, chat, dry-run and resume paths with unchanged fixtures.
+  observer, batch, chat, dry-run and resume paths. Preserve checked
+  behavior on migrated sources and read earlier runs unchanged.
 
 The builder can choose concrete event encodings, terminal layout and
 adapter plumbing. The design deliberately trades unrestricted access to

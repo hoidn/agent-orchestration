@@ -4,7 +4,7 @@
 
 Run from the repository root with `experiments/thread_m/no_provider` first on `PATH`; <workdir> is a scratch
 directory outside the repository. The spec defines PROBES = [(name, returns, body, extra_defs, run_inputs|None)]. Each probe becomes
-<workdir>/<name>.orc at target 2.40 with one entry `run ((n Int) (model String) (t Int))`. Commands are the
+<workdir>/<name>.orc at target 2.41 with one entry `run ((n Int) (model String) (t Int))`. Commands are the
 stand-in `emit.py` (writes its JSON argument as the result, logs the call). No provider is called: a probe
 that names a provider is compiled only.
 """
@@ -12,7 +12,7 @@ import json, re, runpy, shutil, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PRE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PRE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule {name})
   (export run)
   (defrecord Pair (a Int) (b List[String]))

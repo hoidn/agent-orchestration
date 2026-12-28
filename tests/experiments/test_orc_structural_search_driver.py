@@ -205,7 +205,7 @@ def test_a_tampered_archived_candidate_is_refused_before_its_evaluation(world):
     (root / "providers.json").write_text("{}\n")
     with pytest.raises(RuntimeError, match="archive"):
         evaluate_and_scan(root, launch_config(world, config_of()), task=world.task, replicate=1, work_root=world.outside / "work",
-                          evidence_root=evidence, runtime=world.runtime, env=os.environ, timeout_sec=1,
+                          evidence_root=evidence, runtime=world.runtime, env={**os.environ, "PATH": closed_path(world.fakebin)}, timeout_sec=1,
                           solutions={world.task.name: world.solution}, holdouts=(), fields={}, call_cap=160, criterion=world.criterion)
     assert not (world.outside / "work").exists()
 
@@ -321,7 +321,7 @@ def test_call_cap_refuses_launch(world):
     with pytest.raises(CallCapExceeded, match="call cap 160"):
         evaluate_and_scan(root, launch_config(world, config_of(entry_workflow="best_of_n::run", mutable_files=["best_of_n.orc"])),
                           task=world.task, replicate=1, work_root=world.outside / "work", evidence_root=evidence,
-                          runtime=world.runtime, env=os.environ, timeout_sec=1,
+                          runtime=world.runtime, env={**os.environ, "PATH": closed_path(world.fakebin)}, timeout_sec=1,
                           solutions={world.task.name: world.solution}, holdouts=(), fields={}, call_cap=160, criterion=world.criterion)
     assert not (world.outside / "work").exists()
 
@@ -398,7 +398,7 @@ def test_i2_refuses_an_edit_outside_the_selected_site_with_scope_exceeded(sandbo
 
 UNUSED_BINDING = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule unused_binding)
   (import common :only (Change Outcome))
   (export run)

@@ -383,7 +383,7 @@ def test_inserted_step_before_step_two_reruns_steps_two_to_four(installed: dict[
     refused_unchanged(workspace, installed, accept, "resume_preflight_failed")
 
 
-DEPENDENT = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+DEPENDENT = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run ((n Int)) -> Int
     (let* ((a (command-result w :argv ("python" "w.py" n) :returns Int))

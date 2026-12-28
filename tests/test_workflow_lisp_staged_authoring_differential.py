@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_workflow_lisp_defect_backlog import KNOWN
+from tests.workflow_lisp_closed_program_helpers import for_240_pin
 from tests.workflow_lisp_staged_authoring_differential_cases import BOUND, CASES, observe, run_value
 
 FIXTURES = Path(__file__).parent / "fixtures" / "workflow_lisp"
@@ -70,7 +71,7 @@ def test_every_newly_built_case_has_its_bound_value() -> None:
 
 @pytest.mark.parametrize("case_id", sorted(CASES))
 def test_case_keeps_its_main_outcome_or_its_pin(tmp_path: Path, case_id: str) -> None:
-    assert observe(case_id, tmp_path / "case") == PINS.get(case_id, MAIN[case_id])
+    assert observe(case_id, tmp_path / "case", project=for_240_pin) == PINS.get(case_id, MAIN[case_id])
 
 
 @pytest.mark.parametrize("case_id", sorted(case_id for case_id, value in BOUND_VALUES.items() if value is not None))

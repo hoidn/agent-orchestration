@@ -18,7 +18,7 @@ def test_public_boolean_effects_preserve_order_and_resume_without_replay(
     tmp_path, monkeypatch, body, expected, calls,
 ):
     probe = _write_probe(tmp_path, "probe", CONTROL_PROBE)
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule grt/entry) (export run)
       (defproc check ((n Int)) -> Bool
         (command-result check :argv ("python" "{probe.as_posix()}" "check" n) :returns Bool))

@@ -213,12 +213,12 @@ def test_imported_same_label_uses_exact_owner_protocol_after_source_deletion(tmp
     certified = {name: replace(binding, closure=("emit.py",), stable_command=("python", "emit.py"))
         for name, binding in _adapter_commands(tmp_path, "Int").items()}
     external = {name: replace(binding, closure=("emit.py",)) for name, binding in _commands(tmp_path).items()}
-    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule producer) (export run) (defworkflow run ((n Int)) -> String
         (command-result emit :adapter emit :inputs ((payload n)) :returns String)))''')
     producer = compile_typed_program(producer_path, entry_workflow="run", source_roots=(tmp_path,),
         workspace_root=tmp_path, command_boundaries=certified)
-    consumer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    consumer_path = install(tmp_path, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule consumer) (export run) (defworkflow run () -> Int
         (let* ((ignored (command-result emit :argv ("python" "emit.py" "--extra")
           :inputs ((payload (call producer :n 7))) :returns String))) 5)))''')

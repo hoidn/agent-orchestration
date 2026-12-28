@@ -24,10 +24,12 @@ from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal, 
 from orchestrator.workflow.evaluated.operator_messages import attempt_directory, counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthority, RunAuthorityError,
-    load_run_authority_from_bytes, _require_retained_root,
+    RunTargetRetiredError, load_run_authority_from_bytes, refuse_retired_run_target, _require_retained_root,
 )
 from orchestrator.workflow.evaluated.machine import evaluate_closed_program, site_classes
 from orchestrator.workflow.evaluated.memo import JournalEntry, MemoError, MemoSnapshot, earlier_tables, reduce_memo
+from orchestrator.workflow.evaluated.memo_reducer import TEXT_DELIVERY_DIGEST
+from orchestrator.workflow.evaluated.prompts import TEXT_DELIVERY_NAME
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 from .replay import MissingCommit as _MissingCommit, Prefix, discover_prefix
@@ -123,6 +125,8 @@ def publish_evaluated_view(authority, entry, *, start_reached=False):
     replay could then only find that start pending: no value, no halt, and a ``next_effect``
     that ``_view`` clears for the in-flight start, so the view is published without it.
     """
+    if refusal := authority.retirement_error:
+        raise refusal
     try:
         files = authority.run_files
         snapshot = reduce_memo(files.read(MEMO_FILENAME)[:entry.end], site_classes(authority.program),
@@ -373,6 +377,8 @@ def _effect_rows(snapshot):
         rows[identity] = {"name": identity, "identity": identity, "status": "running", "effect_class": kind,
                           "attempt": row["attempt"], "result_path": row["result_path"],
                           "started_at": _timestamp(row["time"])}
+        if row["input_parts"].get("delivery") == TEXT_DELIVERY_DIGEST:
+            rows[identity]["delivery"] = TEXT_DELIVERY_NAME
     for identity, target in rows.items():
         if (identity, target["attempt"]) in snapshot.live.turns:
             target["managed"] = True
@@ -562,20 +568,29 @@ def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
     if os.path.lexists(attempt / "messages"):
         return {}
     terminal = attempt_terminal(attempt)
-    return {} if terminal is None or turn_ended(attempt) else {"terminal": terminal.type}
+    if terminal is None or turn_ended(attempt):
+        return {}
+    try:
+        refuse_retired_run_target(run_root)
+    except RunTargetRetiredError:
+        return {}
+    return {"terminal": terminal.type}
 
 
 def last_output(run_root: Path, row: Mapping[str, Any]) -> dict[str, str | None]:
     """L1: `{"last_output_at": time}` for a running row: the newest modification time among its attempt's non-empty
-    regular `stdout.txt`, `stderr.txt` and `result.json`, None while it has none; `{}` for any other row. Reads file
-    metadata, no content."""
+    regular `stdout.txt`, `stderr.txt` and any bundle result, None while it has none; `{}` for any other row.
+    Reads file metadata, no content."""
     if row["status"] != "running" or not row.get("result_path"):
         return {}
-    attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
+    path = Path(run_root).absolute() / row["result_path"]
+    names = ("stdout.txt", "stderr.txt")
+    if row.get("delivery") != TEXT_DELIVERY_NAME:
+        names += ("result.json",)
     times = []
-    for name in ("stdout.txt", "stderr.txt", "result.json"):
+    for name in names:
         try:
-            found = os.lstat(attempt / name)
+            found = os.lstat(path.with_name(name))
         except FileNotFoundError:
             continue
         if stat.S_ISREG(found.st_mode) and found.st_size:

@@ -30,7 +30,7 @@ from tests.dashboard_html import details_elements
 
 REPO = Path(__file__).parents[1]
 DEADLINE = 60
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Report :kind relpath :under "artifacts" :must-exist true)
   (defrecord Result (ok Bool) (report Report))
@@ -262,7 +262,7 @@ def test_the_effect_page_prints_the_identity_and_an_invalidate_command_that_work
 def test_rows_without_a_provider_or_a_command_are_labelled_by_their_identities(tmp_path):
     from tests.test_workflow_evaluated_cli import _run_cli as run_cli
     from tests.test_workflow_evaluated_run_ref import _authority, _repeated_fixture
-    parent, source, refs = _repeated_fixture(tmp_path, child_target="2.40", structure="nested", forwarding=True)
+    parent, source, refs = _repeated_fixture(tmp_path, child_target="2.41", structure="nested", forwarding=True)
     assert run_cli(parent, str(source), "--run-ref-root", str(refs)).returncode == 0
     authority, _snapshot = _authority(parent)
     rows = [row for row in load_evaluated_view(authority.run_root, describe=True)["steps"].values()

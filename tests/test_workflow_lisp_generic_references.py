@@ -22,6 +22,7 @@ from tests.test_workflow_evaluated_provider_usage import _orchestrator, _workspa
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.test_workflow_lisp_prompt_values import ASK, build, outcome, specializations
 from tests.workflow_lisp_cli_run_helpers import COMMAND, command_log, run_workflow
+from tests.workflow_lisp_closed_program_helpers import for_240_pin
 
 PICK = "(defproc pick :forall (T) ((n Int) (x T)) -> T x)"
 KEEP = "(defproc keep :forall (T) ((x T)) -> T x)"
@@ -51,7 +52,7 @@ def test_role_bound_once_is_called_with_prompts_of_three_result_types(tmp_path):
         "role<m::ask@providers.a>", "role<m::jot@providers.a>", "role<m::tally@providers.a>"}
 
 
-RUN_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+RUN_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
@@ -114,7 +115,7 @@ def test_uncalled_reference_over_a_generic_procedure_keeps_its_digest(tmp_path, 
     """Recorded by the base build: only a reference that is called is rewritten."""
     body, definitions, recorded = UNCALLED[case]
 
-    assert outcome(tmp_path, body, *definitions) == ("builds", recorded)
+    assert for_240_pin(build(tmp_path, body, *definitions).program).digest == recorded
 
 
 USE = "(defproc use ((f ProcRef[(Int) -> Int])) -> Int (f 1))"

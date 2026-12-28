@@ -16,7 +16,7 @@ import sys
 
 from tests.agent_session_shims import closed_path
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt ask (:fills (q :text)) -> Result "Answer {q}.")
@@ -138,7 +138,7 @@ def test_nonpositive_default_continues_by_the_printed_run_after_the_edit(tmp_pat
             _shell(root, fresh).returncode, _launches(root)) == ([], 0, 1), lines
 
 
-LIMIT_FROM_A_STEP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LIMIT_FROM_A_STEP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defrecord Limits (sec Int))
@@ -298,7 +298,7 @@ def test_editable_timeout_scans_past_blockers_before_candidate_display_cap(tmp_p
     assert refs_before == tree_bytes(refs)
 
 
-MAP_OVER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MAP_OVER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt ask (:fills (q :text)) -> Result "Answer {q}.")
@@ -353,7 +353,7 @@ def test_nonpositive_map_item_from_an_input_continues_by_the_printed_run(tmp_pat
         == ([], 1, [0]), lines
 
 
-def test_run_recorded_with_a_literal_timeout_resumes_unchanged(tmp_path):
+def test_run_recorded_with_a_literal_timeout_is_read_only(tmp_path):
     """A run the package recorded before the operand: step `one` committed, step `two` failed; never regenerated."""
     for name in ("main.orc", "providers.json"):
         shutil.copy2(PRE_CHANGE / name, tmp_path / name)
@@ -361,6 +361,25 @@ def test_run_recorded_with_a_literal_timeout_resumes_unchanged(tmp_path):
     shutil.copytree(PRE_CHANGE / "runs", tmp_path / ".orchestrate" / "runs")
     (run_id,) = [path.name for path in (tmp_path / ".orchestrate" / "runs").iterdir()]
 
+    from tests.test_release_recovery import _snapshot
+
+    before = _snapshot(tmp_path)
+    refused = _orchestrator(tmp_path, "resume", run_id)
+    assert refused.returncode == 2 and "[run_target_retired]" in refused.stderr, refused.stderr
+    assert _snapshot(tmp_path) == before and _launches(tmp_path) == 0
+
+
+def test_literal_timeout_resumes_after_the_second_call_fails(tmp_path, monkeypatch):
+    _install_shim(tmp_path, (PRE_CHANGE / "codex_shim.py").read_text(encoding="utf-8"))
+    shutil.copy2(PRE_CHANGE / "providers.json", tmp_path / "providers.json")
+    source = (PRE_CHANGE / "main.orc").read_text().replace('(:target-dsl "2.40")', '(:target-dsl "2.41")', 1)
+    (tmp_path / "main.orc").write_text(source)
+    monkeypatch.setenv("SHIM_FAIL_CALL", "2")
+    failed = _orchestrator(tmp_path, "run", "main.orc", "--provider-externs-file", "providers.json", "--input", "message=hi")
+    assert failed.returncode == 1 and _launches(tmp_path) == 2, failed.stderr
+    (tmp_path / "calls.log").unlink()
+    (run_id,) = [path.name for path in (tmp_path / ".orchestrate" / "runs").iterdir()]
+    monkeypatch.delenv("SHIM_FAIL_CALL")
     resumed = _orchestrator(tmp_path, "resume", run_id)
 
     assert (resumed.returncode, _launches(tmp_path), [row["attempt"] for row in _records(tmp_path, "committed")]) \

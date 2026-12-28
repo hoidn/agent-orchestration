@@ -65,14 +65,16 @@ Use **one native-turn protocol/coordinator implementation and adapter qualificat
 evaluated provider layer. Carry the historical queue's delivery/completion/reconciliation obligations
 into that qualification, recorded only by PQ-1a for the designer/reviewer and coder consumers. E3
 reuses each committed turn of a prefix; the scoped K4 refinement concerns only an uncommitted turn,
-not a prefix inside one effect. A turn without a typed result contract (from `:returns` or its typed
-prompt) may be reconsidered only as an evidenced future extension; it is not admitted here and no
-syntax sugar is reserved. Surface retirement
-selects neither implementation nor an admission target.
+not a prefix inside one effect. The original 2.38 slice required checked results.
+At 2.41 a callable literal or an applied prompt without an arrow selects
+[ordinary text](live_workflow_results.md). An explicit result declaration
+retains checked delivery. The text route requires both terminal evidence and
+native correlation. Managed allocations and observer reviewers require checked
+turns. An allocation shared with managed work refuses text even outside that scope.
 
 ## Authoring And Composition
 
-Fragment admitted at target 2.38; prompt/type declarations are those of the consumer:
+The following fragment uses the Agent surface introduced at 2.38. The consumer supplies the prompt and type declarations.
 
 ```lisp
 (let* ((designer (agent providers.claude :model planner_model :effort "high"))
@@ -135,7 +137,7 @@ assumed property of the JSON value pipeline.
 | --- | --- |
 | Agent identity | Owning run identity plus constructor effect site and full activation path, using existing effect identity rules |
 | Provider configuration | Immutable resolved policy of that instance; identical configuration does not merge instances |
-| Native locator | Attempt-private candidate until the first typed turn commits, then the accepted conversation binding; never logical identity or author input |
+| Native locator | Attempt-private candidate until the first turn commits, then the accepted conversation binding; never logical identity or author input |
 | Turn identity | Existing provider effect site plus activation path, bound to the selected agent and its predecessor turn |
 | Attempt | Existing attempt ordinal for a turn; neither a new agent nor permission to replay a native append |
 | Process / tmux pane | Optional transport and observation; neither lifetime nor continuation authority |
@@ -177,10 +179,11 @@ future turns.
 
 ## Each Turn Owns Its Current Contract
 
-Existing owners deliver each turn's current prompt, inputs, tool bindings, schema and fresh result
-destination; history never supplies current bundle paths or schemas. Commit requires native
-completion and normal result/artifact validation, not merely a session ID, assistant text or process
-exit zero.
+Each turn supplies its own prompt, inputs and tool bindings. Checked file
+delivery includes its schema and fresh result destination. History cannot
+supply either. Text omits both and requires a successful terminal string
+that agrees with the keyed native successor. A session ID, matching prompt
+or process exit alone cannot establish completion.
 
 The reviewer can receive “Change nothing” during review and a later request to execute the revised
 document. That is a new task instruction, not a tool-policy change or proof of a read-only sandbox.
@@ -195,6 +198,19 @@ The memo owns allocation and typed results. Allocation has its own ordinary non-
 effect class; only agent turns are coordinators subject to K8 and reuse `prepare`/`settle`/`reconcile`
 through the shared native-turn owner. Uncommitted receipts live in effect-attempt storage; committed inline
 proofs own settled lineage. There is no second run journal, session database or agent-head file.
+
+Ordinary checked turns use the v1 result-path marker. Managed Codex checked
+turns have a separate v3 receipt. An ordinary text turn
+uses `agent_turn_receipt.v2`. Before launch bind the reservation, input digest,
+new request key, generation and predecessor position. The native store must
+prove the exact closed successor for this request. Match the live turn ID
+and reply against it. After quiescence, recovery can prepare text only from
+that same native completion. The completed receipt fixes the position and
+stores the prepared string and digest together. Revalidate before committing
+the same ordinal once. The [inline proof](../../specs/state.md#text-results-and-agent-recovery)
+then suffices for settlement and replay even if the store disappears.
+This adds no bootstrap permissions. The periodic skill checker uses a
+separate keyed route.
 
 The receipt retains only irreducible facts: run/agent/turn/attempt binding, predecessor and
 resolved-input digest, delivery intent, native locator and adapter-verifiable append/completion
@@ -211,7 +227,7 @@ cannot replace an adapter receipt.
 | Existing pending attempt directory without a receipt, or a live binding without its directory | Refuse `agent_turn_unresolved` and preserve the pending attempt. An absent attempt directory with no live binding is the pre-creation crash window. |
 | Intact delivery-intent receipt, but unknown locator or append/completion outcome | Reconcile without resending, then bootstrap before the first committed turn or refuse `agent_turn_unresolved` |
 | Adapter proves no dispatch/advance and unchanged predecessor | An explicit resume may allocate the next attempt; never infer this from missing stdout or a nonzero exit |
-| Completed native turn; missing/invalid typed result | Record validation failure and advance evidence; explicit bootstrap may replace a first-turn candidate, but later turns refuse `agent_turn_result_invalid` |
+| Completed native turn with missing or invalid checked result | Record validation failure and advance evidence; explicit bootstrap may replace a first-turn candidate, but later turns refuse `agent_turn_result_invalid` |
 | Native completion and valid result; interrupted before prepared proof | Recover only from adapter-confirmed exact completion and bound intact result evidence; otherwise apply bootstrap or refuse as unresolved |
 | Prepared proof durable; parent memo not committed | Revalidate its immutable binding/result and commit the same pending attempt, without another append or new attempt ordinal |
 | Memo committed; settlement incomplete | Reconcile/settle from committed proof, with no native append and no comparison of an old turn to the current head |
@@ -307,7 +323,7 @@ check-then-append window against a concurrent external writer (an operator resum
 session from their own shell) is a documented operator limit, not a qualification blocker: external
 advancement inside that window is detected at the next turn. Reconciliation distinguishes
 completion, non-delivery and uncertainty. Transport alone proves none of this.
-PQ-1a is the sole record of this shared mechanism's
+For the original checked slice, PQ-1a records the shared mechanism's
 qualification and adapter dispositions for both consumers, including delayed delivery, helper/loop
 composition, current prompt sources/input snapshots and both pending-turn commit gaps. This design
 does not create a second qualification record in the drafting plan.
@@ -319,9 +335,9 @@ native home is a possible later hardening, not required here.
 The adapters honour `CODEX_HOME`/`CLAUDE_CONFIG_DIR` only when already present in the orchestrator's
 environment; the orchestrator never sets them (D7).
 
-Admission is additive at evaluated target 2.38, selected by the owner on 2026-10-14; the
+The original admission was additive at evaluated target 2.38. The
 2.35/2.36/2.37 contracts are unchanged and the Phase 5 (2.37) gates stay independent. Calls
-with provider externs retain existing behavior and cost. No old run is relabeled/backfilled. Opt-in
+with provider externs remain independent of Agent allocation. No old run is relabeled/backfilled. Opt-in
 consumers replace repeated provider configuration with construction. PQ-1 records the selection and
 owns the consumer slices; `prompt-queue` is superseded for first
 delivery, with no separate implementation lane.

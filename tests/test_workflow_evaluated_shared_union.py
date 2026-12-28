@@ -247,7 +247,7 @@ def test_public_fresh_shared_path_input_refuses_before_dispatch(tmp_path, monkey
 
 def _ordinary_union_sources(*, unprojected=False):
     declarations = '(defunion Inner (A (a String)) (B (b String)))'
-    helper = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    helper = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule helper) (export Inner Output project consume)
       (defrecord Output (status String)) DECLARATIONS
       (defproc project :forall (T) ((value T))
@@ -258,7 +258,7 @@ def _ordinary_union_sources(*, unprojected=False):
           ((A selected) (command-result probe :argv ("python" "consumer.py" selected.a) :returns Output))
           ((B selected) (command-result probe :argv ("python" "consumer.py" selected.b) :returns Output)))))'''.replace('DECLARATIONS', declarations)
     operand = '(variant Inner A :a "wrong-owner")' if unprojected else '(h.project (command-result produce :argv ("python" "producer.py") :returns Outer))'
-    entry = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    entry = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (import helper :as h) (export run)
       DECLARATIONS
       (defunion Outer (LEFT (selection Inner)) (RIGHT (selection Inner)))
@@ -292,7 +292,7 @@ def test_public_unprojected_homonymous_union_keeps_ordinary_nominal_refusal(tmp_
 def test_built_union_variant_field_retains_checked_enum_descriptor(tmp_path: Path) -> None:
     source = tmp_path / "choice.orc"
     source.write_text(f"""(workflow-lisp
-      (:language "0.1") (:target-dsl "2.40")
+      (:language "0.1") (:target-dsl "2.41")
       (defmodule choice) (export run)
       (defunion Choice (YES) (NO))
       (defworkflow run ((choice Choice) (other Choice)) -> Bool

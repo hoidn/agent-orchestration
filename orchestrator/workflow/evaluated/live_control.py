@@ -21,6 +21,7 @@ from orchestrator.run_lock import run_root_matches_fd
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
+from .authority import refuse_retired_run_target
 from .live_interaction import Decision, Steer, TurnKey
 from .live_protocol import MAX_BYTES, _invalid_constant, _unique_object, read_reply, reply_payload, text
 from .live_sessions import _inspection, _project_history, _redact_display, _select, _workspace
@@ -45,6 +46,10 @@ class Control:
 
 def _digest(*items):
     return canonical_sha256(items).removeprefix("sha256:")
+
+
+def operator_fingerprint(scope, predecessor, nonce, prompt, writer_generation):
+    return _digest("operator", scope, predecessor, nonce, prompt, writer_generation)
 
 
 def _run(files):
@@ -159,6 +164,8 @@ def _connected(files):
 
 
 def _call(connection, files, pid, **message):
+    if "frontier" not in message:
+        refuse_retired_run_target(files.workspace, files)
     challenge = uuid4().hex
     _send(connection, dict(run=_run(files), challenge=challenge, **message))
     timeout = _FRAME_TIMEOUT
@@ -197,17 +204,23 @@ def _valid_edit(command):
 @contextmanager
 def edit_client(run, generation, nonce):
     """One attachment holds an edit only while its checked connection stays open."""
-    with closing(WorkspaceFiles(run)) as files, _connected(files) as (connection, pid):
-        def request(action, target="", payload=""):
-            command = Control(generation, nonce, action, target, payload)
-            if not _valid_edit(command):
-                raise ValueError("invalid live edit command")
-            response = _call(connection, files, pid, edit=asdict(command))
-            if response.get("nonce") != nonce or not text(response.get("state"), 32):
-                raise ValueError("invalid live edit response")
-            return response
+    with closing(WorkspaceFiles(run)) as files:
+        refuse_retired_run_target(run, files)
+        with _connected(files) as (connection, pid):
+            yield _edit_request(files, connection, pid, generation, nonce)
 
-        yield request
+
+def _edit_request(files, connection, pid, generation, nonce):
+    def request(action, target="", payload=""):
+        command = Control(generation, nonce, action, target, payload)
+        if not _valid_edit(command):
+            raise ValueError("invalid live edit command")
+        response = _call(connection, files, pid, edit=asdict(command))
+        if response.get("nonce") != nonce or not text(response.get("state"), 32):
+            raise ValueError("invalid live edit response")
+        return response
+
+    return request
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +272,7 @@ def selection_generation(capture, workspace):
     if not snapshot.live.turns and not snapshot.live.scopes and not snapshot.deadlines.reserved:
         return None
     _workspace(capture.authority, workspace)
-    if not capture.active:
+    if capture.authority.retired or not capture.active:
         return None
     try:
         bound = _digest(os.fspath(workspace.resolve(strict=True)))
@@ -274,6 +287,8 @@ def submit(run_root: Path, command: Control, *, selection=False, fresh=False) ->
     if type(command) is not Control or not _valid(command, selection=selection):
         raise ValueError("invalid live control")
     with _inspection(run_root, None) as (capture, projection):
+        if refusal := capture.authority.retirement_error:
+            raise refusal
         if projection.status not in {"running", "settling"}:
             return Decision(command.nonce, "stale")
         # Only a fresh nonce can skip the writer's replay check. Reconstruct the
@@ -500,7 +515,8 @@ class Listener:
             return {}
         rights = self._rights(writer, snapshot)
         if writer is not None and operator in writer.routes.operator_nonces:
-            rights["operator"] = writer.routes.operator_nonces[operator][1]
+            command, status = writer.routes.operator_nonces[operator]
+            rights["operator"] = dict(status=status, fingerprint=operator_fingerprint(*command))
         return rights
 
     def _retired_result(self, value):
@@ -680,7 +696,7 @@ class _Targets:
                 item["nonce"] = row["nonce"]
             yield item
 
-    def report(self, allowed, active, chat, statuses):
+    def report(self, allowed, active, chat, statuses, *, retired=False):
         for key, row in self.scopes.items():
             if row["scope"] not in self.live.scope_closes:
                 row["status"] = statuses.get(key, "unknown")
@@ -691,20 +707,29 @@ class _Targets:
                 elif key in allowed:
                     row["actions"].append(action)
                 else:
-                    row["write_exclusion"] = _exclusion(active, self.generation, chat, row)
+                    row["write_exclusion"] = _exclusion(active, self.generation, chat, row, retired=retired)
         return dict(generation=self.generation, requests=list(self.requests.values()), turns=list(self.turns.values()),
                     scopes=list(self.scopes.values()), deliveries=list(self.deliveries()),
                     recovery=_recovery(self.snapshot, active))
 
-    def operator(self, nonce, disposition):
+    def operator(self, nonce, fingerprint, disposition):
         """Look up one submitted conversation at the captured frontier, even after writer loss."""
         for attempt, entry in self.live.turns.items():
             inputs = entry.data.get("service_input")
-            if inputs and inputs["payload"].get("nonce") == nonce:
-                node = self.attempts.get(attempt)
-                if node is not None:
-                    return dict(selection=node.key, scope=entry.data["anchor"]["scope"], status=node.status)
-        return dict(status=disposition or "unknown")
+            try:
+                payload = inputs["payload"]
+                scope = entry.data["anchor"]["scope"]
+                recorded = (scope, payload["expected_predecessor"], payload["nonce"], payload["prompt"],
+                            payload["writer_generation"])
+            except (KeyError, TypeError):
+                continue
+            if payload["nonce"] == nonce and operator_fingerprint(*recorded) == fingerprint:
+                if node := self.attempts.get(attempt):
+                    return dict(selection=node.key, scope=scope, status=node.status)
+        if (type(disposition) is dict and set(disposition) == {"status", "fingerprint"}
+                and disposition["fingerprint"] == fingerprint and text(disposition["status"], 32)):
+            return dict(status=disposition["status"])
+        return dict(status="unknown")
 
 
 def _question(item, private):
@@ -721,7 +746,9 @@ def _answerable(questions):
                for q in questions)
 
 
-def _exclusion(active, generation, chat, row):
+def _exclusion(active, generation, chat, row, *, retired=False):
+    if retired and active:
+        return "Inspection only for this retired target"
     if not active or generation is None:
         return "writer unavailable"
     if not chat:
@@ -753,13 +780,14 @@ def report_live(capture, files, *, workspace=None, history=None, operator=None):
         return None
     if history is None:
         history = _project_history(capture.authority, snapshot, workspace, active=capture.active, status=capture.status)
+    operator_nonce, fingerprint = operator if operator is not None else (None, None)
     generation, allowed, chat, statuses = None, set(), False, {}
     disposition = None
     if capture.active:
         try:
             query = {"frontier": snapshot.complete_bytes}
-            if operator is not None:
-                query["operator"] = operator
+            if operator_nonce is not None:
+                query["operator"] = operator_nonce
             response = _exchange(files, **query)
             if workspace is not None and response["workspace"] != _digest(os.fspath(workspace.resolve(strict=True))):
                 raise ValueError("live workspace differs from the writer workspace")
@@ -773,9 +801,14 @@ def report_live(capture, files, *, workspace=None, history=None, operator=None):
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             generation, allowed, chat, statuses = None, set(), False, {}
     targets = _Targets(snapshot, history, generation)
-    report = targets.report(allowed, capture.active, chat, statuses)
-    if operator is not None:
-        report["operator"] = targets.operator(operator, disposition)
+    # Preserve the old writer's occurrence keys for inspection, but never grant its controls.
+    refusal = capture.authority.retirement_error
+    report = targets.report(set() if refusal else allowed, capture.active, chat, statuses, retired=bool(refusal))
+    if refusal:
+        report["generation"] = None
+        report["recovery"] = str(refusal)
+    if operator_nonce is not None:
+        report["operator"] = targets.operator(operator_nonce, fingerprint, disposition)
     if snapshot.deadlines.reserved:
         from .views import _waits
         report['waits'] = _waits(snapshot)

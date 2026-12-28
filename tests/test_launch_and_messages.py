@@ -234,7 +234,7 @@ def test_compile_accepts_a_program_whose_externs_do_not_resolve(tmp_path: Path, 
     assert process.returncode == 0, stderr
 
 
-BUNDLE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BUNDLE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Report :kind relpath :under "reviews" :must-exist true)
   (defrecord Task (text String))
@@ -242,7 +242,7 @@ BUNDLE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
     (call sel-run :task (record Task :text task))))
 '''
 
-BUNDLE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BUNDLE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule sel) (export sel-run)
   (defpath Report :kind relpath :under "reviews" :must-exist true)
   (defrecord Task (text String))
@@ -311,13 +311,13 @@ def test_an_input_flag_error_does_not_name_an_input_file(tmp_path: Path) -> None
     assert ("bogus" in stderr, "inputs.json" in stderr) == (True, False), stderr
 
 
-PROCEDURE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROCEDURE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (import lib/util :only (Report ask)) (export run)
   (defworkflow run ((task String)) -> Report
     (ask task)))
 '''
 
-PROCEDURE_LIBRARY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROCEDURE_LIBRARY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib/util) (export Report ask)
   (defpath Report :kind relpath :under "reviews" :must-exist true)
   (defproc ask ((task String)) -> Report
@@ -354,7 +354,7 @@ def test_a_prompt_beside_no_source_is_refused_naming_the_extern_and_the_searched
     assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib") in stderr) == (2, True, True), stderr
 
 
-LINKED_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LINKED_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (import lib/util :as util :only (Report ask)) (export run)
   (defworkflow run ((task String)) -> Report
     (call util.ask :task task)))

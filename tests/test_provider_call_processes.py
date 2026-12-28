@@ -136,7 +136,7 @@ def test_a_third_ctrl_c_kills_every_call_before_the_process_exits(tmp_path: Path
     assert (process.returncode, wait_no_call_processes(kit, timeout=2)) == (130, [])
 
 
-COMMAND_MAP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+COMMAND_MAP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Item (dir String) (cli String))
   (defworkflow run ((task String) (items List[Item])) -> List[Int]

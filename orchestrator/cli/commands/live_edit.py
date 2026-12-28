@@ -61,7 +61,8 @@ def edit_expression(original: bytes, *, outside=()) -> bytes:
 
 def generation(capture, workspace):
     """Require a fresh owner challenge at this prefix, with the invocation's input policy."""
-    if capture.authority.source_bundle is None or not capture.active or capture.terminal is not None:
+    if (capture.authority.retired or capture.authority.source_bundle is None
+            or not capture.active or capture.terminal is not None):
         return None
     try:
         rights = live_control._exchange(capture.files, frontier=capture.snapshot.complete_bytes)

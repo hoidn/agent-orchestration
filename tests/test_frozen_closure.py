@@ -20,6 +20,7 @@ from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.receipt_kit import CHECK, RUN, WORKFLOW, build_kit, check_row, run_cli
+from tests.workflow_lisp_closed_program_helpers import for_240_pin
 
 # The kit's program digest without the key, recorded on the base (`main` at 2af5ad09c, the plan's ledger).
 BASE_DIGEST = "sha256:4b57c08e69832ad97e7b0c31e93b6ccf4e8dc0f16e6543002c08bf88f71b7947"
@@ -80,13 +81,13 @@ def test_an_agent_may_edit_the_closure_of_a_binding_that_is_not_frozen(tmp_path:
 def test_manifest_key_reaches_the_configuration_row_and_moves_the_digest(tmp_path: Path) -> None:
     program = _compile(build_kit(tmp_path, frozen=True))
 
-    assert (program.tree["configuration"]["commands"]["check"]["frozen"], program.digest != BASE_DIGEST) == (True, True)
+    assert (program.tree["configuration"]["commands"]["check"]["frozen"], for_240_pin(program).digest != BASE_DIGEST) == (True, True)
 
 
 def test_manifest_without_the_key_keeps_the_base_digest_and_row(tmp_path: Path) -> None:
     program = _compile(build_kit(tmp_path))
 
-    assert ("frozen" in program.tree["configuration"]["commands"]["check"], program.digest) == (False, BASE_DIGEST)
+    assert ("frozen" in program.tree["configuration"]["commands"]["check"], for_240_pin(program).digest) == (False, BASE_DIGEST)
 
 
 def test_manifest_key_adds_one_field_to_the_row_and_nothing_else(tmp_path: Path) -> None:
@@ -101,7 +102,7 @@ def test_manifest_key_adds_one_field_to_the_row_and_nothing_else(tmp_path: Path)
 def test_manifest_key_false_builds_the_program_without_it(tmp_path: Path) -> None:
     program = _compile(build_kit(tmp_path, commands={"check": {**check_row(False), "frozen": False}}))
 
-    assert program.digest == BASE_DIGEST
+    assert for_240_pin(program).digest == BASE_DIGEST
 
 
 @pytest.mark.parametrize("row", [
@@ -657,14 +658,14 @@ def test_a_frozen_link_moved_to_a_copy_with_the_same_bytes_is_refused(tmp_path: 
         1, 2, "frozen_closure_changed", _started(failed))
 
 
-IMPORTED_CHECKER = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+IMPORTED_CHECKER = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib/checker) (export verify)
   (defrecord Check (passed Bool) (order Float) (findings List[String]) (checked_sha256 String))
   (defworkflow verify () -> Bool
     (let* ((check (command-result check :argv ("python" "check_order.py" "work/latest.py") :returns Check)))
       check.passed)))
 """
-IMPORTING_MAIN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+IMPORTING_MAIN = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Code :kind relpath :under "work" :must-exist true)
   (defprompt implement (:fills (task :text)) -> Code

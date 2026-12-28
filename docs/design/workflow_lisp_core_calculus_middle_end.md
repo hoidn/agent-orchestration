@@ -5,7 +5,7 @@ steps and the step runtime that executed them, targets through 2.34) was
 retired on 2026-10-13 and executable entries through 2.34 are refused; the
 retained middle-end (WCC elaboration, ANF normalization, scope/effect/proof
 analysis) feeds the closed program that the evaluated runtime executes at
-the one admitted target, 2.40 (§§10.1, 11.4, 13.5, 15), within its admitted effect surface
+the one admitted target, 2.41 (§§10.1, 11.4, 13.5, 15), within its admitted effect surface
 Kind: architecture decision / compiler architecture
 Created: 2026-06-09
 Updated: 2026-10-16 (source floor and complete executable WCC boundary)
@@ -135,7 +135,7 @@ selects caller-owned inline composition for definitions originating at target
 classification, including procedure bodies with loops. WCC consumes that resolved
 policy and inferred effect summary; authored ceilings do not select lowering.
 Existing ordinary `defworkflow`/`call` carries
-an intentional runtime boundary. Source at 2.35–2.38 is no longer admitted, so
+an intentional runtime boundary. Source at 2.35–2.40 is no longer admitted, so
 no procedure origin keeps AUTO/private-workflow behavior. This source
 version change does not weaken the completed executable body/command contracts
 in §13.4, shared typechecking modes, closure validation, or checked-program
@@ -689,7 +689,7 @@ Primary existing regression owners are
 `test_workflow_lisp_closed_program_{elaboration,build,names,check,sites,artifact}.py`,
 the WCC/ANF and conditional/hygiene owners, imported/generic procedure tests,
 `test_workflow_evaluated_totality.py` and public evaluated identity/resume tests.
-Use actual same-target fixtures, including admitted 2.35+ entries consuming
+Use actual same-target fixtures, including admitted 2.41 entries consuming
 current-target typed imports. A structural test freezes completed preparation,
 disables frontend elaboration/ANF/reverse-conversion entrypoints and translates
 it successfully; negative cases inject an opaque/raw child separately into a
@@ -782,11 +782,10 @@ scan runs during preparation; §13.2 forbids source elaboration during direct
 translation.
 
 Current module/import/LSP processing uses the shared admitted compiler.
-An imported 2.35+ typed module supplies its original nominal/source owner;
-pre-floor modules refuse before catalog publication. The command preparator's
-neutral and annotated passes remain distinct facts. Source origins 2.35–2.38
-retain their declared/default lowering and exact-effect rules; target 2.39
-has its separately gated authoring contract. Command preparation itself
+An imported 2.41 typed module supplies its original nominal/source owner.
+Retired modules refuse before catalog publication. The command preparator's
+neutral and annotated passes remain distinct facts. The earlier compiler kept declared/default lowering and exact-effect rules
+for origins 2.35–2.38. The 2.39 procedure regime now applies throughout. Command preparation itself
 changes no persisted identity or effect admission.
 
 The command-control/scope/capture/transport and closed names/elaboration tests

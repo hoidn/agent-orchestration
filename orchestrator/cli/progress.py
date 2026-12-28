@@ -24,6 +24,7 @@ from typing import Any
 
 from orchestrator._common.console import silence_if_dead, write_stderr_line
 from orchestrator.cli.recovery import REFUSAL_CODES, accepted_lines, in_workspace, recovery_lines, state_dir_flag
+from orchestrator.providers.observation import terminal_safe_json
 
 STDERR_TAIL_LINES = 10
 _STDERR_TAIL_BYTES = 64 * 1024
@@ -239,9 +240,9 @@ class TerminalReporter:
     def result(self, value: Any) -> None:
         """One line of compact JSON that starts a line of its own, after streamed output that did not end one.
 
-        Characters the stream's encoding cannot write are JSON escapes, so the line stays valid JSON.
+        Terminal controls and characters the stream cannot encode are written as JSON escapes.
         """
-        line = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        line = terminal_safe_json(value, sort_keys=True, separators=(",", ":"))
         try:
             line.encode(getattr(self.out, "encoding", None) or "utf-8")
         except (UnicodeEncodeError, LookupError):

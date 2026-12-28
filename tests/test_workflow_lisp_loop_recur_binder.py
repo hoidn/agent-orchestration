@@ -30,7 +30,7 @@ PROCEDURES = "\n".join(
 
 
 def _module(body: str, *, extra: str = "", params: str = "") -> str:
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule probe) (export run)
   {PROCEDURES}
   {extra}
@@ -214,14 +214,14 @@ def test_binder_form_refuses_mixtures(tmp_path: Path, case: str) -> None:
     assert (diagnostic.code, named in diagnostic.message) == (code, True)
 
 
-RESUME_FN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+RESUME_FN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule count) (export run)
   (defworkflow run () -> Int
     (loop/recur :max 4 :state 0 :on-exhausted n
       (fn (n) (if (< 2 n) (done n)
         (continue (command-result step :argv ("python" "step.py" n) :returns Int)))))))
 '''
-RESUME_BINDER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+RESUME_BINDER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule count) (export run)
   (defworkflow run () -> Int
     (loop/recur ((n 0)) :max 4 :on-exhausted n
@@ -279,7 +279,7 @@ def run() -> int:
 '''
 PINNED_EMITTED_TEXT = '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule py/count)
   (import std/host :as _import0)
   (export run)

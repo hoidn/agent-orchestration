@@ -134,13 +134,13 @@ while not release.exists() and time.monotonic() < deadline:
 child.wait()
 Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text("1")
 '''
-SERIAL_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SERIAL_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Item (dir String) (cli String))
   (defworkflow run ((task String) (items List[Item])) -> Int
     (command-result hold :argv ("python" HOLD) :returns Int)))
 '''
-MAP_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MAP_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Item (dir String) (cli String))
   (defworkflow run ((task String) (items List[Item])) -> List[Int]

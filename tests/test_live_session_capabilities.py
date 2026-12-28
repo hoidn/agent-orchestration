@@ -21,7 +21,7 @@ from tests.test_workflow_evaluated_invalidate import _tree_bytes
 from tests.test_live_pi import captures, install_live_pi
 from tests.test_workflow_evaluated_memo_incremental import _fresh
 
-PROGRAM = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROGRAM = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule trial) (export run)
   (defprompt draft (:fills) -> String "Remember the word amethyst.")
   (defworkflow run () -> String

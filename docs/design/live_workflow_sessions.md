@@ -70,8 +70,12 @@ Reuse the authority capture and reducer behind
 Build attempt history from journal entries and their program lineage.
 The view's `steps` keeps only the latest start per identity. Use the
 [Source tab's site lookup](../../orchestrator/dashboard/source_view.py)
-against the program that ran the attempt. A 2.40 run can supply this
-read-only projection independently. Mark missing relationships unknown
+against the program that ran the attempt. A retired 2.40 run can supply this
+read-only projection independently. Report inspection only for retired targets,
+including open questions and idle leads. Suppress mutation and editor controls.
+For 2.41 conversations bind queued submissions to the accepting writer
+generation as well as scope, predecessor, nonce and text. A matching reservation
+survives writer exit. A later generation cannot supply that proof. Mark missing relationships unknown
 and group only proven paths. Preserve existing reader admission for
 retired targets and refusals for unreadable authority. Never backfill a
 run, execute its source or query a provider to browse it.

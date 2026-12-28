@@ -16,7 +16,7 @@ from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bund
 from tests.test_workflow_lisp_prompt_values import specializations
 from tests.workflow_lisp_closed_program_helpers import build_outcome
 
-HEAD = '(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule {name}) (import std/ask :only (ask)) {rest})\n'
+HEAD = '(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule {name}) (import std/ask :only (ask)) {rest})\n'
 MAIN = HEAD.format(name="m", rest='''(import lib :only (Count stage)) (export run)
   (defrecord Pair (a Int))
   (defprompt pick (:fills (q :text)) -> Pair "Pick {q}.")
@@ -58,3 +58,27 @@ def test_macro_over_a_role_call_compiles_and_a_template_that_writes_the_call_ref
                                                   "(defmacro as-coder (p) (provider-result providers.a :prompt p))"))
 
     assert (over_a_role, writes_the_call) == (("builds",), ("refused", "macro_hidden_effect"))
+
+
+def test_a_single_role_preserves_both_string_modes(tmp_path):
+    from orchestrator.workflow.evaluated.machine import site_nodes
+
+    source = HEAD.format(name="m", rest='''(export run)
+      (defprompt open (:fills) "Reply.")
+      (defprompt exact (:fills) -> String "Reply.")
+      (defworkflow run () -> String
+        (let* ((asker (bind-proc (proc-ref ask) :who providers.a :model "m" :effort "low" :timeout 60))
+               (first (asker (open)))
+               (second (asker (exact))))
+          second))''')
+    (tmp_path / "m.orc").write_text(source)
+    providers = tmp_path / "providers.json"
+    providers.write_text(json.dumps({"providers.a": "codex"}))
+    built = build_closed_program_bundle(FrontendBuildRequest(
+        source_path=tmp_path / "m.orc", source_roots=(tmp_path,), workspace_root=tmp_path,
+        provider_externs_path=providers,
+    ))
+
+    nodes = [node for node in site_nodes(built.program).values() if node["class"] == "provider"]
+    assert [node["result_mode"] for node in nodes] == ["text", "checked"]
+    assert "contract" not in nodes[0] and "contract" in nodes[1]

@@ -60,7 +60,7 @@ def test_current_imported_nested_call_normalizes(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule pure_helpers)",
                 "  (export increment)",
                 "  (defproc increment ((value Int)) -> Int (+ value 1)))",
@@ -73,7 +73,7 @@ def test_current_imported_nested_call_normalizes(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule entry)",
                 "  (import pure_helpers :only (increment))",
                 "  (export orchestrate)",
@@ -138,7 +138,7 @@ def test_current_target_expands_selected_pure_hook_in_its_specialized_environmen
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defproc increment ((value Int)) -> Int (+ value 1))",
                 "  (defproc apply-hook",
                 "    :forall (T)",
@@ -173,7 +173,7 @@ def test_current_target_expands_selected_bind_proc_hook_with_runtime_residual(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defproc add-leading ((leading Int) (value Int)) -> Int",
                 " (+ leading value))",
                 "  (defproc apply-hook",
@@ -220,7 +220,7 @@ def test_current_target_rechecks_uncalled_effectful_functions(tmp_path: Path) ->
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defproc provider-backed ((value Int)) -> Int",
                 "    (provider-result providers.execute",
                 "      :prompt prompts.implementation.execute :inputs (value) :returns Int))",
@@ -254,7 +254,7 @@ def test_current_target_rechecks_uncalled_effectful_functions_in_linked_modules(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule helper)",
                 "  (export identity)",
                 "  (defproc provider-backed ((value Int)) -> Int",
@@ -271,7 +271,7 @@ def test_current_target_rechecks_uncalled_effectful_functions_in_linked_modules(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule entry)",
                 "  (import helper :only (identity))",
                 "  (export orchestrate)",
@@ -304,7 +304,7 @@ def test_current_target_reports_unrepresentable_selected_body_without_clone_cras
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Box (value Int))",
                 "  (defworkflow child ((value Int)) -> Box (record Box :value value))",
                 "  (defproc helper ((value Int)) -> Int",
@@ -331,7 +331,7 @@ def test_current_target_rejects_effectful_selected_hook_in_pure_function(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defproc effectful ((value Int)) -> Int",
                 "    (provider-result providers.execute",
                 "      :prompt prompts.implementation.execute :inputs (value) :returns Int))",

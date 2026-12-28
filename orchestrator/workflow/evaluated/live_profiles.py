@@ -31,8 +31,7 @@ class PiRestricted:
             self._require_provider(provider)
         candidates = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
         for identity, node in sites.items():
-            managed = identity in classes.authority.managed or any(
-                identity.startswith(f"{scope} / body / ") for scope in classes.authority.scope_origins)
+            managed = classes.authority.manages_site(identity)
             if node["class"] == "provider" and managed:
                 raise _PreflightRefusal("live_profile_unsupported", "Pi profile requires a checked session allocation")
             if node["class"] == "agent_turn":
@@ -126,7 +125,6 @@ class IntegratedManagedAdapter:
         from .machine import _ScopeAllocations, site_nodes
 
         sites = site_nodes(program)
-        scopes = classes.authority.scope_origins
         allocations = {allocation for possible in classes.authority.scope_allocations.values() for allocation in possible}
         for provider in _lead_providers(sites, classes.authority):
             self.pi._require_provider(provider, RestrictedProfile.PI_SCOPED_LEAD_V1)
@@ -144,7 +142,7 @@ class IntegratedManagedAdapter:
         turns = _ScopeAllocations(program).turns
         managed_agents = allocations.copy()
         for identity, node in sites.items():
-            managed = identity in classes.authority.managed or any(identity.startswith(f"{scope} / body / ") for scope in scopes)
+            managed = classes.authority.manages_site(identity)
             self._preflight_site(identity, node, managed, allocations)
             if managed and identity in turns:
                 managed_agents.update(turns[identity])

@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule guide_shapes/if_over_records)
   (export run)
   (defrecord Box (n Int))

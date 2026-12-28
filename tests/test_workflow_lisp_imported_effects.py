@@ -40,7 +40,7 @@ print(json.dumps(payload))
 
 LIB = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/lib)
   (export Text Verdict check)
   (defrecord Text (text String))
@@ -51,7 +51,7 @@ LIB = """(workflow-lisp
 
 ENTRY = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (import grt/lib :only (Text Verdict check))
   (export run)

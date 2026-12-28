@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[1]
 KIT = REPO / "experiments" / "authoring_check"
 MODEL = "claude-haiku-5-5"
 
+# The frozen before arm installs the Phase 1 base, whose compiler still admits 2.40.
 HEADER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule tally) (export run)
   (defrecord Tally (lines Int) (rounds Int))

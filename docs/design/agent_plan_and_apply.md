@@ -120,7 +120,7 @@ checkout. No provider was called.
 | F9 | Checking a Python workflow runs its code. A file that writes a marker at import time, given to `orchestrator py check`, left the marker on disk. | `orchestrator py check plan.py`, then `ls` |
 | F10 | Manifests are found beside the source when no flag names them, and an explicit flag wins. A provider binding must be a string naming a built-in template (an object is refused with `workflow_lisp_manifest_invalid`); an unknown template passes `compile` and is refused by `run --dry-run` (`provider_template_unknown`). No source form declares a provider or a command. A command site must name a manifest row and begin with its fixed command (`command_adapter_missing_contract`, `command_result_argv_invalid`), `bash -c` is refused (`inline_shell_command_in_workflow`), and extra arguments after the fixed command are accepted, including run-time values. | [`specs/cli.md`](../../specs/cli.md), "Frontend flags"; compiles of the cases in Appendix A |
 | F11 | The program digest covers the provider bindings and every command row, used or not: changing a row, adding an unused row or rebinding a role each changed `program_digest`. The same three files copied to another directory of another workspace gave the same digest. | `compile --diagnostics-json` before and after each edit |
-| F12 | A provider delivers its result by writing a file ("Write the JSON result to the file on the `- path:` line, with a file-writing or shell tool"). A planner therefore needs a template that can write files, and every built-in template that can is unconfined (`--permission-mode bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-skip-permissions`). | the composed prompt under `effects/<id>/attempt-1/prompt.txt`; `orchestrator/providers/registry.py` |
+| F12 | The planner's checked `Draft` uses file delivery ("Write the JSON result to the file on the `- path:` line, with a file-writing or shell tool"). A planner therefore needs a template that can write files, and every built-in template that can is unconfined (`--permission-mode bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-skip-permissions`). | the composed prompt under `effects/<id>/attempt-1/prompt.txt`; `orchestrator/providers/registry.py` |
 | F13 | A command that exits non-zero fails the run (`command_exit_nonzero`); it does not return a value. No packaged command turns an exit status into a typed result (the tutorial has the reader write one). A plan that gates a loop on a test suite needs such a wrapper. | `orchestrator/workflow/evaluated/commands.py`, `launch_command`; [tutorial](../tutorial_first_pipeline.md) |
 | F14 | The demo plan ran end to end with today's `run` and explicit flags: a stand-in worker, the test command run by the runtime, a stand-in reviewer on the Codex template that returned an invalid boolean (`provider_result_invalid`, exit 1), then `resume`, which reran only that verdict and finished `{"done":true,"rounds":2,…}` in six steps of the ten the bound allows. | `orchestrator run plan.orc --entry-workflow plan::run --provider-externs-file … --command-boundaries-file … --input job=…`, then `orchestrator resume <run_id>` |
 
@@ -328,7 +328,10 @@ Each contract is stated so that a test with stand-in agents can check it.
 - **PA-12 (complete).** The card has one row per effect site of the closed program; the number of
   rows equals `sites`.
 - **PA-13 (rows).** An agent row shows the site's label, the template, model and effort, the result
-  type with its field names, and the site's bound. A command row shows the label, the command line
+  type with its field names, and the site's bound. For a `String` result, the
+  row distinguishes `[text]` from `[checked]`. Both have the same type.
+  The [delivery mode](live_workflow_results.md#keep-the-choice-through-compilation)
+  is part of the approved program. A command row shows the label, the command line
   from the bindings (each argument quoted), the result type and the bound. Each row's bound already
   includes the loops around it; there is no loop heading. Under each prompt the card shows what each
   fill receives: its text when the program fixes it (a string literal, a name a `let` binds to one,
@@ -516,11 +519,11 @@ invalid result stops the run in the same way: `apply` takes no `--max-retries` (
 
 Shipped as package data and run by `plan` with the bindings' `planner` entry bound to
 `providers.planner` and one command row, `plan-check`, whose fixed command is
-`orchestrator.planning`'s `check --plan-dir=<plan dir>`, run like the command rows (PA-22). This text compiled and ran in the probe
-([F6](#what-is-true-today)), with a scratch script in place of the check module.
+`orchestrator.planning`'s `check --plan-dir=<plan dir>`, run like the command rows (PA-22). The original probe used the 2.40 header
+([F6](#what-is-true-today)) and a scratch script in place of the check module.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule planner)
   (export run)
   (defrecord Draft (source String) (declined Bool) (reason String) (missing List[String]))
@@ -587,8 +590,8 @@ row; the other rows are designed, not built.
 | "`provider-result` requires :inputs and :returns for an extern prompt" | `:prompt` is `(<name> :fill value …)` for a `defprompt` declared in this file |
 | `type_unknown`, `type_expression_invalid`, `prompt_fill_renderer_unsupported` | types are `String`, `Int`, `Float`, `Bool`, `List[T]` and the records and unions declared in this file |
 | `procedure_call_unknown` for `do`, `begin`, `let`, `recur`, `length`, `when` | the form to use: `let*` with one body, `let*`, `continue`, `list/length`, `if` with both branches |
-| `loop_state_field_type_mismatch` or `type_mismatch` naming `Value` | every `defprompt` needs `-> Type` |
-| `target_dsl_unsupported`, a missing header | the first line is fixed: `(workflow-lisp (:language "0.1") (:target-dsl "2.40")` |
+| `loop_state_field_type_mismatch` or `type_mismatch` naming `String` | a checked plan prompt needs `-> Type` |
+| `target_dsl_unsupported`, a missing header | use `(workflow-lisp (:language "0.1") (:target-dsl "2.41")` as the first line |
 | "top-level module entries must be non-empty lists" | a comment starts with `;` |
 
 Re-checked after `main`'s diagnostics for a wrong fill type (both types named) and an unknown field (the close name
@@ -597,10 +600,10 @@ table is still printed without its added line, so no row is dropped.
 
 ## The Planner Reference
 
-The planner's prompt carries this text and the job. It is 6,237 bytes in 142 lines, about 1,600 to
+The planner's prompt carries this text and the job. The reference was 6,237 bytes in 142 lines in the original probe, about 1,600 to
 2,100 tokens (bytes divided by 3 to 4; no tokenizer was run), plus about 150 tokens for the last
 section, which the tool writes. For comparison, the tutorial is 15,338 bytes, the one-file section
-of the drafting guide 4,311, and the whole guide 187,398. Every code block below was compiled in the
+of the drafting guide 4,311, and the whole guide 187,398. The 2.40 versions of the code blocks below were compiled in the
 probe, with real model names in place of `MODEL` and `EFFORT`; the tests compile the complete plan
 (its last block) as their demo plan, and no test compiles the fragments. Whether it is sufficient for a
 planner is what the gated live checks measure.
@@ -615,7 +618,7 @@ wrap it in a code fence. A comment starts with `;`.
 ## Fixed parts
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   ; type declarations, then prompts, then:
@@ -702,7 +705,7 @@ approves the largest number of steps, so it cannot depend on a result.
 ## A complete plan
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))
@@ -886,7 +889,8 @@ the coordinator if the track goes ahead. Until then readers use `compile`, `run`
 
 ## Appendix A: The Wrong Programs
 
-The base program is the complete plan of the reference with the test step written as
+These are historical observations from the 2.40 compiler. The base program
+used the complete plan of the reference at 2.40 with the test step written as
 `(command-result tests :argv ("python" "-m" "pytest" "-q") :returns Int)` against a row whose fixed
 command is `python -m pytest`, and the review's fills bound with `let*`. Each row changes one thing
 and was compiled with `orchestrator compile <file> --diagnostics-json`. Class **A** names the fix.

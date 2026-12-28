@@ -38,6 +38,8 @@ from .phase import is_implementation_attempt_result_type
 from .prompt_values import bind_compile_time_operands, refuse_prompt_question
 from .prompts import (
     PromptApplicationExpr,
+    PromptOutputRole,
+    result_mode,
     typecheck_prompt_application,
     with_phased_prompt_attempt_identity,
 )
@@ -688,6 +690,35 @@ def typecheck_provider_inputs(expr: ProviderResultExpr, recurse):
     return summaries
 
 
+def _text_prompt(prompt) -> bool:
+    return isinstance(prompt, PromptApplicationExpr) and result_mode(prompt.prompt.declaration) == "text"
+
+
+def _check_text_result_options(expr: ProviderResultExpr) -> None:
+    if not _text_prompt(expr.prompt) or expr.prompt.return_redeclaration_span is not None:
+        return
+    for slot in expr.prompt.prompt.declaration.slots:
+        if slot.output_role != PromptOutputRole.NONE:
+            raise_error(
+                "a prompt with an output slot requires an explicit return contract",
+                code="provider_text_output_slot_unsupported",
+                span=slot.output_role_span or slot.span,
+                form_path=slot.form_path,
+                expansion_stack=slot.expansion_stack,
+            )
+    delivery = expr.delivery
+    for option in (expr.materialization_attempts,
+                   delivery if getattr(delivery, "value", None) in ("phased", "two-turn") else None):
+        if option is not None:
+            raise_error(
+                "this provider delivery option requires an explicit return contract",
+                code="provider_text_delivery_unsupported",
+                span=option.span,
+                form_path=option.form_path,
+                expansion_stack=option.expansion_stack,
+            )
+
+
 def typecheck_provider_result_expr(
     expr: ProviderResultExpr,
     *,
@@ -732,6 +763,7 @@ def typecheck_provider_result_expr(
     expr, provisional = bind_compile_time_operands(expr, context=context, recurse=recurse, typed_factory=typed_factory)
     if provisional is not None:
         return provisional
+    _check_text_result_options(expr)
     expr = replace(expr, agent_origins=typecheck_agent_turn(expr, context=context, recurse=recurse))
     if expr.session_artifact is not None and not context.session_artifact_allowed:
         raise_error(
@@ -1249,18 +1281,15 @@ def typecheck_provider_bundle_path_expr(
             form_path=expr.form_path,
             expansion_stack=expr.expansion_stack,
         )
-    target_dsl_version = getattr(context.type_env, "target_dsl_version", None)
     require_evaluated_provider_bundle_path_target(expr, target_type)
 
-    value_expr_env = getattr(context.session_state, "value_expr_env", {})
-    source_expr = None
-    if isinstance(expr.source_expr, NameExpr):
-        source_expr = value_expr_env.get(expr.source_expr.name)
-        while isinstance(source_expr, NameExpr):
-            source_expr = value_expr_env.get(source_expr.name)
-    if not isinstance(source_expr, ProviderResultExpr):
+    name = expr.source_expr.name if isinstance(expr.source_expr, NameExpr) else None
+    binding = context.binding_env.get(name)
+    source_expr = context.session_state.value_expr_env.get(name)
+    if (getattr(binding, "kind", None) != "let" or not isinstance(source_expr, ProviderResultExpr)
+            or _text_prompt(source_expr.prompt)):
         raise_error(
-            "`provider-bundle-path` source must resolve to an in-scope provider-result binding",
+            "`provider-bundle-path` source must name a direct bundle-producing provider-result binding",
             code="provider_bundle_path_source_invalid",
             span=expr.source_expr.span,
             form_path=expr.source_expr.form_path,

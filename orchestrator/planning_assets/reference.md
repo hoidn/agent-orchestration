@@ -7,7 +7,7 @@ wrap it in a code fence. A comment starts with `;`.
 ## Fixed parts
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   ; type declarations, then prompts, then:
@@ -94,7 +94,7 @@ approves the largest number of steps, so it cannot depend on a result.
 ## A complete plan
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))

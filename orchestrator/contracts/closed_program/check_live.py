@@ -8,7 +8,7 @@ from orchestrator.workflow.type_descriptor import is_transportable_type_descript
 
 from . import check_agents
 from .node_walk import _ast_nodes, _value_children, _value_nodes, group_branches
-from .targets import CURRENT_TARGET_DSL_VERSION
+from .targets import LIVE_CONTROL_TARGET_ERROR, supports_live_control
 
 
 _STRING = {"kind": "primitive", "name": "String"}
@@ -26,8 +26,8 @@ def is_live_control(node):
 
 
 def _require_target(checker, node):
-    if checker.tree["target"] != CURRENT_TARGET_DSL_VERSION:
-        checker.fail("live_target", f"scoped live interaction requires target {CURRENT_TARGET_DSL_VERSION}", node)
+    if not supports_live_control(checker.tree["target"]):
+        checker.fail("live_target", LIVE_CONTROL_TARGET_ERROR, node)
 
 
 def check_lead_shape(checker, node):

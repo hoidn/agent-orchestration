@@ -8,8 +8,7 @@ from typing import Any
 
 from orchestrator.workflow.pure_expr import PureExprEvaluationError
 
-from .authority import workspace_result_locator
-from .effect_inputs import effect_dependencies
+from .effect_inputs import committed_result_locator, effect_dependencies
 from .live_interaction import service_effect
 from .machine import evaluate_closed_program, site_nodes
 from .memo import JournalEntry, MemoError
@@ -565,7 +564,7 @@ def committed_value(authority, node, commit, identity, *, started=None, operands
     try:
         return coerce_evaluated_value(commit.data['value'], node['result'],
             dependencies=(*commit.data['depends_on'], identity),
-            committed_result_path=workspace_result_locator(authority.header, commit.data['result_path']),
+            committed_result_path=committed_result_locator(authority, node, commit.data['result_path']),
             context=f"committed {node['class']} result")
     except PureExprEvaluationError as exc:
         raise MemoError('memo_inconsistent', str(exc)) from exc

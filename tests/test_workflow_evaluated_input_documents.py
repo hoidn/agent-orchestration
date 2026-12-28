@@ -52,7 +52,7 @@ def _write_consumer(root, *, inline=False):
 
 def _rich_fixture(root):
     _write_consumer(root)
-    source = _write_entry(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = _write_entry(root, '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule r12/entry) (export run)
       (defpath Asset :kind relpath :under "assets" :must-exist false)
       (defunion Choice (YES (asset Asset)) (NO))
@@ -110,7 +110,7 @@ def test_public_typed_document_round_trips(tmp_path):
 
 
 def _source(body, *, declarations="", params="", imports=""):
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule r12/entry) {imports} (export run) {declarations}
       (defworkflow run ({params}) -> Value {body}))'''
 
@@ -227,7 +227,7 @@ def test_public_operand_order_and_dependencies(tmp_path, first, fields, flag):
         _write_producer(tmp_path, name, value)
     library = tmp_path / "src" / "r12" / "library.orc"
     library.parent.mkdir(parents=True)
-    library.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    library.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule r12/library) (export text)
       (defproc text () -> String
         (command-result text :argv ("python" "text.py") :returns String)))''')

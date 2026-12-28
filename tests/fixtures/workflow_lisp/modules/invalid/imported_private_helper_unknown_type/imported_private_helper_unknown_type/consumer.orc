@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule imported_private_helper_unknown_type/consumer)
   (import imported_private_helper_unknown_type/helper :only
     (HelperInput PublicDecision run-helper))

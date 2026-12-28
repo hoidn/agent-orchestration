@@ -21,7 +21,7 @@ def _source(*, return_type: str = "Result") -> str:
     return f"""\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule candidate)
   (export Result run)
   (defrecord Result
@@ -120,7 +120,7 @@ def test_cli_and_library_emit_identical_rejected_full_compile_document(
 _NEWCOMER_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule candidate)
   (export run)
   (defrecord Plan (steps List[String]))

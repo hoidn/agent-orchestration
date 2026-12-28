@@ -21,11 +21,11 @@ from tests.source_edits import replace_exact
 CONFIG = {"provider_externs": {"provider": "provider-id"},
           "prompt_externs": {"prompt": {"asset_file": "prompt.md"}},
           "command_boundaries": {}}
-PRODUCER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PRODUCER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule cp/producer) (export run Box) (defrecord Box (n Int))
   (defworkflow run ((input Box)) -> Box
     (provider-result provider :prompt prompt :inputs (input.n) :returns Box)))'''
-WREF = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+WREF = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run) (defrecord Box (n Int))
   (defproc foo ((runner WorkflowRef[Box -> Box]) (input Box)) -> Box
     (let* ((own (provider-result provider :prompt prompt :inputs (input.n) :returns Box)))
@@ -137,7 +137,7 @@ def test_original_wref_requests_keep_left_right_and_parent_reader(tmp_path):
 
 def test_original_direct_requests_share_body_with_distinct_physical_readers(tmp_path):
     _, imports = _stages(tmp_path)
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run) (defrecord Box (n Int))
       (defworkflow run ((input Box)) -> Box
         (let* ((a (call left :input input)) (b (call right :input a))) b)))'''
@@ -231,7 +231,7 @@ def test_relocation_changes_only_physical_carrier(tmp_path):
 
 
 def test_original_procedure_snapshot_preserves_reader_decision(tmp_path):
-    target, lowering = "2.40", ""
+    target, lowering = "2.41", ""
     sources = {
         "lib/helper.orc": f'''(workflow-lisp (:language "0.1") (:target-dsl "{target}")
           (defmodule lib/helper) (export R ask) (defrecord R (n Int))
@@ -257,7 +257,7 @@ def test_build_result_delivers_carrier_bound_to_returned_readback(tmp_path):
     from orchestrator.workflow_lisp.build import FrontendBuildRequest
     from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 
-    source = _write(tmp_path / "source.orc", '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = _write(tmp_path / "source.orc", '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defworkflow run () -> Bool (provider-result provider :prompt prompt :inputs () :returns Bool)))''')
     providers = _write(tmp_path / "providers.json", json.dumps(CONFIG["provider_externs"]))
     prompts = _write(tmp_path / "prompts.json", json.dumps(CONFIG["prompt_externs"]))
@@ -270,7 +270,7 @@ def test_build_result_delivers_carrier_bound_to_returned_readback(tmp_path):
 
 
 def test_local_procedure_reference_preserves_reader_after_source_deletion(tmp_path):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run) (defrecord Box (n Int))
       (defproc invoke ((hook ProcRef[Box -> Box]) (input Box)) -> Box
         (hook input))
@@ -292,7 +292,7 @@ def test_direct_typed_import_retains_selected_source_reader(tmp_path):
     root = tmp_path / "producer"
     path = _write(root / "cp/producer.orc", PRODUCER)
     producer = compile_typed_program(path, entry_workflow="run", source_roots=(root,), **CONFIG)
-    source = _write(tmp_path / "main.orc", '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = _write(tmp_path / "main.orc", '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run) (defrecord Box (n Int))
       (defworkflow run ((input Box)) -> Box (call child :input input)))''')
     typed = compile_typed_program(source, entry_workflow="run", source_roots=(tmp_path,),
@@ -380,17 +380,17 @@ def test_capture_remap_preserves_nominal_objects_and_original_facts(tmp_path):
 
 def test_transitive_workflow_uses_current_typed_import(tmp_path):
     sources = {
-        "lib/helper.orc": '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        "lib/helper.orc": '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule lib/helper) (export R ask) (defrecord R (n Int))
           (defworkflow ask ((input R)) -> R
             (provider-result provider :prompt prompt :inputs (input.n) :returns R)))''',
-        "app/parent.orc": '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        "app/parent.orc": '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule app/parent) (import lib/helper :as helper) (export run)
           (defworkflow run ((input helper.R)) -> helper.R
             (call helper.ask :input input)))''',
         "lib/prompt.md": "HELPER\n"}
     snapshot, imports = _stages(tmp_path, sources, "app/parent.orc", "app/parent::run")
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run) (defrecord R (n Int))
       (defworkflow run ((input R)) -> R
         (let* ((a (call left :input input)) (b (call right :input a))) b)))'''

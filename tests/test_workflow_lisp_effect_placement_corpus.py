@@ -13,25 +13,39 @@ that built before E1 (eight of the twelve shapes that build) and probe programs 
 (the loop-body, macro, nested-`if` and older-defect sets whole; of the two identity sets, the
 literal, `match` and `let*` operand forms and four of ten condition forms). `main_outcomes.json`
 holds what `main` at `6a646c74` gave for each, for every grid cell, and for the tracked `.orc`
-files that build in process with no externs. To record it again, from a directory outside the
-repository, with that `main`'s package first on `PYTHONPATH` and this repository second:
-`python -m tests.test_workflow_lisp_effect_placement_corpus`.
+files that build in process with no externs. Reproduce the recording with Python 3.13 in a
+disposable clone of the historical tests and inputs. The historical recorder writes only
+inside that clone. Use a closed PATH for the stand-ins.
+
+    set -eo pipefail
+    TREE=$PWD
+    F=$(mktemp -d)
+    export PYTHONHASHSEED=0
+    export PATH=$(python -B -c 'from pathlib import Path; from tests.agent_session_shims import closed_path; print(closed_path(Path.cwd() / "experiments/thread_m/no_provider"))')
+    mkdir "$F/compiler"
+    git archive 6a646c74 orchestrator | tar -x -C "$F/compiler"
+    git clone -q --shared --no-checkout "$TREE" "$F/replay"
+    git -C "$F/replay" checkout -q --detach 5551bb0b9
+    (cd "$F" && PYTHONPATH="$F/compiler:$F/replay" python -B -m tests.test_workflow_lisp_effect_placement_corpus)
+    proof=tests/fixtures/workflow_lisp/effect_placement_corpus/main_outcomes.json
+    cmp "$TREE/$proof" "$F/replay/$proof"
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
-import sys
+import shutil
 from pathlib import Path
 
 import pytest
 
+from orchestrator.contracts.closed_program.targets import CURRENT_TARGET_DSL_VERSION
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from tests.test_cli_run_output import REPO, env
+from tests.source_edits import replace_exact
+from tests.test_cli_run_output import REPO
 from tests.test_workflow_lisp_effect_placement import PROBE, calls, cli, started, value
 from tests.test_workflow_lisp_effect_placement_grid import POSITIONS, SHAPES, refusal
 
@@ -66,7 +80,9 @@ def write(root: Path, name: str, probe: str = "probe.py") -> Path:
     program = PROGRAMS[name]
     root.mkdir(parents=True, exist_ok=True)
     body = f"\n  (defworkflow run ((n Int)) -> {program['returns']}\n    {program['body']}))\n"
-    source = CORPUS["headers"][program["header"]] + program.get("decls", "") + body
+    header = replace_exact(CORPUS["headers"][program["header"]], '(:target-dsl "2.40")',
+                           f'(:target-dsl "{CURRENT_TARGET_DSL_VERSION}")')
+    source = header + program.get("decls", "") + body
     (root / "main.orc").write_text(source.replace("{probe}", probe), encoding="utf-8")
     (root / "probe.py").write_text(PROBE, encoding="utf-8")
     (root / "commands.json").write_text(
@@ -76,7 +92,7 @@ def write(root: Path, name: str, probe: str = "probe.py") -> Path:
     return root
 
 
-def compiled(source: Path, workspace: Path) -> dict:
+def compiled(source: Path, workspace: Path, *, historical: bool = False) -> dict:
     """`{"code": None, "digest": ...}` for a program that builds, else `{"code": <its first diagnostic's>}`."""
 
     commands = source.with_name("commands.json")
@@ -87,7 +103,12 @@ def compiled(source: Path, workspace: Path) -> dict:
         return {"code": exc.diagnostics[0].code}
     except Exception:  # an internal error the CLI would print as a traceback: recorded, never expected
         return {"code": "exception"}
-    return {"code": None, "digest": built.program.digest}
+    program = built.program
+    if historical:
+        from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
+        program = for_240_pin(program)
+    return {"code": None, "digest": program.digest}
 
 
 def kept(before: dict, now: dict) -> bool:
@@ -105,7 +126,8 @@ def test_program_builds_as_before_or_is_refused_as_before(tmp_path: Path, family
     broken, admitted = {}, set()
     for name in (name for name in PROGRAMS if name.split("/")[0] == family):
         root = write(tmp_path / str(len(admitted) + len(broken)) / hashlib.sha256(name.encode()).hexdigest()[:12], name)
-        before, now = MAIN["compile"][name], compiled(root / "main.orc", root)
+        before = MAIN["compile"][name]
+        now = compiled(root / "main.orc", root, historical=before["code"] is None)
         if not kept(before, now):
             broken[name] = (before, now)
         if before["code"] not in (None, *DEFECTS) and now["code"] is None:
@@ -156,51 +178,28 @@ def test_grid_expects_what_main_gave_or_a_build() -> None:
 
 
 def test_tracked_source_that_built_before_keeps_its_digest(tmp_path: Path) -> None:
-    """A source edited since the recording is not compared: its recorded digest is of another text."""
+    """Only the phase-scope source had already changed before the target migration."""
 
-    moved, compared = {}, 0
+    moved, compared = {}, set()
+    old, new = '(:target-dsl "2.40")', '(:target-dsl "2.41")'
     for index, (path, before) in enumerate(MAIN["tracked"].items()):
         source = REPO / path
-        if not source.exists() or hashlib.sha256(source.read_bytes()).hexdigest() != before["source_sha256"]:
+        frozen = path == "tests/fixtures/map_effect_cap_pre_change/main.orc"
+        raw = source.read_bytes()
+        recorded = raw if frozen else replace_exact(raw.decode(), new, old).encode()
+        if hashlib.sha256(recorded).hexdigest() != before["source_sha256"]:
             continue
-        compared += 1
+        compared.add(path)
         workspace = tmp_path / str(index)
         workspace.mkdir()
-        now = compiled(source, workspace)
+        if frozen:
+            shutil.copyfile(source.with_name("commands.json"), workspace / "commands.json")
+            source = workspace / "main.orc"
+            source.write_bytes(replace_exact(raw.decode(), old, new).encode())
+        now = compiled(source, workspace, historical=True)
         if now != {"code": None, "digest": before["digest"]}:
             moved[path] = now
 
-    assert (moved, compared > 0) == ({}, True)
-
-
-def record() -> None:
-    """Write `main_outcomes.json` from the package this process imports."""
-
-    import orchestrator
-    import tempfile
-
-    package = str(Path(orchestrator.__file__).parents[1])
-    scratch = Path(tempfile.mkdtemp(prefix="corpus-"))
-    outcomes = {"compile": {}, "runs": {}, "tracked": {}, "grid": MAIN["grid"]}
-    for index, name in enumerate(PROGRAMS):
-        root = write(scratch / str(index), name)
-        outcomes["compile"][name] = compiled(root / "main.orc", root)
-    for index, name in enumerate(BUILT_BEFORE_SAMPLE):
-        root = write(scratch / f"run{index}", name)
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "orchestrator", "run", "main.orc", "--input", f"n={PROGRAMS[name].get('n', 1)}"],
-            cwd=root, env={**env(), "PYTHONPATH": package}, capture_output=True, text=True, check=True)
-        outcomes["runs"][name] = {"value": value(result), "log": calls(root), "ids": started(result.stderr)}
-    tracked = subprocess.run(["git", "ls-files", "*.orc"], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
-    for index, path in enumerate(tracked):
-        workspace = scratch / f"tracked{index}"
-        workspace.mkdir()
-        now = compiled(REPO / path, workspace)
-        if now["code"] is None:
-            outcomes["tracked"][path] = {
-                "source_sha256": hashlib.sha256((REPO / path).read_bytes()).hexdigest(), "digest": now["digest"]}
-    (FIXTURE / "main_outcomes.json").write_text(json.dumps(outcomes, indent=0, sort_keys=True) + "\n", encoding="utf-8")
-
-
-if __name__ == "__main__":
-    record()
+    expected = set(MAIN["tracked"]) - {"tests/fixtures/workflow_lisp/valid/phase_scope_stdlib_targets.orc"}
+    assert len(expected) == 20
+    assert (moved, compared) == ({}, expected)

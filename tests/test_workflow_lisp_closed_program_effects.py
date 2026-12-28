@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from dataclasses import asdict
 import json
 import re
@@ -1610,7 +1611,8 @@ _PROVIDER_MEMBER_DIAGNOSTICS = json.loads(
 
 @pytest.mark.parametrize("case", _PROVIDER_MEMBER_DIAGNOSTICS, ids=lambda case: case["name"])
 def test_public_provider_member_refusals_preserve_order_and_provenance(tmp_path: Path, case) -> None:
-    path = install(tmp_path, case["source"])
+    assert hashlib.sha256(case["source"].encode()).hexdigest() == case["source_sha256"]
+    path = install(tmp_path, replace_exact(case["source"], '(:target-dsl "2.40")', '(:target-dsl "2.41")'))
     for relative in case["prompt_externs"].values():
         prompt = tmp_path / relative
         prompt.parent.mkdir(parents=True, exist_ok=True)

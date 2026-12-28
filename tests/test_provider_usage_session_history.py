@@ -222,7 +222,7 @@ def test_claude_fork_run_records_its_own_usage_and_the_cap_counts_only_it(tmp_pa
     assert (_usage(attempt), spent(run_root(root), table)) == (own, (cap_cost(own, table), []))
 
 
-FORK_THEN_CALL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+FORK_THEN_CALL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String) (session String)) -> Result

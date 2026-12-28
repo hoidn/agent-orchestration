@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule lsp_gd/twins)
   (import lsp_gd/types :only (Note Outcome Mood))
   (export memo-text)

@@ -21,7 +21,7 @@ import pytest
 from tests.agent_session_shims import closed_path, install_agent_shims
 from tests.stand_in_kit import kill_processes_under
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
@@ -31,7 +31,7 @@ SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
 # An `asset_file` prompt must exist when `run` launches (design E2, refused with `prompt_asset_missing`); the read
 # failure applies to one that becomes unreadable after the launch. So its fixture runs a command first that breaks
 # the prompt as `break.json` says, and the provider step then reads it.
-BREAKING_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BREAKING_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
@@ -211,8 +211,8 @@ def test_resume_at_a_pending_start_with_the_prompt_file_deleted_refuses_in_prefl
 PRE_CHANGE = Path(__file__).parent / "fixtures" / "prompt_file_absent_pre_change"
 
 
-def _pre_change_run(root: Path) -> str:
-    """A run the package recorded before the read check: step `one` committed with `one.md` absent, `two` failed."""
+def _prompt_workspace(root: Path) -> None:
+    """Copy the pre-check sources and stand-in into a temporary workspace."""
     for name in ("main.orc", "providers.json", "prompts.json", "two.md"):
         shutil.copy2(PRE_CHANGE / name, root / name)
     shim = root / "bin" / "codex"
@@ -220,25 +220,58 @@ def _pre_change_run(root: Path) -> str:
     shim.write_text(f"#!{sys.executable}\n" + (PRE_CHANGE / "codex_shim.py").read_text(encoding="utf-8"),
                     encoding="utf-8")
     shim.chmod(0o700)
+
+
+def _pre_change_run(root: Path) -> str:
+    _prompt_workspace(root)
     shutil.copytree(PRE_CHANGE / "runs", root / ".orchestrate" / "runs")
     (run_id,) = [path.name for path in (root / ".orchestrate" / "runs").iterdir()]
     return run_id
 
 
+def _changed_prompt_run(root: Path) -> str:
+    """Commit the first provider call, fail the second, then change the first prompt input."""
+    _prompt_workspace(root)
+    source = root / "main.orc"
+    source.write_text(source.read_text().replace('(:target-dsl "2.40")', '(:target-dsl "2.41")', 1))
+    (root / "one.md").write_text("old")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("SHIM_FAIL_CALL", "2")
+        result = _run(root)
+    assert result.returncode == 1 and "[provider_exit_nonzero]" in result.stderr, result.stderr
+    assert _launches(root) == 2
+    (root / "calls.log").unlink()
+    (root / "one.md").write_bytes(b"")
+    return _report(root)["run"]["run_id"]
+
+
 @pytest.mark.parametrize("prompt_file", ["absent", "created"])
-def test_resume_refuses_a_step_committed_with_its_prompt_file_absent(tmp_path, prompt_file):
+def test_retired_run_refuses_resume_regardless_of_the_prompt_file(tmp_path, prompt_file):
+    from tests.test_release_recovery import _snapshot
+
     run_id = _pre_change_run(tmp_path)
     if prompt_file == "created":
         (tmp_path / "one.md").write_bytes(b"")
+    before = _snapshot(tmp_path)
     refused = _orchestrator(tmp_path, "resume", run_id)
-    assert (refused.returncode, "[effect_input_diverged]" in refused.stderr, _launches(tmp_path)) == (2, True, 0), \
+    assert _snapshot(tmp_path) == before
+    assert (refused.returncode, "[run_target_retired]" in refused.stderr, _launches(tmp_path)) == (2, True, 0), \
         refused.stderr
 
 
-def test_invalidate_create_and_resume_recovers_a_step_committed_with_its_prompt_file_absent(tmp_path):
+def test_retired_run_refuses_invalidation(tmp_path):
+    from tests.test_release_recovery import _snapshot
+
     run_id = _pre_change_run(tmp_path)
+    before = _snapshot(tmp_path)
+    refused = _orchestrator(tmp_path, "invalidate", run_id, "workflow:main::run / one")
+    assert refused.returncode == 2 and "[run_target_retired]" in refused.stderr, refused.stderr
+    assert _snapshot(tmp_path) == before
+
+
+def test_invalidate_and_resume_recovers_a_step_with_a_changed_prompt_file(tmp_path):
+    run_id = _changed_prompt_run(tmp_path)
     assert _orchestrator(tmp_path, "invalidate", run_id, "workflow:main::run / one").returncode == 0
-    (tmp_path / "one.md").write_bytes(b"")
     resumed = _orchestrator(tmp_path, "resume", run_id)
     assert (resumed.returncode, _launches(tmp_path)) == (0, 2), resumed.stderr
 
@@ -248,7 +281,7 @@ def test_empty_prompt_file_is_still_a_prompt(tmp_path):
     assert (_run(tmp_path).returncode, _launches(tmp_path)) == (0, 1)
 
 
-AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Draft (text String))
   (defworkflow run ((task String)) -> Draft

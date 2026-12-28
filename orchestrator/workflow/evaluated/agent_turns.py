@@ -40,10 +40,11 @@ from .attempts import allocate_attempt
 from .authority import _require_retained_root
 from .commands import workspace_relative_path
 from .memo import MemoError, append_record, read_memo
+from .prompts import SLASH_DELIVERY_NAME, TEXT_DELIVERY_NAME, is_text_result
 
 from .spend_cap import check_spend_cap
 from .providers import (ProviderPerformerError, check_output_slots, launch_provider, provider_delivery_name_for_template,
-                        provider_result, resolve_provider_input)
+                        provider_result, resolve_provider_input, text_result)
 
 
 class AgentTurnError(RuntimeError):
@@ -184,14 +185,13 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
     if committed_offset is None:
         template, adapter = _session_template(agent.provider)
         check_origins(node, agent, template, effective_cwd(launch_cwd, workspace))
-        delivery = provider_delivery_name_for_template(template)
+        delivery = TEXT_DELIVERY_NAME if is_text_result(node) else provider_delivery_name_for_template(template)
     else:
         template = adapter = None
         check_origins(node, agent)
         delivery = delivery_name
     view = provider_view(node, agent)
     if "slash_command" in view["prompt"]:
-        from .prompts import SLASH_DELIVERY_NAME
         delivery = SLASH_DELIVERY_NAME
     if node.get("timing_role") == "predicate":
         from .wait_evidence import split
@@ -302,6 +302,10 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
     else:
         _check_output_slots(authority, resolved, result_path, context)
         restart_failed_turn(authority, identity, snapshot, context)
+    from .effect_inputs import check_text_dispatch
+    check_text_dispatch(context["provider_executor"], resolved.provider_node, identity, resolved.provider.policy,
+        mode="fresh_session" if resolved.predecessor is None else "continuation", reviewer=context.get("reviewer", False),
+        managed=context.get("profile_live") is not None)
     if context.get("observer_input") is not None:
         context["observer_input"](identity, resolved, parts)
     check_spend_cap(authority, snapshot, node, policy=resolved.provider.policy, template=resolved.template)
@@ -323,6 +327,8 @@ def prepare_agent_attempt(authority, node, operands, identity, snapshot, *, ordi
 
 def _managed_turn_input(authority, node, result_path, resolved, parts, context):
     select_profile = context.get("profile_live")
+    if is_text_result(node):
+        return resolved, parts  # Ordinary text has no managed rendering.
     profile = select_profile(node, resolved) if select_profile is not None else None
     return live_turn_input(authority, context["workspace"], result_path, resolved, parts,
         profile=profile, service_input=context.get("live_service_input"))
@@ -701,16 +707,13 @@ def project_turn(attempt, outcome):
 
 
 def _project_text_turn(attempt, outcome):
-    from .values import coerce_evaluated_value
-
     turn, text = outcome.agent_turn
     receipt = read_receipt(attempt.attempt_files)
     if (receipt is None or receipt.schema != TEXT_RECEIPT_SCHEMA or receipt.completion != "completed"
             or receipt.position_after != turn.position.record()
             or (receipt.prepared_text is not None and receipt.prepared_text != text)):
         raise MemoError("memo_inconsistent", "prepared agent text disagrees with native completion")
-    digest = canonical_sha256(text)
-    result = coerce_evaluated_value(text, attempt.node["result"], context="agent text result")
+    result, digest = text_result(text)
     receipt = update_receipt(attempt.attempt_files, prepared_text=text, result_digest=digest)
     proof = {"adapter": receipt.adapter, "locator": receipt.locator, "position": receipt.position_after,
              "predecessor": receipt.predecessor, "agent": receipt.agent, "config_digest": receipt.config_digest,

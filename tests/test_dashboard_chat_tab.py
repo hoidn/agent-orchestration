@@ -443,8 +443,9 @@ while not release.exists() and time.monotonic() < deadline:
 ''', encoding="utf-8")
         standin.chmod(0o700)
     (kit.ws / "main.orc").write_text(
-        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
+  (defprompt ordinary (:fills) -> String "/plugin:skill")
   (defworkflow run () -> String (providers.agy {prompt})))''')
     (kit.ws / "inputs.json").write_text("{}")
     process = start_cli(kit, *RUN, "--chat")
@@ -464,7 +465,7 @@ def test_reason_of_a_live_native_slash_command_under_chat_is_no_open_input(tmp_p
 
 
 def test_reason_of_a_live_quoted_slash_prompt_under_chat_stays_open(tmp_path):
-    facts = _live_direct_provider_prompt(tmp_path, '"/plugin:skill"', "converse_block")
+    facts = _live_direct_provider_prompt(tmp_path, "(ordinary)", "converse_block")
     assert (facts["reasons"], facts["commands"][-1][3:5], facts["commands"][-1][-1]) == (
         [], ["orchestrator", "message"], "<your message>")
 

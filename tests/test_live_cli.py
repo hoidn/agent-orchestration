@@ -25,7 +25,7 @@ from tests.test_workflow_evaluated_observer_cli import cli, command, environment
 
 WORK = '(provider-result worker :prompt (draft-work :brief brief) :model "gpt-6-luna" :effort "low")'
 LEAD = '(agent responder :model "gpt-6-luna" :effort "low")'
-PROGRAM = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROGRAM = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule live) (export run)
   (defrecord Result (draft String) (checks String))
   (defprompt draft-work (:fills (brief :text)) -> String "{{brief}}")
@@ -753,6 +753,8 @@ def test_idle_lead_conversation(tmp_path, monkeypatch):
         assert captures(tmp_path) == before
         (tmp_path / "release").touch()
         finished(proc)
+    service, = [row["service_input"] for row in rows(run) if row.get("service_input")]
+    assert service["payload"]["writer_generation"] == live["generation"]
     assert report(tmp_path, run)["workflow_outputs"] == "lead result"
     replay(tmp_path, run, tmp_path)
 

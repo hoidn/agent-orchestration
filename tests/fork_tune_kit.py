@@ -44,7 +44,7 @@ from tests.agent_session_shims import closed_path
 REPO = Path(__file__).parents[1]
 PARENT_MODEL = "claude-sonnet-5-5"
 
-PIPE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PIPE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule pipe) (export run)
   (defrecord Note (summary String))
   (defrecord Check (passed Bool) (excerpt String))

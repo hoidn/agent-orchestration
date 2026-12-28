@@ -279,7 +279,7 @@ def clean_install(flavor: str, artifact: Path, scratch: Path, *, core: Path | No
     workspace = scratch / f"smoke-{label}"
     workspace.mkdir()
     source = workspace / "smoke.orc"
-    source.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n'
+    source.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n'
                       '  (defmodule smoke) (export run) (defworkflow run () -> Int 17))\n')
     packages = [str(core), str(artifact)] if core is not None else [str(artifact)]
     probe = f"""

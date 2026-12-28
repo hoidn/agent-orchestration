@@ -34,18 +34,14 @@ COMPARISON = re.compile(
 
 # Row numbers are those of the stage 4 plan's difference table ("Where behavior depends on the target").
 ALLOWED = {
-    "orchestrator/contracts/closed_program/check.py": (  # 2, 4, 10, 14 (checker label gates, R14)
+    "orchestrator/contracts/closed_program/check.py": (  # 2, 4, 14 (checker label gates, R14)
         'or not target_dsl_uses_evaluated_execution(target)):',
         'if not target_dsl_supports_parallel_map(self.tree["target"]):',
-        'if self.tree["target"] not in {"2.39", "2.40"}:',
         'elif config.target_dsl_version != PATH_MODE_RUN_REF_TARGET_DSL_VERSION or config.program.__class__.__name__ != "PathProgram":',
     ),
     "orchestrator/contracts/closed_program/check_agents.py": (  # 5 (checker label gates, R14)
         'if (not target_dsl_supports_agent_sessions(checker.tree.get("target", ""))',
         'if not target_dsl_supports_agent_sessions(checker.tree.get("target", "")):',
-    ),
-    "orchestrator/contracts/closed_program/check_host_input.py": (  # 11 (checker label gate)
-        "if checker.tree['target'] != '2.40':",
     ),
     "orchestrator/prompt_scaffold_render.py": (  # 14
         '\'  (:target-dsl "2.27")\',',
@@ -60,10 +56,7 @@ ALLOWED = {
     ),
     "orchestrator/workflow/run_ref/config.py": (  # 14 (stored and built config bytes, R12)
         '_DEFAULT_TARGET_DSL_VERSION = "2.35"',
-        '_SUPPORTED_TARGET_DSL_VERSIONS = frozenset({"2.35", "2.36", "2.37", "2.38", "2.39", "2.40"})',
         'target_dsl_version: str = _DEFAULT_TARGET_DSL_VERSION,',
-        'or target_dsl_version not in _SUPPORTED_TARGET_DSL_VERSIONS',
-        'or row["target_dsl_version"] not in _SUPPORTED_TARGET_DSL_VERSIONS',
     ),
     "orchestrator/workflow/run_ref/confined_config.py": (  # 6
         'if type(target_dsl_version) is not str or not target_dsl_supports_run_ref_confined(target_dsl_version):',

@@ -9,7 +9,7 @@ services remain in use for admitted evaluated effects. Historical definitions of
 session, supervision, peers, target-2.23 phased or adjudicated IO do not admit
 those retired profiles. Target-2.39 phased delivery uses the existing IO
 validators with the separate [provider publication contract](providers.md#evaluated-phased-provider-delivery-target-239).
-Target 2.40, the one admitted target, uses these contracts; parallel map, Agent
+Target 2.41, the one admitted target, uses these contracts; parallel map, Agent
 Sessions and command-only confined run-ref children keep their
 [bounded qualification](versioning.md#version-gating-summary), and the
 procedure contract introduces no result-acceptance profile. Sections headed with
@@ -298,8 +298,8 @@ an older target record when a contract arrived ([targets and identity](versionin
 
 ## Evaluated Command And Provider IO (target 2.35)
 
-This contract applies to admitted evaluated effects at 2.35/2.36, bounded
-2.37 and bounded 2.38 Agent Sessions and command-only confined run-ref children.
+This contract applies to 2.41, including the bounded parallel map, Agent
+Sessions and command-only confined run-ref children introduced in 2.37 and 2.38.
 The [confined-command recipe](../docs/lisp_workflow_drafting_guide.md#confined-workflow-children-target-238-command-only)
 records host/image prerequisites; public confined providers remain closed. W3 changes
 authoring, not command/provider IO or the public lifecycle; 2.37 registration
@@ -310,7 +310,7 @@ deterministic proofs and bounded adapter smokes; the real-provider comparison
 pattern and made no quality claim ([result](../experiments/pq1c/README.md#result)). See
 [versioning](versioning.md#version-gating-summary) for the target limits.
 
-This section owns the request a target-2.35 command or provider receives,
+This section owns the request an evaluated command or provider receives,
 the evidence the run binds for it and the files each attempt leaves. The
 effect identity, the memo records and the attempt directory layout are owned
 by [State](state.md#evaluated-execution-persistence-profile-target-235); the
@@ -536,7 +536,7 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     never retried.
 - Typed command input documents (external tools)
   - `:inputs ((field expression) ...)` with explicit or binding-supplied argv
-    is admitted at evaluated targets 2.35–2.40 only for `external_tool` bindings.
+    is admitted at target 2.41 only for `external_tool` bindings.
     Omitted `:argv` with no `:adapter` resolves the complete literal
     `stable_command` at typechecking; the runtime receives concrete operands.
     `certified_adapter` keeps its signature-ordered inline JSON document and
@@ -578,7 +578,16 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     also uses `slash/1`. Its `prompt.txt` holds a UTF-8 JSON object with
     `command` (the bare token) and `argument` (a String, empty if omitted).
     The adapter verifies the registered skill and its delivery separately.
-  - For ordinary provider delivery the prompt is assembled through the composition pipeline
+  - Ordinary [text delivery](providers.md#ordinary-text-delivery) renders the
+    fills, documents and authorized context with the ordinary policy. It
+    writes the delivered prompt to `prompt.txt` and hashes it without an
+    output suffix. The launcher strips even an inherited
+    `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` and supplies
+    `ORCHESTRATOR_ATTEMPT_PROMPT_PATH` for process detection. There is
+    no bundle request, parsing, correction or repair. A stray `result.json`
+    is ignored. Only the verified terminal string can publish
+    [inline](state.md#text-results-and-agent-recovery).
+  - For checked file delivery the prompt is assembled through the composition pipeline
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block
     and the output contract; the contract's `- path:` line is the attempt's
@@ -589,13 +598,13 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     CLI resolves it against its own working directory; every other call is sent
     the digested prompt. The prompt sent is written to `prompt.txt` before
     launch ([State](state.md#memo-records)).
-  - Ordinary delivery sets `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
+  - Checked file delivery sets `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
     [Providers](providers.md) gives this route, and
     `ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY` as `sha256:` of the identity's
     UTF-8 bytes (R5); the working directory is the workspace; no run context,
     session, managed job or secrets (R1, R8). Policy is the effect node's
     `model`, `effort` and `timeout_sec` (R7).
-  - The attempt's `result.json` holds the checked result. An ordinary
+  - The attempt's `result.json` holds the checked file result. An ordinary
     provider reports `provider_result_missing` when its bundle is absent,
     `provider_result_invalid` with `violations` when it fails
     the declared contract (the file is kept as evidence), and
@@ -618,7 +627,7 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     (later turns); policy is the allocation's `model`/`effort` plus the
     turn's `timeout_sec`; environment and prompt as for providers, run from
     the workspace (the allocation pins that directory). The delivery
-    rendering is selected structurally from the template's metadata mode
+    for text is `text/1`. Ordinary checked delivery is selected from the template's metadata mode
     (`legacy` for OMP JSON, else the current file rendering). A committed
     turn replays with its committed rendering and its inline proof alone: no
     current template, session support or native store is consulted.
@@ -637,16 +646,26 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     with the child's process group and the group leader's start time
     (`/proc/<pid>/stat` field 22) as soon as the executor binds it, then
     `completed` with the native locator and position once the store shows
-    exactly one completed turn after the predecessor whose user message
-    carries this attempt's `result.json` path. Receipt updates are monotone:
-    binding fields never change and `completion` moves only `intent` ->
-    `launching` | `not_dispatched` | `unknown`, `launching` -> `unknown` |
-    `completed` | `not_dispatched`, `unknown` -> `completed` | `abandoned`,
-    `completed` -> `completed` (adding the result digest) | `abandoned`
-    (`not_dispatched` and `abandoned` are final); a malformed receipt is
-    `memo_inconsistent`.
-  - Commit requires that exact native completion and the ordinary
-    typed-result validation; a result file alone is never a result, and a
+    exactly one completed turn after the predecessor. Ordinary checked
+    turns use the user message's `result.json` path marker. Text uses a
+    unique request key and generation in [v2 intent](state.md#text-results-and-agent-recovery)
+    and checks the live reply against that closed successor. Receipt updates
+    are monotone for ordinary checked turns. Binding fields never change.
+    The allowed `completion` transitions are
+
+    * `intent` to `launching`, `not_dispatched` or `unknown`
+    * `launching` to `unknown`, `completed` or `not_dispatched`
+    * `unknown` to `completed`, `abandoned` or `not_dispatched`. The last
+      requires proof of a quiescent process group and an unchanged closed
+      head.
+    * `completed` to `completed` (adding the result digest) or `abandoned`
+
+    Both `not_dispatched` and `abandoned` are final. A malformed receipt
+    is `memo_inconsistent`. Keyed receipts also admit `launching` to
+    `conflicted` to `abandoned` and a single native locator binding while
+    launching.
+  - Commit requires that exact native completion and the selected result
+    check. For checked turns a result file alone is insufficient, and a
     Claude `result` with `is_error: true` is an invalid result. An invalid
     typed result closes the attempt `failed` with `provider_result_invalid`
     (first turn) or `agent_turn_result_invalid` (later turns). These Agent

@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.executor import ProviderExecutor, verified_final_text
 from orchestrator.providers.types import RestrictedProfile
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
@@ -15,7 +15,7 @@ from .confined_dispatch import EFFECT_UNSUPPORTED, ConfinedDispatchRefusal, Conf
 from .interpreters import is_image_pin
 from . import agent_turn_recovery, agent_turns, phased_providers
 from .agent_sessions import perform_allocation
-from .prompts import is_two_turn
+from .prompts import is_text_result, is_two_turn
 from .providers import launch_provider, launch_two_turn, verified_slash_text
 from .run_ref import perform_evaluated_run_ref
 
@@ -59,6 +59,7 @@ class ExternalOutcome:
     slash_text: str | None = None
     terminal_json: bytes | None = None
     steering_proposals: tuple = ()
+    final_text: str | None = None
 
 
 def perform_external(attempt: PreparedAttempt, *, phased_stop=None) -> ExternalOutcome:
@@ -107,6 +108,8 @@ def _dispatch_provider(attempt, logical_root):
         workspace_files=attempt.workspace_files, result_path=path,
         stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
         logical_workspace_root=logical_root, chat=attempt.chat, on_progress=attempt.on_progress)
+    if is_text_result(attempt.node):
+        return ExternalOutcome(result_path=path, final_text=verified_final_text(execution))
     text = verified_slash_text(execution) if "slash_command" in attempt.node["prompt"] else None
     return ExternalOutcome(result_path=path, slash_text=text)
 

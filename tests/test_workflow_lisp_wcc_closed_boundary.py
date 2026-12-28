@@ -290,10 +290,10 @@ def test_imported_pure_if_has_structured_prepared_values(tmp_path):
     from tests.workflow_lisp_closed_program_helpers import BOUNDARIES
 
     path = install(tmp_path, {
-        'entry.orc': '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        'entry.orc': '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule entry) (import older :only (choose)) (export run)
           (defworkflow run ((n Int)) -> Int (choose n)))''',
-        'older.orc': '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        'older.orc': '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule older) (export choose)
           (defproc choose ((n Int)) -> Int
             (command-result fetch :argv ("python" "probe.py" (if (> n 0) (+ n 1) (+ n 2))) :returns Int)))''',

@@ -163,11 +163,11 @@ def _expression_syntax(source: str) -> SyntaxNode:
 def test_current_target_accepts_list_traversal_source() -> None:
     module = build_syntax_module(
         read_sexpr_text(
-            _module_source("2.40"),
+            _module_source("2.41"),
             source_path="current_list_traversal.orc",
         )
     )
-    assert module.target_dsl_version == "2.40"
+    assert module.target_dsl_version == "2.41"
 
 
 
@@ -1032,7 +1032,7 @@ def test_empty_list_uses_declared_return_context_through_match_arms(
         """
         (workflow-lisp
           (:language "0.1")
-          (:target-dsl "2.40")
+          (:target-dsl "2.41")
           (defmodule match_empty_context)
           (defunion Choice
             (EMPTY)
@@ -1211,7 +1211,7 @@ def test_frontend_effect_map_path_join_under_does_not_widen_other_surfaces(
         f"""
         (workflow-lisp
           (:language "0.1")
-          (:target-dsl "2.40")
+          (:target-dsl "2.41")
           (defmodule {module_name})
           (export orchestrate)
           (defpath ChildPath
@@ -1294,7 +1294,7 @@ def test_list_traversal_authored_head_inventory_is_exact() -> None:
     )
 
 
-_REDUCTIONS_PROGRAM = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_REDUCTIONS_PROGRAM = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule reductions) (export run)
   (defun first-of ((xs List[Int]) (n Int)) -> List[Int] (list/take xs n))
   (defun all-positive ((xs List[Int])) -> Bool (list/all (list/map ((x xs)) (> x 0))))
@@ -1347,7 +1347,7 @@ def test_take_and_reductions_refuse_operands_of_the_wrong_type(tmp_path: Path, r
     from tests.test_workflow_evaluated_control import _build_read_back
 
     source = (
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n'
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n'
         "  (defmodule refusal) (export run)\n"
         f"  (defworkflow run ((xs List[Int]) (flag Bool)) -> {result}\n    {body}))"
     )
@@ -1378,7 +1378,7 @@ def _write_list_map_template_macro(tmp_path: Path) -> None:
         """
         (workflow-lisp
           (:language "0.1")
-          (:target-dsl "2.40")
+          (:target-dsl "2.41")
           (defmodule helpers/list-map-macros)
           (export map-plus-one)
           (defmacro map-plus-one (values)
@@ -1398,7 +1398,7 @@ def test_current_target_local_macro_hygienically_introduces_list_map_binder(
         """
         (workflow-lisp
           (:language "0.1")
-          (:target-dsl "2.40")
+          (:target-dsl "2.41")
           (defmodule local_list_map_hygiene)
           (export orchestrate)
           (defmacro map-plus-one (values)
@@ -1430,7 +1430,7 @@ def test_current_target_imported_macro_hygienically_introduces_list_map_binder(
         """
         (workflow-lisp
           (:language "0.1")
-          (:target-dsl "2.40")
+          (:target-dsl "2.41")
           (defmodule imported_list_map_hygiene)
           (import helpers/list-map-macros :only (map-plus-one))
           (export orchestrate)
@@ -1463,7 +1463,7 @@ _FETCH_WORKFLOW = (
 
 
 def _typed_list_module(body: str, *, returns: str, extra: str = "", params: str = "") -> str:
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule typed_list) (export run)
   {extra}
   (defworkflow run ({params}) -> {returns} {body}))'''
@@ -1673,7 +1673,7 @@ def test_typed_list_in_a_macro_template_used_twice_gives_two_values(tmp_path: Pa
     assert (result.json_value(), len(set(identities))) == ({"a": [1], "b": [2]}, 2)
 
 
-_GROWING_LOOP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_GROWING_LOOP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule grow) (export run)
   (defworkflow run () -> List[String]
     (loop/recur ((notes (list :of String))) :max 4
@@ -1686,7 +1686,7 @@ from pathlib import Path
 Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps("note-" + sys.argv[1]))
 '''
 # `:steps` takes a name: a fill operand is a literal, a name or a field path, and a list is none of these.
-_EMPTY_FILL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_EMPTY_FILL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule fill) (export run)
   (defrecord Feedback (findings List[String]))
   (defprompt review (:fills (steps :value List[String])) -> Feedback "Review the plan: {steps}")

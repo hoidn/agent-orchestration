@@ -238,7 +238,7 @@ def test_typecheck_accepts_generic_phase_ctx_for_phase_target(tmp_path: Path) ->
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule generic_phase_target_ok)",
                 "  (import std/phase :only (with-phase))",
                 "  (defpath WorkReportTarget",
@@ -280,7 +280,7 @@ def test_typecheck_rejects_resume_state_adapter_authored_outside_resume_or_start
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath StateFile",
                 "    :kind relpath",
                 '    :under "state"',
@@ -351,7 +351,7 @@ def test_current_target_composes_review_loop_through_phase_helper(
                 [
                     "(workflow-lisp",
                     '  (:language "0.1")',
-                    '  (:target-dsl "2.40")',
+                    '  (:target-dsl "2.41")',
                     "  (defmodule reusable_composed_with_phase_review_loop)",
                     "  (import std/phase :only (ReviewDecision ReviewFindings ReviewLoopResult ReviewReportPath review-revise-loop with-phase))",
                 "  (defpath WorkReport",
@@ -466,7 +466,7 @@ def test_typecheck_accepts_review_loop_result_contract_with_equivalent_findings_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule phase_stdlib_review_loop_alias)",
                 "  (import std/phase :as phase :only (ReviewFindings))",
                 "  (defrecord WrappedFindings",
@@ -514,7 +514,7 @@ def test_linked_builtin_std_phase_owner_lane_resolves_exported_review_loop_types
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule phase_stdlib_owner_lane)",
                 "  (import std/phase :as phase :only (",
                 "    ReviewDecision",
@@ -620,7 +620,7 @@ def test_linked_builtin_std_phase_owner_lane_fails_closed_on_review_loop_result_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule phase_owner)",
                 "  (import std/phase :only (ReviewLoopResult))",
                 "  (defrecord ResultHolder (result ReviewLoopResult))",
@@ -650,7 +650,7 @@ def test_typecheck_rejects_non_alias_path_type_substitution(tmp_path: Path) -> N
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule path_type_substitution_invalid)",
                 "  (defpath ReportA",
                 "    :kind relpath",
@@ -686,7 +686,7 @@ def test_typecheck_rejects_review_findings_json_path_substitution(tmp_path: Path
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule review_findings_path_substitution_invalid)",
                 "  (import std/phase :as phase :only (ReviewFindingsJsonPath))",
                 "  (defpath WorkReport",
@@ -805,7 +805,7 @@ def test_typecheck_accepts_generic_phase_scoped_provider_result_record(tmp_path:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule generic_phase_provider_result)",
                 "  (import std/phase :only (with-phase))",
                 "  (defpath WorkReport",

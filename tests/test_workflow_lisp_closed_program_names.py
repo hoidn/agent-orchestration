@@ -1121,7 +1121,7 @@ def test_legacy_snapshot_keeps_carrier_family_for_later_closed_import(
     module_header = "(defmodule cp/producer)" if producer_mode == "named" else ""
     export_header = "(export get)" if producer_mode == "named" else ""
     producer_path.write_text(
-        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           {module_header} {export_header}
           (defproc carry ((value Int)) -> Int
             (let* ((state (loop-state (n Int value)))) state.n))

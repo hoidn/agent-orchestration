@@ -1,6 +1,6 @@
 """Task 0b of the staged-workflow authoring plan: the defects the seeds meet (design §2, D1 to D5).
 
-Programs are workflow `run` of module `m` at target 2.40, run through the public command line beside the
+Programs are workflow `run` of module `m` at target 2.41, run through the public command line beside the
 stand-in command `c LABEL VALUE`, which logs LABEL and returns VALUE (`tests/workflow_lisp_cli_run_helpers.py`).
 A program these fixes admit is compared with its `let*`-bound spelling, which built before them. The kill
 tests stop a run inside one command, kill its process group and resume it; the resumed run ends with the
@@ -33,7 +33,7 @@ HAS = "(defunion V (HAS (xs List[Int])) (NO (k Int)))"
 def outcome(root: Path, run: str, *definitions: str) -> tuple:
     """The public build of `run` beside `definitions`: `("builds",)`, `("refused", codes...)` or a crash."""
     source = "\n  ".join((*definitions, f"(defworkflow run {run})"))
-    (root / "m.orc").write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m) '
+    (root / "m.orc").write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule m) '
                                 f"(export run)\n  {source})\n", encoding="utf-8")
     (root / "commands.json").write_text(json.dumps({"c": {"stable_command": ["python", "c.py"], "closure": ["c.py"]}}))
     (root / "c.py").write_text("", encoding="utf-8")
@@ -255,7 +255,7 @@ def _orchestrator(root: Path, *args: str) -> list[str]:
 def _install(root: Path, run: str, definitions: tuple[str, ...]) -> list[str]:
     root.mkdir()
     forms = "\n  ".join((*definitions, f"(defworkflow run {run})"))
-    (root / "m.orc").write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m) '
+    (root / "m.orc").write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule m) '
                                 f"(export run)\n  {forms})\n", encoding="utf-8")
     (root / "c.py").write_text(STOPPING, encoding="utf-8")
     (root / "commands.json").write_text(json.dumps({"c": {"stable_command": ["python", "c.py"], "closure": ["c.py"]}}))

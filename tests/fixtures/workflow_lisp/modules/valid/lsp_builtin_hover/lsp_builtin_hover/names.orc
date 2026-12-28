@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule lsp_builtin_hover/names)
   (import std/phase :as sp :only (ReviewDecision ReviewFindings ReviewLoopResult review-revise-loop))
   (export run)

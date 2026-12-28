@@ -31,6 +31,7 @@ WRAPPER_FLAGS = ["--setting-sources", "project", "--strict-mcp-config", "--disab
                  "--max-budget-usd", "0.5"]
 SOURCE = "experiments/orc_vs_single_call/workflows/best_of_n.orc"
 PINNED_CLI = json.loads((KIT / "criterion.json").read_text())["cli_version"]
+PROGRAM_SHA256_2_41 = "6109d63fe1302271173b30a34ca79a20df6facdebaaa09e12d88532186f0c39d"
 # The concluded smoke pinned the price table by hash (criterion.json); the live table has moved on since, so every
 # runtime here holds the pinned table, kept as a fixture (the table of commit 486f2018).
 PRICE_TABLE = "orchestrator/providers/price_table.json"
@@ -43,6 +44,39 @@ def _manifest(kit: Path, regenerate: bool = False) -> str:
         (kit / "manifest.json").write_text(json.dumps(
             {name: hashlib.sha256((kit / name).read_bytes()).hexdigest() for name in names}, indent=2))
     return hashlib.sha256((kit / "manifest.json").read_bytes()).hexdigest()
+
+
+def _assert_manifest_matches(kit: Path) -> dict[str, str]:
+    manifest = json.loads((kit / "manifest.json").read_text())
+    files = {path.relative_to(kit).as_posix() for path in kit.rglob("*")
+             if path.is_file() and "__pycache__" not in path.parts}
+    assert set(manifest) == files - {"manifest.json", "README.md"}
+    assert {name: hashlib.sha256((kit / name).read_bytes()).hexdigest() for name in manifest} == manifest
+    return manifest
+
+
+@functools.cache
+def _current_kit() -> Path:
+    """Private 2.41 rehearsal copy; leave the committed 2.40 kit as historical evidence."""
+    original_manifest = _assert_manifest_matches(KIT)
+    tmp = Path(tempfile.mkdtemp(prefix="p2smoke-test-kit-"))
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+    kit = tmp / "p2_smoke"
+    shutil.copytree(KIT, kit)
+    launcher = kit / "run_smoke.sh"
+    text = launcher.read_text()
+    assert text.count("TARGET=2.40") == 1
+    launcher.write_text(text.replace("TARGET=2.40", "TARGET=2.41"))
+    criterion_path = kit / "criterion.json"
+    criterion = json.loads(criterion_path.read_text())
+    assert criterion["target"] == "2.40"
+    criterion.update(target="2.41", program_sha256=PROGRAM_SHA256_2_41)
+    criterion_path.write_text(json.dumps(criterion, indent=2))
+    _manifest(kit, regenerate=True)
+    manifest = json.loads((kit / "manifest.json").read_text())
+    assert _assert_manifest_matches(kit) == manifest
+    assert {name for name in manifest if manifest[name] != original_manifest[name]} == {"criterion.json", "run_smoke.sh"}
+    return kit
 
 
 def _head(checkout: Path) -> str | None:
@@ -67,12 +101,13 @@ def pinned_runtime() -> Path:
     return _runtime(tmp)
 
 
-def launch(tmp: Path, *, kit: Path = KIT, runtime: Path | None = None, rehearsal: bool = True,
+def launch(tmp: Path, *, kit: Path | None = None, runtime: Path | None = None, rehearsal: bool = True,
            authorized: bool = False, path: tuple = (), claude_bin: Path | None = None,
            **extra: str | None) -> subprocess.CompletedProcess[str]:
     """`run_smoke.sh RUNTIME <tmp>/results` (default `pinned_runtime()`); a rehearsal with the kit's stand-in unless
     `rehearsal=False`, with the runtime's own HEAD as the ledger's runtime commit and `claude_bin` as
     P2SMOKE_CLAUDE_BIN."""
+    kit = _current_kit() if kit is None else kit
     runtime = pinned_runtime() if runtime is None else runtime
     (tmp / "home").mkdir(exist_ok=True)
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH" and not key.startswith("P2SMOKE_")}
@@ -114,7 +149,7 @@ def readout(results: Path, *extra: str, commit: str | None = "") -> subprocess.C
     commit = _head(pinned_runtime()) if commit == "" else commit
     env = {key: value for key, value in os.environ.items() if not key.startswith("P2SMOKE_")}
     env.update({"PATH": closed_path()}, **({"P2SMOKE_RUNTIME_COMMIT": commit} if commit else {}))
-    return subprocess.run([sys.executable, "-B", str(KIT / "readout.py"), str(results), *extra], capture_output=True,
+    return subprocess.run([sys.executable, "-B", str(_current_kit() / "readout.py"), str(results), *extra], capture_output=True,
                           text=True, timeout=120, check=False, env=env)
 
 
@@ -122,13 +157,13 @@ def _standin_bin(tmp: Path) -> Path:
     """A copy of the stand-in outside the kit, as a paid run's CLI (for paid-path refusals only)."""
     bin_dir = tmp / "standin-bin"
     bin_dir.mkdir(exist_ok=True)
-    shutil.copy2(KIT / "rehearsal" / "claude", bin_dir / "claude")
+    shutil.copy2(_current_kit() / "rehearsal" / "claude", bin_dir / "claude")
     return bin_dir / "claude"
 
 
 def _kit_copy(tmp: Path, edit, *, regenerate: bool) -> Path:
     kit = tmp / "kit"
-    shutil.copytree(KIT, kit)
+    shutil.copytree(_current_kit(), kit)
     edit(kit)
     _manifest(kit, regenerate)
     return kit
@@ -143,7 +178,7 @@ def _runtime(tmp: Path, edit=None, *, commit_edit: bool = False, own_kit: bool =
     (runtime / PRICE_TABLE).write_bytes(_pinned_price_table())
     (runtime / "experiments").mkdir()
     if own_kit:
-        (runtime / "experiments" / "p2_smoke").symlink_to(KIT)
+        (runtime / "experiments" / "p2_smoke").symlink_to(_current_kit())
     (runtime / SOURCE).parent.mkdir(parents=True)
     shutil.copy2(REPO / SOURCE, runtime / SOURCE)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(runtime)]
@@ -161,7 +196,7 @@ def _probe(tmp: Path, *edits: tuple[str, str]) -> Path:
     """A copy of the kit's stand-in (marker line kept) with `edits` applied; returns its directory."""
     probe = tmp / "probe"
     probe.mkdir(exist_ok=True)
-    text = (KIT / "rehearsal" / "claude").read_text()
+    text = (_current_kit() / "rehearsal" / "claude").read_text()
     for old, new in edits:
         assert text.count(old) == 1, old
         text = text.replace(old, new)
@@ -324,7 +359,7 @@ def _wrapper(tmp: Path, launches: dict[int, float | None]) -> subprocess.Complet
     """smoke_claude.sh with a recording CLI and a ledger already holding `launches` (n: reported cost or None)."""
     bin_dir, ledger = tmp / "slot" / "bin", tmp / "ledger"
     bin_dir.mkdir(parents=True)
-    shutil.copy2(KIT / "smoke_claude.sh", bin_dir / "claude")
+    shutil.copy2(_current_kit() / "smoke_claude.sh", bin_dir / "claude")
     (tmp / "cli").write_text(f'#!/bin/sh\necho "$@" >> "{tmp}/cli-ran"\n')
     (tmp / "cli").chmod(0o700)
     (bin_dir / "claude.target").write_text(f"{tmp / 'cli'}\n")
@@ -366,7 +401,7 @@ def test_the_wrapper_counts_an_unreported_launch_at_the_per_call_ceiling(tmp):
 def test_the_wrapper_refuses_a_claude_started_inside_the_smoke(tmp):
     bin_dir = tmp / "slot" / "bin"
     bin_dir.mkdir(parents=True)
-    shutil.copy2(KIT / "smoke_claude.sh", bin_dir / "claude")
+    shutil.copy2(_current_kit() / "smoke_claude.sh", bin_dir / "claude")
     ran = subprocess.run([str(bin_dir / "claude"), "-p"], env={"PATH": closed_path(), "P2SMOKE_IN_RUN": "1"},
                          capture_output=True, text=True, timeout=60, check=False)
     assert ran.returncode == 97 and (tmp / "slot" / "nested-calls.log").exists()
@@ -404,7 +439,13 @@ def test_the_slot_bin_is_read_only(rehearsal):
 
 def test_the_program_copy_binds_a_ten_minute_call_timeout(rehearsal):
     import re
-    copy = (rehearsal / "results" / "smoke" / "workspace" / "workflows" / "best_of_n.orc").read_text()
+    copy = (rehearsal / "results" / "smoke" / "workspace" / "workflows" / "best_of_n.orc").read_bytes()
+    old_target, new_target = b'(:target-dsl "2.40")', b'(:target-dsl "2.41")'
+    assert copy.count(new_target) == 1
+    assert hashlib.sha256(copy).hexdigest() == PROGRAM_SHA256_2_41
+    historical_pin = json.loads((KIT / "criterion.json").read_text())["program_sha256"]
+    assert hashlib.sha256(copy.replace(new_target, old_target)).hexdigest() == historical_pin
+    copy = copy.decode()
     assert set(re.findall(r":timeout-sec\s+([^\s()]+)", copy)) == {"600"}
 
 
@@ -726,7 +767,7 @@ def test_launcher_refuses_a_runtime_other_than_the_ledgers_commit(tmp, commit, g
 
 def test_the_record_names_the_executed_binary_and_its_hash(rehearsal):
     meta = json.loads((rehearsal / "results" / "smoke" / "smoke.json").read_text())
-    standin = KIT / "rehearsal" / "claude"
+    standin = _current_kit() / "rehearsal" / "claude"
     assert (meta["claude_path"], meta["claude_sha256"]) == (str(standin), hashlib.sha256(standin.read_bytes()).hexdigest())
     assert {entry["target"] for entry in meta["launches"]} == {str(standin)}
 
@@ -741,7 +782,7 @@ def test_readout_needs_the_ledgers_runtime_commit_for_a_verdict(real, commit):
 
 
 def test_a_real_record_whose_binary_is_the_kits_stand_in_is_refused(real):
-    _edit_record(real, lambda meta: meta["launches"][0].update(target=str(KIT / "rehearsal" / "claude")))
+    _edit_record(real, lambda meta: meta["launches"][0].update(target=str(_current_kit() / "rehearsal" / "claude")))
     shown = readout(real)
     assert shown.returncode == 2 and "records disagree" in shown.stderr, shown.stderr
 
@@ -867,7 +908,10 @@ def test_readout_treats_a_launch_without_a_bundle_as_infrastructure(real, tmp, m
 # --- the frozen files ---
 
 def test_the_kit_files_are_the_manifests():
-    manifest = json.loads((KIT / "manifest.json").read_text())
-    files = {path.relative_to(KIT).as_posix() for path in KIT.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
-    assert set(manifest) == files - {"manifest.json", "README.md"}
-    assert {name: hashlib.sha256((KIT / name).read_bytes()).hexdigest() for name in manifest} == manifest
+    original = _assert_manifest_matches(KIT)
+    current = _assert_manifest_matches(_current_kit())
+    assert {name for name in original if original[name] != current[name]} == {"criterion.json", "run_smoke.sh"}
+    assert "TARGET=2.40" in (KIT / "run_smoke.sh").read_text()
+    assert "TARGET=2.41" in (_current_kit() / "run_smoke.sh").read_text()
+    assert json.loads((KIT / "criterion.json").read_text())["target"] == "2.40"
+    assert json.loads((_current_kit() / "criterion.json").read_text())["target"] == "2.41"

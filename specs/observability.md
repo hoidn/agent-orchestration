@@ -425,6 +425,12 @@ On step failure, record a structured error object similar to:
 
 ## Evaluated occurrence history
 
+For ordinary text the committed inline string is the result even if
+`result.json` is absent. The attempt's reserved locator does not establish
+a bundle. Preserve exact values in machine-readable authority and escape
+untrusted controls for display. Progress, activity and recorded exchanges
+cannot replace a result. See [text and recovery](state.md#text-results-and-agent-recovery).
+
 The evaluated `live_sessions.project(run)` reader uses the same captured
 header, checked programs and complete memo prefix as the existing evaluated
 view. It returns the current program digest, the prefix byte boundary, run
@@ -561,7 +567,11 @@ The JSON report for a run with checked interactions includes `run.live`
 at the same memo frontier as its steps and outputs. The writer checks
 availability against that frontier. A lost writer, mismatched frontier or
 unavailable listener leaves `generation` null and `actions` empty.
-A control key belongs to its writer generation. The live CLI verifies the
+A control key belongs to its writer generation. Retired targets expose
+inspection only. An open question or idle lead remains visible with the
+retirement reason and no mutation grant. A queued operator submission at
+2.41 matches its reservation by writer generation as well as scope,
+predecessor, nonce and prompt, including after writer exit. The live CLI verifies the
 caller’s workspace against the writer’s actual workspace, including when
 sibling workspaces share an external relative locator. The report never carries
 the listener address, native session locator, native turn ID, provider

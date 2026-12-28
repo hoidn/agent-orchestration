@@ -7,18 +7,18 @@ contract describes the implemented cutoff candidate; [gate R and its
 closeout](../docs/reports/2026-10-13-best-of-n-and-executor-retirement-closeout.md)
 own qualification and delivery, not a published package-version claim.
 
-Only evaluated entries at the current target, 2.40, are executable, with the
+Only evaluated entries at the current target, 2.41, are executable, with the
 existing admission and qualification limits of its capabilities (bounded
 parallel map, command-only confined run-ref, agent sessions, procedure
-authoring, bounded phased provider delivery and durable host input;
-[versioning](versioning.md#version-gating-summary)).
-`compile`, `run` and `run --dry-run` reject entry targets through 2.39 with
+authoring, ordinary text, bounded phased provider delivery and durable host input).
+See [versioning](versioning.md#version-gating-summary).
+`compile`, `run` and `run --dry-run` reject entry targets through 2.40 with
 `workflow_execution_target_retired`, exit 2, before build/run publication or
-execution locks; for 2.35–2.39 the message names the guide's
+execution locks. For 2.35–2.40 the message names the guide's
 [migration section](../docs/lisp_workflow_drafting_guide.md#migrating-from-an-older-target)
-and the release tagged `v0.2.1`. The captured compiled entry is checked again before
+and the [recovery build](versioning.md#targets-and-identity) for that target. The captured compiled entry is checked again before
 publication. Source admission also rejects every dependency header other than
-2.40 from compilation, typed import, REPL loading/type queries and LSP
+2.41 from compilation, typed import, REPL loading/type queries and LSP
 analysis. The syntax/import diagnostic is `target_dsl_unsupported` at the
 unsupported module header; existing public old-entry retirement refusal keeps
 its precedence and exit 2. No automatic header conversion or diagnostic-only
@@ -34,10 +34,18 @@ scaffold mode and both `prompt import` branches reject with
 effects. Native `prompt resume [--in-place]` remains an independent,
 compiler-free continuation of an existing linked session.
 
-A run recorded at target 2.35–2.39 is read-only: `report`, the dashboard and
+A run recorded at target 2.35–2.40 is read-only. `report`, the dashboard and
 the monitor read it, and `resume`, `invalidate`, `input answer`/`cancel` and
 REPL attach refuse it with `run_target_retired`
 ([targets and identity](versioning.md#targets-and-identity)).
+The matching tag is `v0.2.1` for 2.35–2.39 and the local
+`archive/last-2.40-b014f8486` for 2.40. The recorded target also gates plan
+acceptance, editor connections, steering, live answers, messages, forks
+and other run mutations. Terminal, browser and monitor controls allow
+inspection only, even when a question or a lead appears active. Permitted
+`input get` and history reads remain available. A direct execution or
+publication API cannot create or replace authority or a cached view for a
+retired program.
 
 The target-2.25 trial CLI/compile-and-run SDK, old `WorkflowExecutor` and flat
 lowerer execution APIs, ES/research trial execution, generic workflow watchdog
@@ -45,7 +53,7 @@ execution and flat `explain`/IR views are selected for retirement; no replacemen
 port is selected. `explain` refuses with `workflow_explain_retired`, exit 2,
 before source/build/export reads or writes; `compile --diagnostics-json`
 remains available for current source validation. Parser/types, admitted closed compilation, REPL/LSP
-inspection admit only source graphs at 2.40. Shared provider/read
+inspection admit only source graphs at 2.41. Shared provider/read
 services retain their current consumers. A stale old-target LSP snapshot must
 not supply callables after floor refusal; static recovery is not legacy
 analysis. Imported typed-program/bundle objects must obey the same source-target
@@ -155,7 +163,7 @@ All three commands accept `--entry-workflow`, repeatable `--source-root`,
 An explicit entry selects an exported workflow; a single exported workflow may
 be selected implicitly. An absent manifest flag takes the file beside the
 source, as for `run` (frontend flags, below); no other binding is implicit. The generated
-target is 2.40: a module's `TARGET` defaults to it, and any other value refuses
+target is 2.41. A module's `TARGET` defaults to it, and any other value refuses
 at the generated header (`target_dsl_unsupported`).
 Python source cannot widen admission or qualification.
 For native `ask`, `HostReply[A]` and `host_input`,
@@ -250,14 +258,14 @@ this locking rule does not retain workflow supervision or watchdog execution.
       [navigator](#launching-and-joining-a-run).
   - `orchestrate resume <run_id>`
     - The evaluated memo/profile recovery and preflight contract below applies.
-      Retired profiles, and runs recorded at target 2.35–2.39
+      Retired profiles, and runs recorded at target 2.35–2.40
       (`run_target_retired`), refuse before locks, source rebuild or mutation; historical
       session/supervision/peer/phased/adjudicated recovery is not admitted.
   - `orchestrate input get <run_id> [--state-dir <runs-root>]`
     - Prints the current root host-request record. It does not resume or
       mutate execution.
   - `orchestrate input answer <run_id> <request_id> --value <JSON> --by <principal> [--attestation <string>] [--accept-changed-evidence] [--state-dir <runs-root>]`
-    - Settles an evaluated target-2.40 request; see [host input](#evaluated-host-input-target-240). `--text` is retired.
+    - Settles an evaluated target-2.41 request; see [host input](#evaluated-host-input-target-240). `--text` is retired.
   - `orchestrate input cancel <run_id> <request_id> --by <principal> [--attestation <string>] [--accept-changed-evidence] [--state-dir <runs-root>]`
     - Records a typed cancellation without continuing the workflow. Historical
       profile answer/cancel still refuses `workflow_execution_profile_retired`
@@ -465,7 +473,7 @@ dashboard refuse a retained trial run with `workflow_execution_profile_retired`.
 
 ### Evaluated execution (target 2.35)
 
-This contract applies to evaluated entries at the current target, 2.40: the
+This contract applies to evaluated entries at the current target, 2.41, including the
 bounded parallel map, bounded Agent Sessions and command-only confined
 run-ref children, procedure authoring, bounded phased provider
 delivery and serial typed host input. Procedure authoring itself changes no lifecycle or transport; the
@@ -486,7 +494,7 @@ deterministic proofs and bounded adapter smokes; the real-provider comparison
 pattern and made no quality claim ([result](../experiments/pq1c/README.md#result)).
 See [versioning](versioning.md#version-gating-summary) for qualification limits.
 
-An entry whose `:target-dsl` is `2.40` selects the evaluated route: `run`
+An entry whose `:target-dsl` is `2.41` selects the evaluated route: `run`
 builds the checked closed program, binds inputs and evaluates it on a
 memo-backed run (`result_persistence_profile: evaluated_execution.v1`, state
 schema `3.0`); `resume` and `invalidate` operate on that run; readers render
@@ -504,7 +512,7 @@ Evidence: `tests/test_workflow_evaluated_cli.py`,
 `tests/test_workflow_evaluated_invalidate.py`,
 `tests/test_workflow_evaluated_invalidate_smoke.py` and
 `tests/test_workflow_lisp_target_evaluated_execution.py`. Targets through
-2.39 are subject to the [retirement boundary](#executable-support-boundary).
+2.40 are subject to the [retirement boundary](#executable-support-boundary).
 
 ```text
 orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
@@ -589,7 +597,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   binds without a lock or a run root, checks the extern targets (above),
   prints one stderr line
   `checked <entry workflow>  <n> effect sites`, and exits `0`, `2` for a
-  compile, binding or extern-target error, or `1` for a missing `--input-file`. `--state-dir DIR` places
+  compile, binding, extern-target or text route error, or `1` for a missing `--input-file`. `--state-dir DIR` places
   the run at `DIR/RUN_ID` and records its relationship to the workspace as the
   header `result_root`; `--run-ref-root DIR`, or its default, is recorded as
   `run_ref_root`. Provider stdout and stderr are streamed to the process's
@@ -607,14 +615,22 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   writes its JSON line to the same stdout during the attempt's own evaluation;
   `--quiet` does not affect it, and readers never print. Streaming does not change the bytes
   captured in the attempt's `stdout.txt` and `stderr.txt`, nor the result
-  file transport. The route does not read `--on-error`, `--step-summaries`,
+  delivery channel. The route does not read `--on-error`, `--step-summaries`,
   the `--summary-*` and `--live-agent-*` flags, `--clean-processed` or
   `--archive-processed`; `--backup-state` has no effect, and `--debug`,
   `--verbose` and `--log-level` affect logging only. Outside `--debug`, log
   lines carry no timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
-- Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each eligible ordinary call of
+- Ordinary result modes. Dry-run prints `[provider_result_mode] IDENTITY | MODE`
+  on stderr for each ordinary provider and Agent site, with `text` or
+  `checked`. Compile checks the declaration and options. Launch and dry-run
+  check all compiled text routes, including untaken branches and all possible
+  Agent origins. Each new dispatch rechecks its route. A candidate edit must
+  pass launch preflight before a plan or acceptance. A mode-only change
+  affects reuse even if both calls return identical strings.
+  See [transport limits](providers.md#ordinary-text-delivery).
+- Open input. Ordinary text always uses closed input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each eligible ordinary call of
   `claude_unrestricted_workspace`, `agy` or `pi`, and the task launch of a `:delivery :two-turn` call bound to any of these,
   with its standard input kept open as a stream of messages, the prompt as the first input line, and close the
   input when the call's turn (`agy`: its last turn, one per line written; Pi: settlement after all accepted
@@ -623,7 +639,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   ([state](state.md#attempt-directories)). Every other call launches with its input closed. A
   [native command](providers.md#native-provider-commands) stays closed under every chat flag.
   [Managed calls](#managed-live-controls-target-240) use the authenticated writer for owner input.
-  The three states for ordinary calls, the
+  The three states for eligible checked calls, the
   same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
   every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
   launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
@@ -877,7 +893,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   without any evaluated authority file (`run.json`, `closed_program.json`,
   `memo.jsonl`) that holds a flat-route `state.json` refuses with
   `workflow_execution_profile_retired`, exit `2`, before locking or writing. A
-  run whose stored program's `target` is 2.35–2.39 refuses with
+  run whose stored program's `target` is 2.35–2.40 refuses with
   `run_target_retired`, exit `2`, before locking or writing. A
   `state.json` that carries the evaluated view hint (schema `3.0` or the
   profile) without the authority files is `memo_inconsistent`, as for
@@ -1230,7 +1246,7 @@ authority, memo, attempts or views, in this order:
    authority with `workflow_execution_profile_retired`, before workspace/run
    locks. An evaluated journal/program without its header, malformed header or
    unknown profile/schema is `memo_inconsistent`. A run whose stored
-   program's `target` is 2.35–2.39 refuses with `run_target_retired`, with or
+   program's `target` is 2.35–2.40 refuses with `run_target_retired`, with or
    without `--accept-changes`. Only an admitted profile at the current target
    then acquires the workspace (`workspace_run_already_active`) and run writer
    (`run_already_active`) locks.
@@ -1282,7 +1298,7 @@ authority, memo, attempts or views, in this order:
    stored command without argv transport, which step 7 normally refuses
    first with `resume_program_changed`) and interpreter pins (equal to the first program's bare interpreters, a superset of every later program's; `resume_interpreter_missing`; `interpreter_changed` is
    logged and execution continues on the recorded path).
-10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the locator of a pending attempt (`ORCHESTRATOR_ATTEMPT_PROMPT_PATH` for native commands or `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` for other calls, under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, or a phased provider call, whose exact-attempt cleanup ends its terminal's processes before the rerun ([state](state.md#evaluated-phased-provider-attempts-target-239)), refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
+10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the locator of a pending attempt (`ORCHESTRATOR_ATTEMPT_PROMPT_PATH` for native commands and ordinary text calls, `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` for file delivery, under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, or a phased provider call, whose exact-attempt cleanup ends its terminal's processes before the rerun ([state](state.md#evaluated-phased-provider-attempts-target-239)), refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
     (`effect_input_diverged` at the first divergence, and for a committed
     effect the plan is printed with it; `result_root_missing`
     at a reached result-path form of a header without `result_root`;
@@ -1444,6 +1460,8 @@ spelling of `--accept-changes` on that history.
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
 | `provider_slash_unsupported` | Binding or the check before a new attempt finds that the available template has no route for the [native command](providers.md#native-provider-commands), or Claude omits the command from its advertised list after launch | 2 at binding, 1 during execution | No run root at binding. A refusal before a new attempt creates no `started` row, directory or dispatch. A launched attempt keeps its evidence and can spend a turn. |
+| `provider_text_output_slot_unsupported`, `provider_text_delivery_unsupported`, `provider_bundle_path_source_invalid`, `observer_result_mode` | Source checking of a text slot, incompatible delivery, unproven projection or implicit reviewer | 2 | No execution |
+| `provider_final_text_unsupported` | Launch or dry-run preflight, candidate edit preflight or new dispatch with no verified text route. The detail names the adapter, invocation mode and missing capability | 2 at launch or plan preflight, 1 if reached during execution | No dispatch of the refused call. Launch refusal leaves no run root and candidate refusal publishes no edit |
 | `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |
 | Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed: <detail>`, `resume` prints `[resume_preflight_failed] Workflow input binding failed: <detail>`; the detail names the input and says why in every case: a missing input is required and has no default, an unknown name is not declared by the workflow (every unknown name is listed), and a value that fails its contract (a mistyped value, a record with a missing or extra field, a missing path, a non-finite `Float`, a failed conversion) gives the violation. When the failing name or value came from the input file (given by `--input-file` or the default `inputs.json`) and no `--input` replaced it, the detail ends with `(from the input file <path>)`; an input file that is not valid JSON or not a JSON object is named in its own `Validation error: Input file <path> ...` | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
 | `resume_preflight_failed` | `resume` refusals without a code of their own: a non-canonical `--run-ref-root`, an input binding failure, an unreadable recipe input file, `--accept-changes` with no unfinished command attempt to accept (last in step 10), or with a token when nothing needs accepting | 2 | None |
@@ -1453,8 +1471,8 @@ spelling of `--accept-changes` on that history.
 | `resume_request_missing` | `resume` | 2 | None |
 | `resume_editable_acceptance` | either form of `resume --accept-changes` on editable history | 2 | None |
 | `resume_pinned_program_changed` | `resume` when the verified source bundle rebuilds to a different checked digest | 2 | None |
-| `workflow_execution_target_retired` | `compile`, `run`, `run --dry-run` on an entry through 2.39 (for 2.35–2.39 the message names the guide's migration section and the release tagged `v0.2.1`); old path child before child publication; flat/staged child execution (`flat_execution_retired` / `staged_execution_retired`) | 2 at public admission; reached run-reference failure follows the evaluated parent's failure contract | No build/run/child publication at admission; a reached evaluated parent retains its own attempt evidence |
-| `run_target_retired` | `resume` (with or without `--accept-changes`), `invalidate`, `input answer`/`cancel` and REPL attach on a run whose stored program's `target` is 2.35–2.39; the message names the release tagged `v0.2.1` and says that `report` still reads the run | 2 (REPL: the session continues; startup exits 2) | None; before any lock, compile or write |
+| `workflow_execution_target_retired` | `compile`, `run`, `run --dry-run` on an entry through 2.40 (for 2.35–2.40 the message names the guide's migration section and the matching recovery tag); old path child before child publication; flat/staged child execution (`flat_execution_retired` / `staged_execution_retired`) | 2 at public admission; reached run-reference failure follows the evaluated parent's failure contract | No build/run/child publication at admission; a reached evaluated parent retains its own attempt evidence |
+| `run_target_retired` | `resume` (with or without `--accept-changes`), `invalidate`, `input answer`/`cancel` and REPL attach on a run whose stored program's `target` is 2.35–2.40; the message names the matching recovery tag and says that `report` still reads the run | 2 (REPL: the session continues; startup exits 2) | None; before any lock, compile or write |
 | `workflow_execution_profile_retired` | `resume` including restart/repair, `invalidate` of a retired profile; historical-profile `input answer`/`cancel`; `report` of a run with no evaluated authority (the dashboard shows the same line as a `retired` row and 404s the routes below its page) | 2 | None; before locks or writes |
 | `prompt_execution_retired` | Every `prompt run` and `prompt import` mode | 2 | None; before inputs, inference, scaffold/run/session writes or effects |
 | `workflow_explain_retired` | `explain`, independent of entry target or export flags | 2 | None; before source/build/export reads or writes |
@@ -1482,7 +1500,7 @@ spelling of `--accept-changes` on that history.
 | `frozen_closure_changed` | a reached frozen command (`"frozen": true`, [IO](io.md#evaluated-command-and-provider-io-target-235)) about to be started, or its commit about to be reused (the replay of `resume`), after its evidence is resolved: a declared closure entry differs from the run header's `frozen_closures` baseline, or its binding has no baseline (reason `no baseline for this binding`); the message names the entry, the digest at the start of the run and now, and the step, and for a changed directory the `__pycache__` and `.pytest_cache` directories it now holds; for a binding of an imported configuration, it says that any change to that configuration needs a new run. Also the reason no plan can be accepted for an edited program whose frozen bindings or their declared entries differ from the baseline (the refusal stays `resume_program_changed`, exit 2) | 1 during execution; 2 in `resume` preflight (a commit's replay or a retry baseline) | No `started`, directory or dispatch; failed terminal where the journal permits. `resume` offers no plan, and no form of `--accept-changes` admits a changed frozen closure. Recovery (printed): restore the named entry to its digest at the start of the run, then `resume`, which continues with nothing cancelled; or, only if the edit is yours, start a new `run` to adopt an edited check |
 | `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started`; a plain `run` refuses a missing `asset_file` at launch instead (`prompt_asset_missing`, "Extern targets" above), so `asset_file_read_failed` is for one that becomes unreadable after launch or is reached by `resume` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
 | `provider_timeout_nonpositive` | a reached provider or agent turn whose `:timeout-sec` from a name or a field resolves below 1, before its `started` (a literal is checked at compile time) | 1; `resume` reaches the same value and exits 1 again | No `started`, directory or launch; failed terminal where the journal permits |
-| `provider_two_turn_unsupported` | a reached `:delivery :two-turn` provider whose template, looked up as it will be launched, has no session support with a fresh and a resume command and a Claude, Codex or agy stream ([providers](providers.md#two-turn-contract-delivery)), before its `started`; the message names the template | 1 | No row, directory or launch; stops without a terminal; never a one-turn fallback |
+| `provider_two_turn_unsupported` | a reached `:delivery :two-turn` provider whose template, looked up as it will be launched, has no session support with a fresh and a resume command and a Claude, Codex, Pi or agy stream ([providers](providers.md#two-turn-contract-delivery)), before its `started`; the message names the template | 1 | No row, directory or launch; stops without a terminal; never a one-turn fallback |
 | `duplicate_artifact_name`, `prompt_output_position_destination_collision`, `prompt_output_position_contract_mismatch` | a reached provider, phased provider or agent turn about to be started, before its `started` (not a pending agent turn whose completed work is recovered), whose output slot is named like an artifact that every result has (`duplicate_artifact_name`: a record's fields; a union's discriminant, its shared fields and the fields every variant has, while a field that only some variants have is checked after launch against the variant returned), whose two output slots, or one slot and the result bundle, resolve to one destination (`prompt_output_position_destination_collision`), or whose slot path resolves outside the workspace, for example through a link an earlier step made (`prompt_output_position_contract_mismatch`) | 1; on `resume` at an open phased step, 1 after its old attempt is cleaned up, abandoned and, when pending, closed `failed` with this code; 2 in `resume` preflight at a plain provider's pending start, or at an agent turn's pending start with nothing to recover | No `started`, directory or launch; failed terminal where the journal permits. Not checked against an active commit: a row committed before the check replays. Inside `provider_result_invalid`, `duplicate_artifact_name` remains a violation type of the after-launch check |
 | `effect_attempt_path_exists`, `effect_attempt_allocation_failed` | attempt allocation after `started` | 1 | `failed` row with `exit_info {errno}`; the existing directory is preserved; failed terminal where permitted |
 | `provider_slash_result_invalid` | A [native command](providers.md#native-provider-commands) whose verified reply is unavailable for publication or whose result cannot be created exclusively | 1 | `failed` row with `exit_info {}`. The attempt files are kept. |
@@ -1806,7 +1824,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_not_confirmed` | `tune`: a patch was written and not confirmed: a whole run of the patched program failed, the whole runs' mean priced cost is not below the parent's, `--confirm 0`, or a stop before `--confirm` whole runs were made | 1 | Nothing more: the report is printed and `tuned.patch` kept, not confirmed |
 | `tune_interrupted` | `tune`, on SIGTERM, SIGHUP or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
 
-### Workflow Lisp REPL (targets 2.35–2.40)
+<a id="workflow-lisp-repl-targets-235240"></a>
+
+### Workflow Lisp REPL (target 2.41)
 
 `repl` loads an evaluated Workflow Lisp module, inspects its declarations and
 expression types, attaches to a checked run and accepts pure expressions in
@@ -1858,7 +1878,7 @@ ordinary memo reduction, replay commit checks and completed-terminal validation.
 It takes no writer lock, launches no effects and neither repairs/appends the
 memo nor publishes a derived view. `state.json` is not authority. Attachment
 captures a prefix, not a live subscription to a running writer. A run whose
-stored program's `target` is 2.35–2.39 refuses with `run_target_retired`
+stored program's `target` is 2.35–2.40 refuses with `run_target_retired`
 before the capture; `report` reads such a run.
 
 A loaded module's program digest must match the run's current program (the
@@ -1961,10 +1981,13 @@ when stopped or failed. Its value is the ordinary evaluator's final return,
 not an incidental operand or loop-seed completion. `:where NAME` prints one
 stdout line: the absolute path of the result file the named binding was read
 from, under the attached run root; `:where` alone does the same for the entry
-result. A binding that was computed rather than performed reports
-`repl_no_result_file`; an unknown name reports `name_unknown`. Expression and result
-values use two stdout lines: canonical UTF-8 compact sorted-key JSON, then
-exactly `: <rendered type>`. REPL and runtime errors print `[code] detail`
+result. Computed values and performed text results stored inline have no
+result file and report `repl_no_result_file`. An unknown name reports `name_unknown`.
+Expression and result values use two stdout lines: canonical UTF-8 compact
+sorted-key JSON, then exactly `: <rendered type>`. On a terminal, the JSON
+display also escapes terminal controls, bidirectional formatting and Unicode
+line separators. Piped output retains the canonical bytes.
+REPL and runtime errors print `[code] detail`
 on stderr. Frontend errors retain ordinary localized `render_diagnostic`
 output, including diagnostic code and `kind`/`form` context. A prompt and
 readline are enabled only for a TTY; piped input receives no prompt.
@@ -1989,7 +2012,7 @@ artifacts. `:run` remains the explicit exception using public execution.
 | `repl_name_unknown` | No matching supported module declaration; directs values to `:type`/`:bindings` | Session continues | None |
 | `repl_source_unavailable` | Any source match lacks a validated exact authored snapshot/span | Session continues; no partial source | None |
 | `repl_no_result` | Attached replay has no halted entry result | Session continues | None |
-| `repl_no_result_file` | `:where` names a computed binding or an entry result that no effect produced | Session continues | None |
+| `repl_no_result_file` | The binding or entry result has no result file, including computed values and inline text results | Session continues | None |
 | `repl_module_context_missing` | Module call or inspection needs unavailable transient compiler facts | Session continues | None |
 
 Reused `name_unknown`, `resume_program_changed`, `resume_request_missing`,
@@ -2178,7 +2201,10 @@ orchestrator apply DIR --approve DIGEST [--allow-prompt-commands] [--max-cost-us
 
 - `plan` reads `plan-bindings.json` (or `--bindings FILE`), runs the packaged planner as an ordinary
   run, checks its last draft itself, and prints the card, the digest and one
-  `orchestrator apply DIR --approve DIGEST` line. Exit 0 with a plan; 1 without an accepted draft;
+  `orchestrator apply DIR --approve DIGEST` line. For a provider returning
+  `String`, the card shows `[text]` for the final reply or `[checked]` for a
+  checked string. Switching delivery changes the approval digest.
+  Exit 0 with a plan; 1 without an accepted draft;
   2 for a refusal before planning (`plan_bindings_missing`, `plan_bindings_invalid`,
   `plan_dir_not_a_plan`, `plan_job_empty`) or `plan_bindings_changed`; 3 when the planner declines the job (its
   reason and what is missing are printed, and no plan is written).
@@ -2268,7 +2294,7 @@ string quotes. There is no untyped text coercion or caller-supplied reply wrappe
 Both mutations require `--by`; `--text` refuses for evaluated requests and does
 not bypass historical retirement. Success prints the API's typed reply JSON
 and exits `0`; refusal exits `2`. No continuation runs until ordinary resume.
-`answer` and `cancel` refuse a run recorded at target 2.35–2.39 before the
+`answer` and `cancel` refuse a run recorded at target 2.35–2.40 before the
 lock, printing `input: [run_target_retired] <message>`.
 
 `input get` delegates evaluated authority to read-only `pending`. That API
@@ -2331,7 +2357,8 @@ CLI error or a host-authored settlement.
 [observation group](dsl.md#one-call-observation-target-240). Before launch they
 print source and reviewer provider/sites, shared data classes, file access,
 interval and visit cap. Both commands reject unsupported source or reviewer
-profiles. Explicit `--chat` refuses observation with `observer_source_unsupported`
+profiles. Text sources need the same verified Codex JSONL stream. Reviewers
+require checked prompts. Explicit `--chat` refuses observation with `observer_source_unsupported`
 even for a headless source. Runtime preflight checks the first source/reviewer provider timeouts and overlap
 capacity before dispatching the source; later data-dependent policies are checked
 when reached. Dry-run compiles and checks profile admission;
@@ -2350,7 +2377,8 @@ For a checked managed scope or named group with provider work, `run` and
 `resume` use the [restricted profiles](providers.md#managed-restricted-turns-target-240).
 A lead uses the scoped Pi profile. Direct managed workers use Codex and
 managed Agent workers use Codex or restricted Pi. Supply explicit model
-and effort. The checked result must fit the terminal JSON channel.
+and effort. The checked result must fit the terminal JSON channel. Ordinary text refuses
+on managed sites or shared managed allocations with `provider_final_text_unsupported`.
 `run --dry-run` checks profile admission without launching a provider or
 publishing a run. Unsupported profiles refuse with `live_profile_unsupported`
 or `live_result_channel_unavailable`. Explicit `--chat` refuses managed

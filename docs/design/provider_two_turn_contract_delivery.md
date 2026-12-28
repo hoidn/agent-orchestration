@@ -1,12 +1,17 @@
 # Two-Turn Contract Delivery
 
-**What this page is.** The design for giving a provider call its output contract in a second turn
-of the call's own session. The first launch carries the task and nothing else. A second,
-non-interactive launch resumes the session the first one created and carries the contract (the
-result file, its shape, the output positions). If the result does not validate, one more launch
-resumes the session with the validator's message and the contract again. It works with the
-templates the owner's one-file workflows bind (`codex_unrestricted_workspace`,
-`claude_unrestricted_workspace`, `agy`) and needs no interactive terminal.
+**What this page is.** The design for giving a checked provider call its output contract in a
+second turn of the same session. The task normally starts a fresh session. The headless contract
+launch resumes it with the result file, shape and output positions. A validation failure allows
+one correction in that session.
+
+**Scope.** The original launch sequence below describes a fresh headless task. Current delivery
+also supports [eligible native terminal tasks](../../specs/providers.md#interactive-task-turns-run---chat)
+under `--chat` and [Pi sessions](../../specs/providers.md#pi-transport-and-sessions).
+An [`agy` fork](../../specs/providers.md#agy-fork) resumes the fork from launch 1 with closed
+input even under `--chat`. The interactive `agy` task and the separate fork step trust the launch
+directory for their terminal sessions. Review [provider access](../../specs/providers.md#provider-access-decision)
+before running either route.
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("feature request for us
 to be able to use it", about the "second turn for reaction to the output contract"). Reviewed once
@@ -82,8 +87,9 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
 
 `providers.json` is unchanged (`{"providers.fable": "claude_unrestricted_workspace", ...}`).
 
-- **Admitted wherever a composed call is.** Any prompt form (a fragment application in place, a
-  prompt extern with `:inputs` and `:returns`, a `Prompt[T]` parameter), any `:timeout-sec` form or
+- **Checked provider calls only.** Use an explicit result contract on a fragment or
+  prompt extern with `:inputs` and `:returns`. A `Prompt[T]` parameter must resolve to
+  a checked declaration. Any `:timeout-sec` form or
   none, inside a parallel map. The phased restrictions (prompt in place, literal timeout, no
   parallel worker) come from the live client and from a deadline read before inputs resolve;
   neither exists here, so none is copied.
@@ -99,7 +105,8 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
 
   `std/ask` is unchanged: its `ask` stays composed, and no second library procedure is added until
   a use asks for one.
-- **Refused at compile time.** On an agent turn (`agent_turn_option_unsupported`, the existing
+- **Refused at compile time.** An implicit text prompt, including through a role,
+  fails with `provider_text_delivery_unsupported`. On an agent turn (`agent_turn_option_unsupported`, the existing
   code); with `:continue-session` (`provider_result_session_two_turn_unsupported`, beside the fork
   branch's phased refusal); with `:materialization-attempts`, which stays a phased keyword (the
   existing refusal). The number of contract turns is fixed (D3).

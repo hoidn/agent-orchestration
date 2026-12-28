@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from tests import workflow_lisp_totality_matrix_extensions as regressions
 from tests import workflow_lisp_totality_matrix_locality as locality
 
-HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n'
+HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n'
 
 PROBE = """import json, os, sys
 from pathlib import Path

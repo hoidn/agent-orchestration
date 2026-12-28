@@ -34,7 +34,7 @@ from tests.test_workflow_evaluated_resume_kills import _cli as _env_cli, _env
 
 
 _REPLY = json.dumps("Here is the move:\n\n   " + "e2e4 " * 80)
-_ROOT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_ROOT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run ((message String)) -> String
     (provider-result providers.review :prompt prompts.base
@@ -383,7 +383,7 @@ def test_public_missing_result_names_the_reply_head_and_resume_retries(tmp_path,
 def test_public_file2_nested_guided_calls_compile_run_and_resume_without_dispatch(tmp_path):
     from tests.test_workflow_evaluated_resume import _snapshot
 
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defpath Report :kind relpath :under "artifacts/review" :must-exist false)
       (defrecord Notes (notes String :description "call one leaf"))
@@ -433,3 +433,368 @@ def test_public_file2_nested_guided_calls_compile_run_and_resume_without_dispatc
         assert resumed.returncode == 0, resumed.stderr
         assert _snapshot(tmp_path / '.orchestrate') == before
         assert (tmp_path / 'requests.jsonl').read_bytes() == requests_before
+
+
+_TEXT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule main) (export run)
+  (defprompt brief (:fills) "Draft a brief.")
+  (defprompt check (:fills (answer :text)) -> String "Check {answer}")
+  (defworkflow run ((task String)) -> String
+    (let* ((text1 (provider-result providers.codex :prompt (brief) :model "gpt-6-luna" :effort "low"))
+           (checked (provider-result providers.codex :prompt (check :answer text1)
+                      :model "gpt-6-luna" :effort "low")))
+      text1)))'''
+_TEXT = '  "yes"\r\n⌘ \x00\x1b[31m\x9b32m\u202e\U000e0001  '
+_TEXT_DRIVER = r"""
+import json, os
+from pathlib import Path
+from orchestrator.workflow.evaluated import effect_inputs, replay, runtime
+def watch(function, stage, identity_arg):
+    def observed(*args, **kwargs):
+        identity = identity_arg(args)
+        text_finish = stage == "fresh" and identity.endswith("/ text1")
+        if text_finish and os.environ.get("STOP_BEFORE_TEXT"):
+            os._exit(75)
+        value = function(*args, **kwargs)
+        with Path("observed-values.jsonl").open("a") as stream:
+            stream.write(json.dumps([stage, identity.rsplit("/ ", 1)[-1], value.committed_result_path]) + "\n")
+        if text_finish and os.environ.get("STOP_AFTER_TEXT"):
+            os._exit(75)
+        return value
+    return observed
+
+runtime.finish_effect = watch(runtime.finish_effect, "fresh", lambda args: args[0].identity)
+effect_inputs._reuse_effect_commit = watch(effect_inputs._reuse_effect_commit, "reuse", lambda args: args[3])
+replay.committed_value = watch(replay.committed_value, "replay", lambda args: args[3])
+from orchestrator.cli import main
+raise SystemExit(main())
+"""
+
+
+def _text_cli(root, *args, **overrides):
+    import subprocess
+    import sys
+
+    from tests.test_workflow_evaluated_agent_turn_recovery import _FAKE_OBSERVATION
+
+    return subprocess.run([sys.executable, "-c", _FAKE_OBSERVATION + _TEXT_DRIVER, *args],
+                          cwd=root, capture_output=True, text=True, env={**_env(root), **overrides})
+
+
+@pytest.fixture
+def text_run(tmp_path, monkeypatch):
+    from tests.agent_session_shims import install_agent_shims
+    from tests.test_workflow_evaluated_agent_turns import fixture
+
+    def install(plan, source=_TEXT_SOURCE):
+        install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+                            claude_home=tmp_path / "claude", plan=plan)
+        monkeypatch.setenv("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", str(tmp_path / "inherited.json"))
+        return fixture(tmp_path, source)
+
+    return install
+
+
+@pytest.mark.parametrize("terminal", [_TEXT, ""], ids=["literal-controls", "empty-after-progress"])
+def test_text_publication(tmp_path, text_run, terminal):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+
+    usage = {"inputTokens": 50, "outputTokens": 4, "cachedInputTokens": 20}
+    args = text_run({"codex": [{"exec_text": terminal, "tool_activity": True, "stray_bundle": True, "usage": usage},
+                               {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args)
+    assert run.returncode == 0, run.stderr
+    run_root, _authority, _classes, memo = memo_of(tmp_path)
+    text, checked = [entry.data for entry in memo.active_commits.values()]
+    assert (text["value"], text["result_digest"]) == (terminal, canonical_sha256(terminal))
+    assert memo.terminal.data["value"] == terminal
+    assert checked["depends_on"] == [text["identity"]]
+    assert text["input_parts"]["delivery"] == canonical_sha256("text/1")
+    assert checked["input_parts"]["delivery"] == canonical_sha256("file/2")
+    request, _checked_request = shim_requests(tmp_path)
+    assert request["argv"][0] == "exec" and "--json" in request["argv"]
+    assert request["has_bundle"] is False
+    locator = run_root / text["result_path"]
+    prompt = locator.with_name("prompt.txt")
+    assert Path(request["attempt_prompt"]) == prompt
+    delivered = prompt.read_bytes()
+    assert locator.name.encode() not in delivered and b"ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in delivered
+    assert request["prompt_sha256"] == text["input_parts"]["prompt"].removeprefix("sha256:")
+    assert json.loads(locator.read_bytes()) == "stray"
+    assert not (tmp_path / "inherited.json").exists()
+    assert json.loads(locator.with_name("usage.json").read_bytes())["complete"]
+    view = run.stdout + run.stderr + locator.with_name("activity.txt").read_text()
+    assert all(control not in view for control in ("\x1b", "\x9b", "\x00"))
+    assert json.loads(run.stdout.strip().split("\n")[-1]) == terminal
+
+
+@pytest.mark.parametrize("problem", [
+    "progress", "item", "completion", "status", "error", "item-status", "item-error", "duplicate",
+])
+def test_text_publication_rejects_contradictory_final_evidence(tmp_path, text_run, problem):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+
+    start = {"type": "turn.started", "turn_id": "A"}
+    progress = {"type": "item.completed", "turn_id": "A", "item": {"type": "reasoning", "id": "p"}}
+    item = {"type": "agent_message", "id": "final", "phase": "final_answer", "text": "reply"}
+    final = {"type": "item.completed", "turn_id": "A", "item": item}
+    end = {"type": "turn.completed", "turn_id": "A"}
+    if problem in {"progress", "item", "completion"}:
+        {"progress": progress, "item": final, "completion": end}[problem]["turn_id"] = "B"
+    elif problem == "duplicate":
+        final = json.dumps(final).replace('"text": "reply"', '"text": "foreign", "text": "reply"')
+    else:
+        evidence = item if problem.startswith("item-") else end
+        evidence.update({"status": "failed"} if problem.endswith("status") else {"error": {"message": "failed"}})
+    args = text_run({"codex": [{"exec_frames": [start, progress, final, end]}, {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args, "--max-retries", "0")
+    assert run.returncode == 1 and "provider_final_text_missing" in run.stderr, run.stderr
+    assert len(shim_requests(tmp_path)) == 1
+    assert not memo_of(tmp_path)[3].active_commits
+
+
+def test_text_publication_readers_ignore_stray_bundle(tmp_path, text_run):
+    from orchestrator.dashboard.projection import RunProjector
+    from orchestrator.dashboard.scanner import RunScanner
+
+    args = text_run({"codex": [{"exec_text": _TEXT, "stray_bundle": True}, {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args)
+    assert run.returncode == 0, run.stderr
+    scanned, = RunScanner([tmp_path]).scan().runs
+    detail = RunProjector().project_detail(scanned)
+    text, checked = detail.steps
+    text_row = scanned.state["steps"][text.ref]
+    locator = scanned.run_root / text_row["result_path"]
+    assert text_row["value"] == detail.workflow_outputs == _TEXT
+    assert json.loads(locator.read_bytes()) == "stray"
+    assert "result.json" not in text.file_refs
+    assert {"activity.txt", "prompt.txt"} <= text.file_refs.keys()
+    assert checked.file_refs["result.json"].status == "ok"
+
+
+def test_text_publication_result_summaries_escape_controls(tmp_path, text_run):
+    from dataclasses import replace
+
+    from orchestrator.dashboard.projection import RunProjector
+    from orchestrator.dashboard.run_list import now_line
+    from orchestrator.dashboard.scanner import RunScanner
+    from orchestrator.monitor.classifier import classify_run
+    from orchestrator.monitor.messages import render_event_email
+    from orchestrator.observability.report import render_status_markdown
+    from orchestrator.workflow.evaluated.views import report_snapshot
+    from tests.test_monitor_messages_emailer import _config
+    from tests.test_workflow_evaluated_liveness import _monitor_run
+
+    args = text_run({"codex": [{"exec_text": _TEXT}, {"result": "checked"}]})
+    run = _text_cli(tmp_path, "run", *args)
+    assert run.returncode == 0, run.stderr
+    scanned, = RunScanner([tmp_path]).scan().runs
+    detail = RunProjector().project_detail(scanned)
+    summary = now_line(detail)[1]
+    text = detail.steps[0].output_preview
+    event = classify_run(_monitor_run(tmp_path), stale_after_seconds=60)
+    row = scanned.state["steps"][detail.steps[0].ref]
+    stdout = (scanned.run_root / row["result_path"]).with_name("stdout.txt")
+    with stdout.open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"text": _TEXT}, ensure_ascii=False) + "\n")
+    body = render_event_email(replace(event, step=row["identity"]), _config()).get_content()
+    reported = body.split("Workflow outputs:\n", 1)[1].split("\n", 1)[0]
+    markdown = render_status_markdown(report_snapshot(scanned.state, scanned.run_root))
+    for display in (summary, text, body, run.stdout, markdown):
+        assert all(character not in display for character in ("\x00", "\x1b", "\x9b", "\u202e", "\U000e0001"))
+        assert "⌘" in display
+    assert "\n" in summary and '"yes"' in summary
+    assert json.loads(text) == json.loads(reported) == _TEXT
+
+
+def test_inline_has_no_bundle_and_reuses_interrupted_prefix(tmp_path, text_run):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+
+    args = text_run({"codex": [{"exec_text": _TEXT, "stray_bundle": True}, {"result": "checked"}]})
+    stopped = _text_cli(tmp_path, "run", *args, STOP_AFTER_TEXT="1")
+    assert stopped.returncode == 75, stopped.stderr
+    run_root, _authority, _classes, before = memo_of(tmp_path)
+    text, = before.active_commits.values()
+    assert not before.terminal
+    assert len(shim_requests(tmp_path)) == 1
+
+    resumed = _text_cli(tmp_path, "resume", run_root.name)
+    assert resumed.returncode == 0, resumed.stderr
+    _run_root, _authority, _classes, after = memo_of(tmp_path)
+    assert after.active_commits[text.data["identity"]].data == text.data
+    observed = [json.loads(line) for line in (tmp_path / "observed-values.jsonl").read_text().splitlines()]
+    assert {stage for stage, name, path in observed if name == "text1" and path is None} == {"fresh", "reuse", "replay"}
+    assert all(path is None for _, name, path in observed if name == "text1")
+    assert any(path for _, name, path in observed if name == "checked")
+    assert len(shim_requests(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("provider", ["codex_plain", "claude_unrestricted_workspace", "agy", "pi"])
+def test_text_publication_refuses_unproven_routes_before_start(tmp_path, text_run, provider):
+    args = text_run({})
+    (tmp_path / "providers.json").write_text(json.dumps({"providers.codex": provider}))
+    run = _text_cli(tmp_path, "run", *args)
+    assert run.returncode != 0 and "provider_final_text_unsupported" in run.stderr
+    assert provider in run.stderr
+    assert not (tmp_path / ".orchestrate" / "runs").exists()
+    assert not list((tmp_path / "bin").glob(".*.calls"))
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["missing-terminal", "writer-interrupted"])
+def test_text_publication_retries_only_uncommitted_attempts(tmp_path, text_run, pending):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+
+    args = text_run({"codex": [
+        {"exec_text": "discarded", "omit_final": not pending, "tool_activity": True, "stray_bundle": True},
+        {"exec_text": _TEXT},
+        {"result": "checked"},
+    ]})
+    run = _text_cli(tmp_path, "run", *args, **({"STOP_BEFORE_TEXT": "1"} if pending else {}))
+    assert run.returncode == (75 if pending else 1), run.stderr
+    run_root, _authority, _classes, before = memo_of(tmp_path)
+    assert not before.active_commits
+    assert bool(before.pending_starts) is pending
+    resumed = _text_cli(tmp_path, "resume", run_root.name)
+    assert resumed.returncode == 0, resumed.stderr
+    _run_root, _authority, _classes, after = memo_of(tmp_path)
+    text, _checked = [entry.data for entry in after.active_commits.values()]
+    assert (text["attempt"], text["value"]) == (2, _TEXT)
+    assert len(shim_requests(tmp_path)) == 3
+
+
+def test_text_attempt_process_locator(tmp_path, text_run):
+    import subprocess
+    import sys
+    import time
+    from datetime import datetime, timezone
+
+    from orchestrator.monitor.classifier import classify_run
+    from orchestrator.monitor.models import MonitorEventKind
+    from orchestrator.workflow.evaluated.attempt_processes import attempt_processes
+    from orchestrator.workflow.evaluated.views import load_evaluated_view, report_snapshot
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turn_recovery import _FAKE_OBSERVATION
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+    from tests.test_workflow_evaluated_liveness import _monitor_run
+
+    args = text_run({"codex": [{"exec_text": "", "mode": "complete-then-hang", "stray_bundle": True}]})
+    with subprocess.Popen([sys.executable, "-c", _FAKE_OBSERVATION + _TEXT_DRIVER, "run", *args],
+                          cwd=tmp_path, env=_env(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
+        try:
+            deadline = time.monotonic() + 10
+            while not shim_requests(tmp_path) and run.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert shim_requests(tmp_path), run.poll()
+            request, = shim_requests(tmp_path)
+            run_root, _authority, _classes, snapshot = memo_of(tmp_path)
+            pending, = snapshot.pending_starts.values()
+            directory = str(Path(pending.data["result_path"]).parent)
+            assert request["attempt_prompt"] == str(run_root / directory / "prompt.txt")
+            assert request["pid"] in attempt_processes(run_root.name, [directory])[directory]
+
+            stdout = run_root / directory / "stdout.txt"
+            while b'"type": "turn.completed"' not in stdout.read_bytes():
+                assert run.poll() is None and time.monotonic() < deadline, "stand-in did not finish writing"
+                time.sleep(0.02)
+            stray = run_root / pending.data["result_path"]
+            assert json.loads(stray.read_bytes()) == "stray"
+            quiet_from = 1_000_000_000
+            os.utime(stdout, (quiet_from, quiet_from))
+            now = datetime.now(timezone.utc)
+            event = classify_run(_monitor_run(tmp_path), now=now, stale_after_seconds=60)
+            assert event is not None and event.kind is MonitorEventKind.STALLED
+            assert event.step == pending.data["identity"]
+            row, = report_snapshot(load_evaluated_view(run_root), run_root)["steps"]
+            assert row["last_output_at"] == datetime.fromtimestamp(quiet_from, timezone.utc).isoformat()
+            assert row["result_path"] == pending.data["result_path"]
+        finally:
+            run.terminate()
+            run.communicate(timeout=10)
+
+
+def test_text_publication_keeps_document_and_workspace_input(tmp_path):
+    from orchestrator.workflow.evaluated.machine import evaluate_closed_program
+    from orchestrator.workflow.evaluated.providers import resolve_provider_input, text_result
+    from tests.test_workflow_evaluated_provider_reads import _direct_program
+
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule main) (export run)
+      (defpath Note :kind relpath :under "docs" :must-exist true)
+      (defprompt brief (:fills (task :text) (note :doc Note)) "Draft {task}")
+      (defworkflow run ((task String) (note Note)) -> String
+        (provider-result provider :prompt (brief :task task :note note))))"""
+    program, provider_io = _direct_program(tmp_path, {}, source)
+    doc = tmp_path / "docs" / "note.md"
+    doc.parent.mkdir()
+    doc.write_text("Captured document Ω")
+    captured = []
+
+    def handle(node, operands, _identity, _owner, reader):
+        captured.append(resolve_provider_input(node, operands, workspace=tmp_path, reader=reader,
+            result_path="attempts/one/result.json", delivery_name="text/1", logical_workspace=True))
+        return text_result("done")[0]
+
+    evaluate_closed_program(program, {"task": "needle-task", "note": "docs/note.md"},
+                            effect_handler=handle, provider_io=provider_io)
+    resolved, = captured
+    assert "Captured document Ω" in resolved.prompt and "needle-task" in resolved.prompt
+    assert "ORCHESTRATOR_WORKSPACE_ROOT" in resolved.prompt
+    assert "result.json" not in resolved.prompt and "ORCHESTRATOR_OUTPUT_BUNDLE_PATH" not in resolved.prompt
+    assert resolved.canonical_cut.materialization_slice == b""
+    assert resolved.input_parts["dependency:docs/note.md"] == "sha256:" + hashlib.sha256(doc.read_bytes()).hexdigest()
+    assert resolved.input_parts["prompt"] == "sha256:" + hashlib.sha256(resolved.prompt.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("change", [{"value": {"text": "different type"}}, {"result_digest": "sha256:" + "0" * 64}])
+def test_text_publication_reducer_refuses_mismatched_inline_proof(tmp_path, text_run, change):
+    from orchestrator.workflow.evaluated.memo import MemoError
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+
+    args = text_run({"codex": [{"exec_text": "same"}, {"result": "checked"}]})
+    stopped = _text_cli(tmp_path, "run", *args, STOP_AFTER_TEXT="1")
+    assert stopped.returncode == 75, stopped.stderr
+    run_root, _authority, _classes, _memo = memo_of(tmp_path)
+    path = run_root / "memo.jsonl"
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    next(row for row in rows if row["record"] == "committed").update(change)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    with pytest.raises(MemoError, match="memo_inconsistent"):
+        memo_of(tmp_path)
+
+
+def test_parallel_text_dispatch_uses_logical_cwd_and_document(tmp_path, text_run):
+    from tests.agent_session_shims import shim_requests
+    from tests.test_workflow_evaluated_agent_turns import memo_of
+    from orchestrator.workflow.run_ref.contracts import canonical_sha256
+
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+      (defmodule main) (export run)
+      (defpath Note :kind relpath :under "docs" :must-exist true)
+      (defprompt brief (:fills (task :text) (note :doc Note)) "Draft {task}")
+      (defworkflow run ((task String) (note Note)) -> List[String]
+        (list/map-effect ((repo (list "one" "two"))) :max 2 :parallel 2 :workspace repo
+          (provider-result providers.codex :prompt (brief :task task :note note)))))"""
+    for child in ("one", "two", "docs"):
+        (tmp_path / child).mkdir()
+    doc = tmp_path / "docs" / "note.md"
+    doc.write_text("Captured document Ω")
+    args = text_run({"codex": [{"exec_text": "done"}, {"exec_text": "done"}]}, source)
+
+    done = _text_cli(tmp_path, "run", *args, "--input", "note=docs/note.md")
+
+    assert done.returncode == 0, done.stderr
+    run_root, _, _, memo = memo_of(tmp_path)
+    requests = [request for child in ("one", "two") for request in shim_requests(tmp_path / child)]
+    assert {request["cwd"] for request in requests} == {str(tmp_path / "one"), str(tmp_path / "two")}
+    assert all(request["workspace"] == str(tmp_path) and not request["has_bundle"] for request in requests)
+    assert memo.terminal.data["value"] == ["done", "done"]
+    assert len(memo.active_commits) == 2
+    for entry in memo.active_commits.values():
+        result = run_root / entry.data["result_path"]
+        assert not result.exists() and "Captured document Ω" in result.with_name("prompt.txt").read_text()
+        assert entry.data["input_parts"]["delivery"] == canonical_sha256("text/1")
+        assert entry.data["input_parts"]["dependency:docs/note.md"] == "sha256:" + hashlib.sha256(doc.read_bytes()).hexdigest()

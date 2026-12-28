@@ -251,7 +251,7 @@ memo authority.
 ## Evaluated Execution Persistence Profile (target 2.35)
 
 Availability: this is the run contract that the public `compile`, `run`,
-`resume`, `invalidate` and reader entries exercise for a target-2.35 entry
+`resume`, `invalidate` and reader entries exercise on the evaluated route introduced at 2.35
 ([Phase 3 plan](../docs/plans/2026-10-02-workflow-lisp-evaluated-execution-phase-3-plan.md)).
 Phase 3 is complete and delivered at `06130a53`; the
 [closeout report](../docs/reports/2026-10-02-workflow-lisp-evaluated-execution-phase-3-closeout.md)
@@ -268,11 +268,10 @@ fixtures of `tests/test_workflow_evaluated_cli.py`,
 `tests/test_workflow_evaluated_run_ref_settlement.py` and
 `tests/test_workflow_evaluated_invalidate.py`.
 
-Target 2.40 uses this persistence contract, with its separately specified
-class-specific extensions; runs recorded at 2.35–2.39 keep it as read-only
-labels. `resume` (with or without `--accept-changes`), `invalidate`,
+Target 2.41 uses this persistence contract with its class-specific extensions.
+Runs recorded at 2.35–2.40 keep it as read-only labels. `resume` (with or without `--accept-changes`), `invalidate`,
 `input answer`/`cancel` and REPL attach read the stored program's `target` first
-and refuse a 2.35–2.39 label with `run_target_retired` (naming `v0.2.1`) before
+and refuse a 2.35–2.40 label with `run_target_retired` (naming the matching recovery tag) before
 any lock, compile or write; `report`, the dashboard and the monitor read such a
 run unchanged ([targets and identity](versioning.md#targets-and-identity)).
 [Versioning](versioning.md#version-gating-summary) owns the 2.37 and 2.38
@@ -298,12 +297,12 @@ Under exact `result_persistence_profile: "evaluated_execution.v1"` with
 | `state.json` | Derived view (below), absent until the first journal record; never authority |
 
 The artifact's top-level `target` must be a readable label: the current
-`"2.40"`, or one of `"2.35"`–`"2.39"`, which the checker still reads for
-recorded runs. A fresh build writes `"2.40"`. It is not the representation
+`"2.41"`, or one of `"2.35"`–`"2.40"`, which the checker still reads for
+recorded runs. A fresh build writes `"2.41"`. It is not the representation
 version.
 The separate internal run-reference target remains `2.35` (a wire value, not a
 label). Schema, profile, representation and read-back equality are unchanged.
-A run at a 2.35–2.39 label refuses `run_target_retired` before any rebuild, so a
+A run at a 2.35–2.40 label refuses `run_target_retired` before any rebuild, so a
 retarget of its source is never compiled against it.
 
 `run.json`, the program artifact and the empty journal are published, each
@@ -393,18 +392,18 @@ truncates it, after its preflight. Exactly these record kinds and keys:
 | `record` | Keys (required unless noted) | Meaning |
 | --- | --- | --- |
 | `started` | `identity`, `attempt`, `input_digest`, `input_parts`, `implementation_files`, `result_path`, `time`; `host_request` only, and always, for `request_input` | Reserves ordinal `attempt`, the next for the identity counting failed and invalidated attempts, synchronized before the attempt directory exists; not proof of a launch |
-| `committed` | `identity`, `attempt`, `input_digest`, `input_parts`, `value`, `result_path`, `result_digest`, `implementation_files`, `depends_on`, `effect_class`, `time`; `host_reply` only, and always, for `request_input`; `proof` only, and always, when the class is a coordinator (`run_ref`: `{settled_result, artifacts}`; `agent_turn`: `{adapter, locator, position {turn_id, end_line}, predecessor, agent, config_digest}`, `agent` naming the active allocation commit, `predecessor` the previous active committed turn of that agent or `null`, `config_digest` equal to the allocation's pinned configuration) | The validated typed `value` is the result; `result_digest` is the sha256 of the attempt's result file as validated: for a provider result whose unpaired surrogate escapes were replaced ([Providers](providers.md#result-repair)), of the repaired bytes, while the file keeps what the provider wrote (for `request_input`, the canonical inline reply instead); `input_digest`, `input_parts`, `implementation_files` and `result_path` equal the matching `started`; `depends_on` lists identities with active commits whose values the resolved input read (C9: computed per value, a superset of the parts actually read), plus, for an `agent_turn`, its predecessor turn even when the prompt does not consume its result; `effect_class` ∈ `command`, `provider`, `run_ref`, `agent`, `agent_turn`, `request_input` and must agree with the checked site |
+| `committed` | `identity`, `attempt`, `input_digest`, `input_parts`, `value`, `result_path`, `result_digest`, `implementation_files`, `depends_on`, `effect_class`, `time`; `host_reply` only, and always, for `request_input`; `proof` only, and always, when the class is a coordinator (`run_ref`: `{settled_result, artifacts}`; `agent_turn`: `{adapter, locator, position {turn_id, end_line}, predecessor, agent, config_digest}` with the [keyed extension](#text-results-and-agent-recovery) where required, `agent` naming the active allocation commit, `predecessor` the previous active committed turn of that agent or `null`, `config_digest` equal to the allocation's pinned configuration) | The validated typed `value` is the result; `result_digest` is the sha256 of the validated result file when used. Text uses the [canonical inline digest](#text-results-and-agent-recovery). For a provider result whose unpaired surrogate escapes were replaced ([Providers](providers.md#result-repair)), the digest covers the repaired bytes, while the file keeps what the provider wrote. For `request_input` use the canonical inline reply instead. `input_digest`, `input_parts`, `implementation_files` and `result_path` equal the matching `started`; `depends_on` lists identities with active commits whose values the resolved input read (C9: computed per value, a superset of the parts actually read), plus, for an `agent_turn`, its predecessor turn even when the prompt does not consume its result; `effect_class` ∈ `command`, `provider`, `run_ref`, `agent`, `agent_turn`, `request_input` and must agree with the checked site |
 | `failed` | `identity`, `attempt`, `code`, `exit_info`; optional `violations`; optional `closure`; optional `retry_at` | Closes the pending attempt without a result; forbidden for `request_input`, which only suspends, commits or is invalidated. `exit_info` is `{exit_code, error}` for `command_exit_nonzero`, `provider_exit_nonzero`, `provider_timeout` and a post-launch `provider_slash_unsupported`, `{error}` for `provider_preparation_failed`, `{errno}` for `effect_attempt_path_exists` and `effect_attempt_allocation_failed`, otherwise `{}`; `violations` accompanies ordinary-provider `provider_result_invalid` and a command result that fails its contract (code `evaluated_execution_failed`). Agent invalid-result failures use `exit_info {}` and omit `violations` (including first-turn `provider_result_invalid`). `closure` is `unchanged` or `changed`, only on a host command's dispatched attempt. `unchanged` proves exactly: when the attempt failed, no same-user process whose environment carries `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` or `ORCHESTRATOR_ATTEMPT_PROMPT_PATH` under this run's `effects/` was alive (read from `/proc`; any attempt of the run counts), and the declared files, rehashed after that check, equal its `started` evidence. Otherwise `changed`, also when the rehash cannot complete or the platform has no `/proc`. It does not prove that nothing the run started is running: a process whose initial environment lacks both variables or whose `/proc` entry this user cannot read: one started with a scrubbed environment (`env -i`), work handed to an already-running service that never inherited the attempt's environment (a `tmux` server, `systemd-run`, `at`, a container runtime, a build daemon), a same-user process that made itself non-dumpable, or a process of another user is outside this proof; absent on an allocation failure, in a confined child and for every other class. `retry_at` is a number from `0` to `253402300799` (the last second of the year 9999), the Unix time before which the invocation that wrote the row will not start the effect's next attempt by itself ([CLI](cli.md#evaluated-execution-target-235), "Retry"); it is present exactly when that invocation admitted a retry at this failure. It is a note for readers: the reducer checks its type and keeps no state from it, `resume` does not read it, and a run stopped during the wait has no terminal row after it. No other timestamp |
 | `settled` | `identity`, `attempt`, `by` ∈ `settle`, `reconcile` | A coordinator's final commit, after its `committed` |
 | `invalidated` | `from_commit`, `time` | The byte offset of the first byte of an active `committed` record: cancels that commit and every later active commit in one record and reopens a terminal; no identity or dependent list |
 | `terminal` | `outcome: "completed"`, `value`; or `outcome: "failed"`, `code`, `message` | `completed` only after `halt` with every reached effect committed and every coordinator settled; `failed` only with no pending start and no unsettled coordinator |
-| `suspended` | `identity`, `attempt`, `request_id` | Target-2.40 `request_input` only; one suspension referring to the matching start's immutable payload; see [host input](#evaluated-durable-host-input-target-240) |
+| `suspended` | `identity`, `attempt`, `request_id` | `request_input` at 2.40 or later only; one suspension referring to the matching start's immutable payload; see [host input](#evaluated-durable-host-input-target-240) |
 | `rebased` | `program_digest`, `from_offset` (integer or `null`), `time`. Editable source switches also require both `parent_source_revision` and `source_revision` | Switches the run to a different checked program whose artifact `closed_program.<digest>.json` is in the run root. Ordinary rebases cancel active commits and retire pending starts at or after a non-null `from_offset`, the offset of an active commit or pending start, as an `invalidated` range does. They may reopen a terminal. Editable source switches require a nonterminal root and `from_offset: null` |
 
 The [phased-provider extension](#evaluated-phased-provider-attempts-target-239) further defines its coordinator class and proof fields. The [host-input extension](#evaluated-durable-host-input-target-240) defines full conditional request/reply payloads and reducer rules.
 
 The additive classes `agent`/`agent_turn` appear only in journals of
-target-2.38 programs; the profile, schema and representation are unchanged,
+programs from 2.38 onward; the profile, schema and representation are unchanged,
 and journals of earlier targets reduce exactly as before.
 
 The optional `closure` of `failed` also leaves the profile, schema and
@@ -443,7 +442,7 @@ not generally recomputed from `input_parts` or from files: a committed result is
 revalidated against the filesystem. A committed `value` is the result, not the files the effect
 wrote: replay returns it without running the effect again, without restoring a file it names
 and without checking that file, also for a path type declared `:must-exist true`. It records
-what the effect was given (`input_parts`), not what a provider read on its own. Target-2.40 request rows additionally validate
+what the effect was given (`input_parts`), not what a provider read on its own. Since 2.40 request rows additionally validate
 their frozen payload, semantic parts, canonical inline reply and provenance
 under the [host-input rules](#evaluated-durable-host-input-target-240).
 The proposed [isolated replay exception](io.md#evaluated-isolated-result-delivery)
@@ -519,9 +518,10 @@ the relative form gives the digested bytes. For other ordinary calls, the digest
 `dependency_rows`,
 `delivery` (the canonical digest of
 the name of the delivery rendering the attempt used, `legacy`,
-`file/1`, `file/2`, `file/2-absolute` or `slash/1`. A
+`file/1`, `file/2`, `file/2-absolute`, `text/1` or `slash/1`. A
 [native provider command](providers.md#native-provider-commands) requires
-`slash/1` on new attempts and replay. New ordinary file-transport attempts select `file/2`, a new
+`slash/1` on new attempts and replay. Ordinary text requires `text/1` on both.
+New checked file-transport attempts select `file/2`, a new
 attempt of an agy `:fork-session` call selects `file/2-absolute` (the `file/2` text with the result
 file's absolute path on its `- path:` line, [providers](providers.md#agy-fork)),
 and OMP selects `legacy`. Replay reads older ordinary rows without `delivery`
@@ -540,6 +540,41 @@ the post-attempt rehash and equals the start's. Rules:
 [design §7.3](../docs/design/workflow_lisp_evaluated_execution.md#73-what-a-command-boundary-declares);
 request and file bindings: [Step IO](io.md#evaluated-command-and-provider-io-target-235).
 
+### Text results and agent recovery
+
+For an ordinary `result_mode: "text"` node, `input_parts.delivery` is the
+canonical digest of `"text/1"`. Hash the delivered prompt and the
+position-free declaration including the mode, also in the Agent's provider
+view. Retain the normal operands, dependency digests and policy. The writer
+commits the string inline with `result_digest` equal to its canonical JSON
+string digest. The reserved `result_path` supplies no file authority.
+Fresh returns, reuse and replay omit `committed_result_path`. Replay
+recomputes input parts with the recorded rendering. A mode change shifts
+the program digest and effect input without changing the site or activation.
+Mismatched inputs refuse with `effect_input_diverged`. A mode-only edit
+shows the affected call in the preview even when the prompt and result agree.
+
+For an ordinary text Agent turn, write `agent_turn_receipt.v2` intent before
+delivery. Bind the existing reservation and input digest to a unique
+`request_key`, the `generation` (the fresh request key or resumed locator)
+and the predecessor position. Prove the immediate closed native successor
+with that key and generation. Compare its completion and turn identity with
+the live reply. A matching prompt or process locator alone supplies no proof.
+The completed receipt binds the position and atomically records
+`prepared_text` and `result_digest` together. Its commit proof adds
+`request_key`, `generation` and `position_before` to the ordinary proof.
+
+On recovery, establish quiescence and reconcile the same ordinal. Recover
+unprepared text only from the proven native completion. An incomplete
+captured stream can still permit recovery. A conflicting captured turn ID
+or reply blocks recovery with `agent_turn_unresolved`. Check any prepared
+text and digest against that evidence before committing once. Preserve the
+first-turn bootstrap limits and block uncertain continuations. For an
+existing commit, validate the inline proof and settle once if needed.
+Replay and settlement require neither the native store nor the receipt and
+never append another native turn. See [Agent recovery](../docs/design/workflow_lisp_agent_sessions.md#persistence-recovery-and-invalidation)
+and [attempt files](io.md#evaluated-command-and-provider-io-target-235).
+
 ### Attempt directories
 
 Each attempt owns `effects/<sha256 hex of the identity's UTF-8 bytes>/attempt-N/`,
@@ -552,13 +587,15 @@ document; a failed command at least `stdout.txt` and `stderr.txt`, plus
 `inputs.json` (written before launch) and any `result.json` the command
 wrote; a provider
 `prompt.txt` first (see `prompt` above), then `result.json` when the coordinator
-published native text or the provider wrote one (kept when
+published a native command result or a checked provider wrote one (kept when
 invalid, and kept as written when unpaired surrogate escapes in it were replaced
 before validation, which `result-repair.json` then counts:
 [providers](providers.md#result-repair)), `stdout.txt` and `stderr.txt`; a run reference `result.json` only,
 and an empty directory when it failed before its child; an agent allocation
 `result.json` only (the Agent descriptor, no process); an agent turn
-`prompt.txt`, `receipt.json` (`agent_turn_receipt.v1`, written before
+`prompt.txt`, `receipt.json` (`agent_turn_receipt.v1` for ordinary checked turns,
+`agent_turn_receipt.v2` for keyed text and periodic skill checkers, or
+`agent_turn_receipt.v3` for managed Codex checked turns, written before
 dispatch and updated monotonically), then `result.json` when the provider
 wrote one, `stdout.txt`, `stderr.txt`, and `abandoned.json` when a bootstrap
 resume abandoned the candidate. A pending agent turn with an existing
@@ -574,7 +611,7 @@ redaction token is configured) gets its `stderr.txt` at exit instead. A
 provider call or agent turn whose stdout is a Claude, Codex or `agy` transport
 also has `activity.txt`, created at launch and appended as events arrive: its
 readable stream (the assistant text and one notice per tool call,
-[observability](observability.md)). An open-input provider call (the default of `run` and `resume`; not under `--no-chat`;
+[observability](observability.md)). An eligible open-input provider call (the default of `run` and `resume` for those templates, not under `--no-chat`;
 [providers](providers.md#open-input-calls-run---chat)) also has `messages/`, mode `0700`,
 created before its launch; its presence means the attempt accepts, or accepted, messages. A
 `:delivery :two-turn` attempt whose task launch is an open-input call has it too. The
@@ -857,7 +894,7 @@ admission in [Versioning](versioning.md).
 
 ## Durable Host Input State And Recovery
 
-Historical target-2.32 workflow contract (the current target-2.40
+Historical target-2.32 workflow contract (the current target-2.41
 [contract](#evaluated-durable-host-input-target-240) is separate): new request execution and
 `input answer`/`cancel` settlement are retired; those public commands refuse
 before locks or writes. `input get` remains a read-only reader of the stored
@@ -2313,7 +2350,7 @@ recovery never recomputes that attempt's ID, time or deadline.
 
 After the durable start, publish request evidence views and append one
 `suspended` row with exactly `record`, `identity`, `attempt`, `request_id`.
-Only a matching target-2.40 request start may suspend, and only one request
+Only a matching request start at 2.40 or later may suspend, and only one request
 may be outstanding. Suspension is nonterminal: the evaluator stops before its
 continuation, exits `0`, and releases its locks. Repeated resume before an
 answer/deadline returns the same request without another start/suspension or
@@ -2443,8 +2480,15 @@ reservation. Its start binds the profile as `input_parts.live_profile`.
 Version 1 service inputs include the exact rendered service task, frozen
 request evidence or operator submission, result descriptor, contract and
 dispatched timeout. The start binds that object as `input_parts.live_service`.
-An operator submission includes its expected predecessor. The reducer
-checks the allocation's profile even after the scope closes.
+An operator submission at 2.41 requires `service_input.payload` with
+exactly `prompt`, `nonce`, `expected_predecessor` and `writer_generation`.
+The generation is the accepting writer's 64 lowercase hex digits. The start
+binds the entire service input. The reducer checks this shape and the
+allocation's profile even after the scope closes. A 2.40 operator payload
+has exactly the original three fields. An extra generation there or a missing
+one at 2.41 is inconsistent. Reconcile a queued submission against the
+accepting generation even after that writer exits. A different writer's
+matching nonce, prompt and predecessor cannot establish its delivery.
 
 A version 1 question supplies ordered unique question IDs, display text,
 option IDs and each question's free-text permission. Its reply names every

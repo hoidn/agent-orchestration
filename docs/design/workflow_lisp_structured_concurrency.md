@@ -6,15 +6,19 @@ new evidence and manages both lifetimes. The reviewer decides when to act.
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
-  "Run $consistency-quality-pass if warranted."
+  (consistency-check)
   (writer (write-guide :brief brief)))
 ```
 
+Declare the reviewer prompt with an explicit result in both spellings.
+For example, `(defprompt consistency-check (:fills) -> String "Review the evidence.")`
+provides a checked string. A literal or omitted arrow there refuses with
+`observer_result_mode`.
+
 The implemented surface observes a direct sequential spine of noninteractive
 built-in Codex or Pi provider calls and commands returning `String`, with one
-preallocated continuing Codex or Pi agent. Both spellings
-below run through the public CLI with stand-ins; no live-provider qualification
-or usefulness claim is made. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
+preallocated continuing Codex or Pi agent. The direct sequential forms run through the public CLI with stand-ins.
+This evidence covers wiring and recovery. See the [current DSL contract](../../specs/dsl.md#one-call-observation-target-240)
 and [live example](../../experiments/consistency_decisions/README.md#observe-a-live-writer).
 
 Observation of a helper-driven `execute-plan` body, effectful branches or
@@ -37,19 +41,20 @@ one long call to a writer bound as a provider role.
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
-  "Run $consistency-quality-pass if warranted."
+  (consistency-check)
   (writer (write-guide :brief brief)))
 ```
 
 The same monitor follows direct sequential calls and commands through retries
 and the expression's pure return. Supported
 [native provider commands](../../specs/providers.md#native-provider-commands)
-on the admitted Codex or Pi profiles can appear in the source spine. Run the
+on the admitted Codex or Pi profiles can appear in the source spine. Ordinary
+text sources require the verified Codex JSONL stream. Run the
 observation without `--chat`.
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
-  "Run $consistency-quality-pass if warranted."
+  (consistency-check)
   (let* ((brief (researcher (investigate :task task)))
          (draft (author (write-guide :brief brief)))
          (finished (author (revise-guide :draft draft))))
@@ -62,10 +67,10 @@ The monitor sees the failed check and the retry, even though neither belongs
 to the author's conversation. It gets a final look when the whole job ends.
 No commit, progress report or helper script is required.
 
-The body runs once. The current body returns `String`; the broader design considers any shareable `T`.
-For a body returning `T` and an observer prompt returning
+The body runs once. The current body returns `String`. The broader design considers any shareable `T`.
+For a body returning `T` and a checked observer prompt returning
 `R`, success yields a record with `value: T` and `reviews: List[R]` in visit
-order. A literal prompt gives `R = String`. Show each committed reply as
+order. The checked `consistency-check` prompt gives `R = String`. Show each committed reply as
 provisional advice in the run view. Workflow code receives the pair only
 after both branches settle. The primary agent keeps editing throughout.
 The observer cannot interrupt it, send it instructions or apply a fix.
@@ -90,7 +95,7 @@ Here `delivery` names the running branch and `ctx` is local to one visit.
 (parallel
   ((delivery (execute-plan plan))
    (notes (watch (ctx delivery) :every "5m" :max 4
-            (monitor "Run $consistency-quality-pass if warranted." :context ctx))))
+            (monitor (consistency-check) :context ctx))))
   (record Handoff :value delivery :reviews notes))
 ```
 
@@ -126,7 +131,7 @@ Make agents and providers callable wherever a provider effect is legal.
 ```
 
 The frontend resolves the callee statically. A typed prompt `Prompt[R]`
-returns `R`. A literal string abbreviates a string-returning prompt.
+returns `R`. Outside the reviewer position a callable string literal selects terminal text.
 The first example lowers to `(provider-result reviewer :prompt (review :doc draft))`.
 Ordinary lexical procedure names retain precedence. The provider's
 [native command form](workflow_lisp_frontend_specification.md#native-provider-commands)

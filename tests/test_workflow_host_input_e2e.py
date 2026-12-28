@@ -340,7 +340,7 @@ def test_loop_visits_and_procedure_activations_keep_separate_request_ids(tmp_pat
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     source = workspace / "visits.orc"
-    source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule visits) (import std/host :only (HostReply)) (export recover)
       (defenum Approval APPROVED DENIED)
       (defprompt visit-question (:fills (number :value Int) (checkpoint :text)) -> Approval
@@ -409,14 +409,14 @@ def test_imported_same_memo_workflow_and_procedure_calls_suspend_and_settle(tmp_
     workspace = tmp_path / "workspace"
     helper = workspace / "host" / "helper.orc"
     helper.parent.mkdir(parents=True)
-    helper.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    helper.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/helper) (import std/host :only (HostReply)) (export Approval ask run)
       (defenum Approval APPROVED DENIED)
       (defproc ask ((question String)) -> HostReply[Approval]
         (request-input question :returns Approval))
       (defworkflow run ((question String)) -> HostReply[Approval] (ask question)))''', encoding="utf-8")
     entry = workspace / "host" / "entry.orc"
-    entry.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    entry.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply))
       (import host/helper :as helper :only (Approval ask run)) (export run)
       (defworkflow run () -> HostReply[helper.Approval]
@@ -462,7 +462,7 @@ def test_parallel_command_batches_can_surround_a_serial_host_request(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     source = workspace / "parallel.orc"
-    source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule parallel) (import std/host :only (HostReply)) (export run)
       (defenum Approval APPROVED DENIED)
       (defworkflow run () -> Int

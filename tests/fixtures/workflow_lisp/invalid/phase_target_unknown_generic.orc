@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule phase_target_unknown_generic)
   (import std/phase :only (with-phase))
   (defpath WorkReportTarget

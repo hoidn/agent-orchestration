@@ -56,7 +56,7 @@ def _command_then_coordinator_program(root: Path):
     assert command_effect["k"] == "perform"
 
     tree, run_ref, original_config = _run_ref_tree()
-    tree["target"] = CURRENT_TARGET_DSL_VERSION  # a run the release continues (the rule holds at 2.40)
+    tree["target"] = CURRENT_TARGET_DSL_VERSION  # a run the release can continue
     tree["configuration"]["commands"] = deepcopy(
         command_program.tree["configuration"]["commands"]
     )

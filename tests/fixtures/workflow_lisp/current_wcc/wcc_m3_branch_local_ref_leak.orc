@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule wcc_m3_branch_local_ref_leak)
   (export summarize)
   (defpath WorkReport

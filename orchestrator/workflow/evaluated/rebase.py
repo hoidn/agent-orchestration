@@ -128,7 +128,7 @@ def _plan_with(run_root: Path, workspace: Path, run_files) -> Plan:
 
 
 def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path, provider_io, diverged=None,
-                 full_reuse=False, adapter=None, interactive=False, forecast=False) -> Plan:
+                 full_reuse=False, adapter=None, interactive=False, chat=False, forecast=False) -> Plan:
     """Rule C10 for `candidate` against the run's journal, the refusals of design §5, then the strict replay on the
     journal as it will be. Raises `PlanRefusal` (or the strict pass's own coded error) when no plan can be accepted,
     `resume_preflight_failed` when nothing needs accepting.
@@ -150,6 +150,7 @@ def compute_plan(authority, candidate: ClosedProgram, inputs, *, workspace: Path
     if not rebased and cut is None:
         raise PlanRefusal("resume_preflight_failed", "no committed step's input changed under the run's program: "
                           "there is no plan to accept")
+    _require_candidate_launch(candidate, workspace, chat=chat, interactive=interactive)
     # A cut cancels rows the plan's passes do not read again: check first that the journal is consistent under the
     # program that wrote it, so corrupt evidence refuses (`memo_inconsistent`) and is never cancelled as "not reusable".
     written = None if cut is None else discover_prefix(authority, snapshot)
@@ -405,6 +406,15 @@ def _pending_changed(planning, snapshot, reached, pending, workspace) -> str | N
 
 # ---- refusals (design §5) ----------------------------------------------------------------------------------------
 
+def _require_candidate_launch(candidate, workspace, *, chat, interactive):
+    from .runtime import preflight_launch
+
+    try:
+        preflight_launch(candidate, workspace, chat=chat, interactive=interactive)
+    except effect_inputs._PreflightRefusal as exc:
+        raise PlanRefusal(exc.code, str(exc), exc.identity) from exc
+
+
 def _check_candidate(authority, candidate) -> None:
     """A run keeps its entry workflow, target and representation, and its frozen bindings (attested_runs F5), and a
     later program uses only pinned interpreters."""
@@ -640,7 +650,7 @@ def plan_token_argument(text: str) -> str:
 
 
 def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, workspace: Path, provider_io,
-                report=None, source_bundle: SourceBundle | None = None, adapter=None, interactive=False,
+                report=None, source_bundle: SourceBundle | None = None, adapter=None, interactive=False, chat=False,
                 read_proof=None, before_write=None):
     """Accept the plan `token` names, under the run writer lock the caller holds; return the authority in force.
 
@@ -651,6 +661,8 @@ def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, work
     services controls. `before_write` then checks the writer's boundary before publication.
     `report(plan)` runs once the record is durable. A failed sync, or any failure after the record, carries
     `change_in_force` ("may" or "is"): the caller stops, dispatches nothing and says so."""
+    if refusal := authority.retirement_error:
+        raise refusal
     live = source_bundle is not None
     if live != (authority.source_bundle is not None) or live != (before_write is not None) or live != (read_proof is not None):
         raise PlanRefusal("live_edit_conflict", "a pinned rebase requires the writer's source and boundary proof")
@@ -666,7 +678,7 @@ def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, work
         snapshot = read_memo(authority.memo_path, site_classes(authority.program), run_files=authority.run_files)
         refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT, run_root=authority.run_root)
     compute = partial(compute_plan, candidate=candidate, inputs=inputs, workspace=workspace, provider_io=provider_io,
-                      full_reuse=live, adapter=adapter, interactive=interactive)
+                      full_reuse=live, adapter=adapter, interactive=interactive, chat=chat)
     plan = read_proof(lambda files: compute(replace(authority, run_files=files))) if live else compute(authority)
     changed = token_difference(token, plan.token)
     if changed:

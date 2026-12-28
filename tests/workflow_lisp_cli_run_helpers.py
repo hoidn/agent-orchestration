@@ -23,7 +23,7 @@ A_3 = '{"variant":"A","n":3}'
 def cli_run(root: Path, run: str, *inputs: str, definitions: tuple[str, ...] = (U,)) -> subprocess.CompletedProcess:
     """`python -m orchestrator run` of workflow `run` of module `m`, beside the stand-in command `c`."""
     forms = "\n  ".join(definitions)
-    source = f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m) (export run)\n  {forms}\n  (defworkflow run {run}))\n'
+    source = f'(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n  (defmodule m) (export run)\n  {forms}\n  (defworkflow run {run}))\n'
     (root / "m.orc").write_text(source, encoding="utf-8")
     (root / "c.py").write_text(COMMAND, encoding="utf-8")
     (root / "commands.json").write_text(json.dumps({"c": {"stable_command": ["python", "c.py"], "closure": ["c.py"]}}))

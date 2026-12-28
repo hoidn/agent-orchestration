@@ -36,7 +36,7 @@ def _type_env(
     return FrontendTypeEnvironment.from_module(
         WorkflowLispModule(
             language_version="0.1",
-            target_dsl_version="2.40",
+            target_dsl_version="2.41",
             module_name=None,
             imports=(),
             exports=(),

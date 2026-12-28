@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule std/improve)
   (export Decision Improvement improve)
   (defunion Decision :forall (F B)

@@ -140,7 +140,7 @@ def test_reader_rejects_quoted_phase_target_symbol_with_frontend_parse_error() -
 
 def test_build_syntax_module_requires_workflow_lisp_root() -> None:
     parse_tree = read_sexpr_text(
-        '(not-workflow-lisp (:language "0.1") (:target-dsl "2.40"))',
+        '(not-workflow-lisp (:language "0.1") (:target-dsl "2.41"))',
         source_path="invalid_root.orc",
     )
 
@@ -170,7 +170,7 @@ def test_build_syntax_module_assigns_form_paths_to_top_level_forms() -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ChecksResult",
                 "    (status String)))",
             ]
@@ -181,14 +181,14 @@ def test_build_syntax_module_assigns_form_paths_to_top_level_forms() -> None:
     module = build_syntax_module(parse_tree)
 
     assert module.language_version == "0.1"
-    assert module.target_dsl_version == "2.40"
+    assert module.target_dsl_version == "2.41"
     assert len(module.forms) == 1
     assert module.forms[0].form_path == ("workflow-lisp", "defrecord", "ChecksResult")
 
 
 def test_build_syntax_module_requires_language_header() -> None:
     parse_tree = read_sexpr_text(
-        '(workflow-lisp (:target-dsl "2.40") (defenum Approval APPROVE))',
+        '(workflow-lisp (:target-dsl "2.41") (defenum Approval APPROVE))',
         source_path="missing_language.orc",
     )
 
@@ -202,7 +202,7 @@ def test_build_syntax_module_requires_language_header() -> None:
 
 def test_build_syntax_module_rejects_unknown_header_keyword() -> None:
     parse_tree = read_sexpr_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") (:unknown true))',
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") (:unknown true))',
         source_path="unknown_header.orc",
     )
 
@@ -216,7 +216,7 @@ def test_build_syntax_module_rejects_unknown_header_keyword() -> None:
 
 def test_build_syntax_module_rejects_future_target_dsl() -> None:
     parse_tree = read_sexpr_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.41"))',
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.42"))',
         source_path="future_target.orc",
     )
 

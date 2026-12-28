@@ -153,7 +153,7 @@ def test_typecheck_rejects_phase_context_report_targets_that_are_not_target_path
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule phase_context_target_contract_invalid)",
                 "  (import std/phase :only (with-phase))",
                 "  (defpath DesignDocPath",
@@ -206,7 +206,7 @@ def test_typecheck_rejects_phase_target_unknown(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule phase_target_unknown)",
                 "  (import std/phase :only (with-phase))",
                 "  (defpath WorkReport",
@@ -270,7 +270,7 @@ def test_typecheck_rejects_nested_with_phase(tmp_path: Path) -> None:
                     [
                         "(workflow-lisp",
                         '  (:language "0.1")',
-                        '  (:target-dsl "2.40")',
+                        '  (:target-dsl "2.41")',
                         "  (defmodule tmp_nested_with_phase)",
                         "  (import std/phase :only (with-phase))",
                         "  (defpath DesignDocPath",
@@ -324,7 +324,7 @@ def test_typecheck_rejects_non_implementation_phase_name_for_bounded_slice(tmp_p
                     [
                         "(workflow-lisp",
                         '  (:language "0.1")',
-                        '  (:target-dsl "2.40")',
+                        '  (:target-dsl "2.41")',
                         "  (defmodule phase_name_invalid)",
                         "  (import std/phase :only (with-phase))",
                         "  (defenum BlockerClass",
@@ -411,7 +411,7 @@ def test_typecheck_rejects_non_implementation_attempt_provider_result_inside_wit
                     [
                         "(workflow-lisp",
                         '  (:language "0.1")',
-                        '  (:target-dsl "2.40")',
+                        '  (:target-dsl "2.41")',
                         "  (defmodule phase_provider_result_scope_leak)",
                         "  (import std/phase :only (with-phase))",
                         "  (defpath DesignDocPath",

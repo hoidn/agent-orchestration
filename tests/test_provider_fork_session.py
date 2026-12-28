@@ -29,7 +29,7 @@ from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from tests.agent_session_shims import closed_path
 from tests.source_edits import replace_exact
-from tests.workflow_lisp_closed_program_helpers import build_outcome
+from tests.workflow_lisp_closed_program_helpers import build_outcome, for_240_pin
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE_ID = "11111111-1111-4111-8111-111111111111"
@@ -37,7 +37,7 @@ CODEX_ID = "22222222-2222-4222-8222-222222222222"
 AGY_ID = "aa0d3579-2329-4902-b84b-f1f8a44d179b"
 UNKNOWN_ID = "99999999-9999-4999-8999-999999999999"
 
-HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
@@ -236,7 +236,7 @@ def test_operand_compiles_into_the_node_policy(tmp_path, kind, spelling):
 
 def test_program_without_the_operands_keeps_its_digest(tmp_path):
     """1. A program without the operands builds the closed program it built on the base commit."""
-    assert build(tmp_path / "w", PLAIN).program.digest == PLAIN_DIGEST
+    assert for_240_pin(build(tmp_path / "w", PLAIN).program).digest == PLAIN_DIGEST
 
 
 PHASED = HEAD + '''  (defworkflow run ((session String)) -> Result
@@ -322,8 +322,10 @@ def test_wrapper_roles_fork_once_per_call(tmp_path, homes):
 
 # ---- 4: the executor ---------------------------------------------------------------------------------------------
 
-BUILTINS = ProviderRegistry()._builtin_providers
-FORKABLE = sorted(name for name, template in BUILTINS.items() if template.command[0] in {"claude", "codex"})
+REGISTRY = ProviderRegistry()
+FORKABLE = sorted(name for name in REGISTRY.list_providers()
+                   if (template := REGISTRY.get(name)) and template.command[0] in {"claude", "codex"})
+assert FORKABLE, "the public registry API returned no built-in Claude or Codex templates"
 
 
 @pytest.mark.parametrize("name", FORKABLE)
@@ -332,7 +334,7 @@ def test_prepared_argv_holds_the_fork_fragment(tmp_path, name):
     invocation, error = ProviderExecutor(tmp_path, ProviderRegistry()).prepare_invocation(
         name, ProviderParams(params={}), {}, prompt_content="P", fork_session=CLAUDE_ID,
         provider_call_policy={"model": "m", "effort": "low"})
-    argv, plain = invocation.command, BUILTINS[name].command
+    argv, plain = invocation.command, REGISTRY.get(name).command
     if plain[0] == "claude":
         assert (error, argv[-3:], argv.count(CLAUDE_ID)) == (None, ["--resume", CLAUDE_ID, "--fork-session"], 1)
     else:

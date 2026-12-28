@@ -356,16 +356,18 @@ def _provider_effect_core(builder, perform, d, env, inputs):
                 raise builder.gap("provider-result", f"provider input {name!r} has no supported renderer", perform)
         input_rows.append([name, renderer_id, builder.value(value, d, env)])
 
-    policy: dict[str, Any] = {}
-    for field_name in ("model", "effort", "timeout_sec", "fork_session", "continue_session",
-                       "delivery", "materialization_attempts"):
-        value = payload.get(field_name)
-        if value is not None:
-            policy[field_name] = builder.value(value, d, env)
-
-    contract, source_subjects = _result_contract(builder, perform, d)
-    core = {"prompt": prompt_payload, "inputs": input_rows, "dependencies": dependencies,
-            "policy": policy, "contract": contract}
+    policy = {
+        name: builder.value(payload[name], d, env)
+        for name in ("model", "effort", "timeout_sec", "fork_session", "continue_session",
+                     "delivery", "materialization_attempts")
+        if payload.get(name) is not None
+    }
+    core = {"prompt": prompt_payload, "inputs": input_rows, "dependencies": dependencies, "policy": policy}
+    if "result_mode" in payload:
+        core["result_mode"] = payload["result_mode"]
+    if payload.get("result_mode") == "text":
+        return core, None
+    core["contract"], source_subjects = _result_contract(builder, perform, d)
     return core, source_subjects
 
 

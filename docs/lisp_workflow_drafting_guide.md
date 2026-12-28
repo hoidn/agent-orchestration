@@ -57,11 +57,11 @@ as a historical checklist for that family's shape. Write a new workflow in the
 for a `std/improve` review loop, or the
 [complete lifecycle recipe](#a-complete-235-recipe-compile-run-resume-report-invalidate).
 [`reviewed_change.orc`](../experiments/orc_vs_single_call/workflows/reviewed_change.orc)
-targets 2.40. [`best_of_n.orc`](../experiments/orc_vs_single_call/workflows/best_of_n.orc)
-is kept at 2.35, the text its recorded results name, and this release refuses it
-([Migrating from an older target](#migrating-from-an-older-target)). Their [experiment recipe](../experiments/orc_vs_single_call/README.md)
-provides the manifests and prerequisites for serial candidate selection and
-the review/revise loop; historical comparison results keep their original scope.
+targets 2.41. For serial candidate selection use the [2.41 suite copy](lisp_library_reference.md#generate-candidates-and-select).
+The [frozen 2.35 source](../experiments/orc_vs_single_call/workflows/best_of_n.orc)
+requires `v0.2.1`. The [experiment recipe](../experiments/orc_vs_single_call/README.md)
+supplies manifests and workspace prerequisites. Keep historical results
+with their original inputs and [matching release](#migrating-from-an-older-target).
 
 Use the retired [Workflow Drafting Guide](workflow_drafting_guide.md) only to
 translate or audit historical YAML/YML definitions and evidence. It is not an
@@ -89,7 +89,7 @@ parity merely because an `.orc` version compiles.
 
 ## Editor Diagnostics And Navigation
 
-The features below work on any saved source at target 2.40, the one target,
+The features below work on any saved source at target 2.41, the one target,
 which runs on the evaluated runtime. What stays open is the formal
 qualification F2 (**OPEN_NOT_WAIVED**): the server's diagnostics are not yet
 proved equal to the CLI's, so treat them as editor help and let `compile` or
@@ -209,6 +209,11 @@ and bounded control. See [Section 13.3](#133-improve) for review and revision.
 
 ## Default Style: One File
 
+Before using a provider, [check its access policy](../specs/providers.md#provider-access-decision)
+and [choose a trusted workspace and inputs](../specs/security.md#provider-access-threat-model).
+Ordinary providers run with host access and can modify files, including run
+records. A dry run checks bindings without launching the provider.
+
 Write a workflow so that it reads top to bottom in one `.orc` file. This is
 the default for new workflows; step outside it only for a reason listed below.
 
@@ -223,7 +228,7 @@ the default for new workflows; step outside it only for a reason listed below.
   for each; no input file is needed.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule panel) (export run)
   (defpath Report :kind relpath :under "reviews" :must-exist true)
   (defrecord Reviewer (dir String) (model String))
@@ -246,8 +251,13 @@ the default for new workflows; step outside it only for a reason listed below.
         :prompt (synthesize :reports reports)))))
 ```
 
+Save `panel.orc` and the provider binding below in a trusted workspace.
+Replace the example path with a readable document. The final command can
+spend three calls with an authenticated `claude` on PATH.
+
 ```bash
 mkdir -p reviews/r1 reviews/r2
+python -m orchestrator run panel.orc --input document=/absolute/path/paper.pdf --dry-run
 python -m orchestrator run panel.orc --input document=/absolute/path/paper.pdf
 ```
 
@@ -285,21 +295,122 @@ Use the other forms when one of these holds:
 | The prompt is long enough that one line of source hides it, or several workflows share it | A [prompt extern](#prompt-externs) with an `asset_file` |
 | The prompt text is produced in the workspace or at run time | A prompt extern with an `input_file` |
 | The call needs its own `:inputs`, `:prompt-dependencies` or `:returns` | An extern-backed `provider-result` call |
+| The result is the final assistant reply | [Plain text](#plain-text-and-checked-results) on an eligible transport |
 | The provider already has a skill or built-in that returns text | A [native command](#native-provider-commands) such as `(providers.codex /review focus)` |
 | The data is large, or changes between runs | A workflow input, given with `--input` or `--input-file` |
+
+## Plain text and checked results
+
+Choose delivery in the prompt. The same rules apply to a provider and to an
+ordinary Agent turn, both in callable form and with `provider-result`.
+
+| Prompt | Result |
+| --- | --- |
+| `(providers.codex "Give a headline.")` or `(writer "Give a headline.")` for an Agent | Exact terminal assistant text as `String` |
+| `(defprompt brief (:fills) "Give a headline.")` | The same text mode for `(writer (brief))` or `(provider-result writer :prompt (brief))` |
+| `(defprompt title (:fills) -> String "Give a headline.")` | Checked JSON string |
+| `(defprompt data (:fills) -> Value "Give the findings.")` | Checked opaque JSON, including objects, lists, scalars and null |
+
+Text preserves quotes, spaces, newlines and even an empty reply. The five
+characters `"yes"` stay five. A checked bundle containing the same JSON
+string decodes to the three characters `yes`. Text leaves `true`, numbers
+and fences untouched. It adds no result instructions, output path,
+materialization or correction turn. Ordinary fills and documents still apply.
+Use an explicit checked contract for decisions or a required output file.
+
+[Check the access policy](../specs/providers.md#provider-access-decision)
+and [workspace trust rules](../specs/security.md#provider-access-threat-model)
+first. Built-in Codex can bypass approval and sandbox checks. Work in a
+trusted directory with package 0.5.0. Save these two programs beside a shared
+`providers.json` containing `{"providers.codex":"codex"}`.
+
+Save as `reply.orc`. Both applications go through one `Prompt[String]`
+parameter. Their declarations determine delivery through imports, aliases,
+specialization and forwarding, including `std/ask`. The workflow's return
+type supplies no arrow.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule reply) (export run)
+  (defprompt brief (:fills) "Reply with the word yes in double quotes.")
+  (defprompt checked (:fills) -> String "Return the word yes.")
+  (defproc ask-once ((question Prompt[String])) -> String
+    (provider-result providers.codex :prompt question))
+  (defworkflow run () -> List[String]
+    (let* ((raw (ask-once (brief)))
+           (decoded (ask-once (checked))))
+      (list raw decoded))))
+```
+
+Save as `turns.orc`. The same Agent starts a conversation with a literal
+and continues it with an explicitly checked prompt.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
+  (defmodule turns) (export run)
+  (defprompt title (:fills) -> String "Give that reply a short title.")
+  (defworkflow run () -> String
+    (let* ((writer (agent providers.codex))
+           (first (writer "Describe a sunrise.")))
+      (provider-result writer :prompt (title)))))
+```
+
+```bash
+python -m orchestrator run reply.orc --dry-run
+python -m orchestrator run turns.orc --dry-run
+```
+
+Check the `[provider_result_mode]` lines on stderr for `text` and `checked`.
+Dry runs launch no provider. To execute either program, use an authenticated
+`codex` on PATH and repeat its command without `--dry-run`. Each run can
+spend two model calls. Model replies may vary.
+
+**Transport limits.** Ordinary calls on built-in `codex` and `codex_metered`
+use the metered exec JSONL stream. Ordinary `codex_plain` lacks terminal evidence.
+Unsupervised text Agent turns require fresh and continuation support. The
+built-in `codex_plain` also supports those turns. The
+`codex_exec_jsonl_stdout` metadata check gates a keyed app-server RPC bridge.
+It checks command, model and effort, saves the session locator before sending
+input and uses the ordinary `danger-full-access` policy. Managed read-only
+turns have separate rules and require checked results. Keep the ordinary text
+publisher outside the lead scope and on its own allocation.
+
+Text is unavailable on Claude, Pi, workflow overrides, open input, forks,
+session append, managed work and any Agent allocation shared with it. For
+these routes use an eligible checked contract. An observed text source
+needs the same Codex stdout stream. The reviewer must
+use a checked prompt. [Installed checks](../specs/providers.md#ordinary-text-delivery)
+cover a modified read-only Codex 0.180.0 invocation and read-only keyed turns.
+CLI, observation and crash recovery checks use stand-ins. These installed
+probes establish extraction and correlation for the tested routes only.
+
+**Failures.** A text prompt with `:out` fails with
+`provider_text_output_slot_unsupported`. Phased, two-turn or materialization
+options fail with `provider_text_delivery_unsupported`. Projecting its bundle
+path fails with `provider_bundle_path_source_invalid`. An unsupported
+adapter or mode fails preflight with `provider_final_text_unsupported` before
+launch. A missing or ambiguous terminal response after dispatch cannot
+commit. Inspect the transport error for `provider_final_text_missing`.
+An ordinary provider call with a missing checked bundle fails with
+`provider_result_missing`. For a completed Agent turn with a missing or
+invalid checked bundle, the first turn fails with `provider_result_invalid`
+and a continuation fails with `agent_turn_result_invalid`.
+See [ordinary calls](../specs/dsl.md#ordinary-provider-and-agent-results)
+and [checked contracts](#8-structured-provider-results).
 
 ## Native provider commands
 
 Put a bare slash command after the provider. `(providers.codex /review focus)`
 starts a native review and returns a `String` you can pass to the next step.
-`(providers.codex "/review")` sends an ordinary prompt through the usual
-result contract.
+The bare command uses `slash/1` and the coordinator writes its JSON result.
+`(providers.codex "/review")` sends the quoted slash as ordinary prompt data
+and selects [plain text](#plain-text-and-checked-results).
 
 [Install the orchestrator](../README.md#try-it). In a trusted Git repository,
 save this as `review.orc` and run the commands below from the same directory.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule review) (export run)
   (defworkflow run ((focus String)) -> String
     (providers.codex /review focus)))
@@ -350,7 +461,7 @@ uses user-level skills and templates.
   for skills that must run only once. A retry can repeat work left by a
   timed-out command. Check the workspace before resuming a failed call.
 - Native commands keep input closed even with `--chat`. For a typed record,
-  output file or ordinary persistent Agent turn, use a
+  output file or checked result, use a
   [structured provider call](#8-structured-provider-results). A
   [periodic skill checker](#179-let-a-reviewer-choose-a-skill-argument)
   has separate admission and a dedicated session.
@@ -461,15 +572,15 @@ adapter.
 
 Use the [Capability Status Matrix](capability_status_matrix.md) to distinguish
 implemented, library-provided, designed, future and legacy surfaces. Workflow
-Lisp has one source target, **2.40**: every module of a source graph declares
-`(:target-dsl "2.40")`, including dependencies supplied as typed programs or
-compiled bundles, and it selects evaluated execution. A 2.35–2.39 header refuses
+Lisp in package 0.5.0 admits only target **2.41**. Every module of a source graph declares
+`(:target-dsl "2.41")`, including dependencies supplied as typed programs or
+compiled bundles, and it selects evaluated execution. A 2.35–2.40 header refuses
 at `compile`, `run`, dry-run, imports, REPL load, LSP analysis and the Python
 frontend; see [Migrating from an older target](#migrating-from-an-older-target).
 Headers below 2.35 refuse as before; historical source is preserved as evidence
 and no header or run conversion is performed. A heading in this guide that
 carries a target number records when that capability arrived; all of them are
-part of 2.40. [Section 2A](#2a-program-shapes-what-runs-today) owns the current
+part of 2.41. [Section 2A](#2a-program-shapes-what-runs-today) owns the current
 shape limits.
 
 The shared authoring surface includes declarations (`defenum`, `defpath`,
@@ -478,9 +589,9 @@ The shared authoring surface includes declarations (`defenum`, `defpath`,
 and `cond`, `match`, `loop/recur`, the closed pure operator and list surfaces,
 `call`, `provider-result`, `command-result`, and fully applied `defprompt`
 fragments, which a procedure can take as a `Prompt[T]` parameter
-([Roles](#roles-bind-a-provider-once)). Prompt output slots may own one required UTF-8 file alongside the
-structured result. See the effect admission limits in Section 2A before using
-any library helper.
+([Roles](#roles-bind-a-provider-once)). A checked prompt may own one required UTF-8 file
+through an output slot. See the effect admission limits in Section 2A
+before using any library helper.
 
 The surface also includes `agent`, which allocates a run-local
 `Agent`, and `provider-result` on an `Agent`, which takes one turn in that
@@ -519,46 +630,65 @@ route.
 
 ### Migrating from an older target
 
-A run started before the migration is finished with the release tagged
-`v0.2.1`; this release reads it and does not continue it, and migrating the
-source does not change that. Finish such a run on `v0.2.1` before you migrate
-its source, or keep the unmigrated files: `resume` rebuilds the program from
-the workspace source, and a migrated source is a changed program for that run.
-`report`, the dashboard and the monitor read a run
-recorded at 2.35–2.39. `resume` (with or without `--accept-changes`),
-`invalidate`, `input answer` and `input cancel` refuse it with
-`run_target_retired`, exit 2, before any lock, compile or write. `repl --run-id`
-refuses the same way at startup, exit 2; `:attach` inside a session prints the
-refusal and the session continues.
-Check out `v0.2.1` to finish such a run, or start a new run from the migrated
-source.
+Package 0.5.0 runs target 2.41. For an existing run, keep the original source,
+manifests, workspace and provider environment. Use the matching full build
+in a separate environment to continue it. Check the [recovery limits](../specs/versioning.md#targets-and-identity)
+for the run family.
 
-Source at 2.35–2.39 refuses with `workflow_execution_target_retired` (the entry
-of `compile`, `run` or `run --dry-run`) or
-`target_dsl_unsupported` (any other module of the graph, a typed import, REPL
-`:load`, LSP analysis, `py run`). Both messages name this section. Nothing is
-retargeted for you, because the changes below alter what a procedure means.
-Every module of the graph declares 2.40, so migrate a module together with
-what it imports.
+| Recorded target | Build for continuation |
+| --- | --- |
+| 2.35–2.39 | `v0.2.1` |
+| 2.40 | `archive/last-2.40-b014f8486` (local package 0.4.1) |
 
-The mechanical steps are scripted. Run it from the repository root, with this
-checkout on `PYTHONPATH`; a path is a `.orc` file or a directory:
+Package 0.5.0 reads these histories with `report`, the dashboard and the
+monitor. Use `input get` to inspect a pending host question. Live controls,
+messages and forks are unavailable. `resume` with
+or without `--accept-changes`, `invalidate`, `input answer`, `input cancel`
+and `repl --run-id` refuse with `run_target_retired` and exit 2 before any
+lock, compilation or write. In an open REPL, `:attach` prints the refusal and
+keeps the session open. Start a new run from migrated source. Never retarget
+a saved run.
 
-```bash
-python scripts/migrate_orc_sources.py --check PATH   # reports what would change, writes nothing
-python scripts/migrate_orc_sources.py PATH           # rewrites the files in place
+Source at 2.35–2.40 refuses with `workflow_execution_target_retired` for
+the entry of `compile`, `run` or `run --dry-run`. Other modules, typed imports,
+REPL `:load`, LSP analysis and the Python frontend use `target_dsl_unsupported`.
+Migrate a working copy of the entire graph, including libraries, generated
+Python sources and pinned children. Keep historical fixtures and release
+inputs intact.
+
+**Review every omission before changing headers.** Inspect declarations and
+callable literals, including those introduced by macros and passed through
+roles. To preserve JSON from a prompt with no arrow, write `-> Value`. To
+preserve a checked string literal, replace the literal with an application
+of a zero-fill prompt. Double literal braces in the template.
+
+```lisp
+(defprompt literal (:fills) -> String "Return {{name}}.")
+(providers.codex (literal))
 ```
 
-It does steps 1, 3 and 7 below and leaves the rest to you. Given a directory,
-it also rewrites sources held in string literals of `.py` files under a
-directory named `tests` or `experiments`. `--check` exits 1 when something
-would change. It also rewrites a
-`loop/recur` written with `(fn (state) ...)` to the binder form where that
-keeps the program; both loop forms compile at 2.40, so that rewrite is not
-required. Read the diff, then compile. The compiler reports one refusal at a
-time; the steps are in the order it reports them:
+Keep an omission only for intentional [plain text](#plain-text-and-checked-results)
+on a supported route. Review host questions, reviewer prompts and managed
+calls separately. A header change alone can change the result or prevent
+dispatch.
 
-1. **Header.** Write `(:target-dsl "2.40")` in every module.
+For a source below 2.40, the legacy script can prepare an intermediate
+copy. Run it from the repository root of the matching 2.40 checkout with
+that checkout on `PYTHONPATH`. Supply a working file or directory.
+
+```bash
+python scripts/migrate_orc_sources.py --check PATH
+python scripts/migrate_orc_sources.py PATH
+```
+
+The check exits 1 when it finds changes. The second command rewrites files
+in place to **2.40**. It removes old `:lowering` and pre-2.39 `:effects`
+clauses and can rewrite loop binders and embedded test or experiment sources.
+Read the diff. The final migration is manual.
+
+1. **Header.** Write `(:target-dsl "2.41")` in every module after reviewing
+   delivery. Rebuild typed imports and regenerate Python output. Compile
+   the graph and use `run --dry-run` with the actual manifests and inputs.
 2. **Reserved names.** `agent` is a form and `Agent` a type; rename a
    definition that uses either name (`prelude_type_name_reserved` for a type).
 3. **`:lowering`.** Delete every `:lowering` clause; one that remains refuses
@@ -590,8 +720,8 @@ time; the steps are in the order it reports them:
    Delete the clause to infer the effects (the script deletes every `:effects`
    clause of a module below 2.39), or keep one where you want the bound:
    `:effects ()` means "stays effect-free".
-8. **Python sources.** `TARGET` defaults to `"2.40"`, the only accepted value;
-   remove an older `TARGET` or set it to `"2.40"`.
+8. **Python sources.** `TARGET` defaults to `"2.41"`, the only accepted value;
+   remove an older `TARGET` or set it to `"2.41"`.
 
 A single-binding `let-proc` with an explicit `:captures` list still compiles
 and needs no edit. The forms of [Section 13.1](#131-removed-forms) refuse with
@@ -632,7 +762,7 @@ edits by hand, it compiles:
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule review)
   (export run)
 
@@ -869,15 +999,14 @@ the key never applies there. Contract:
 Everything below is the public fixture of
 [`tests/test_workflow_evaluated_invalidate_smoke.py`](../tests/test_workflow_evaluated_invalidate_smoke.py)
 (`test_public_compile_run_resume_invalidate_resume_keeps_provider_command_evidence`),
-as it ran under the Task 16A inventory: the files it writes, the commands it
-issues and what it asserts. `$T` is the workspace, the current directory of
-every command. Run the test to reproduce it.
+including the files it writes, the commands it issues and what it asserts.
+`$T` is the workspace, the current directory of every command. Run the test to reproduce it.
 
-**Source** (`$T/main.orc`, entry `main::run`): one command whose result feeds
+The source at `$T/main.orc` exports `main::run`. One command feeds
 one provider, with a typed `String` input.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
@@ -1135,8 +1264,11 @@ For a completed run of this module, `revised.steps` and `feedback.findings` have
 type `List[String]`. `:bindings`, ordinary expressions and `:result` inspect
 the checked captured frame; `:info` and `:source` continue to query declarations.
 Values print as compact sorted JSON on one line and `: <type>` on the next.
+Terminal output escapes control characters and Unicode line separators in the JSON.
 `:result` returns the entry result; a stopped/failed run instead reports
-`repl_no_result`. `:where revised` prints the path of the `result.json` that
+`repl_no_result`. `:where` on a performed text result stored inline reports
+`repl_no_result_file`.
+For a checked binding, `:where revised` prints the path of the `result.json` that
 binding was read from (its directory also holds `prompt.txt`, `stdout.txt`
 and `stderr.txt`); `:where` alone does the same for the entry result, and a
 computed binding reports `repl_no_result_file`. REPL/runtime errors print `[code] detail`; frontend errors
@@ -1611,7 +1743,7 @@ and refuses a substitution with another provider. Omission never means purity.
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule procedure_contracts)
   (export run)
 
@@ -1779,7 +1911,7 @@ match `<source-root>/<module>.orc` (default source root: the file's directory)
 or `compile` refuses with `module_path_mismatch`.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule neurips/implementation)
   (import neurips/common :as common)
   (export
@@ -1823,17 +1955,15 @@ Rules:
 
 ## 8. Structured Provider Results
 
-Use `provider-result` when a provider produces structured state. A
+Choose [plain text or checked results](#plain-text-and-checked-results) at
+the prompt declaration. Use a checked result for structured state. A
 [native command](#native-provider-commands) always returns `String`,
 even if the reply looks like JSON.
 
-The examples in this section call a prompt extern with call-site `:inputs`
-and `:returns`, to show those keywords; that is the extern-backed form the
-[one-file default](#default-style-one-file) keeps for a call that needs its
-own `:inputs`, `:prompt-dependencies` or `:returns`. For a new workflow,
-write the prompt inline: a `defprompt` declares the same inputs in its
-`:fills` and the result after `->`
-([Authoring Prompt Fragments](#authoring-prompt-fragments)).
+The long form with a prompt extern requires both `:inputs` and `:returns`.
+It also accepts `:prompt-dependencies`. For a new workflow, start with an
+[inline prompt](#authoring-prompt-fragments) that declares its inputs in
+`:fills` and its checked result after `->`.
 
 `:returns` may name a record, a union, or any currently transportable
 narrower type directly — `Bool`, `Int`, `Float`,
@@ -1915,7 +2045,7 @@ its executable route is retired, with no evaluated capture port selected.
 
 ### Provider Calls From An Existing Session
 
-A call can start from the conversation of a Claude Code, Codex or `agy` session
+Use a checked result for a fork. A call can start from the conversation of a Claude Code, Codex or `agy` session
 you name by its id: `:fork-session` forks it, answers your prompt with a typed
 result and leaves the session as it was
 ([design](design/provider_call_fork_session.md),
@@ -2060,8 +2190,11 @@ inputs or result contracts.
 `Agent` without launching a provider. Its provider must be compiler-known;
 model/effort are its only options and must be inline `String` operands.
 `(provider-result <agent> :prompt ... [:timeout-sec N])` takes a turn and returns
-its typed result. Turns run in source order; aliases, aggregates, branches and
-same-run `defproc` arguments/returns reuse the same agent.
+its typed result. The [prompt selects delivery](#plain-text-and-checked-results)
+on an ordinary unsupervised turn. Use explicit checked prompts for managed
+turns and the four-turn example above. Turns run in source order. Aliases,
+aggregates, branches and same-run `defproc` arguments and returns reuse the
+same agent.
 
 Constructor `:model`/`:effort` pin instance policy; prompts, inputs and timeouts
 belong to turns. The example keeps the baseline's models (`claude-opus-5-5`,
@@ -2140,7 +2273,7 @@ supersede `prompt-queue`, which is not implemented.
 
 ### Durable Host Input
 
-Use target **2.40** to ask a typed question, exit suspended and consume its reply
+Use target **2.41** to ask a typed question, exit suspended and consume its reply
 through ordinary resume. This complete provider-free example needs the installed
 project environment and runs from the repository root; no credentials or extern
 manifests are needed. Save and run this command sequence:
@@ -2155,7 +2288,7 @@ STATE_DIR="$EXAMPLE_DIR/runs"
 cat > "$EXAMPLE_DIR/approval.orc" <<'ORC'
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule approval)
   (import std/host :only (HostReply))
   (export decide)
@@ -2194,9 +2327,10 @@ explicitly declared, omit `:returns` to reuse that canonical type:
   :timeout-sec 3600 :show (diagnosis.report))
 ```
 
-Raw questions and prompts with only implicit returns still need `:returns`, as
-in the runnable raw-question example above. An explicit return must agree with
-the prompt. Imported aliases preserve the type's original owner, including
+Raw questions and prompts with an omitted arrow still need a host answer
+type, such as `:returns Approval` for an enum. An explicit host return must
+agree with any explicit prompt declaration. Imported aliases preserve the
+type's original owner, including
 through specialization and typed export. To author a call to an imported prompt,
 import its answer type normally, including any generic head and nested type
 arguments. Inference does not expose private types or substitute caller-local
@@ -2223,7 +2357,7 @@ settlement retries return the recorded reply; conflicting/stale IDs refuse.
 
 One serial request is pending per run. Procedures, same-run workflow calls and
 loop visits may ask sequentially; pure contexts, transitive parallel workers
-and child `run-ref` programs refuse. Omitted procedure effects infer at 2.40;
+and child `run-ref` programs refuse. Omitted procedure effects infer at 2.41;
 explicit empty restrictions still reject host input. Older target execution and
 the fixed historical `HumanReply` remain unavailable. [State](../specs/state.md#evaluated-durable-host-input-target-240),
 [CLI](../specs/cli.md#evaluated-host-input-target-240), [IO](../specs/io.md#evaluated-host-input-io-target-240)
@@ -2233,8 +2367,8 @@ and [monitoring](workflow_monitoring.md) own details and recovery.
 ### Explicit OMP Session Publication
 
 Provider session artifacts are unavailable and refuse
-with `closed_program_gap`. The typed result bundle remains provider-result
-authority. See the [session publication contract](../specs/providers.md)
+with `closed_program_gap`. An explicit contract uses its validated result
+bundle. An ordinary text call commits its reply inline. See the [session publication contract](../specs/providers.md)
 and [OMP runbook](omp_upgrade_runbook.md) for historical session publication and retained verified native `prompt resume`
 (including `--in-place`), without creating scaffolds or compiling old workflows.
 
@@ -2279,14 +2413,12 @@ offline index never controls execution or resume. Historical YAML
 content-injection behavior may remain in parity evidence, but no fresh authored
 YAML path reaches it.
 
-The provider must produce structured output matching the return type. The
-result travels through one channel: a validated bundle written at the
-runtime-bound output location the provider receives with its injected
-output contract. JSON printed to stdout is never the result — stdout and
-stderr are observability evidence only, for providers and commands alike.
-The bound-path bundle is the current sanctioned transport, not part of the
-authored contract: `:returns` declares the contract, and any future result
-channel must pass the same fail-closed validation.
+For a checked call the provider writes JSON matching the return type at the
+runtime-bound location supplied with the output contract. The validated bundle
+is the sole result channel for that call. Printing JSON to stdout cannot
+satisfy the contract. For [plain text](#plain-text-and-checked-results) the
+adapter verifies the terminal assistant response on the selected transport.
+Logs and activity remain evidence.
 
 Markdown reports may be written and referenced by fields in the structured
 result, but the report is not parsed later for semantic state.
@@ -2316,7 +2448,7 @@ marked legacy adapter.
 
 ### Prompt Obligations
 
-The return type defines the structured result contract. Use the prompt to
+An explicit return type defines the checked result contract. Use the prompt to
 explain the task and the evidence needed to decide it. See
 [Provider Prompt Guidance](#14-provider-prompt-guidance).
 
@@ -2326,8 +2458,7 @@ explain the task and the evidence needed to decide it. See
 
 `defprompt` is the default way to write a provider prompt
 ([Default Style: One File](#default-style-one-file)): the prompt sits in the
-workflow source and owns its complete visible input contract and result
-contract:
+workflow source and owns its complete visible input contract and delivery.
 
 ```lisp
 (defprompt review-design-doc
@@ -2351,10 +2482,14 @@ contract:
   :timeout-sec 3600)
 ```
 
-The application is named and fully applied. Each declared slot appears once;
-the compiler normalizes fill order to declaration order. The prompt-owned
-return replaces call-site `:returns`, and the declared fills replace call-site
-`:inputs` and `:prompt-dependencies`. Do not author both representations.
+A `defprompt` without an arrow selects terminal text. Write `-> String`
+to check a JSON string, or specify another explicit contract such as
+`-> Value` for opaque JSON. The application is named and fully applied.
+Each declared slot appears once.
+The compiler normalizes fill order to declaration order. The prompt owns
+delivery and fills. Adding `:returns` to an application fails with
+`prompt_return_redeclaration_forbidden`. Its fills replace call-site
+`:inputs` and `:prompt-dependencies`.
 
 Choose slot kinds by delivery:
 
@@ -2384,8 +2519,9 @@ eligible lists of unions use canonical JSON; optional, map, reference,
 resource and schema fragment rendering are not generally admitted.
 
 A fully applied prompt is a value of type `Prompt[T]`, where `T` is its
-declared result, but only as an argument: write it as the `:prompt` of a call,
-or pass it to a procedure parameter of type `Prompt[T]` (see
+result, including `String` for an omitted arrow. Use it only as an argument.
+Write it as the `:prompt` of a call or pass it to a procedure parameter of
+type `Prompt[T]` (see
 [Roles](#roles-bind-a-provider-once)). Do not bind it with `let*`, partially
 apply it, store it in a record or list, return it, pass it as a procedure
 reference or nest it in another fragment; each is refused, most with
@@ -2426,8 +2562,9 @@ compile it with
 `python -m orchestrator compile workflows/examples/ask_roles.orc --provider-externs-file workflows/examples/inputs/ask_roles/providers.json`.
 It has been run with stand-in providers only.
 
-- **Prerequisites.** Target 2.40; the prompts declared with `defprompt` and a
-  result type; each provider extern named in the provider-externs file.
+- **Prerequisites.** Target 2.41, `defprompt` declarations and each provider
+  extern in the manifest. The actual prompt selects delivery through `std/ask`.
+  See [the two string modes](#plain-text-and-checked-results).
 - **Literals for fixed models, an input for one that changes per run**
   ([Default Style: One File](#default-style-one-file)). A role whose model is
   fixed has it written where the role is bound: `:model "claude-opus-5-5"`.
@@ -2472,8 +2609,9 @@ the API is in the [library reference](lisp_library_reference.md#roles-with-stdas
 
 ### Authoring Prompt Output Positions
 
-Use one `:path :out` slot when the prompt must tell the provider where to write
-one required UTF-8 file and the runtime must validate that same path:
+Use an explicit checked return and one `:path :out` slot when the prompt must
+tell the provider where to write one required UTF-8 file and the runtime must
+validate that same path.
 
 ```lisp
 (defprompt review-design-doc
@@ -2577,13 +2715,13 @@ interactive client, use [Two-Turn Contract Delivery](#two-turn-contract-delivery
    supply it. Task, correction, shutdown and first commit share that one deadline.
 3. Run this complete command sequence from the repository root. Compilation
    needs no external provider. The fixture is recorded at 2.39 and kept so;
-   this release refuses that header, so compile a copy with the 2.40 header, as
-   the tests do. The last command is the deterministic public
+   this release refuses that header. Its prompt already declares a checked
+   result, so compile a copy with the 2.41 header as the tests do. The last command is the deterministic public
    smoke and should run in a tmux session, as required for multi-module suites:
 
    ```bash
    COPY="$(mktemp -d)" && cp tests/fixtures/phased_239/* "$COPY"/
-   sed -i 's/(:target-dsl "2.39")/(:target-dsl "2.40")/' "$COPY/main.orc"
+   sed -i 's/(:target-dsl "2.39")/(:target-dsl "2.41")/' "$COPY/main.orc"
    python -m orchestrator compile "$COPY/main.orc" --entry-workflow main::run --source-root "$COPY" --provider-externs-file "$COPY/providers.json" --command-boundaries-file "$COPY/commands.json"
    pytest -q -n 16 --dist=worksteal tests/test_workflow_evaluated_phased.py tests/test_workflow_evaluated_phased_recovery.py -k public_phased
    ```
@@ -2618,15 +2756,15 @@ For Pi, bind `{"providers.review": "pi"}` in `providers.json` and name an explic
 `:model` on the call. Default calls accept `orchestrator message RUN_ID TEXT`
 through RPC; `--no-chat` uses closed JSON, and explicit `--chat` uses Pi's own
 TUI for the two-turn task. Contract/correction launches resume the same checked
-native file. Agent turns stay closed. `pi_plain` is the unmetered text opt-out;
-`pi_metered` is the closed JSON opt-out for ordinary calls. Both retain metered
+native file. Agent turns stay closed. `pi_plain` uses unmetered CLI stdout for ordinary checked calls.
+`pi_metered` uses closed JSON for ordinary checked calls. Both retain metered
 session support for two-turn delivery. See the [Pi contract](../specs/providers.md#pi-transport-and-sessions)
 for native-path validation, subscription configuration and TUI limits. Pi is
 covered by stand-ins and synthetic SDK probes, not live model qualification.
 
-To let a model work on the task without the result file's shape in view, and to have a result
-that fails validation corrected in the session that did the work, add `:delivery :two-turn`. Nothing
-else changes, in the source or in `providers.json`:
+For an explicitly checked prompt, add `:delivery :two-turn` to defer the
+output contract until the task finishes. A failed validation can trigger one
+correction in the same session. Use checked prompts through role wrappers too.
 
 ```lisp
 (fable (provider-result providers.fable :model "claude-fable-5-2" :effort "high" :timeout-sec 2400
@@ -2810,7 +2948,7 @@ import json, os
 from pathlib import Path
 root = Path(os.environ["DEMO_ROOT"])
 parent = root / "parent"
-source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule run_ref_confined) (export main)
   (defpath Artifact :kind relpath :under "out" :must-exist true)
   (defworkflow candidate-body ((seed Int)) -> Artifact
@@ -3330,7 +3468,7 @@ using the [task chooser](lisp_library_reference.md#choose-by-task).
 
 See the [complete local-hook example](lisp_library_reference.md#target-239-local-hooks)
 and its inference/capture limits. The hooks use the W3 local-hook API; the
-caller and the imported library both target 2.40.
+caller and the imported library both target 2.41.
 
 #### Compile, run and resume the maintained proposal
 
@@ -3345,7 +3483,8 @@ See the [rejections and remaining composition limits](lisp_library_reference.md#
 
 Give each provider a specific task, the inputs it needs and the criteria
 for success. Name any human-facing file it must write. Leave routing,
-state paths and session IDs out of the prompt. For [structured calls](#8-structured-provider-results)
+state paths and session IDs out of the prompt. For [plain text](#plain-text-and-checked-results)
+ask for the exact reply you want. For [structured calls](#8-structured-provider-results)
 the runtime supplies the result schema and delivery instructions. A
 [native command](#native-provider-commands) receives only its command and argument.
 
@@ -3674,7 +3813,7 @@ lists the remaining open items.
 `main.orc`: one command per repository, at most two at a time.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Checked (repo String) (passed Bool))
   (defworkflow run ((repos List[String])) -> List[Checked]
@@ -3797,7 +3936,7 @@ PY
   cp alpha/check.py beta/check.py
   echo '{"check":{"stable_command":["python","check.py"],"closure":[]}}' > commands.json
   cat > main.orc <<'ORC'
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run () -> String
     (parallel
@@ -3835,14 +3974,15 @@ before the group. The example below uses a responder only.
 This example uses a Pi lead and a Codex worker. Use a trusted Linux
 host with the [managed process restriction](../specs/security.md#restricted-managed-provider-processes)
 and [supported provider profiles](../specs/providers.md#managed-restricted-turns-target-240).
-Run these commands in an empty directory with ORC installed. The last
+Use Linux Landlock ABI 6 and put `pi` and `codex` on PATH even for the
+dry run. Run these commands in an empty directory with ORC installed. The last
 command checks the workflow and provider configuration without launching
 either model.
 
 ```bash
 echo '{"responder":"pi","worker":"codex"}' > providers.json
 cat > live.orc <<'ORC'
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule live) (export run)
   (defprompt draft (:fills) -> String
     "Ask via orc_ask whether to add a heading. Use question ID pick and options yes and no. The editor prefers yes. Return the chosen option.")
@@ -3882,7 +4022,7 @@ In the same directory with the Pi and Codex bindings from
 `joined.orc`.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule joined) (export run)
   (defprompt outline (:fills) -> String "Give one topic for a short guide.")
   (defprompt draft (:fills (brief :text)) -> String "Draft the guide about {brief}.")
@@ -3925,6 +4065,7 @@ evidence ready. This workflow returns `ready for review` only after the
 reviewer finds recovery instructions. It cannot approve a release.
 
 1. Use an empty directory on a trusted Linux host with ORC installed.
+   The dry run requires `pi` on PATH and Linux Landlock ABI 6.
    For a live run, Pi needs a subscription login, access to the selected
    model and the [tool-free profile](../specs/providers.md#managed-restricted-turns-target-240).
 2. Prepare a guide and check the workflow. The dry run lists the limits
@@ -3935,7 +4076,7 @@ mkdir -p out/public
 printf '%s\n' 'To recover, stop the writer and restore the last saved copy.' > out/public/guide
 printf '%s\n' '{"pi":"pi"}' > providers.json
 cat > release.orc <<'ORC'
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule release)
   (import std/timing :only (when-ready))
   (export run)
@@ -3990,13 +4131,13 @@ The join returns the draft and a record of the visits that started.
 
 Use an empty directory with ORC installed. Check the
 [managed provider requirements](../specs/providers.md#managed-restricted-turns-target-240)
-on a trusted Linux host. The last command checks the program without
-calling either model.
+on a trusted Linux host. Put `codex` and `pi` on PATH and use Landlock ABI 6.
+The last command checks the program without calling either model.
 
 ```bash
 printf '%s\n' '{"worker":"codex","monitor":"pi"}' > providers.json
 cat > periodic.orc <<'ORC'
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule periodic)
   (import std/timing :only (VisitOutcome))
   (export run)
@@ -4090,7 +4231,8 @@ omit the argument. To steer an open Codex turn use the
 steering is unavailable.
 
 Use a dedicated Codex Agent and a unique name in the invocation
-workspace. Keep `:workspace` off the timer branch. The skill file
+workspace. A periodic skill checker uses a separate keyed skill proof.
+Keep `:workspace` off the timer branch. The skill file
 must be UTF-8, at most 64 KiB, with only the name and description
 metadata shown above. It must have no tool dependencies. Keep the
 argument to one trimmed printable line of at most 8,192 UTF-8 bytes,
@@ -4337,7 +4479,7 @@ Before running a new `.orc` workflow, confirm:
 | Types | Every boundary has its actual transportable type; no wrapper is required. Exact `Value` remains opaque. Typed result guidance does not alter validation. |
 | Paths | Path contracts are reusable `defpath` definitions. |
 | Authority | Validated typed values, checked artifacts and the committed memo own runtime meaning; provisional provider files await validation/commit. Reports are views. |
-| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider, and [two-turn delivery](#two-turn-contract-delivery) a template with session support. Context capture, supervision and peer groups remain unavailable. |
+| Providers | Check the [result mode](#plain-text-and-checked-results) and the transport for each ordinary call. Use explicit contracts for checked state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider, and [two-turn delivery](#two-turn-contract-delivery) a template with session support. Context capture, supervision and peer groups remain unavailable. |
 | Commands | Command semantics use `command-result` or certified adapters. |
 | Reports | No markdown report is parsed for semantic state in new high-level code. |
 | Pointers | Pointer files are not treated as artifact values. |
@@ -4347,7 +4489,7 @@ Before running a new `.orc` workflow, confirm:
 | Reuse | Durable public run/resume/invocation/publication identity is a `defworkflow`; repeated internal effectful behavior is a `defproc`; pure behavior is a `defun`. |
 | Gates | Gates have been replaced by typed outcomes or transitions where possible. |
 | Revision | [When should a revision replace the original?](#choosing-whether-to-keep-a-revision) Can the workflow keep a valid original unchanged and report when no version qualifies? |
-| Prompts | Prompts are inline `defprompt` declarations and fixed data is literal, unless a reason listed under [Default Style: One File](#default-style-one-file) holds. Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
+| Prompts | Prompts are inline `defprompt` declarations and fixed data is literal, unless a reason listed under [Default Style: One File](#default-style-one-file) holds. Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. A checked prompt with `:path :out` may own one required UTF-8 file alongside the result. |
 | Evaluation | Compile a checked closed program; declared command closures and typed input contracts match the intended execution. |
 | Diagnostics | Errors map back to useful `.orc` source forms. |
 
@@ -4462,7 +4604,7 @@ supplied by `providers.json` beside the source:
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
 
   (defmodule minimal_subset)
   (export implementation-execute)
@@ -4526,13 +4668,14 @@ resource, publication or session effects available on the evaluated route.
 
 Use [`live.orc`](../experiments/consistency_decisions/observer/live.orc) for one
 Codex writer with a continuing Codex consistency reviewer. Allocate the monitor
-before the group, then write `(with-observer (monitor :every "5m" :max 4)
-"Run $consistency-quality-pass if warranted. Defer work in progress." SOURCE)`.
+before the group. The example declares `review-inline` with `-> String`.
+Use `(with-observer (monitor :every "5m" :max 4) (review-inline) SOURCE)`.
 `SOURCE` can be a composed provider call, a [native provider command](#native-provider-commands)
 or a direct `let*` sequence of provider calls and commands ending in `String`.
-The reviewer takes a prompt. The result has
-`value` and ordered `reviews` fields. A string instruction yields string reviews;
-a typed prompt retains its review type. The one-prompt shorthand uses the
+The reviewer takes a checked prompt. The result has
+`value` and ordered `reviews` fields. Both spellings require a named prompt
+with an explicit result. A literal or an omitted arrow on a reviewer fails
+with `observer_result_mode`. The one-prompt shorthand uses the
 provider launch defaults. Use `provider-result` to pin model, effort or
 timeout for a prompt call. Native source commands take those options directly.
 
@@ -4541,7 +4684,7 @@ use [`live-sequence.orc`](../experiments/consistency_decisions/observer/live-seq
 
 ```lisp
 (with-observer (monitor :every "5m" :max 4)
-  "Run $consistency-quality-pass if warranted. Defer work in progress."
+  (review-inline)
   (let* ((draft (providers.codex (write-guide :brief brief)))
          (finished (providers.codex (revise-guide :draft draft))))
     finished))
@@ -4555,13 +4698,15 @@ commands retry through `resume` after their failure is corrected. Resume reuses
 committed authors and marks any lost buffered evidence as a recovery gap.
 
 The explicit equivalent is `(parallel ((work SOURCE) (reviews (watch (ctx work)
-:every "5m" :max 4 (monitor "Review." :context ctx)))) JOIN)`, with a pure `JOIN`
+:every "5m" :max 4 (monitor (review-inline) :context ctx)))) JOIN)`, with a pure `JOIN`
 that reads `work` and `reviews`. `Observation` is lexical evidence, not a value to
 return, store or pass elsewhere. Existing procedures named `parallel`, `watch` or
 `with-observer` keep their meaning.
 
 Every provider source and the reviewer require unmodified built-in metered Codex or Pi profiles;
 either can review either provider. Pi requires an explicit `:model` on its call or agent allocation.
+For an ordinary text source, use Codex on the same observed stdout stream.
+Pi sources need checked results or an admitted native command.
 The example's `$consistency-quality-pass` instruction relies on Codex skill discovery.
 The Pi reviewer disables ambient skills (`--no-skills`). Supply review criteria in the prompt
 or give the reviewer a readable file path containing them.

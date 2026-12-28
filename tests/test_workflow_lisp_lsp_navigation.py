@@ -273,7 +273,7 @@ def _compile_navigation_source(root: Path, text: str) -> LinkedStage3CompileResu
 
 
 def test_named_parallel_join_names_resolve_only_in_the_join(tmp_path: Path) -> None:
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (export run)
       (defworkflow run ((draft String) (checks String) (workspace String)) -> String
         (parallel
@@ -330,7 +330,7 @@ def test_named_parallel_join_names_resolve_only_in_the_join(tmp_path: Path) -> N
 
 
 def test_local_parallel_callable_keeps_precedence_over_branch_navigation(tmp_path: Path) -> None:
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (export run)
       (defproc parallel ((value Int)) -> Int value)
       (defworkflow run () -> Int (parallel 7)))'''
@@ -1861,7 +1861,7 @@ def test_definition_reaches_imported_stdlib_defproc_authored_span(
     )
 
 
-@pytest.mark.parametrize("target", ("2.40",))
+@pytest.mark.parametrize("target", ("2.41",))
 def test_definition_resolves_a_direct_local_procedure_call(
     tmp_path: Path,
     target: str,
@@ -1929,7 +1929,7 @@ def test_definition_resolves_a_direct_local_procedure_call(
     )
 
 
-@pytest.mark.parametrize("target", ("2.40",))
+@pytest.mark.parametrize("target", ("2.41",))
 def test_function_expansion_does_not_create_an_authored_procedure_call_site(
     tmp_path: Path,
     target: str,
@@ -1985,7 +1985,7 @@ def test_same_raw_callable_names_resolve_by_canonical_compiler_identity(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/types)",
                 "  (export WorkReport ChecksResult)",
                 "  (defpath WorkReport",
@@ -2005,7 +2005,7 @@ def test_same_raw_callable_names_resolve_by_canonical_compiler_identity(
                 (
                     "(workflow-lisp",
                     '  (:language "0.1")',
-                    '  (:target-dsl "2.40")',
+                    '  (:target-dsl "2.41")',
                     f"  (defmodule demo/{module_name})",
                     "  (import demo/types :only (WorkReport ChecksResult))",
                     "  (export same)",
@@ -2023,7 +2023,7 @@ def test_same_raw_callable_names_resolve_by_canonical_compiler_identity(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/entry)",
                 "  (import demo/types :only (WorkReport ChecksResult))",
                 "  (import demo/a :as a)",
@@ -2078,7 +2078,7 @@ def test_same_canonical_name_resolves_in_distinct_callable_namespaces(
             (
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule same-name)",
                 "  (defpath WorkReport",
                 "    :kind relpath",
@@ -3848,7 +3848,7 @@ def test_full_and_recovery_completion_ignore_post_init_registry_mutation(
     )
     recovery = server.completion(_completion_params(entry_path))
 
-    # At 2.40 the full list hides the private and compatibility-only heads of the frozen rows.
+    # The full list hides the private and compatibility-only heads of the frozen rows.
     assert {
         item.label
         for item in full.items
@@ -4214,7 +4214,7 @@ def test_notification_free_configuration_drift_emits_one_restart_notice(
     text = (
         "(workflow-lisp\n"
         '  (:language "0.1")\n'
-        '  (:target-dsl "2.40"))\n'
+        '  (:target-dsl "2.41"))\n'
     )
     entry_path.write_text(text, encoding="utf-8")
     provider_path = root / "providers.json"

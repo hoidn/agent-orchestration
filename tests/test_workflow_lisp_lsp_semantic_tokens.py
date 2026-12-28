@@ -640,7 +640,7 @@ def test_a_let_proc_local_call_has_the_effects_of_the_local(index: object) -> No
 
 SOLO = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule solo)
   (export run)
   (defrecord Note (text String))

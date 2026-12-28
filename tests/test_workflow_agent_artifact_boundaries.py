@@ -243,7 +243,7 @@ def test_retained_imported_factory_can_return_an_agent(tmp_path):
         '(defworkflow run ((task String)) -> Note (let* ((who (make task))) ' \
         '(provider-result who :prompt (ask :task task)))))'
     request = _request(tmp_path, source)
-    (tmp_path / "child.orc").write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40") ' \
+    (tmp_path / "child.orc").write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.41") ' \
         '(defmodule child) (export make) (defproc make ((model String)) -> Agent' \
         ' (agent providers.claude :model model)))')
     tree = deepcopy(build_closed_program_bundle(request).program.tree)

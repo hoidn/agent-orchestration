@@ -163,7 +163,7 @@ def _assert_old_files(steps, old):
 
 def _escaped_loop_run(workspace):
     source, commands = _command_fixture(workspace, 20)
-    source.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule invalidate_public) (export run)
       (defworkflow run () -> Int
         (loop/recur ((state (loop-state (round Int 0)))) :max 2 :on-exhausted 99

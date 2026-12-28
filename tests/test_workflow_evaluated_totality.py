@@ -14,7 +14,7 @@ from tests.workflow_evaluated_totality_helpers import _write_probe, _write_sourc
 from tests.workflow_evaluated_totality_helpers import public_files
 
 
-PROJECTED = [(form, position) for form, position in cells() if axes(form)[0] == "2.40"]
+PROJECTED = [(form, position) for form, position in cells() if axes(form)[0] == "2.41"]
 # Inline defun/pure-proc calls generate the same source as plain-variant, so they are not run twice.
 ADMITTED = [(form, position) for form, position in PROJECTED if cell_refusal(form, position) is None
             and form not in ("inline:defun-call", "inline:pure-proc-call")]
@@ -164,7 +164,7 @@ def test_public_nested_union_return_boundary_keeps_whole_native_value(tmp_path, 
         helper.write_text(source.read_text()
                           .replace("(defmodule grt/entry)", "(defmodule grt/helper)")
                           .replace("(export run)", "(export Carry run)"))
-        source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule grt/entry) (import grt/helper :as old) (export run)
           (defworkflow run () -> old.Carry (call old.run)))''')
     value = {"variant": "HOLD", "v": native_cell_value(form, "workflow-tail")}
@@ -188,4 +188,4 @@ def test_public_nested_effect_argument_is_once_only(tmp_path, monkeypatch, form)
     assert bump.data["depends_on"] == []
     assert fetch.data["depends_on"] == [bump.data["identity"]]
     if "imported" in form:
-        assert '(:target-dsl "2.40")' in (tmp_path / "grt" / "helper.orc").read_text()
+        assert '(:target-dsl "2.41")' in (tmp_path / "grt" / "helper.orc").read_text()

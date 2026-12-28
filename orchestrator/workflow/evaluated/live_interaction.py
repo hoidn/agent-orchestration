@@ -106,12 +106,17 @@ class SiteAuthority:
 
     timing_sites: Mapping[str, DeadlineSite] = field(default_factory=dict)
     timers: Mapping[str, TimerSite] = field(default_factory=dict)
+    operator_generation: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "timers", MappingProxyType(dict(self.timers)))
         object.__setattr__(self, "timing_sites", MappingProxyType(dict(self.timing_sites)))
         object.__setattr__(self, "scope_origins", MappingProxyType(dict(self.scope_origins)))
         object.__setattr__(self, "scope_allocations", MappingProxyType(dict(self.scope_allocations)))
+
+    def manages_site(self, identity: str) -> bool:
+        return identity in self.managed or any(
+            identity.startswith(f"{scope} / body / ") for scope in self.scope_origins)
 
 
 class LiveSiteClasses(dict[str, str]):

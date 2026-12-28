@@ -43,7 +43,7 @@ def live_codex_program(root, *, native=False, two=False, collision=False, model=
         body = f'(let* ((prior {body})) {call})'
     if native:
         body = f'(let* ((a (agent worker :model {json.dumps(model)} :effort "low"))) {body})'
-    return build(root, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return build(root, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule managed-codex) (export run)
       (defprompt job (:fills) -> String "Run the job.")
       (defworkflow run () -> String {body}))''', providers={"worker": "codex"})

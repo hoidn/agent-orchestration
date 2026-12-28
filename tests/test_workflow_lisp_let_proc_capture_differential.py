@@ -13,7 +13,8 @@ role and the local (each binder kind), with the binder spelled `k` and renamed `
 the value and command log of the public `run`, on `main` at `524ed71a`. It is written by this module's own
 entry, run from the root of an export of that commit (`git archive`), never by hand:
 
-    python -m tests.test_workflow_lisp_let_proc_capture_differential --record OUT.json SCRATCH_DIR
+    cd EXPORT && PYTHONPATH=EXPORT python -B TREE/tests/test_workflow_lisp_let_proc_capture_differential.py \\
+        --record OUT.json SCRATCH_DIR
 
 The tests assert, per program:
 
@@ -27,7 +28,7 @@ The tests assert, per program:
 - a local spelling that builds here, whose direct spelling builds on `main`, runs to the value and command log the
   direct spelling ran to on `main`.
 
-Programs are module `m` at target 2.40 with the defect record's stand-in command; input `k=1`.
+Programs are module `m` at the imported compiler's target with the defect record's stand-in command; input `k=1`.
 """
 
 from __future__ import annotations
@@ -159,22 +160,23 @@ def _build(root: Path, source: str):
     box = {}
 
     def build():
-        box["digest"] = build_closed_program_bundle(FrontendBuildRequest(source_path=path, source_roots=(root,),
+        box["program"] = build_closed_program_bundle(FrontendBuildRequest(source_path=path, source_roots=(root,),
             entry_workflow="m::run", command_boundaries_path=root / "commands.json",
-            workspace_root=root)).program.digest
+            workspace_root=root)).program
 
     first = build_outcome(build)
-    first_digest = box.pop("digest", None)
+    program = box.pop("program", None)
     second = build_outcome(build)
-    return (list(first), first_digest), (list(second), box.get("digest")), path
+    again = box.get("program")
+    return (list(first), program), (list(second), again), path
 
 
 def _record_one(program_id: str, scratch: Path) -> dict:
     row = {}
     for name, source in PROGRAMS[program_id].items():
-        (outcome, digest), _, path = _build(scratch / program_id.replace("/", "_") / name, source)
+        (outcome, program), _, path = _build(scratch / program_id.replace("/", "_") / name, source)
         ran = list(backlog._run(path.parent, path, "m::run", ("k=1",))[0]) if outcome == ["builds"] else None
-        row[name] = {"outcome": outcome, "digest": digest, "value": ran}
+        row[name] = {"outcome": outcome, "digest": program.digest if program else None, "value": ran}
     return row
 
 
@@ -204,16 +206,20 @@ def test_there_are_at_least_120_programs():
 
 @pytest.mark.parametrize("program_id", sorted(PROGRAMS))
 def test_capture_program(program_id, tmp_path):
+    from tests.workflow_lisp_closed_program_helpers import for_240_pin
+
     recorded = _recorded()[program_id]
     observed = {}
     for name, source in PROGRAMS[program_id].items():
-        (outcome, digest), (again, again_digest), path = _build(tmp_path / name, source)
+        (outcome, program), (again, repeated), path = _build(tmp_path / name, source)
+        digest = program.digest if program else None
+        again_digest = repeated.digest if repeated else None
         assert (outcome, digest) == (again, again_digest), f"{name}: two builds in one process differ"
         if outcome[0] in ("crash", "traceback"):
             assert tuple(outcome) in _known_crashes(), f"{name}: crash outside KNOWN: {outcome}"
         if recorded[name]["outcome"] == ["builds"]:
             assert outcome == ["builds"], f"{name}: built on main, here {outcome}"
-            assert digest == recorded[name]["digest"], f"{name}: built on main with another digest"
+            assert for_240_pin(program).digest == recorded[name]["digest"], f"{name}: built on main with another digest"
         observed[name] = (outcome, path)
     local, local_path = observed["local"]
     admitted = (local == ["builds"] and recorded["local"]["outcome"][0] == "crash"

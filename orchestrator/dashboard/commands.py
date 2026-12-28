@@ -101,6 +101,7 @@ class CommandBuilder:
 
 # The Chat tab's state line (design A2): a row that cannot be messaged shows one reason, as one sentence.
 CHAT_REASONS = {
+    "run_target_retired": "This run is available for inspection only.",
     "run_without_chat": "This call cannot be messaged: it was launched with its input closed (--no-chat). Stop the "
                         "run and continue it with `resume RUN_ID`; the calls still to run open their input.",
     "prompt_in_argv": "This call cannot be messaged: its CLI takes the prompt as an argument.",
@@ -139,6 +140,10 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     the `orchestrator message` line last. A live row whose readable stream
     exists has the follow command first (A3).
     """
+    try:
+        refuse_retired_run_target(run_root)
+    except RunTargetRetiredError:
+        return "run_target_retired", _follow(run_root, payload) if live and not payload.get("managed") else []
     if payload.get("managed"):
         return "managed", _join(workspace_root, run_root, payload.get("selection"))
     commands = _follow(run_root, payload) if live else []

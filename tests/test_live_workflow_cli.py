@@ -1,6 +1,5 @@
 """Combined live workflow through the public terminal, durable writer and provider stand-ins."""
 
-from hashlib import sha256
 import json
 import os
 import re
@@ -8,11 +7,13 @@ import signal
 
 import pytest
 
+from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.run_lock import run_writer_active
 from orchestrator.workflow.evaluated.effect_inputs import _resolve_provider_effect_input
 from orchestrator.workflow.evaluated.live_edit import preview_plan
 from orchestrator.workflow.evaluated.live_profiles import IntegratedManagedAdapter
 from orchestrator.workflow.evaluated.live_sessions import SelectionError, _inspection, project, resolve
+from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from tests.test_dashboard_terminal import _hang_up
 from tests.test_live_cli import (
     LEAD, _assert_fresh_managed_retry, _assert_managed_failure_artifacts, _assert_managed_inputs_before_failure,
@@ -27,17 +28,17 @@ from tests.test_workflow_evaluated_observer_cli import cli, environment
 
 OLD = b'"Prepare {text}"'
 NEW = b'"Publish {text}"'
-RESULT = '  Published "guide"  '
+RESULT = '  {"text": "guide", "items": [1, 2]}  '
 GUIDE = "out/public/guide"
 ARGS = ("run", "live.orc", "--source-root", ".", "--input", f"guide={GUIDE}", "--editable",
         "--max-retries", "1", "--retry-delay", "0", "--provider-slots", "4")
 WORK = '(provider-result worker :prompt (work) :model "gpt-6-luna" :effort "low")'
-SOURCE = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule live) (import std/timing :only (when-ready VisitOutcome)) (export run)
   (defpath Guide :kind relpath :under "out/public" :must-exist false)
   (defprompt work (:fills) -> String "Work")
   (defprompt focus (:fills) -> String "Review")
-  (defprompt publish (:fills (text :text)) -> String {OLD.decode()})
+  (defprompt publish (:fills (text :text)) {OLD.decode()})
   (defworkflow run ((guide Guide)) -> String
     (let* ((lead {LEAD}) (reviewer {LEAD})
            (joined
@@ -100,7 +101,7 @@ def _script(root, monkeypatch):
            wait_for="../leading", result="checked", hold_timeout=45)
     (root / "gate").mkdir()
     (root / "gate/.orc-live-pi.json").write_text(json.dumps({"terminal": True}))
-    worker(root, exec_result=RESULT)
+    worker(root, exec_text=RESULT)
     (root / "live.orc").write_text(SOURCE)
     _editor(root, monkeypatch)
     monkeypatch.setenv("TMPDIR", str(root.parent))
@@ -295,14 +296,27 @@ def _assert_published(root, run, changed, base, candidate, kept, selected, faile
 def _assert_finished(root, run, kept, original, updated, candidate, first):
     launch, = requests(root)
     assert launch["method"] == "exec"
+    assert launch["has_bundle"] is False
+    effects = [node for node in _ast_nodes(candidate.program.tree["body"])
+               if node.get("class") in {"provider", "agent_turn"}]
+    text_nodes = [node for node in effects if node.get("result_mode") == "text"]
+    checked_nodes = [node for node in effects if node.get("result_mode") == "checked"]
+    text_node, = text_nodes
+    assert len(checked_nodes) == 4
+    assert text_node["site"] == updated.node["site"] and "contract" not in text_node
+    assert all("contract" in node for node in checked_nodes)
     started, = _events(run, "started", identity=updated.identity)
     assert started["attempt"] == 1
     assert not _events(run, "live_turn_reserved", activation=updated.identity)
+    journal = rows(run)
+    scope_closed, = _events(run, "live_scope_closed")
+    assert journal.index(scope_closed) < journal.index(started)
     with _inspection(run, root) as (capture, _):
         commits = capture.snapshot.active_commits
         assert {key: commits[key] for key in kept} == kept and len(commits) == len(kept) + 1
         final = commits[updated.identity]
         assert capture.authority.program_at(final.offset).digest == candidate.program.digest
+        assert updated.node["result_mode"] == "text" and "contract" not in updated.node
         assert capture.authority.program_at(kept[first["activation"]].offset).digest == first["revision"]
         digests = []
         for frontier in (original, updated):
@@ -315,9 +329,9 @@ def _assert_finished(root, run, kept, original, updated, candidate, first):
     assert started["input_parts"]["prompt"] == checked["prompt"] == launch["sent"]
     assert started["input_parts"]["values"] == checked["values"] == previous["values"]
     assert updated.operands[0].json_value() == "draftedcheckedreleased"
-    result = (run / final.data["result_path"]).read_bytes()
-    assert json.loads(result) == final.data["value"] == RESULT
-    assert final.data["result_digest"] == "sha256:" + sha256(result).hexdigest()
+    assert final.data["value"] == RESULT
+    assert not (run / final.data["result_path"]).exists()
+    assert final.data["result_digest"] == canonical_sha256(RESULT)
     terminal, = _events(run, "terminal")
     assert terminal["value"] == RESULT
 
@@ -343,6 +357,10 @@ def test_live_workflow_lifecycle(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     root.mkdir()
     control = _script(root, monkeypatch)
+    stale_bundle = root / "stale-result.json"
+    stale_bundle.write_text(json.dumps("stale"))
+    stale_bundle_before = stale_bundle.read_bytes()
+    monkeypatch.setenv("ORCHESTRATOR_OUTPUT_BUNDLE_PATH", str(stale_bundle))
     variables = environment(root)
     pythonpath = os.pathsep.join((str(control), variables["PYTHONPATH"]))
     with launching(root, *ARGS, PYTHONPATH=pythonpath, ORC_LIFECYCLE_TEST=str(control)) as owner:
@@ -371,6 +389,7 @@ def test_live_workflow_lifecycle(tmp_path, monkeypatch):
     resumed = cli(root, "resume", run.name)
     assert resumed.returncode == 0, resumed.stderr
     _assert_finished(root, run, kept, original, updated, candidate, first)
+    assert stale_bundle.read_bytes() == stale_bundle_before
     after, after_steps = _usage(root, run)
     assert after["status"] == "completed" and after["workflow_outputs"] == RESULT
     assert after["usage"]["attempts"] == 8

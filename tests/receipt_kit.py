@@ -27,7 +27,7 @@ from tests.agent_session_shims import closed_path
 REPO = Path(__file__).resolve().parents[1]
 TASK = "task=Write simpson(f, a, b, n)"
 
-WORKFLOW = r'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+WORKFLOW = r'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule quad)
   (export run)
   (defpath Code :kind relpath :under "work" :must-exist true)

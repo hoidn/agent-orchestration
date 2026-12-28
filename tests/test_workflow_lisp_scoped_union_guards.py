@@ -11,7 +11,7 @@ from orchestrator.workflow_lisp.expressions import LoopRecurExpr, RecordExpr, Un
 TWO_GROUP_LOOP_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defrecord Task (task_id String))
   (defrecord Progress (remaining List[Task]) (label String))
   (defrecord Summary (work List[Task]) (note String))
@@ -44,7 +44,7 @@ TWO_GROUP_LOOP_SOURCE = """\
 TWO_GROUP_PROVIDER_LOOP_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defrecord Task (task_id String))
   (defrecord Progress (remaining List[Task]) (label String))
   (defrecord Summary (work List[Task]) (note String))
@@ -81,7 +81,7 @@ TWO_GROUP_PROVIDER_LOOP_SOURCE = """\
 STRUCTURAL_LITERAL_FIELD_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defrecord Task (task_id String))
   (defrecord Report (__literal String) (remaining List[Task]))
   (defworkflow structural-literal-field ((tasks List[Task])) -> Report
@@ -92,7 +92,7 @@ STRUCTURAL_LITERAL_FIELD_SOURCE = """\
 STRUCTURAL_LITERAL_FIELD_COLLISION_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defrecord Nested (b String))
   (defrecord Collision (a__b String) (a Nested))
   (defworkflow structural-literal-field-collision () -> Collision
@@ -103,7 +103,7 @@ STRUCTURAL_LITERAL_FIELD_COLLISION_SOURCE = """\
 IMPORTED_STRUCTURAL_RETURN_HELPER_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule structural_return/helper)
   (export Task Report build-report)
   (defrecord Task (task_id String))
@@ -116,7 +116,7 @@ IMPORTED_STRUCTURAL_RETURN_HELPER_SOURCE = """\
 IMPORTED_STRUCTURAL_RETURN_ENTRY_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule structural_return/entry)
   (import structural_return/helper :only (Task Report build-report))
   (export run)

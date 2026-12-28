@@ -25,7 +25,7 @@ Executable entries through 2.34 are retired. `resume` admits only a supported
 evaluated header and refuses old profiles, including force-restart, before
 changing their run contents. Invalidation has the same old-profile boundary;
 see [CLI](../specs/cli.md#executable-support-boundary). Source compiles at one
-target, 2.40, and a run recorded at 2.35–2.39 is read-only (see
+target, 2.41 in package 0.5.0. A run recorded at 2.35–2.40 is read-only (see
 [Resume](#resume)). `report` and the
 dashboard read evaluated runs only and refuse older runs with
 `workflow_execution_profile_retired`; the old readers are kept at the git tag
@@ -34,13 +34,13 @@ bridge; it does not resume old workflow execution.
 
 ## Execution Profiles
 
-Evaluated execution is the sole current workflow runtime. Historical flat
-states remain readable; nothing converts a run between profiles.
+Evaluated execution is the sole current workflow runtime. For historical flat states use the archived readers. A run stays in
+its original profile.
 
 | Profile | Targets | Authority on disk | Sections |
 | --- | --- | --- | --- |
 | Flat (historical, read-only) | through 2.34 | `state.json` (schema `2.1`, optionally `derived_pure_replay.v1`) | [Historical protocol](#execution-timeline); no creation, replay, repair or translation in this package |
-| Evaluated | 2.40: bounded parallel map, bounded Agent Sessions and command-only confined run-ref children, procedure authoring, bounded phased providers and serial typed host input. Runs recorded at 2.35–2.39 are read-only | `run.json` + `closed_program.json` + `memo.jsonl` (schema `3.0`, `evaluated_execution.v1`); `state.json` is a derived view | [Evaluated Profile (Target 2.35)](#evaluated-profile-target-235); [Agent Sessions guide](lisp_workflow_drafting_guide.md#agent-sessions-target-238); [confined-command recipe](lisp_workflow_drafting_guide.md#confined-workflow-children-target-238-command-only) (public confined providers remain closed); [2.39 procedure contracts](lisp_workflow_drafting_guide.md#procedure-contracts-at-target-239) (same profile); [2.39 phased delivery](lisp_workflow_drafting_guide.md#authoring-phased-contract-delivery-target-239) (commit/settlement and exact-attempt recovery; paid-provider qualification unselected) |
+| Evaluated | 2.41 includes ordinary text and checked results, bounded parallel map, bounded Agent Sessions and command-only confined run-ref children, procedure authoring, bounded phased providers and serial typed host input. Runs recorded at 2.35–2.40 are read-only | `run.json` + `closed_program.json` + `memo.jsonl` (schema `3.0`, `evaluated_execution.v1`); `state.json` is a derived view | [Evaluated Profile (Target 2.35)](#evaluated-profile-target-235); [Agent Sessions guide](lisp_workflow_drafting_guide.md#agent-sessions-target-238); [confined-command recipe](lisp_workflow_drafting_guide.md#confined-workflow-children-target-238-command-only) (public confined providers remain closed); [2.39 procedure contracts](lisp_workflow_drafting_guide.md#procedure-contracts-at-target-239) (same profile); [2.39 phased delivery](lisp_workflow_drafting_guide.md#authoring-phased-contract-delivery-target-239) (commit/settlement and exact-attempt recovery; paid-provider qualification unselected) |
 
 The linked flat record preserves the historical protocol for interpreting
 old state, not commands to execute with this package. Recovery requires an
@@ -103,7 +103,7 @@ and [CLI](../specs/cli.md#evaluated-execution-target-235).
    config and inputs for a run reference). An active commit in the memo for that identity
    is reused and nothing is dispatched. Otherwise: synchronized `started` row with the
    next attempt ordinal, exclusive creation of effects/<sha256(identity)>/attempt-N/,
-   one dispatch (or target-2.40 host request suspension), validation of the result against the declared type, rehash of the
+   one dispatch (or host request suspension), validation of the result against the declared type, rehash of the
    command's closure, then `committed` or `failed`; a path run reference adds `settled`
    after its child completes (or by reconciliation on the next resume). After every
    synchronized record, including `started`, state.json is atomically replaced
@@ -117,7 +117,7 @@ and [CLI](../specs/cli.md#evaluated-execution-target-235).
 - `closed_program.json`: the checked program (authority; digest in the header)
 - `memo.jsonl`: append-only journal of `started`, `committed`, `failed`, `settled`,
   `invalidated`, `suspended` and `terminal` rows (authority)
-- `effects/<sha256(identity)>/attempt-N/`: `result.json`, `stdout.txt`, `stderr.txt`,
+- `effects/<sha256(identity)>/attempt-N/` can contain `result.json`, `stdout.txt`, `stderr.txt`,
   `prompt.txt` (rendered prompt or [native command before CLI translation](../specs/providers.md#native-provider-commands)),
   `activity.txt` (the readable stream of a call whose stdout
   is a Claude, Codex or `agy` transport), `inputs.json` (typed external document); a
@@ -128,6 +128,27 @@ and [CLI](../specs/cli.md#evaluated-execution-target-235).
 - `state.json`: derived view, replaced after every synchronized row; never authority
 - `run.lock`, `run-ref-attempts.jsonl` (coordinator ledger)
 - `.orchestrate/build/<key>/manifest.json`: build metadata, not a resume recipe
+
+For a checked provider or Agent turn, the runtime supplies the result
+path and validates the bundle. A native command uses coordinator-written
+JSON. For [ordinary text](../specs/providers.md#ordinary-text-delivery), the
+attempt retains the prompt and transport evidence. The runtime strips any
+inherited `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` and ignores stray files. The
+reserved `result_path` identifies the attempt. A text commit needs no
+`result.json` and has no `committed_result_path`, including on replay.
+
+The memo binds `text/1`, the delivered prompt and declaration to the
+effect input. It records the exact terminal string and its canonical
+digest inline. A completed replay reuses it without a provider call.
+A change of mode alone changes the program and effect inputs at the same
+site. Inspect the resume plan for the delivery change. Incompatible reuse
+fails with `effect_input_diverged`.
+
+A text Agent turn records its request key and generation before sending
+the prompt. After interruption, recovery requires proof of the exact
+native successor. An uncertain continuation stays blocked. A committed
+turn can settle and replay from its inline proof even after the native
+store disappears. See [text recovery](../specs/state.md#text-results-and-agent-recovery).
 
 ### Status and effect rows
 
@@ -148,14 +169,18 @@ ordinal, never by rewriting the old one.
 
 ### Resume
 
-A run recorded at target 2.35–2.39 is not continued. `resume`, with or without
-`--accept-changes`, reads the stored program's `target` first and refuses with
-`run_target_retired`, exit 2, before any lock or write; `invalidate`,
-`input answer` and `input cancel` refuse the same way, and REPL attach refuses
-with the same code (inside a session it prints the refusal and continues). Finish such
-a run with the release tagged `v0.2.1`, or start a new run from
-[migrated source](lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
-`report`, the dashboard and the monitor still read it.
+For a 2.35–2.40 run, use `report`, the dashboard or the monitor to inspect
+history. Use `input get` to read a pending host request. Package 0.5.0
+blocks live controls, messages and forks.
+`resume` with or without `--accept-changes`, `invalidate`, `input answer`,
+`input cancel` and REPL attach refuse with `run_target_retired` before lock,
+compilation or write. Startup exits 2. An open REPL prints the refusal and
+continues its session.
+
+To finish the run, keep its original workspace and use the matching full
+build in a separate environment. Use `v0.2.1` for 2.35–2.39 and
+`archive/last-2.40-b014f8486` (local package 0.4.1) for 2.40. For 2.41,
+start a new run from [migrated source](lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
 
 For a run launched with `--editable`, step 3 below rebuilds from the
 [source revision stored with the run](../specs/state.md#run-header-runjson).
@@ -186,8 +211,8 @@ external dependencies. Both forms of `--accept-changes` refuse with
 4) Load the stored artifact and pins (`interpreter_changed` is a warning; a missing pin
    refuses); read the complete memo prefix, ignoring a torn tail
 5) Refuse `resume_attempt_process_alive` when the [process scan](../specs/cli.md#resume-preflight-precedence)
-   detects a pending attempt by its locator. Native provider commands use the prompt
-   path for this check ([Interrupt a run](#interrupt-a-run)). Then replay the committed
+   detects a pending attempt by its locator. Native provider commands and ordinary text
+   calls use the prompt path for this check ([Interrupt a run](#interrupt-a-run)). Then replay the committed
    prefix in journal order, checking each resolved input
    (`effect_input_diverged` at the first divergence; for a committed step it prints the plan,
    as in 3) before any launch, reconciliation or tail repair; a completed terminal that
@@ -558,7 +583,7 @@ accepted:`, has its own way forward:
   its parent; resume its parent run RUN_ID`: restore the child's source and
   resume the parent run it names. Such a child runs no command or provider,
   so `invalidate` there refuses with `invalidate_not_committed`. A confined
-  child (target 2.38) has committed steps, and its workspace exists only
+  child has committed steps, and its workspace exists only
   while its parent runs; its refusal reads "a confined run-reference child
   never changes program; resume its parent run" without the id (the parent
   is the run whose run-reference step started it). If a file one of its

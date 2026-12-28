@@ -17,7 +17,11 @@ hover says why in one line, and the names keep the colours the editor has.
 Completion alone keeps answering, from the file's last good compile
 ([Completion](#completion)). The rules are in [Editing Model](#editing-model).
 
-Every source must target 2.40; an older header is refused with a diagnostic.
+Every source must target 2.41. An older header is refused with a diagnostic.
+Review [prompt delivery before migrating](lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
+A prompt without an arrow and one with `-> String` can both have type
+`Prompt[String]`. Check the declaration and use `run --dry-run` to verify
+the selected provider route.
 The server's diagnostics are not yet proved equal to the CLI's (qualification
 F2 of the [tooling contract](design/workflow_lisp_language_server.md),
 **OPEN_NOT_WAIVED**; [Current Limits](#current-limits)), so let `compile` or
@@ -799,8 +803,8 @@ restart-required message.
 
 ## Current Limits
 
-Every admitted source targets 2.40, and the features on this page answer on
-such sources: their tests run a real server on 2.40 fixtures and on
+The features on this page apply to target 2.41. Their tests run a real
+server on 2.41 fixtures and on
 `workflows/examples/ask_roles.orc`. What stays open is the F2 qualification
 of the [tooling contract](design/workflow_lisp_language_server.md), CLI and
 LSP diagnostic parity for these sources, recorded **OPEN_NOT_WAIVED**: the

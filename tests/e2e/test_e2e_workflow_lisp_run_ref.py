@@ -18,7 +18,7 @@ def test_current_run_ref_inside_loop_recur_retains_child_value_and_effect(tmp_pa
         """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule controller)
   (export orchestrate)
   (defworkflow child () -> Bool

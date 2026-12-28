@@ -1,7 +1,7 @@
 """Terminal inspection and exact, writer-mediated actions on a checked run."""
 
 from argparse import Namespace
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 import errno
@@ -19,10 +19,11 @@ import termios
 from threading import Event
 from uuid import uuid4
 
+from orchestrator._common.console import silence_if_dead, write_stderr_line
 from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.sites import SEPARATOR
 from orchestrator.providers.observation import terminal_safe_line, terminal_safe_text
-from orchestrator.workflow.evaluated.live_control import Control, edit_client, submit
+from orchestrator.workflow.evaluated.live_control import Control, edit_client, operator_fingerprint, submit
 from orchestrator.workflow.evaluated.live_protocol import MAX_BYTES, checked_reply, text
 from orchestrator.workflow.evaluated.live_sessions import (
     SelectionError, _exchange_for, _inspection, _redact_display, _select, checked_fork, native_actions, recent_activity,
@@ -31,7 +32,8 @@ from . import live_edit
 from .human_input import _run_root
 
 
-HELP = """list | select N or KEY | refresh | activity | exchange | help | quit
+INSPECTION_HELP = "list | select N or KEY | refresh | activity | exchange | help | quit"
+HELP = INSPECTION_HELP + """
 steer TEXT | answer N CHOICE... | converse TEXT
 expressions lists private selections for an authorized editable run.
 edit prepares a private draft. propose requests a dispatch hold.
@@ -40,6 +42,10 @@ Choose one numbered option per question, or =text for free text. Quote spaces.
 Ctrl-C or Ctrl-D detaches. Native viewing and direct typing are unavailable.
 fork opens a separate, confirmed Pi conversation when the checked head is available."""
 _INTERVAL = .4
+
+
+class _TerminalDetached(Exception):
+    pass
 
 
 def _display(value):
@@ -137,8 +143,8 @@ class Navigator:
 
     def refresh(self, *, force=False, exchange=False):
         prior = self.view.frontier if self.view is not None else None
-        nonce = self.conversation[1] if self.conversation and self.focus == self.conversation[0] else None
-        with _inspection(self.run, self.workspace, controls=True, operator=nonce,
+        operator = self.conversation[1:] if self.conversation and self.focus == self.conversation[0] else None
+        with _inspection(self.run, self.workspace, controls=True, operator=operator,
                          edits=self.expressions) as (capture, view):
             owner = None
             if self.expressions:
@@ -179,7 +185,8 @@ class Navigator:
                 and (self.focus is None or any(n.key == self.focus for n in private))):
             return replace(view, nodes=private), owner
         self._switch_index(False)
-        _print("Inspection only · offline edits on ordinary runs use resume --accept-changes")
+        _print("Inspection only" if view.retired else
+               "Inspection only · offline edits on ordinary runs use resume --accept-changes")
         return replace(view, nodes=tuple(n for n in view.nodes if n.edit_origin is None)), None
 
     def _render(self, files, view, exchange):
@@ -314,13 +321,21 @@ class Navigator:
         if not text(payload, MAX_BYTES if action == "answer" else 8192) or terminal_safe_text(payload) != payload:
             raise ValueError("invalid payload")
         control = self._command(action, payload)
+        conversation = None
+        if action == "converse":
+            scope = next(row for row in self.view.controls["scopes"] if row["key"] == control.target)
+            predecessor = _select(self.view, control.predecessor, "inspect").identity
+            conversation = self.focus, control.nonce, operator_fingerprint(
+                scope["scope"], predecessor, control.nonce, control.payload, control.generation)
         try:
             decision = submit(self.run, control, fresh=True)
         except (OSError, ValueError, TypeError, RecursionError):
+            if action == "converse":
+                self.conversation = conversation
             _print("Delivery unknown. Inspect the report before any further action.")
             return
         if action == "converse" and decision.disposition == "queued":
-            self.conversation = self.focus, decision.nonce
+            self.conversation = conversation
         _print(f"{decision.disposition} · {decision.nonce} · refresh")
 
     def _fork(self):
@@ -455,7 +470,7 @@ class Navigator:
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
                 _print("invalid · fork refused or incomplete · check separate spend before retrying")
         elif action == "help":
-            _print(HELP)
+            _print(INSPECTION_HELP if self.view and self.view.retired else HELP)
         elif action not in {"refresh", "activity", "exchange", ""}:
             _print("invalid · unknown action · help")
             return True
@@ -463,8 +478,39 @@ class Navigator:
         return True
 
 
+def _write(message, *, end="\n"):
+    try:
+        print(terminal_safe_text(message), end=end, flush=True)
+    except OSError as exc:
+        if not _dead_stream_error(exc):
+            raise
+        silence_if_dead(sys.stdout, exc)
+        raise _TerminalDetached from exc
+
+
 def _print(message):
-    print(terminal_safe_text(message), flush=True)
+    _write(message)
+
+
+def _dead_stream_error(exc):
+    return isinstance(exc, OSError) and exc.errno in {errno.EPIPE, errno.EBADF, errno.EIO}
+
+
+def _flush_output():
+    try:
+        sys.stdout.flush()
+    except OSError as exc:
+        if _dead_stream_error(exc):
+            silence_if_dead(sys.stdout, exc)
+            return False
+        raise
+    return True
+
+
+def _terminal_eio(exc):
+    return isinstance(exc, termios.error) and (
+        getattr(exc, "errno", None) == errno.EIO or bool(exc.args) and exc.args[0] == errno.EIO
+    )
 
 
 def _detach(*_):
@@ -489,18 +535,17 @@ def _terminal(fd):
     settings[3] |= termios.ISIG | termios.ECHO | termios.ECHOCTL
     settings[6][termios.VMIN] = 1
     settings[6][termios.VTIME] = 0
-    with _detach_signals(_detach):
-        try:
-            termios.tcsetattr(fd, termios.TCSANOW, settings)
-            yield
-        finally:
-            with suppress(OSError, termios.error):
-                termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
+        yield
+    finally:
+        with suppress(OSError, termios.error):
+            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
 
 
 def _fresh_line(fd, label):
     """Require a fresh line after the preceding display or clone check."""
-    print(label, end="", flush=True)
+    _write(label, end="")
     if select.select([fd], [], [], 0)[0]:
         termios.tcflush(fd, termios.TCIFLUSH)
         raise ValueError("queued input discarded")
@@ -513,6 +558,15 @@ def _fresh_line(fd, label):
     return line
 
 
+def _read_terminal_byte(fd):
+    try:
+        return os.read(fd, 1)
+    except OSError as exc:
+        if exc.errno == errno.EIO:
+            return b""
+        raise
+
+
 def _line(fd, navigator, finished):
     """Freeze the displayed binding from the first typed byte until submission."""
     draft = bytearray()
@@ -521,13 +575,13 @@ def _line(fd, navigator, finished):
             return status
         if not select.select([fd], [], [], _INTERVAL)[0]:
             if navigator is not None and not draft and navigator.refresh():
-                print("> ", end="", flush=True)
+                _write("> ", end="")
             continue
-        char = os.read(fd, 1)
+        char = _read_terminal_byte(fd)
         if char in {b"", b"\x04", b"\x03"}:
             return 0
         if char in {b"\r", b"\n"}:
-            print()
+            _write("")
             return draft.decode("utf-8")
         if char in {b"\x08", b"\x7f"}:
             if draft:
@@ -553,10 +607,10 @@ def navigate(run, workspace, selection=None, *, finished=None, lead=None, detach
 def _navigate(navigator, fd, finished, detached):
     if detached is not None and detached.is_set():
         return 0
-    _print(HELP)
     navigator.refresh(force=True)
+    _print(INSPECTION_HELP if navigator.view.retired else HELP)
     while True:
-        print("> ", end="", flush=True)
+        _write("> ", end="")
         try:
             line = _line(fd, navigator, finished)
             if isinstance(line, int):
@@ -571,7 +625,7 @@ def _navigate(navigator, fd, finished, detached):
 
 def join_command(args: Namespace) -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        print("join requires a terminal", file=sys.stderr)
+        write_stderr_line("join requires a terminal")
         return 2
     try:
         if args.run_id in {"", ".", ".."} or Path(args.run_id).name != args.run_id:
@@ -579,26 +633,46 @@ def join_command(args: Namespace) -> int:
         run = _run_root(args.run_id, args.state_dir)
         return _attach(run, args.select)
     except (OSError, ValueError) as exc:
-        print(terminal_safe_text(f"join: {exc}"), file=sys.stderr)
+        write_stderr_line(terminal_safe_text(f"join: {exc}"))
         return 2
 
 
 def _attach(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None):
+    startup = recovery is not None and detached is not None
+    handler = (lambda *_: detached.set()) if startup else _detach
+    try:
+        with _detach_signals(handler):
+            return _attach_active(run, selection, finished=finished, lead=lead, recovery=recovery, detached=detached,
+                                  startup=startup)
+    except KeyboardInterrupt:
+        _flush_output()
+        return 0
+
+
+def _attach_active(run, selection=None, *, finished=None, lead=None, recovery=None, detached=None, startup=False):
     try:
         if recovery:
             _print(recovery)
-        return navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
-    except (KeyboardInterrupt, BrokenPipeError):
+        with (_detach_signals(_detach) if startup else nullcontext()):
+            status = navigate(run, Path.cwd(), selection, finished=finished, lead=lead, detached=detached)
+            return status if _flush_output() else 0
+    except (KeyboardInterrupt, BrokenPipeError, _TerminalDetached):
+        _flush_output()
         return 0
-    except OSError as exc:
-        if exc.errno == errno.EIO:
+    except (OSError, ValueError, RecursionError, termios.error) as exc:
+        if _terminal_eio(exc):
+            _flush_output()
+            return 0
+        if not _flush_output():
             return 0
         error = str(exc)
-    except (ValueError, RecursionError, termios.error) as exc:
-        error = str(exc)
-    print(terminal_safe_text(f"join: {error}"), file=sys.stderr)
-    if recovery:
-        _print(recovery)
+    try:
+        with (_detach_signals(_detach) if startup else nullcontext()):
+            write_stderr_line(terminal_safe_text(f"join: {error}"))
+            if recovery:
+                _print(recovery)
+    except (KeyboardInterrupt, BrokenPipeError, _TerminalDetached):
+        _flush_output()
     return 2
 
 
@@ -659,7 +733,7 @@ def _status(child):
 
 def launch_joined(args: Namespace) -> int:
     if not sys.stdin.isatty() or not sys.stdout.isatty() or args.dry_run or args.chat is not None:
-        print("run --join requires a terminal and excludes --dry-run, --chat and --no-chat", file=sys.stderr)
+        write_stderr_line("run --join requires a terminal and excludes --dry-run, --chat and --no-chat")
         return 2
     # Keep the publication pipe intact even if the operator detaches before the run has an ID.
     detached = Event()
@@ -674,14 +748,14 @@ def _launch(argv, detached):
     try:
         child, startup = _spawn(argv)
     except OSError as exc:
-        print(terminal_safe_text(f"run --join: {exc}"), file=sys.stderr)
+        write_stderr_line(terminal_safe_text(f"run --join: {exc}"))
         return 1
     out, err = map(Path, startup["logs"])
     if "run" not in startup:
         child.wait()
         with err.open("rb") as stream:
             stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
-            print(terminal_safe_text(stream.read().decode(errors="replace")), file=sys.stderr)
+            write_stderr_line(terminal_safe_text(stream.read().decode(errors="replace")))
         return _status(child) or 1
     run = Path(startup["run"])
     command = in_workspace(str(Path.cwd())) + launcher() + f" join {shlex.quote(run.name)}"

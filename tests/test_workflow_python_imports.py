@@ -17,7 +17,7 @@ from orchestrator.py.diagnostics import PythonFrontendError
 from tests.test_workflow_python_declarations import module_source
 
 
-def orc(root, name, body, *, target="2.40"):
+def orc(root, name, body, *, target="2.41"):
     path = root / (name + ".orc")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "{target}") '
@@ -650,3 +650,34 @@ def test_prompt_capture_rejects_changed_bytes_between_reads(tmp_path, monkeypatc
     from orchestrator.py.emit import generate_graph
     with pytest.raises(PythonFrontendError, match="python_source_changed"):
         generate_graph(module, tmp_path / "generated")
+
+
+def test_python_call_preserves_imported_prompt_origin(tmp_path):
+    from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+    from orchestrator.py.emit import generate_graph
+
+    orc(tmp_path / "libs", "notes", """
+        (export brief)
+        (defprompt brief (:fills (task :text)) "Answer {task}.")
+    """)
+    module = module_source(tmp_path, """
+        notes = import_orc("notes", source_root="libs")
+        author = Provider("codex")
+        checked = Prompt(text="Answer {task}.", fills={"task": Text}, returns=str)
+
+        @workflow
+        def run(task: str) -> str:
+            text = author(notes.brief(task=task))
+            return author(checked(task=text))
+    """)
+    providers = tmp_path / "providers.json"
+    providers.write_text(json.dumps({"providers.codex": "codex"}))
+    graph = generate_graph(module, tmp_path / "generated", provider_externs={"providers.codex": "codex"})
+    built = build_closed_program_bundle(FrontendBuildRequest(
+        source_path=graph.source_path, source_roots=graph.source_roots, workspace_root=tmp_path,
+        provider_externs_path=providers,
+    ))
+    nodes = [node for node in _ast_nodes(built.program.tree["body"]) if node.get("class") == "provider"]
+
+    assert [node["result_mode"] for node in nodes] == ["text", "checked"]
+    assert "contract" not in nodes[0] and "contract" in nodes[1]
