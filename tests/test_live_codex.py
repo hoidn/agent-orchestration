@@ -198,7 +198,7 @@ def test_interrupted_worker_retains_observed_usage(tmp_path, monkeypatch):
     "torn", "nonzero-exit", "hang", "live-descendant", "unanswered", "unacknowledged", "agent",
     "full", "summary", "null-view", "missing-items-view", "mixed-final", "start-response-items",
     "start-response-missing-items", "started-items", "wrong-key", "duplicate-user", "crossed-progress",
-    "duplicate-error",
+    "crossed-cleanup", "duplicate-error",
 ])
 def test_managed_overload_requires_terminal_and_settled_interactions(tmp_path, monkeypatch, scenario):
     calls = {"unanswered": ["ask"], "unacknowledged": ["cleanup"]}.get(scenario, [])
@@ -211,6 +211,30 @@ def test_managed_overload_requires_terminal_and_settled_interactions(tmp_path, m
     assert len(snapshot.pending_starts) == 1
     assert not snapshot.live.closes
     assert len([row for row in requests(tmp_path) if row["method"] == "turn/start"]) == 1
+
+
+@pytest.mark.parametrize("cleanup_turn", ["absent", "matching", "foreign"])
+def test_managed_overload_checks_answered_callback_cleanup(tmp_path, monkeypatch, cleanup_turn):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, answer=True,
+        plan={"failure": "overload", "requests": ["ask"], "cleanup_turn": cleanup_turn})
+    assert result[0] != 0
+    assert [action.disposition for action in snapshot.live.actions.values()] == ["acknowledged"]
+    assert sum(row["method"] == "turn/start" for row in requests(tmp_path)) == 1
+    if cleanup_turn == "foreign":
+        assert errors[0].code == "live_codex_unresolved" and not snapshot.live.closes
+        pending, = snapshot.pending_starts.values()
+        capture = (tmp_path / ".state/runs/run-1" / pending.data["result_path"]).with_name("stdout.txt")
+        assert not any(json.loads(line)["type"] == "orc.failed" for line in capture.read_text().splitlines())
+    else:
+        assert errors[0].code == "provider_exit_nonzero" and len(snapshot.live.closes) == 1
+        assert not snapshot.pending_starts
+
+
+def test_managed_success_keeps_answer_proof_after_foreign_cleanup(tmp_path, monkeypatch):
+    result, errors, _, snapshot = launch(tmp_path, monkeypatch, answer=True,
+        plan={"requests": ["ask"], "cleanup_turn": "foreign"})
+    assert result == (0, "done") and errors == []
+    assert [action.disposition for action in snapshot.live.actions.values()] == ["acknowledged"]
 
 
 def test_closed_turn_cannot_drop_a_queued_question_from_overload_proof(tmp_path, monkeypatch):

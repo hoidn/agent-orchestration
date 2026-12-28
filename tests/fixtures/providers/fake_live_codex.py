@@ -239,7 +239,12 @@ class AppServer:
         if method == "disconnect":
             self.usage()
             raise EOFError
-        self.notice("serverRequest/resolved", requestId=msg["id"])
+        if self.plan.get("cleanup_turn") == "absent":
+            emit({"method": "serverRequest/resolved", "params": {"threadId": self.thread, "requestId": msg["id"]}})
+        elif self.plan.get("cleanup_turn") == "foreign":
+            self.notice("serverRequest/resolved", requestId=msg["id"], turnId="foreign")
+        else:
+            self.notice("serverRequest/resolved", requestId=msg["id"])
         if method == "cleanup":
             return
         result = msg["result"]
@@ -311,6 +316,8 @@ class AppServer:
             self.notice("item/completed", item=self.final_item("contradictory final reply"))
         if scenario == "crossed-progress":
             self.notice("turn/diff/updated", turnId=str(uuid4()), diff="")
+        if scenario == "crossed-cleanup":
+            self.notice("serverRequest/resolved", turnId="foreign", requestId=99)
         error = {"message": "private overload detail", "codexErrorInfo":
                  "rateLimitExceeded" if scenario == "limit" else "serverOverloaded"}
         notice = {"threadId": self.thread, "turnId": self.turn, "error": error, "willRetry": False}

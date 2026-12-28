@@ -2607,9 +2607,12 @@ response and notification carry empty items and a recognized view if supplied.
 Both starts and the failed completion have no caller-supplied turn ID. If a
 root ID is present it must equal the native turn ID. An observed user item start
 must match the authorized prompt or steer and its completed item by key, item
-ID and text. The server must close stdout without further events and exit
-successfully. The writer verifies the private receipt and distinct bridge
-exit, joined I/O and process cleanup, and acknowledged question replies.
+ID and text. A callback cleanup notice must name the launched thread and
+match the native turn if it supplies a turn ID. A foreign ID blocks
+overload settlement even after an acknowledged reply. The server must
+close stdout without further events and exit successfully. The writer
+verifies the private receipt and distinct bridge exit, joined I/O and
+process cleanup, and acknowledged question replies.
 If the native turn closes before a queued question can open, the writer
 keeps the attempt pending even when no request made it to the journal.
 The receipt retains only binding identifiers and the allowlisted code. Observed

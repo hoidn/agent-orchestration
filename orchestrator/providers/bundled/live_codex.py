@@ -761,6 +761,10 @@ class _ManagedTurn(_Turn):
             return self._failed_completion(row)
         if self.confirm_overload and method == "error":
             return self._overload_notice(row)
+        self.observe(method, row)
+        if self.confirm_overload:
+            # Bind a start first, then check even cleanup notices that return early.
+            self._check_overload_context(method, row)
         if method == "serverRequest/resolved":
             self._require_context(row, turn=False)
             call_id = self.server_calls.get(_rpc_id(row.get("requestId")))
@@ -770,9 +774,6 @@ class _ManagedTurn(_Turn):
                 if call.delivered is None:
                     self._publish("orc.question_closed", request_id=call_id, native_turn=self.turn_id)
             return
-        self.observe(method, row)
-        if self.confirm_overload:
-            self._check_overload_context(method, row)
         if method == "turn/started":
             self._publish("orc.turn", native_turn=self.turn_id)
         elif method == "turn/completed":
