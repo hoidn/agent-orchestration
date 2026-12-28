@@ -75,6 +75,47 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
   `memo.jsonl`. Reuse active commits without dispatch and leave a completed
   replay unchanged. The derived `state.json` cannot authorize recovery.
 
+## Ordinary text delivery
+
+The [prompt declaration](dsl.md#ordinary-provider-and-agent-results) selects
+text. The adapter must identify one successful terminal assistant response
+for the dispatched turn. The Codex exec JSONL route requires a started turn,
+one completed assistant item in `final_answer` phase and a successful turn
+completion. Preserve the decoded string exactly, including an explicit empty
+string, Unicode, spaces, CRLF, quotes and fences. The five characters `"yes"`
+remain five. A checked JSON string with that encoding yields three. Activity,
+reasoning, tool output, terminal rendering and later turns cannot substitute
+for that response. Missing, malformed, truncated, conflicting, failed or
+foreign completion evidence cannot publish.
+
+Launch preflight checks the built-in identity, selected command, metadata and
+mode. Eligible routes use `codex_exec_jsonl_stdout` on an unmodified built-in
+Codex template. Plain calls use the selected metered transport. Agent turns
+need both fresh and continuation routes and [native request correlation](state.md#text-results-and-agent-recovery).
+An observed source can use the same Codex stdout stream under the
+[observation rules](#scoped-observation-adapter). A separate observation
+transport has no text admission. Workflow overrides, plain unmetered stdout,
+open input, forks, session append, managed work and shared managed Agent
+allocations lack this route. The observer reviewer and managed decisions
+require checked contracts. The adapter must treat a quoted slash as data.
+A bare native command or periodic skill checker uses its own proof.
+
+A missing capability refuses with `provider_final_text_unsupported` before
+dispatch, naming the provider, adapter, invocation mode and missing capability.
+A failed terminal check after dispatch supplies no value. The executor can
+report `provider_final_text_missing` for absent verified text. The ordinary
+writer records a transport failure as `provider_exit_nonzero` with the
+underlying error. Checked bundle failures retain their own diagnostics.
+Neither mode falls back to the other.
+
+The [installed checks](../docs/plans/2026-12-26-live-provider-compatibility.md#ordinary-terminal-extraction)
+cover one modified read-only, ephemeral Codex 0.180.0 launch with tools and
+user configuration disabled and [keyed read-only fresh and resumed turns](../docs/plans/2026-12-26-live-provider-compatibility.md#keyed-codex-session-after-correcting-resume).
+These demonstrate extraction and correlation on those routes. Stand-ins cover
+the CLI, observation and crash recovery. Installed evidence does not qualify
+other workspace settings, isolation, unrestricted launches, crash recovery,
+other adapters or every wrapper.
+
 ## Provider execution
 
 - Provider attempt lifecycle
@@ -284,7 +325,7 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     `result-repair.json` counts the replacements (`lone_surrogates_replaced`); `result.json` keeps what
     the provider wrote, and the memo's `result_digest` is that of the repaired bytes
     ([State](state.md#memo-records)).
-  - On the ordinary evaluated route the output-contract block states the delivery the
+  - For ordinary checked delivery the output-contract block states the delivery the
     runtime selected. A provider that receives `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`
     gets the file action first, pointing at the `- path:` line that names its
     attempt's result file (rendering `file/2`), followed by a nested JSON-shaped
@@ -299,7 +340,8 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     includes the final-assistant-text branch that transport materializes. The
     rendering an attempt used is recorded as the provider input part `delivery`
     and replayed as recorded ([State](state.md#memo-records)); historical
-    `legacy` and `file/1` prompt bytes remain unchanged. Authored prompts
+    `legacy` and `file/1` prompt bytes remain unchanged. Text records `text/1`
+    without a result suffix. Authored prompts
     carry no delivery instructions; a `provider_result_missing` failure names
     the head of the provider's stdout in its error text
     ([design](../docs/design/provider_result_delivery.md)).
@@ -328,8 +370,9 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
 - Workflow Lisp call-local provider policy
   - Ordinary Workflow Lisp `provider-result` may author the closed canonical
     options `model` and `effort`, plus a timeout: a positive literal, or an `Int` name or field. Target 2.23
-    additionally accepts explicit `delivery` and bounded literal
-    `materialization_attempts`. The closed internal `provider_call_policy`
+    introduced explicit `delivery` and bounded literal
+    `materialization_attempts`. Only eligible checked calls can use phased,
+    two-turn or materialization options. The closed internal `provider_call_policy`
     mapping orders present keys as `model`, `effort`, `delivery`, then
     `materialization_attempts`; timeout remains the existing common
     `timeout_sec` field.
@@ -630,6 +673,10 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
   `archive/old-ir-stack-2026-11-12` holds the code.
 
 - Prompt composition
+  - For evaluated inline prompts, render the template and its declared fills.
+    Text retains ordinary inputs, documents, authorized context and policy
+    without any result suffix or correction turn. The following file and
+    bundle rules apply where the call uses those channels.
   - Read exactly one base prompt source:
     - `input_file` literally from WORKSPACE for workspace-owned or runtime-generated prompt material, or
     - `asset_file` literally from the directory containing the authored workflow file for bundled reusable-workflow assets.
@@ -772,9 +819,10 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
 - Workflow Lisp prompt fragments (target 2.20)
   - `defprompt` is a compile-time module declaration, not a runtime value,
     `ProcRef`, provider, or general callable. It may be used only as one direct,
-    fully applied named application in `provider-result :prompt`.
+    fully applied named application or through a specialized prompt parameter.
   - The declaration owns one closed set of `doc`, `text`, `value`, and `path`
-    fills plus the provider result `ReturnSpec`. A fragment-backed call must not
+    fills and chooses [result delivery](dsl.md#ordinary-provider-and-agent-results).
+    A fragment-backed call must not
     also declare `:inputs`, `:prompt-dependencies`, or `:returns`. Existing
     extern-backed provider calls are unchanged.
   - The runtime renders `text` as raw UTF-8, selects the unique registered
@@ -787,9 +835,9 @@ secrets. A policy list alone grants none. Subscription tokens stay on the host.
     origin `workflow_lisp_prompt_fragment`; they do not render through template
     placeholders. The fragment base then reuses the ordinary dependency,
     consumed-artifact, output-contract, and provider-transport composition
-    owners. The output contract is appended exactly once and the validated
-    bundle remains result authority.
-  - The compiler carries one closed `CompilerPromptFragmentContract` and one
+    owners. Checked file delivery appends the contract exactly once and
+    validates the bundle. Text adds no contract. The memo owns the result.
+  - On the historical flat route the compiler carried one closed `CompilerPromptFragmentContract` and one
     `compiled_prompt_fragment_identity.v1` SHA-256 identity through Semantic
     and Executable IR (the flat route's carriers; their code was removed on
     2026-11-12, local git tag `archive/old-ir-stack-2026-11-12`). The attempt publishes
@@ -1557,6 +1605,7 @@ refuses that route before launch.
 
 ## Open-input calls (`run --chat`)
 
+Text requires closed input. The eligible checked routes below have their own input rules.
 Under `run`, `py run` or `resume`, unless the invocation passes `--no-chat` (design
 [dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a provider call is an *open-input call* when it is a plain call (no [native command](#native-provider-commands), provider session, `:fork-session` or
 `:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
@@ -1863,9 +1912,9 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
 
 `:delivery :two-turn` on `provider-result` gives a call its output contract in a second turn of the
 call's own session ([design](../docs/design/provider_two_turn_contract_delivery.md)). It is an ordinary
-`provider` effect (policy `delivery: "two-turn"`), admitted wherever a composed call is: any prompt
-form, a `Prompt[T]` parameter (so a role procedure can carry it), any `:timeout-sec` form or none, a
-parallel-map item. It is refused at compile time on an agent turn (`agent_turn_option_unsupported`),
+`provider` effect (policy `delivery: "two-turn"`). It requires a checked prompt, including through a
+specialized `Prompt[T]` parameter or role. Any ordinary `:timeout-sec` form or none is allowed, including
+in a parallel-map item. It is refused at compile time on an agent turn (`agent_turn_option_unsupported`),
 beside `:continue-session` (`provider_result_session_two_turn_unsupported`, also by the independent
 checker) and with `:materialization-attempts`, which stays a phased keyword. Beside `:fork-session` it
 compiles and is decided at preflight by the bound template: an agy fork delivers in two turns, all
@@ -1960,7 +2009,7 @@ an attempt's files.
 | --- | --- | --- |
 | Transient | `provider_exit_nonzero` (any exit status, a stream that ends in an error marker, a transport failure) or `provider_timeout`, on an effect of class `provider` | Retried |
 | Contract | `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection`, `provider_slash_result_invalid` | Never. A two-turn call corrects a wrong answer once inside its attempt. A phased call can correct up to `:materialization-attempts` times. |
-| Permanent | `provider_slash_unsupported` (also after launch), every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
+| Permanent | `provider_final_text_unsupported`, `provider_slash_unsupported` (also after launch), every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
 | Usage limit | An ordinary CLI can report `provider_exit_nonzero` or exit successfully without a required result. A managed Codex usage-limit event leaves the turn pending. | Apply the policy for the observed outcome. No automatic retry of a pending turn. |
 
 A [managed direct Codex failure](#managed-restricted-turns-target-240) reaches
@@ -2326,7 +2375,8 @@ outcomes and supersession markers across sequential providers and commands;
 late progress from a superseded attempt is tagged stale. A raw callback is not
 journal authority.
 
-Reviewer turns require an explicit coordinator-owned flag after checked watch
+Within the group, only the observed source can use ordinary text on the same verified Codex stream.
+Reviewer turns require an explicit checked result and a coordinator-owned flag after checked watch
 ownership. `ProviderExecutor.reviewer_preflight` rejects every provider except
 an unmodified built-in metered Codex or Pi session template (`_plain` refuses); the coordinator must call it
 before starting the source. Fresh and resumed Codex reviewer launches remove sandbox
@@ -2359,6 +2409,8 @@ not independently qualify Codex's sandbox enforcement or real-provider behavior.
 
 ### Managed restricted turns (target 2.40)
 
+Managed calls require checked results. An Agent allocation used for managed work
+cannot also carry ordinary text, even outside the scope or through another binding.
 The checked run writer binds access to an Agent allocation before it enters a lead scope. Preflight checks
 every reachable allocation for that scope, including helper arguments and alternate bindings. The writer checks
 the selected allocation again at entry. A restricted profile fixes

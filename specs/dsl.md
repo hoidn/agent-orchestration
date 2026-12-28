@@ -23,10 +23,9 @@ there is no historical resume fallback. `report` and the dashboard refuse histor
 with `workflow_execution_profile_retired`; they never parse authored YAML or
 compile source to reconstruct semantics. Source compilation, transitive imports, retained
 typed-program capsules, REPL loading and LSP analysis admit only the current
-target 2.40 throughout the dependency graph; a 2.35–2.39 header refuses with a
-message that names the guide's migration section and the release `v0.2.1` that
-still compiles it ([targets and identity](versioning.md#targets-and-identity)). Older headers are rejected;
-historical data readers do not reopen source admission. Direct syntax/import
+target 2.41 throughout the dependency graph. A 2.35–2.40 header refuses with a
+message that names the guide's migration section and the [matching recovery build](versioning.md#targets-and-identity). Older headers are rejected.
+Historical data readers do not reopen source admission. Direct syntax/import
 analysis uses `target_dsl_unsupported`; public CLI old-entry preflight keeps
 `workflow_execution_target_retired` precedence under
 [CLI admission](cli.md#executable-support-boundary).
@@ -37,7 +36,7 @@ does not widen evaluated admission or select a port of an excluded effect.
 YAML-fenced snippets are structural notation, not authored workflow files.
 
 - Top-level workflow keys
-  - `version`: string. Current source admission is exactly `"2.40"`, including every imported module and retained typed-program capsule. It selects evaluated execution: public `compile`, `run`, `resume` and `invalidate` use the checked closed program and memo-backed run. The target includes local hooks with inferred captures and the four-argument `std/improve`, parallel map, command-only confined run-ref children and Agent Sessions within their qualification limits, procedure contracts whose `:effects` is an optional checked upper bound (no `:lowering`; every procedure lowers inline), finite source admission, phased provider delivery and typed host input. A run recorded at 2.35–2.39 is a read-only label: `report` reads it; `resume`, `invalidate`, `input` and REPL attach refuse it with `run_target_retired`. See [versioning](versioning.md#version-gating-summary) for availability and historical feature-introduction gates. Strict gating: unknown fields at a given version -> validation error (exit 2).
+  - `version`: string. Current source admission is exactly `"2.41"`, including every imported module and retained typed-program capsule. It selects evaluated execution: public `compile`, `run`, `resume` and `invalidate` use the checked closed program and memo-backed run. The target includes [ordinary text and checked results](#ordinary-provider-and-agent-results), local hooks with inferred captures and the four-argument `std/improve`, parallel map, command-only confined run-ref children and Agent Sessions within their qualification limits, procedure contracts whose `:effects` is an optional checked upper bound (no `:lowering`; every procedure lowers inline), finite source admission, phased provider delivery and typed host input. A run recorded at 2.35–2.40 is read-only. `report`, dashboard and monitor read it. `resume`, `invalidate`, `input answer`/`cancel` and REPL attach refuse it with `run_target_retired`. See [versioning](versioning.md#version-gating-summary) for availability and historical feature-introduction gates. Strict gating: unknown fields at a given version -> validation error (exit 2).
   - `name`: optional string.
   - `strict_flow`: boolean (default true). Non-zero exit halts the run unless `on.failure.goto` is present.
   - `providers`: map of provider templates (see `providers.md`).
@@ -202,7 +201,7 @@ YAML-fenced snippets are structural notation, not authored workflow files.
       Targets through 2.28 retain their previous admission and emitted mappings.
       State schema remains `2.1`; end-to-end root-state/resume evidence is recorded
       in implementation-plan Task 4.
-  - Historical Workflow Lisp host input (target 2.32; current 2.40 behavior is [separate](#evaluated-durable-host-input-target-240)):
+  - Historical Workflow Lisp host input (target 2.32; current 2.41 behavior is [separate](#evaluated-durable-host-input-target-240)):
     - `(request-input question)` accepts exactly one `String` expression and
       returns the closed builtin `HumanReply` union:
       `ANSWERED(text String) | CANCELLED`. It is one inferred `host-input`
@@ -582,7 +581,7 @@ YAML-fenced snippets are structural notation, not authored workflow files.
   - `goto` targets must reference an existing step name or `_end`. Unknown targets are a validation error (exit code 2) reported at workflow load time.
   - Deprecated `command_override` is not supported and must be rejected by the frontend/shared validator.
   - Historical feature-introduction gates (these do not override the current
-    2.35–2.40 source/import/tooling boundary or admit retired effects):
+    2.41 source/import/tooling boundary or admit retired effects):
     - `depends_on.inject` requires `version: "1.1.1"` or higher.
     - `artifacts`, `publishes`, `consumes`, `inject_consumes`, `consumes_injection_position`, and `prompt_consumes` require `version: "1.2"` or higher.
     - `output_bundle` and `consume_bundle` require `version: "1.3"` or higher.
@@ -608,7 +607,7 @@ YAML-fenced snippets are structural notation, not authored workflow files.
     - `orchestrate run --dry-run` may surface non-fatal warnings for migration patterns such as shell gates that should become `assert`, stringly `when.equals` routing that should become typed predicates, raw `goto` diamonds that should become structured control, and imported/exported output-name collisions.
     - Lint warnings are advisory only in the first pass and never change workflow load validity or runtime exit codes.
 
-  - <a id="native-provider-command-syntax"></a>A target 2.40
+  - <a id="native-provider-command-syntax"></a>A target 2.41
     [native provider command](providers.md#native-provider-commands)
     such as `(providers.codex /review focus)` calls a `Provider` value with an
     unbound bare command in the prompt position and zero or one pure
@@ -621,7 +620,7 @@ YAML-fenced snippets are structural notation, not authored workflow files.
   - Workflow Lisp `provider-result` call policy:
     - The source grammar adds exactly `:model <String expr>`, `:effort <String
       expr>`, `:timeout-sec <positive Int literal, name or field>`, `:delivery
-      :composed|:phased`, and `:materialization-attempts <Int literal>` as
+      :composed|:phased|:two-turn`, and `:materialization-attempts <Int literal>` as
       optional keyword/value pairs. Each occurs at most once; missing values,
       duplicates, and unknown keywords fail with the established
       provider-result diagnostics.
@@ -644,19 +643,19 @@ YAML-fenced snippets are structural notation, not authored workflow files.
       fragments. Timeout remains outside this mapping as `timeout_sec`.
       Absent keywords remain absent; no empty mapping, parameter, argv
       fragment, or serialized `null` is synthesized.
-    - The two delivery keywords require target 2.23. Below target 2.23 either
+    - The phased delivery keywords were introduced at 2.23. Below target 2.23 either
       fails with `provider_phased_delivery_requires_dsl_2_23`.
       `:materialization-attempts` is legal only with explicit
       `:delivery :phased`; it must be a non-boolean literal exact `Int` in
       `1..3` and defaults to `2` only for explicit phased delivery. Omitted
       delivery carries neither delivery key. Explicit `:delivery :composed`
       carries only `delivery: composed` and forbids materialization attempts.
-    - Explicit phased delivery is legal only for a direct fragment application
+    - Explicit phased delivery is legal only for a direct checked fragment application
       whose rendered provider contract has a non-empty contract suffix.
       Otherwise compilation fails with
       `provider_phased_delivery_policy_invalid` and reason
       `fragment_application_required` or `contract_suffix_required`.
-    - A target-2.23 phased call carries exact
+    - In the historical target-2.23 profile a phased call carries exact
       `workflow_prompt_attempt_identity.v2`; an omitted or explicit composed
       call retains identity v1. Missing, malformed, downgraded, or mixed
       delivery/identity carriers fail closed with
@@ -673,8 +672,7 @@ YAML-fenced snippets are structural notation, not authored workflow files.
       YAML and is never reparsed. The validated executable provider-step
       configuration is execution authority.
 
-  - Workflow Lisp prompt values, roles and list forms (target 2.40; admitted
-    without a new target, [versioning](versioning.md#source-admitted-without-a-new-target-surface-coherence)
+  - Workflow Lisp prompt values, roles and list forms (introduced at 2.40, [versioning](versioning.md#source-admitted-without-a-new-target-surface-coherence)
     entries L, O and P1 to P5). The [frontend specification](../docs/design/workflow_lisp_frontend_specification.md)
     §7.8, §8.7.1, §10.2 and §10.3 own the rules:
     - L: `(list :of T item…)` states a list's item type in any position.
@@ -690,6 +688,7 @@ YAML-fenced snippets are structural notation, not authored workflow files.
     - P5: the packaged module `std/ask` exports `ask`, the wrapper a role is
       bound over.
   - Workflow Lisp prompt output positions (target 2.21):
+    - Only checked calls admit output slots. See [ordinary results](#ordinary-provider-and-agent-results).
     - The sole output-position grammar is
       `(slot-name :path :out [PathType])`. `:out` occurs at most once,
       immediately after `:path`, and is a role modifier rather than a kind,
@@ -1164,7 +1163,42 @@ Path safety: Absolute paths and any path containing `..` are rejected; symlinks 
 - `_end` is a reserved `goto` target that terminates the run successfully.
 - Precedence: `on` handlers on the step (if present) are evaluated first; if none apply, `strict_flow` and the CLI `--on-error` setting govern whether to stop or continue.
 
-## Evaluated Command Authoring (Targets 2.35–2.40)
+## Ordinary provider and agent results
+
+A callable Provider or Agent accepts a string literal or an applied prompt.
+A literal such as `(providers.codex "Summarize the change.")` selects
+[terminal text](providers.md#ordinary-text-delivery). For a named prompt,
+the declaration chooses delivery in both `(worker (brief))` and
+`(provider-result worker :prompt (brief))`. With
+`(defprompt brief (:fills) "Summarize the change.")` the result is the exact
+assistant text as `String`. Write `-> String` before the template for a
+checked JSON string, `-> Value` for opaque JSON or another admitted explicit
+result for its checked contract. A prompt extern in the long form requires
+both `:inputs` and `:returns`. A named application owns its fills and return
+declaration. Adding `:returns` there fails with
+`prompt_return_redeclaration_forbidden`.
+
+The actual prompt retains this choice through imports, aliases, specialization,
+forwarding and `std/ask`. A `Prompt[String]` parameter can receive either
+string mode. The expected type of a function or workflow supplies no arrow.
+Text accepts ordinary composed delivery. An output slot fails with
+`provider_text_output_slot_unsupported`. Phased or two-turn delivery and
+materialization options on otherwise eligible calls fail with
+`provider_text_delivery_unsupported`. A `provider-bundle-path` projection
+requires a proven bundle-producing origin even through aliases and specialized
+parameters. Text fails with `provider_bundle_path_source_invalid`.
+See [the checked representation](../docs/design/workflow_lisp_evaluated_execution.md)
+and [adapter limits](providers.md#ordinary-text-delivery).
+
+A quoted slash line is prompt data. A bare direct command uses
+[its own route](#native-provider-command-syntax). The periodic checker,
+observer reviewer, managed work and host questions have separate rules below.
+The `when-ready` literal supplies a fill to a checked Boolean prompt.
+Command returns and path-mode `run-ref`'s default `Value` keep their own rules.
+
+<a id="evaluated-command-authoring-targets-235240"></a>
+
+## Evaluated Command Authoring (Target 2.41)
 
 `command-result` requires `:returns`. When both `:argv` and `:adapter` are absent,
 the named external-tool binding supplies its complete literal `stable_command`.
@@ -1188,7 +1222,7 @@ owns the complete grammar and canonicalization rules.
 
 ## Evaluated Durable Host Input (Target 2.40)
 
-Target 2.40 admits one serial evaluated `request_input` effect. Older targets
+Since 2.40 the evaluated profile admits one serial `request_input` effect. Earlier targets
 continue refusing evaluated host-input execution; the target-2.32 `HumanReply`
 format above remains historical. Import the ordinary generic union from `std/host`:
 
@@ -1238,7 +1272,7 @@ from directories.
 The subject-free inferred effect is `(host-input)`. As at 2.39, omitted procedure
 restrictions infer effects; explicit `:effects ((host-input))` permits the
 request and `:effects ()` refuses it directly or transitively. Defining-module
-target rules remain in force for imports. Target 2.40 preserves the previously
+target rules remain in force for imports. Target 2.41 preserves the previously
 admitted 2.39 procedure and phased-provider contracts.
 
 One run has at most one outstanding request. Serial procedure/workflow calls
@@ -1260,8 +1294,9 @@ owns settlement. Native Python `ask` emits this same effect.
 
 `(with-observer (AGENT :every "5m" :max 4) PROMPT SOURCE)` evaluates a direct sequence of
 independent provider calls and commands returning `String` alongside one continuing
-reviewer. `AGENT` is allocated before the group; `PROMPT` is a string or typed
-prompt. The result has `value` (the saved source result) and `reviews` (ordered
+reviewer. `AGENT` is allocated before the group. Use an explicitly declared checked
+`PROMPT` in both spellings. A callable string literal or omitted arrow
+in the reviewer position fails with `observer_result_mode`. The result has `value` (the saved source result) and `reviews` (ordered
 validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
 (watch (ctx work) :every "5m" :max 4 (AGENT PROMPT :context ctx)))) JOIN)`.
 `JOIN` is pure. Both spellings lower to the same checked locally versioned
@@ -1270,7 +1305,7 @@ validated replies). Explicit wiring is `(parallel ((work SOURCE) (reviews
 The source is a direct sequential spine with at least one provider or command
 effect and a pure local return; `let*` may bind intermediate results. Provider
 sources require unmodified built-in metered Codex or Pi profiles. They can use
-ordinary composed delivery or a [native command](#native-provider-command-syntax)
+ordinary composed checked delivery, supported Codex text or a [native command](#native-provider-command-syntax)
 supported by the selected profile. The reviewer contains one direct agent turn.
 A native command in the reviewer position fails with `observer_slash_command`.
 One source clock, reviewer session, evidence cursor and visit cap span all source effects
@@ -1318,8 +1353,9 @@ turns.
 Version 1 observation requires its own scope outside `with-lead`, including
 when reached through a helper. A workflow may use observation and scoped leads
 in separate sequential expressions. Managed provider calls under a lead,
-including sequential calls reached through helpers, accept omitted or explicit
-`:delivery :composed`. The checker refuses `:two-turn`, `:phased` and native
+including sequential calls reached through helpers, require a checked result
+and accept omitted or explicit `:delivery :composed`. Text also refuses on an
+allocation shared with managed work, including through an alias or across scopes. The checker refuses `:two-turn`, `:phased` and native
 slash commands on those managed provider calls. See the separate
 [periodic checker position](#checked-timing-forms-target-240).
 

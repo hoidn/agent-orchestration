@@ -6,7 +6,7 @@
 - **Status:** accepted; subset implemented, with provider options, fill
   binding, the functions' manifest default and a parallel map
 - **Implementation target:** Python 3.11+, generated Workflow Lisp target
-  2.40 (the default and only admitted `TARGET`)
+  2.41 (the default and only admitted `TARGET`)
 - **Authority:** this document owns Python authoring and generation only. The
   contracts below continue to own compilation, execution and recovery.
 - **Proposed update:** the last section,
@@ -58,7 +58,7 @@ Read [the documentation hub](../index.md) and
 The new frontend cannot widen evaluated admission. In particular it cannot
 restore retired effects, make unqualified provider/parallel features qualified,
 or admit imported source at another target. A Python module's `TARGET` constant
-defaults to `"2.40"`, the one admitted target; any other value reaches the
+defaults to `"2.41"`, the one admitted target. Any other value reaches the
 compiler in the generated header and refuses there (`target_dsl_unsupported`).
 
 ## Public Authoring Surface
@@ -168,8 +168,14 @@ It is not a runtime workspace input file. `Text` maps to `:text`; explicit
 descriptors map to existing `:value`, `:doc`, `:path`, and `:path :out` kinds.
 Unsupported renderer/type pairs remain compiler
 errors. Prompt application yields a compile-time fragment, only consumed by a
-provider call or, at target 2.40, a host question; it is never stored in
+provider call or a host question. It is never stored in
 transported runtime values.
+
+`Prompt`, `@prompt` and `Prompt.extern` require `returns=`. Explicit
+`returns=str` selects a checked JSON string. A generated call to an
+imported Lisp prompt preserves its declaration. An omitted arrow there
+selects [ordinary text](live_workflow_results.md) even when the Python
+caller expects `str`. The template function's annotation describes the template.
 
 `@prompt` registers the function and its fill signature. At build it calls the
 function to obtain one literal template string; arguments are declaration
@@ -248,13 +254,14 @@ Use `ask(question, *, returns, timeout_sec=None, show=())`. It emits ordinary
 order.
 `HostReply[A]` applies the existing generic `std/host` type through the ordinary
 `.orc` bridge; it does not declare another nominal union or value codec.
-At 2.40 the compiler skeleton prepares this standard type even when only the
+Since 2.40 the compiler skeleton prepares this standard type even when only the
 function body uses `ask`, without a HostReply return annotation.
 
 A question is a string, symbolic string or fully applied typed prompt. Local
 `Prompt`, decorated `@prompt` and imported prompt declarations use ordinary
-named fills, including `Text`, `Value` and runtime `Doc`. The prompt's return
-contract must agree with `returns`. `Prompt.extern` questions refuse: the
+named fills, including `Text`, `Value` and runtime `Doc`. An explicit prompt
+contract must agree with `returns`. An imported implicit prompt still needs
+an explicit host answer type. `Prompt.extern` questions refuse: the
 provider extern `:inputs` form is not a Lisp question. Prompt-file bytes are
 captured authoring inputs; runtime document bytes remain semantic replay
 inputs. `show` contains typed file paths, whose bytes are frozen presentation
@@ -271,7 +278,7 @@ Descriptors take declaration objects for subject-bearing effects, for example
 from enum import Enum
 from orchestrator.py import workflow, ask, match, when
 
-TARGET = "2.40"
+TARGET = "2.41"
 
 class Approval(Enum):
     APPROVED = "APPROVED"
@@ -667,13 +674,13 @@ Required checks are behavioral and contractual, never literal prompt text:
   `program_digest` and effect sites. Use the existing digest and provenance
   handling; never recursively strip arbitrary `@` fields or semantic names.
   Separate behavioral parity tests may compare differently named programs.
-- At explicit target 2.40, run a provider diagnosis, command verification, ask
+- At explicit target 2.41, run a provider diagnosis, command verification, ask
   and conditional action through the real public lifecycle. Cover String,
   enum and closed-union answers; inferred and explicit-empty effects; typed
   Value/Doc/show inputs; prompt-file freeze versus runtime Doc divergence;
   source deletion before settlement/resume; original/generated attribution;
   serial loop visits and imported asking procedures. Test body-only ask,
-  old-target refusal, and a default-2.39 star import. Exercise all four host
+  old-target refusal, and a default-target star import. Exercise all four host
   outcomes, crash/reply race boundaries and exact dispatch counts using local
   stand-ins. Source maps remain diagnostic evidence, never memo/site authority.
 - Diagnostics name the Python call/declaration and preserve the original `.orc`
@@ -1471,7 +1478,7 @@ unchanged:
 - [versioning](../../specs/versioning.md#target-240-typed-host-input-and-bounded-python-authoring):
   a change-list entry for each tranche, changed (B, C), and the sentence
   "emits ordinary source at targets 2.35–2.40 (default 2.39)", changed (A):
-  2.40 is the default and the only admitted target;
+  2.40 was then the default and the only admitted target.
 - the README's "typed Python serial frontend" and "Generate a serial workflow
   from typed Python", the documentation hub's "serial Python generation" and
   "serial frontend limits", and the design index's "Serial subset

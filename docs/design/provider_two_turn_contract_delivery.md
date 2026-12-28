@@ -82,8 +82,9 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
 
 `providers.json` is unchanged (`{"providers.fable": "claude_unrestricted_workspace", ...}`).
 
-- **Admitted wherever a composed call is.** Any prompt form (a fragment application in place, a
-  prompt extern with `:inputs` and `:returns`, a `Prompt[T]` parameter), any `:timeout-sec` form or
+- **Checked provider calls only.** Use an explicit result contract on a fragment or
+  prompt extern with `:inputs` and `:returns`. A `Prompt[T]` parameter must resolve to
+  a checked declaration. Any `:timeout-sec` form or
   none, inside a parallel map. The phased restrictions (prompt in place, literal timeout, no
   parallel worker) come from the live client and from a deadline read before inputs resolve;
   neither exists here, so none is copied.
@@ -99,7 +100,8 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
 
   `std/ask` is unchanged: its `ask` stays composed, and no second library procedure is added until
   a use asks for one.
-- **Refused at compile time.** On an agent turn (`agent_turn_option_unsupported`, the existing
+- **Refused at compile time.** An implicit text prompt, including through a role,
+  fails with `provider_text_delivery_unsupported`. On an agent turn (`agent_turn_option_unsupported`, the existing
   code); with `:continue-session` (`provider_result_session_two_turn_unsupported`, beside the fork
   branch's phased refusal); with `:materialization-attempts`, which stays a phased keyword (the
   existing refusal). The number of contract turns is fixed (D3).

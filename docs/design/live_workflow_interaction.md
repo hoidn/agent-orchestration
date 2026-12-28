@@ -95,6 +95,13 @@ restricted roles and never claim filesystem containment from a cwd.
 
 ## One writer and a responsive lead
 
+Managed program turns require checked results. Keep ordinary text outside
+managed work and off shared managed allocations. At 2.41 the operator
+reservation records the accepting writer generation with the prompt, nonce
+and expected predecessor. The client can identify that reservation after
+writer exit. A new writer cannot confirm an earlier queued message by
+matching those three fields alone. See [the journal](../../specs/state.md#live-interaction-journal-target-240).
+
 Extend the [evaluated coordinator](../../orchestrator/workflow/evaluated/parallel.py)
 to service managed sequential calls and groups. The run writer validates
 registrations, admits work and reduces journal transitions. Provider I/O

@@ -516,11 +516,11 @@ invalid result stops the run in the same way: `apply` takes no `--max-retries` (
 
 Shipped as package data and run by `plan` with the bindings' `planner` entry bound to
 `providers.planner` and one command row, `plan-check`, whose fixed command is
-`orchestrator.planning`'s `check --plan-dir=<plan dir>`, run like the command rows (PA-22). This text compiled and ran in the probe
-([F6](#what-is-true-today)), with a scratch script in place of the check module.
+`orchestrator.planning`'s `check --plan-dir=<plan dir>`, run like the command rows (PA-22). The original probe used the 2.40 header
+([F6](#what-is-true-today)) and a scratch script in place of the check module.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule planner)
   (export run)
   (defrecord Draft (source String) (declined Bool) (reason String) (missing List[String]))
@@ -587,8 +587,8 @@ row; the other rows are designed, not built.
 | "`provider-result` requires :inputs and :returns for an extern prompt" | `:prompt` is `(<name> :fill value …)` for a `defprompt` declared in this file |
 | `type_unknown`, `type_expression_invalid`, `prompt_fill_renderer_unsupported` | types are `String`, `Int`, `Float`, `Bool`, `List[T]` and the records and unions declared in this file |
 | `procedure_call_unknown` for `do`, `begin`, `let`, `recur`, `length`, `when` | the form to use: `let*` with one body, `let*`, `continue`, `list/length`, `if` with both branches |
-| `loop_state_field_type_mismatch` or `type_mismatch` naming `Value` | every `defprompt` needs `-> Type` |
-| `target_dsl_unsupported`, a missing header | the first line is fixed: `(workflow-lisp (:language "0.1") (:target-dsl "2.40")` |
+| `loop_state_field_type_mismatch` or `type_mismatch` naming `String` | a checked plan prompt needs `-> Type` |
+| `target_dsl_unsupported`, a missing header | use `(workflow-lisp (:language "0.1") (:target-dsl "2.41")` as the first line |
 | "top-level module entries must be non-empty lists" | a comment starts with `;` |
 
 Re-checked after `main`'s diagnostics for a wrong fill type (both types named) and an unknown field (the close name
@@ -597,10 +597,10 @@ table is still printed without its added line, so no row is dropped.
 
 ## The Planner Reference
 
-The planner's prompt carries this text and the job. It is 6,237 bytes in 142 lines, about 1,600 to
+The planner's prompt carries this text and the job. The reference was 6,237 bytes in 142 lines in the original probe, about 1,600 to
 2,100 tokens (bytes divided by 3 to 4; no tokenizer was run), plus about 150 tokens for the last
 section, which the tool writes. For comparison, the tutorial is 15,338 bytes, the one-file section
-of the drafting guide 4,311, and the whole guide 187,398. Every code block below was compiled in the
+of the drafting guide 4,311, and the whole guide 187,398. The 2.40 versions of the code blocks below were compiled in the
 probe, with real model names in place of `MODEL` and `EFFORT`; the tests compile the complete plan
 (its last block) as their demo plan, and no test compiles the fragments. Whether it is sufficient for a
 planner is what the gated live checks measure.
@@ -615,7 +615,7 @@ wrap it in a code fence. A comment starts with `;`.
 ## Fixed parts
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   ; type declarations, then prompts, then:
@@ -702,7 +702,7 @@ approves the largest number of steps, so it cannot depend on a result.
 ## A complete plan
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))
@@ -886,7 +886,8 @@ the coordinator if the track goes ahead. Until then readers use `compile`, `run`
 
 ## Appendix A: The Wrong Programs
 
-The base program is the complete plan of the reference with the test step written as
+These are historical observations from the 2.40 compiler. The base program
+used the complete plan of the reference at 2.40 with the test step written as
 `(command-result tests :argv ("python" "-m" "pytest" "-q") :returns Int)` against a row whose fixed
 command is `python -m pytest`, and the review's fills bound with `let*`. Each row changes one thing
 and was compiled with `orchestrator compile <file> --diagnostics-json`. Class **A** names the fix.

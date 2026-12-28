@@ -115,6 +115,9 @@ is required.
    the editor buffer and splice it into the original bytes. This tolerates
    an editor's final newline. Reparse the containing file to prove siblings
    were preserved. Reject a change that absorbs a neighboring token.
+   A change from ordinary text to checked `String` or back changes the
+   program digest. Show the affected calls before confirmation. A completed
+   call cannot be reused across modes, even with the same prompt and value.
    No change, or a source-only change with identical checked program
    digest, produces no rebase. Offer the operator a diff to save separately.
 3. Compile the whole graph using the ordinary frontend with a scoped source

@@ -18,7 +18,7 @@ normative contracts and current owner suites:
 | Checked compilation | Close admitted typed definitions, imports, types/configuration and effect sites into one validated artifact. Preserve exact source provenance, closed effect admission, variant proof and static callable boundaries; unsupported effects refuse with their owner diagnostic. | [DSL](../dsl.md), [evaluated design](../../docs/design/workflow_lisp_evaluated_execution.md); `tests/test_workflow_lisp_closed_program_compile_cli.py` |
 | Public lifecycle | Compile/bind before allocation; publish header/artifact/memo durably before effects; validate typed results before commit. Resume checks recipe/program/input and every committed effect input before launch, reconciliation or tail repair; committed effects are reused. | [State](../state.md#evaluated-execution-persistence-profile-target-235), [CLI](../cli.md#resume-preflight-precedence), [IO](../io.md); `tests/test_workflow_evaluated_cli.py`, `tests/test_workflow_evaluated_public_identity.py` |
 | Invalidation | Validate the entire selected suffix and its coordinator restrictions, append the admitted invalidation record atomically, and rerun only the invalidated suffix as new attempts. No hidden value-dependence or force bypass. | [State](../state.md), [CLI](../cli.md); `tests/test_workflow_evaluated_invalidate_smoke.py`, `tests/test_workflow_evaluated_invalidate.py` |
-| Commands/provider IO | Exact closure/input/dependency/policy identity, bounded output, selected result-file authority, finite typed value validation and before-publication checks. Dependencies/rendering are immutable per attempt; retries take fresh snapshots. | [IO](../io.md), [Providers](../providers.md), [Dependencies](../dependencies.md); `tests/test_output_contract.py`, `tests/test_prompt_contract_injection.py`, `tests/test_workflow_evaluated_provider_reads.py` |
+| Commands/provider IO | Exact closure/input/dependency/policy identity, bounded output, selected result authority (checked file or verified inline text), finite typed value validation and before-publication checks. Dependencies/rendering are immutable per attempt; retries take fresh snapshots. | [IO](../io.md), [Providers](../providers.md), [Dependencies](../dependencies.md); `tests/test_output_contract.py`, `tests/test_prompt_contract_injection.py`, `tests/test_workflow_evaluated_provider_reads.py` |
 | Security | Enforce owning path/root, secret, credential, descriptor, process and network rules at their trust boundaries. Ordinary host calls are not OS sandboxes; requested required isolation cannot silently fall back. Confined profiles require their actual independent enforcement/qualification witnesses. | [Security](../security.md), [Providers](../providers.md), [IO](../io.md); profile-specific acceptance below |
 | Read-only views | Reports/dashboard reconstruct evaluated state from validated authority without source compilation or run writes. Historical readers preserve schema/privacy and untrusted-path containment; rendered state, prompt evidence, pointers and logs never become executable authority. | [State](../state.md), [Observability](../observability.md), [Security](../security.md); `tests/test_workflow_evaluated_readers.py`, `tests/test_workflow_evaluated_dashboard.py`, `tests/test_dashboard_preview.py` |
 
@@ -27,6 +27,14 @@ lifecycle evidence, actual confinement and live-provider qualification establish
 different claims. A collected test, mock provider or private transport proof
 cannot qualify native authentication/TLS or public admission. Later target
 features retain their own gates; this index selects no research or migration.
+
+For [ordinary results](../dsl.md#ordinary-provider-and-agent-results), check
+both string modes through one wrapper, refusal before dispatch, exact inline
+publication and [keyed recovery](../state.md#text-results-and-agent-recovery).
+Exercise retired source and saved-run controls with the matching recovery
+builds. See `tests/test_workflow_evaluated_prompt_values.py`,
+`tests/test_workflow_evaluated_agent_turn_recovery.py`,
+`tests/test_one_target_admission.py` and `tests/test_release_recovery.py`.
 
 ## Acceptance Scope (Phased Provider Delivery, Target 2.39)
 
@@ -37,10 +45,10 @@ govern these requirements. The [migration plan](../../docs/plans/2026-10-16-phas
 records deterministic implementation evidence and remaining checks; this entry
 neither claims paid live-provider qualification nor closes unrelated gates.
 
-1. Admit only a target-2.39 defining source, fragment-backed result contract,
+1. Require the phased feature introduced at 2.39, a 2.41 source graph, a checked fragment result contract,
    explicitly capable interactive template, positive integer-literal timeout
    and phased-only integer-literal total-submission cap from 1 through 3
-   (default 2). Older imported definitions, malformed capability and excluded
+   (default 2). Retired headers, malformed capability and excluded
    Agent/session/capture/parallel/confinement routes refuse before dispatch.
    Source-free closed checking rejects forged class/policy shapes; memo
    validation independently rejects malformed or substituted inline proofs.

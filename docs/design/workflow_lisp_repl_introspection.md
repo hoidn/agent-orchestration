@@ -2,12 +2,12 @@
 
 ## Metadata
 
-- **Status:** implemented current introspection contract at the admitted evaluated target 2.40
+- **Status:** implemented current introspection contract at the admitted evaluated target 2.41
 - **Kind:** feature
 - **Owner:** Workflow Lisp frontend and CLI maintainers
 - **Reviewers:** Independent design and implementation reviewers
 - **Created / last material update:** 2026-10-12
-- **Implementation target:** the admitted evaluated REPL target 2.40; restriction/inference inspection follows the procedure contract
+- **Implementation target:** the admitted evaluated REPL target 2.41; restriction/inference inspection follows the procedure contract
 - **Related:** [REPL design](workflow_lisp_repl.md), [execution plan](../plans/2026-10-12-workflow-lisp-repl-introspection-plan.md)
 
 ## Summary And Scope

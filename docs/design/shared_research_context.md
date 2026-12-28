@@ -46,7 +46,7 @@ Share only when at least two roles need the same background and finding it costs
 The two entry points below illustrate the handoff. `from_brief` includes the research call in the same workflow. `from_session` begins **after** research, with the actual native session ID supplied by the host. Each worker forks the original source, so the second worker never inherits the first worker's conclusions.
 
 ```lisp
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule shared_research)
   (export from_brief from_session)
   (defrecord Brief (sources List[String]) (facts List[String]) (unknowns List[String]))
@@ -77,7 +77,7 @@ The two entry points below illustrate the handoff. `from_brief` includes the res
 
 The module filename is `shared_research.orc`. The stand-in check used `{"providers.researcher":"codex_metered","providers.worker":"codex_metered"}` in `providers.json`, entry `shared_research::from_brief` or `shared_research::from_session`, and existing workspace directories `training/` and `scoring/`. Supply each workspace with the same read-only evidence at stable relative paths, and make the sources available to the researcher. The example returns the two findings. It leaves source validation, the independent check and any corrective action to the enclosing job.
 
-**What was checked.** Both entries ran through the public CLI with a local Codex stand-in. One research result reached both worker prompts. In the fork variant, both calls requested the same source ID, created two distinct simulated sessions and left the source unchanged. Each returned its own typed finding. This checks wiring. The stand-in does not establish real recall, quality or cost savings. See [existing native probes](../capability_status_matrix.md) and the [parallel fork example](../../experiments/provider_session_probe/fork_parallel.orc) for the narrower live evidence.
+**What was checked.** The 2.40 versions of both entries ran through the public CLI with a local Codex stand-in. One research result reached both worker prompts. In the fork variant, both calls requested the same source ID, created two distinct simulated sessions and left the source unchanged. Each returned its own typed finding. This checks wiring. The stand-in does not establish real recall, quality or cost savings. See [existing native probes](../capability_status_matrix.md) and the [parallel fork example](../../experiments/provider_session_probe/fork_parallel.orc) for the narrower live evidence.
 
 **Retry check.** Let training finish, fail scoring once, then resume. With the brief, the researcher ran once and all three worker attempts received the same fact. With the session, I appended a record to the simulated source before resume, keeping its ID. The run succeeded with training's original result and scoring's new result. Their source receipts showed 84 and 103 bytes and different hashes. A successful run can therefore mix source versions. Use the brief by default when the session might change.
 

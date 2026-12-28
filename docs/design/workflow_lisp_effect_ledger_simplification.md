@@ -2,7 +2,7 @@
 
 ## Metadata
 
-- **Status:** accepted contract, delivered at target 2.39 and the only procedure regime of the one admitted target, 2.40; passages below on definition origins 2.35–2.38 and on imports between targets describe the release tagged `v0.2.1`; implementation and consumer evidence are tracked by the linked plan and capability matrix
+- **Status:** accepted contract, delivered at target 2.39 and the only procedure regime of the one admitted target, 2.41; passages below on definition origins 2.35–2.38 and on imports between targets describe the release tagged `v0.2.1`; implementation and consumer evidence are tracked by the linked plan and capability matrix
 - **Kind:** language contract and subtractive architecture decision
 - **Owner:** Workflow Lisp frontend
 - **Created:** 2026-08-15
@@ -36,9 +36,9 @@ safety is not the rationale; tool use remains provider/agent-owned.
 Current authoring follows the [drafting guide](../lisp_workflow_drafting_guide.md),
 [frontend baseline](workflow_lisp_frontend_specification.md), and
 [effect graph](workflow_lisp_effect_graph.md). The latter's general coverage
-wording does not supersede the mandatory/exact ordinary-procedure rule at
-admitted definition origins 2.35–2.38 or its specialization exceptions. Target 2.39 changes that contract;
-it does not claim merely to fix an implementation exceeding the baseline.
+wording preserves the historical mandatory/exact ordinary-procedure rule at
+2.35–2.38 and its specialization exceptions. The 2.39 regime applies throughout
+current source.
 
 Other authorities:
 
@@ -305,7 +305,7 @@ retaining the simpler existing representation is an acceptable outcome.
 
 ## Persistence And Compatibility
 
-Target 2.39 is the version boundary. Admitted targets 2.35–2.38 retain mandatory
+Target 2.39 introduced the current regime. In the earlier compiler targets 2.35–2.38 retained mandatory
 exact ordinary-procedure checks and their existing specialization behavior.
 Current authoring examples and their copy limits belong to the
 [drafting guide](../lisp_workflow_drafting_guide.md#procedure-contracts-at-target-239)

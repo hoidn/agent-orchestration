@@ -341,7 +341,7 @@ program. Status of I2b: the removal of the `fn` form was not taken at the
 one-target cut (coordinator ruling, 2026-11-15, recorded in the ledger of the
 [one-target plan](../plans/2026-11-12-lane-d-stage-4-one-target-plan.md):
 frozen experiment seeds use the form); it is a separate later change, and both
-forms build at 2.40. A run started
+forms build at 2.41. Within one target, a run started
 under the `fn` form resumes from the rewritten source; `resume` compiles
 source, so once the form is removed it does not resume from unrewritten source.
 Evidence: 17 loop programs here, and in the review the 27 tracked programs

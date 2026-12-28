@@ -177,8 +177,9 @@ keystrokes. A user item can preserve the command text and key even
 when the model receives no skill instructions. Require evidence for the
 command under the selected profile before advertising that action. See
 the [independent start and steer checks](../plans/2026-12-26-live-provider-compatibility.md#installed-codex-01800-result).
-Ordinary implicit prompt results
-retain their contracts pending the independent [results migration](live_workflow_results.md).
+[Ordinary implicit prompts](live_workflow_results.md) return text at 2.41.
+Timing decisions and monitor turns keep explicit checked contracts. The skill
+checker uses its separate keyed delivery proof.
 
 ## Scheduling, closure and restart
 

@@ -1,9 +1,9 @@
 # Workflow Lisp Frontend Specification and Design
 
 Status: accepted baseline / umbrella frontend contract
-Target substrate: checked closed-program execution. One source target, 2.40,
-is admitted for source, imports and tooling; source at 2.35–2.39 refuses, and
-the release tagged `v0.2.1` still compiles it. Labels below such as 2.35/2.36,
+Target substrate: checked closed-program execution. One source target, 2.41,
+is admitted for source, imports and tooling. Source at 2.35–2.40 refuses. See the
+[matching recovery builds](../../specs/versioning.md#targets-and-identity). Labels below such as 2.35/2.36,
 2.37/2.38, target 2.39 and target 2.40 name the release that introduced a
 rule, and passages on definition origins 2.35–2.38 describe `v0.2.1`; the flat
 emitter is retired
@@ -15,7 +15,7 @@ and [CLI](../../specs/cli.md) govern executable admission. Historical lowering,
 IR/source-map emissions and effect descriptions below remain design/type
 history, not available flat builds. Source spans, catalogs and read traces
 remain part of typed diagnostics and LSP for admitted source, which declares
-2.40. Every imported module must declare it too. Pre-2.35 analysis compatibility is
+2.41. Every imported module must declare it too. Pre-2.35 analysis compatibility is
 retired under the [source-floor contract](workflow_lisp_executor_retirement.md#source-floor-235),
 not selected by an old imported header.
 
@@ -63,7 +63,7 @@ and atomic publication contracts are in [Providers](../../specs/providers.md)
 and [Step IO](../../specs/io.md).
 
 Historical target-2.32 syntax/type contract (that `request-input` execution and
-answer/cancel mutation are retired; current 2.40 behavior is separate): one host-mediated expression,
+answer/cancel mutation are retired; current 2.41 behavior is separate): one host-mediated expression,
 `(request-input question)`. Its question is exact `String`; its fixed ordinary
 result is `HumanReply = ANSWERED(text String) | CANCELLED`; and it infers the
 subject-free `host-input` effect. It lowers to the existing validated pipeline
@@ -73,7 +73,7 @@ cancel only settles the request, and ordinary resume validates and consumes the
 same scoped leaf result. The normative durable-state and CLI contracts are in
 [State](../../specs/state.md) and [CLI](../../specs/cli.md).
 
-Current target-2.40 [durable host input](workflow_lisp_durable_host_input.md)
+Current target-2.41 [durable host input](workflow_lisp_durable_host_input.md)
 uses `(request-input question [:returns A] [:timeout-sec duration] [:show (path ...)])`
 and the ordinary imported generic `std/host::HostReply[A]`: `ANSWERED(value A, by
 String)`, `CANCELLED(by String)`, `EXPIRED`. Brackets here mark optional operands,
@@ -90,7 +90,7 @@ transport validation, replay and branch refinement.
 
 The inferred effect remains subject-free `(host-input)`. Definition origins
 2.39 and newer infer omitted restrictions; explicit restrictions still constrain
-transitive effects. Target 2.40 retains 2.39 composition, finite source and phased
+transitive effects. Target 2.41 retains 2.39 composition, finite source and phased
 provider admission. Requests are serial within the same memo and refuse in pure
 contexts, transitive parallel workers and child `run-ref` programs. Earlier
 targets do not acquire evaluated host input by importing `HostReply`.
@@ -707,7 +707,7 @@ primitives. Domain-specific forms belong in modules or macro libraries.
 
 ## Form Index
 
-Every head the compiler knows at target 2.40, with the section that defines it. Forms removed from
+Every head the compiler knows at target 2.41, with the section that defines it. Forms removed from
 the language follow in [Removed forms](#removed-forms).
 `tests/test_workflow_lisp_reference_coverage.py` fails when a registered or removed head has no
 entry here or in a heading.
@@ -844,7 +844,7 @@ Every source file uses the workflow wrapper, and every module but an entry file 
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.35")
+  (:target-dsl "2.41")
   (defmodule example.module)
   (export run)
   (defworkflow run () -> Int
@@ -994,9 +994,8 @@ imported stdlib macro is permitted when that inner builtin template introduces
 the private head. Existing syntax provenance supplies this finite check; no
 new trust registry or public exemption is introduced.
 
-Admitted 2.35–2.38 definitions retain their source regime. The packaged stdlib
-migrates to 2.35 before the source floor; importing it into a 2.39 module keeps
-genuine phase/drain expansions available.
+The earlier mixed compiler retained the 2.35–2.38 definition rules.
+The packaged 2.41 stdlib supplies genuine phase/drain expansions.
 `phase-target` remains an admitted compiler intrinsic with its existing typed
 and checked-program consumers. Other retained intrinsics are unchanged;
 private-form admission narrowing is not evidence that their implementation
@@ -1921,12 +1920,12 @@ definition forms. Diagnostics: `macro_arity_error`, `macro_reserved_name`,
 ```
 
 - A declaration has a name, slots in declaration order, an optional `-> T` with
-  the usual result guidance (exact `Value` when omitted, never inferred) and one
+  the usual result guidance (exact `String` when omitted, never inferred) and one
   template string (one line: a string literal does not span lines; write `\n`).
   Prompts form their own namespace and are exported and imported like other
   definitions.
 - A fully applied prompt, `(name :slot value …)` with `name` a visible
-  `defprompt` declared `-> T`, is a value of type `Prompt[T]`. It is written in
+  `defprompt` returning `T`, is a value of type `Prompt[T]`. It is written in
   two places: applied in place as the `:prompt` of `provider-result` (agent
   turns included) or as a `request-input` question; and as the argument of a
   `defproc` parameter of type `Prompt[T]`, written at the call or passed on
@@ -1950,6 +1949,13 @@ definition forms. Diagnostics: `macro_arity_error`, `macro_reserved_name`,
   `defworkflow`, `defun` or `let-proc` signature, or as a result type it
   refuses with `prompt_value_escape`. A type or type parameter the program
   declares or imports under the name `Prompt` or `Provider` keeps its meaning.
+- Delivery follows the actual declaration. Omission selects terminal text.
+  Explicit `-> String` selects checked JSON string delivery. Both yield
+  `Prompt[String]`. Explicit `-> Value` and other admitted return types
+  are checked. Preserve declaration origin through imports, forwarding,
+  specialization and roles such as `std/ask`. No expected type supplies
+  the arrow. A host question needs an explicit answer declaration to
+  omit its own `:returns`.
 - Prompt and provider parameters. In a procedure with a `Prompt[T]` parameter
   the parameter is given to `:prompt` or passed on to another such parameter.
   A parameter of the built-in type `Provider` takes the name of a provider
@@ -2012,7 +2018,8 @@ Delivery at run time is §22.6. The former text of §8.7.1 to §8.7.3 is
 
 ### 8.7.2 Implemented `:path :out` Slots (Target 2.21)
 
-- `(slot :path :out [PathType])` makes a path slot an output position. `:out`
+- `(slot :path :out [PathType])` makes a path slot an output position.
+  A text call with that slot refuses with `provider_text_output_slot_unsupported`. `:out`
   occurs once, directly after `:path`, and on no other kind. Diagnostics:
   `prompt_output_position_syntax_invalid`, `prompt_output_position_kind_invalid`.
 - The refinement, if any, and the fill's type are each a workspace `relpath`
@@ -2045,9 +2052,9 @@ schemas only. This profile and old-profile resume remain retired. Current
 target-2.39 phased execution follows the [accepted evaluated contract](workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration);
 ordinary admitted composed calls keep their own evaluated contract.
 
-A direct fragment-backed `provider-result` may select `:delivery :composed` or
-`:delivery :phased`; any `provider-result` may select `:delivery :two-turn`
-(§22.4). Omission remains byte-compatible composed delivery.
+A direct checked fragment-backed provider call can select `:delivery :phased`.
+Eligible checked provider calls also admit `:delivery :two-turn` (§22.4).
+Text permits ordinary composed delivery only.
 Phased delivery may additionally set one literal
 `:materialization-attempts` in `1..3`; omission defaults to `2`. The attempts
 keyword is illegal without explicit phased delivery.
@@ -2090,7 +2097,7 @@ A `defproc` is the normal unit for reusable internal effectful behavior. It is
 not a public callable workflow boundary merely because another unit calls it
 or because it is exported from a library.
 
-For admitted definition origins 2.35–2.38 it may lower by:
+In the historical 2.35–2.38 compiler, procedures had three lowering choices.
 
 - inlining into caller core AST;
 - lowering to a private generated workflow when its migration contract and
@@ -2099,7 +2106,7 @@ For admitted definition origins 2.35–2.38 it may lower by:
 
 Procedure-first workflow migrations select `:lowering inline` explicitly so
 the retained public workflow owns state and checkpoint identity.
-`:lowering private-workflow` creates a deterministic internal boundary, never a
+`:lowering private-workflow` created a deterministic internal boundary, never a
 public invocation or publication surface. The namespace need is review
 evidence in the current slice, not a new source annotation. `:lowering auto` remains compatible
 for identity-free helpers, but the compiler-selected route is not a stable
@@ -2231,7 +2238,8 @@ candidate only after it passes the procedure-first migration test in Section
 ### 8.10 Return Types And Result Guidance
 
 A return is written after `->` in `defun`, `defproc` and `defworkflow`, and as `:returns` of
-`provider-result` and `command-result`.
+extern-backed `provider-result` and `command-result`. A prompt application supplies its own
+result (§8.7.1). The following result-document rules apply to checked delivery.
 
 - Every type the structured-result contract admits is valid in every return position: a
   function, a procedure, a provider or command effect, a workflow call and a public workflow
@@ -2249,7 +2257,7 @@ A return is written after `->` in `defun`, `defproc` and `defworkflow`, and as `
   source nor a provider's output contract names it, and the call, including a workflow call,
   binds the value directly at its declared type. A field read on a scalar result is refused.
   Diagnostics: `record_field_unknown`.
-- The result document is required, also for `Optional[T]`, where JSON `null` is the absent
+- The checked result document is required, also for `Optional[T]`, where JSON `null` is the absent
   value. A path result is a JSON string checked against its path type, existence included. A
   document of the wrong shape fails the effect with the violation it breaks; a `Bool` also
   accepts the strings `"true"` and `"false"` in any letter case. Diagnostics:
@@ -3055,8 +3063,7 @@ evidence; it does not replace a truthful summary.
 Stage 3 also owns each procedure's resolved lowering mode and generated
 private-workflow name and passes the same resolved procedures to WCC
 preparation. Source-selectable classic/schema-1 lowering and its
-iteration-scope inline-to-private override are retired. Definition origins
-2.35–2.38 retain their admitted lowering rules. These implemented substrates do not replace family-specific
+iteration-scope inline-to-private override are retired. The earlier compiler retained separate lowering rules for origins 2.35–2.38. These implemented substrates do not replace family-specific
 effect, identity, runtime, parity, and review gates.
 
 The compiler verifies:
@@ -3066,7 +3073,7 @@ The compiler verifies:
 - `defworkflow` effects include all nested effects
 - macros cannot hide effects
 - resource transitions have resource capabilities
-- provider calls have output contracts
+- checked provider calls have output contracts and text calls have an exact `String` descriptor
 - command calls have output validation
 - provider, command, transition, bridge, publication, and child-workflow
   effects remain explicit on procedure-composed routes
@@ -3573,12 +3580,16 @@ It is a macro over context construction and scoped naming, not a runtime gate.
 ## 22. Provider Result
 
 Prompt-driven calls use `(PROVIDER PROMPT)` or `(AGENT PROMPT)`. A literal
-string returns `String` and an applied `Prompt[R]` returns `R`. These calls
+string returns terminal text as `String` and an applied `Prompt[R]` returns `R`.
+Its declaration determines the mode (§8.7.1). These calls
 lower to `provider-result` with the same identity and validation. Providers
 start fresh calls and agents continue their run-local conversation. Existing
 lexical procedure names retain precedence. Use the long form for call-local
 options on prompt-driven calls. A Provider can also use the
 [native command form](#native-provider-commands).
+
+The following historical variant example describes the retired flat route.
+For current calls see [ordinary results](../../specs/dsl.md#ordinary-provider-and-agent-results).
 
 ```lisp
 (provider-result providers.execute
@@ -3636,8 +3647,9 @@ sequenceDiagram
 ```
 
 `(provider-bundle-path r :as PathType)` is the path of the committed result bundle of `r`, a
-`provider-result` binding in scope, typed as `PathType`: a relpath type rooted under
-`.orchestrate/runs`. Diagnostics: `provider_bundle_path_source_invalid`,
+bundle-producing binding in scope, typed as `PathType` under
+`.orchestrate/runs`. Require a relpath type and a proven producer through
+aliases and specialization. Text has no bundle. Diagnostics: `provider_bundle_path_source_invalid`,
 `provider_bundle_path_target_invalid`.
 
 ### Native provider commands
@@ -3674,7 +3686,9 @@ use a dedicated checker Agent with a separately admitted command.
 
 ### 22.1 Provider Output Authority
 
-Ordinary provider calls must produce structured state. For a native
+Checked file calls require the declared bundle. Ordinary text commits one
+[verified terminal string](../../specs/providers.md#ordinary-text-delivery)
+inline without a result file. For a native
 command, the verified terminal reply supplies the String value and
 the coordinator writes its JSON representation.
 
@@ -3760,9 +3774,10 @@ inline subset as `:model` and lower to the policy keys `fork_session` and
 called helpers (`parallel_session_append_boundary`). Which templates take which
 operand is decided before launch ([providers](../../specs/providers.md#provider-calls-from-an-existing-session)).
 
-`:delivery :two-turn` ([design](provider_two_turn_contract_delivery.md)) is admitted wherever a
-composed call is: any prompt form, a `Prompt[T]` parameter, any timeout form or none, a parallel-map
-item. It lowers to the `provider` node's policy as the literal `delivery: "two-turn"`, so it enters
+`:delivery :two-turn` ([design](provider_two_turn_contract_delivery.md)) requires a checked
+provider call, including through a specialized `Prompt[T]` parameter. It accepts any ordinary
+timeout form or none, including in a parallel-map item. Text with phased, two-turn or
+materialization options refuses with `provider_text_delivery_unsupported`. Two-turn delivery lowers to the `provider` node's policy as the literal `delivery: "two-turn"`, so it enters
 the policy part of the input digest. It is refused on an agent turn (`agent_turn_option_unsupported`),
 beside `:continue-session` (`provider_result_session_two_turn_unsupported`) and with
 `:materialization-attempts` (`provider_phased_delivery_policy_invalid`). Beside `:fork-session` it
@@ -3890,10 +3905,11 @@ A fragment-backed call applies one `defprompt` (§8.7.1):
 - `:text`, `:value` and `:path` fills are rendered into the template once per
   attempt. `:doc` fills become required prompt dependencies, delivered as one
   block prepended to the rendered template with the default instruction; a
-  fragment has no instruction or position of its own. The output-position block
-  and then the structured-result block are appended last.
+  fragment has no instruction or position of its own. Checked delivery appends
+  the output-position block when present and then the structured-result block.
+  Text adds neither.
 - The rows that render the output positions are the rows that validate them
-  (§8.7.2). The validated result, not the provider's prose, is the result.
+  (§8.7.2). Checked calls validate the declared result before commit.
 - In a procedure, `:prompt` may name a `Prompt[T]` parameter and the first
   operand a `Provider` parameter (§8.7.1); the call is then the call written
   in place in each specialization, with the same delivery. A `:prompt` that
@@ -3952,7 +3968,7 @@ reading the phase ledger.
 
 ## 23. Command Result
 
-At admitted targets 2.35–2.40, `:returns` is required. With neither `:argv` nor
+At target 2.41, `:returns` is required. With neither `:argv` nor
 `:adapter`, the named `ExternalToolBinding` supplies its **complete** literal
 `stable_command`:
 
@@ -4726,8 +4742,8 @@ Frontend rollout and migration records are historical; component contracts below
 
 ## 106. Procedure Lowering Policy (Resolved)
 
-For admitted definition origins 2.35–2.38, the accepted policy is role-based
-and author-selectable:
+The earlier compiler exposed role-based, author-selectable policies for
+2.35–2.38 definitions.
 
 ```lisp
 (defproc foo ... :lowering inline ...)
@@ -4745,8 +4761,8 @@ For definitions originating at target 2.39 or newer, `:lowering` is not admitted
 A `defproc` is caller-owned inline composition, including generated `let-proc`
 helpers and concrete specializations. Select the internal inline policy from
 definition origin; do not run AUTO/private-workflow strategy selection and then
-silently change its result. Imported definitions from 2.35–2.38 keep their declared or
-default strategy and their provider-member/command-boundary behavior.
+silently change its result. The earlier mixed compiler preserved the declared or default strategy and
+provider-member/command-boundary behavior of imported 2.35–2.38 definitions.
 
 An intentional call/frame/checkpoint boundary is an ordinary `defworkflow`
 invoked with `call`. Leaving it unexported limits imports; a local workflow can
@@ -4761,9 +4777,9 @@ Moving an old private procedure to an explicit workflow is a source/target
 migration with a new definition identity. It does not preserve the old private
 artifact fingerprint or promise cross-version resume. Within each admitted
 source/target, existing operation lineage, completed-result reuse and frame
-checks remain. Definitions imported from 2.35–2.38 retain their origin;
-new definitions expanded by macros use the receiving module's target. An
-older module must not import a target-2.39 definition.
+checks remain. Definitions expanded by macros use the receiving module's target.
+The earlier mixed compiler retained the original target of 2.35–2.38 imports
+and rejected imports of 2.39 definitions by older modules.
 
 ## 107. Resource Transition Backend
 

@@ -4,7 +4,7 @@ Evaluated availability: CLI/LSP source graph, builtin-helper, root/hash and
 read-trace selection parity does not establish a successful evaluated snapshot,
 semantic navigation or terminal diagnostic parity.
 F2 remains **OPEN_NOT_WAIVED**. Navigation, hover and highlighting do answer on
-saved 2.40 sources ([Navigation index](#navigation-index), [Hover](#hover),
+saved 2.41 sources ([Navigation index](#navigation-index), [Hover](#hover),
 [Highlighting](#highlighting)); F2 is about proving parity with the CLI, not
 about whether they answer. Completion alone answers from a document's last
 good compile while it is unsaved, compiling or failing
@@ -61,7 +61,7 @@ type checker, linter or workflow validator.
 
 ## Summary
 
-Every source dependency must declare the one admitted target, 2.40
+Every source dependency must declare the one admitted target, 2.41
 ([targets and identity](../../specs/versioning.md#targets-and-identity));
 passages below on definition origins 2.35–2.38 describe the release tagged
 `v0.2.1`. Old module headers receive the shared
@@ -645,7 +645,7 @@ LSP messages.
   selection. Selected analysis returns the same typed result with entry selection;
   neither manufactures `LoadedWorkflowBundle`, flat IR, source-map artifacts,
   prospective flat build paths or a runtime plan. Every source and typed
-  imported dependency must target 2.40; old-header analysis/imports
+  imported dependency must target 2.41; old-header analysis/imports
   refuse before catalog publication and invalidate callable snapshots.
 - Persistent executable builds use the checked closed-program route. The LSP
   never creates or mutates `.orchestrate/build`. Source spans/catalogs and exact

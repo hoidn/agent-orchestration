@@ -6,24 +6,24 @@ Package releases are tagged `vMAJOR.MINOR.PATCH`. A release that retires an
 executable target increments the minor version, and the last release that
 executes that target stays tagged (`v0.1.0` executes targets 2.14 through 2.37,
 including the flat runtime through 2.34; `v0.2.1` compiles 2.35 through 2.40 and
-continues runs recorded at them).
+continues runs recorded at them). Use the [recovery table](#targets-and-identity)
+for the exact build for a saved run.
 
-Since `0.3.0` one target is admitted: **2.40**, in every module of a source
+The local package `0.5.0` admits only **2.41** in every module of a source
 graph, for compilation, `run`, dry-run, imports and typed imports, `run-ref`
-children, the Python frontend, REPL and LSP analysis. A 2.35-2.39 header refuses
+children, the Python frontend, REPL and LSP analysis. A 2.35–2.40 header refuses
 with the existing codes (`workflow_execution_target_retired` for an executable
 entry, `target_dsl_unsupported` elsewhere) and a message naming the guide's
-migration section and `v0.2.1`; [Targets and identity](#targets-and-identity)
-states the rule. Lower headers refuse as before. The paragraphs below that name
-2.35-2.39 admission describe what `v0.2.1` admitted. The owner-selected
+migration section and the [matching recovery tag](#targets-and-identity). Lower headers refuse as before.
+Mixed ranges below describe earlier compiler gates. The owner-selected
 2026-10-13 retirement cutoff follows the CLI support boundary; the
 [closeout](../docs/reports/2026-10-13-best-of-n-and-executor-retirement-closeout.md)
 records implementation and delivery status.
-It admits evaluated entries/profiles at 2.35/2.36, the registered bounded
+The evaluated profile retains the 2.35/2.36 base, the registered bounded
 2.37 surface, the bounded 2.38 command-only confined run-ref and agent-sessions
 surfaces, the 2.39 procedure authoring and bounded phased-provider contracts,
 and target-2.40 serial typed host input
-with their existing limits, not entries through 2.34. The
+with their existing limits. Target 2.41 adds [ordinary result modes](#target-241-ordinary-results-and-operator-turns). The
 [CLI support boundary](cli.md#executable-support-boundary) owns refusal
 codes/exits and precedence. Old entry builds/runs/dry-runs refuse before
 publication; old-profile resume/restart/repair/invalidation refuse without
@@ -32,7 +32,7 @@ mutation. No old-to-evaluated representation/profile conversion is provided.
 The additions and stability receipts through 2.34 below describe historical
 language/artifact semantics, not continued flat execution or recovery in the
 new package. Typed imports and parser/REPL/LSP analysis require a source graph
-whose every module is at least 2.35; shared services retain current consumers. Trials/SDK, ES/research trial execution, workflow watchdog,
+whose every module declares 2.41. Shared services retain current consumers. Trials/SDK, ES/research trial execution, workflow watchdog,
 flat `explain`/IR APIs and `prompt run`/`import` execution are retired without
 ports; native compiler-free `prompt resume [--in-place]` and historical readers
 remain separate. Original run data stays unchanged. Recovery is promised only
@@ -40,10 +40,8 @@ for families demonstrated under an exact retained complete release/environment
 ([policy](../docs/design/workflow_lisp_executor_retirement.md#7-recovery-policy-and-one-deletion-gate));
 no new package version or universal recovery guarantee is inferred.
 
-The source-floor migration is a package support change, not a new DSL target
-or state schema. Maintained stdlib source uses 2.35; exclusively pre-floor
-branches, route selectors and admission tests have no current source contract.
-Preserve 2.35–2.38 semantics and the separate 2.39 contract. Changing imported
+The historical source-floor migration changed package support without a new DSL target
+or state schema. Maintained stdlib source now uses 2.41. Changing imported
 stdlib bytes is an explicit source migration: preserve behavior and lineage,
 but do not claim old source fingerprints, compiler-runtime identity or
 cross-package resume. Unchanged current artifacts keep their existing checked
@@ -58,9 +56,9 @@ owns the finite retained-reader boundary; its implementation plan owns status.
 The [frontend](../docs/design/workflow_lisp_frontend_specification.md),
 [command](../docs/design/workflow_command_adapter_contract.md) and
 [host-input](../docs/design/workflow_lisp_durable_host_input.md) contracts admit
-source normalization at targets 2.35–2.40: omitted external-tool
+source normalization at 2.41. Omitted external-tool
 argv is resolved from its binding, and an explicit shared-closure manifest is
-expanded to concrete per-command declarations. At 2.40 only, a directly applied
+expanded to concrete per-command declarations. Since 2.40, a directly applied
 prompt with a declared answer contract can supply omitted host-input `:returns`.
 This scoped additive extension introduces no target, state schema, runtime
 protocol or reinterpretation of existing explicit forms. Typed imported owners
@@ -933,8 +931,8 @@ own delivery status and captured evidence.
     outside the first release still refuses at build with
     `closed_program_gap`, a scope exclusion rather than a defect list. A
     2.35 module may import an admitted module whose definitions the
-    closed program can express. Only typed imports at 2.35 or newer remain admitted after the source floor; an
-    older-target executable entry instead refuses before publication under the
+    closed program could express. The historical source floor originally required
+    typed imports at 2.35 or newer. An older-target executable entry refuses before publication under the
     support boundary above. Historical profile (`2.1`) and artifact bytes are
     preserved for reading, not converted or resumed by this package.
   - Path-mode run references at a 2.35 entry are admitted in a loop body, in
@@ -1011,22 +1009,22 @@ own delivery status and captured evidence.
     Declared provider/prompt externs remain available in local bodies without
     becoming captures; eligible lexical aliases retain ordinary admission rules.
     No runtime closure, nesting, recursion or effect-annotation change is added.
-  - One builtin `std/improve` API: `stdlib_modules/std/improve.orc`, at target
-    2.40 (lane D stage 4, Task 4a, which removed the five-argument module and the
-    entry-target selection of a second root), with
+  - One builtin `std/improve` API: `stdlib_modules/std/improve.orc`, now at target
+    2.41. The 2.40 change removed the five-argument module and the
+    entry-target selection of a second root. The API uses
     `improve(initial, review, revise, limit)`, `review(S) -> Decision[F B]` and
     `revise(S F) -> S`. An importer at an older target refuses at its own
     header (`target_dsl_unsupported`); a five-argument call refuses
     with `procedure_arity_mismatch`. Defining-module syntax admission,
     other roots and ambiguity checks remain unchanged.
   - Complete imported snapshots retain producer authority without reopening
-    or retargeting source. Admitted 2.35+ helper authority remains usable;
-    differing canonical overlap still refuses
+    or retargeting source. Admitted 2.41 helper authority remains usable.
+    Differing canonical overlap still refuses
     `compiled_workflow_snapshot_conflict`.
-  - Retargeting changes the program digest when the rebuild is valid after
-    required caller migration. Resume then refuses `resume_program_changed`;
-    an invalid rebuild preserves its compile refusal. Both refuse before
-    evidence writes. Genuine package/command-closure pin changes retain their
+  - Retargeting changes the program digest after caller migration. An older
+    run refuses `run_target_retired` before any rebuild or evidence write.
+    For edits within the admitted target, a changed program can still trigger
+    `resume_program_changed` or the original compile refusal. Genuine package/command-closure pin changes retain their
     existing guards; rejection does not prove compatible retained-run resume.
     Qualification and delivery status belong to the
     [bounded Phase 4c plan](../docs/plans/2026-10-07-evaluated-execution-phase-4c-w3-plan.md)
@@ -1205,12 +1203,15 @@ Planned acceptance:
    `resume` (with or without `--accept-changes`), `invalidate`, `input answer`
    and `input cancel`, and REPL attach refuse such a run with
    `run_target_retired` before any lock, compile or write. A run in flight at a
-   removed target can be continued only with the tagged release that last
-   admitted it.
+   removed target can be continued only with the compatible build below.
+   The [CLI boundary](cli.md#executable-support-boundary) also covers live
+   controls, messaging and forks. The 2.40 archive is local (package 0.4.1).
+   Before a public 2.41 release, align the diagnostic with the published
+   recovery tag under the [release runbook](../docs/release_runbook.md#verify-one-release-candidate).
 
 | Label | Read by | Continued by | Removal condition |
 | --- | --- | --- | --- |
-| 2.35-2.39 | `report`, dashboard, monitor | `v0.2.1` only | A release whose checker no longer reads the stored representation of these runs, or a ledger entry. The wire value `"2.35"` of path-mode run-reference configs is not this label and does not go with it |
+| 2.35–2.39 | `report`, dashboard, monitor | `v0.2.1` only | A release whose checker no longer reads the stored representation of these runs, or a ledger entry. The wire value `"2.35"` of path-mode run-reference configs is not this label and does not go with it |
 | 2.40 | `report`, dashboard, monitor | `archive/last-2.40-b014f8486` only | A release whose checker no longer reads the stored representation of these runs, or a ledger entry. |
 
 The checker's readable labels (`READABLE_PROGRAM_TARGET_DSL_VERSIONS`) and the
@@ -1232,8 +1233,8 @@ available for recovery under the rules above.
 
 | Surface | Responsible maintainer | Commitment and migration | Blocking checks |
 | --- | --- | --- | --- |
-| Workflow Lisp, typed Python and CLI | Frontend maintainer | Preserve documented inputs, outputs, diagnostics and exit codes within the patch line. Both frontends produce target 2.40. Announce any replacement and migrate all source together under rule 2. | [Equivalent command loops and refusal](../tests/test_release_frontends.py), [all entry points](../tests/test_one_target_admission.py) |
-| Saved runs | Runtime maintainer | Read and resume compatible 2.40 runs. Publish each exception below under rule 3. Read 2.35–2.39 until the removal condition above. Use `v0.2.1` to continue them. | [Frozen runs](../tests/test_release_recovery.py) on copies, including refusals without mutation |
+| Workflow Lisp, typed Python and CLI | Frontend maintainer | Preserve documented inputs, outputs, diagnostics and exit codes within the patch line. Both frontends produce target 2.41. Announce any replacement and migrate all source together under rule 2. | [Equivalent command loops and refusal](../tests/test_release_frontends.py), [all entry points](../tests/test_one_target_admission.py) |
+| Saved runs | Runtime maintainer | Read and resume compatible 2.41 runs. Read 2.35–2.40 until the removal condition above. Use the matching build above for continuation. | [Frozen runs](../tests/test_release_recovery.py) on copies, including refusals without mutation |
 | Providers | Adapter maintainer | Preserve the documented manifest names and result protocols within the patch line. Publish transport or access changes before enforcing them. | [Provider execution](../tests/test_workflow_evaluated_providers.py), [isolation policy](../tests/test_provider_isolation_policy.py) and the transport checks below |
 | Distribution | Release maintainer | Ship the CLI, the public [Python authoring API](../docs/python_workflow_drafting_guide.md) and their resources together. Internal modules are private unless explicitly exported. | [Package and installed CLI](../tests/test_packaging_contract.py) |
 
@@ -1256,10 +1257,11 @@ including [existing sessions](providers.md#provider-calls-from-an-existing-sessi
 
 ### Compatibility table
 
-One row for each change that moved a program digest and broke resume of recorded runs (rule 3).
+The following same-target exceptions apply within the historical 2.40 line (rule 3).
+The [retirement check](#targets-and-identity) takes precedence on 2.41.
 Each names its entry in the [change list](#source-admitted-without-a-new-target-surface-coherence),
 which states the programs whose digest moved. A run of such a program recorded by the release in
-the third column, or an earlier one at target 2.40, is refused by `resume` of a later release with
+the third column, or an earlier one at target 2.40, was refused by `resume` of a later 2.40 release with
 `resume_program_changed`, also with a bare `--accept-changes`, and no recorded file of the run
 changes. The refusal prints a plan; accepting it with `resume RUN_ID --accept-changes=TOKEN`
 continues the run under the corrected program, as for an edit of the source ([CLI](cli.md)). The
@@ -1278,11 +1280,11 @@ release in the third column continues the run with the behaviour it was recorded
 
 ## Version Gating Summary
 
-Since the one-target cut every capability below is part of target 2.40: parallel
+The sole source target 2.41 includes parallel
 map, confined `run-ref` children, Agent Sessions, the procedure contract
 (optional `:effects` as a checked upper bound, no `:lowering`, every procedure
 inline), multi-binding `let-proc` with inferred captures, phased provider
-delivery and typed host input. Where a paragraph says a target "adds" or
+delivery, typed host input and [ordinary text](#target-241-ordinary-results-and-operator-turns). Where a paragraph says a target "adds" or
 "registers" a capability, it records when it arrived; no source selects it by
 target any more, and the checker keeps the older targets' gates only to read
 stored programs at their labels.
@@ -1327,18 +1329,18 @@ Target **2.39** selects inference-default procedure contracts and caller-owned
 procedure composition. Its accepted frontend contract is
 [effect-ledger simplification](../docs/design/workflow_lisp_effect_ledger_simplification.md)
 and [procedure lowering/source admission](../docs/design/workflow_lisp_frontend_specification.md#106-procedure-lowering-policy-resolved).
-Admitted definition origins 2.35–2.38 keep exact declarations, specialization
+In the earlier mixed compiler, origins 2.35–2.38 kept exact declarations, specialization
 exceptions and authored/default lowering. New definitions omit `:effects` for
 unrestricted inference, use empty/named clauses as checked restrictions, and
 reject authored `:lowering`; an explicit workflow/call expresses a semantic
 boundary. The finite private/compatibility-form admission rule is applied after
-macro expansion using actual builtin template provenance. A 2.39 module may
-import definitions from 2.35–2.38 unchanged; a module below 2.39 refuses new definitions.
+macro expansion using actual builtin template provenance. The earlier compiler let a 2.39 module
+import definitions from 2.35–2.38 unchanged. A module below 2.39 refused new definitions.
 
 Target 2.39 also admits fragment-backed `provider-result` with
 `:delivery :phased`, a positive `Int` literal `:timeout-sec` and phased-only
 literal `:materialization-attempts` in `1..3` (default `2`, total submissions).
-The defining source must target 2.39 or newer; older imported definitions retain refusal.
+The checked reader requires at least 2.39 for this class. Current source requires 2.41.
 The selected provider must explicitly validate
 `interactive_terminal_turn_queue.v1`; there is no composed fallback. One new
 checked coordinator class `provider_phased` uses existing closed-program format
@@ -1364,9 +1366,8 @@ source admission use the existing frontend and evaluated runtime. The
 [drafting guide](../docs/lisp_workflow_drafting_guide.md#procedure-contracts-at-target-239)
 and [library reference](../docs/lisp_library_reference.md#target-239-local-hooks)
 provide current recipes; their bounded evidence does not qualify arbitrary
-composition or evaluated LSP. Both the main target registry and run-ref config
-admit 2.35–2.40 after the source-floor cut; their previous lower ranges are
-retired. Run-ref still enforces its independent feature restrictions.
+composition or evaluated LSP. Current source and child admission require 2.41. The path-mode run-ref
+config retains the literal wire value `2.35` and its independent feature restrictions.
 
 | DSL version | Key features enabled | Notes |
 | --- | --- | --- |
@@ -1420,17 +1421,35 @@ retired. Run-ref still enforces its independent feature restrictions.
 | 2.38 | Workflow Lisp agent sessions: `agent` constructor, opaque `Agent`, `provider-result` on an agent as a coordinator `agent_turn` effect | Implemented and additive; 2.35/2.36/2.37 unchanged. Allocation/turn runtime, recovery, C8 guards and views are delivered by [Plan B](../docs/plans/2026-10-14-agent-sessions-implementation-plan-b.md); [PQ-1a evidence](../docs/reports/2026-10-14-agent-sessions-pq1a-qualification.md) records deterministic proofs and bounded adapter smokes, with the acceptance comparison pending. State schema `3.0`, profile `evaluated_execution.v1` unchanged (additive `effect_class` values and class-specific `proof`). |
 | 2.39 | Inferred effects with optional checked restrictions, caller-owned inline defproc composition, explicit workflow boundaries, finite private/compatibility-form admission and bounded fragment-backed phased provider delivery | Definition-origin compatibility; additive `provider_phased` coordinator and inline proof under unchanged closed-program/state/profile versions. Explicit interactive capability, total-submission cap and positive literal timeout required. Deterministic evidence is separate from paid-provider qualification; confinement, LSP and other qualification gates remain separate. See the 2.39 paragraph above. |
 | 2.40 | Typed serial durable host input and bounded native Python authoring | Generic `HostReply[A]`, one pending request, typed external settlement, resume-only expiration and retained generated `.orc` through the existing runtime; unchanged schema/profile. See [2.40 contract](#target-240-typed-host-input-and-bounded-python-authoring). |
+| 2.41 | Ordinary text and checked results, writer-bound operator turns | Explicit ordinary mode on checked programs and generation on operator service payloads. See [2.41 contract](#target-241-ordinary-results-and-operator-turns). |
 | future (planned) | `for_each.on_item_complete` declarative per-item lifecycle (move_to on success/failure) | Opt-in lifecycle automation; detailed gating/version target will be set when implemented. |
 | future (planned) | JSON stdout validation: `output_schema`, `output_require` for steps with `output_capture: json` | Enforces schema and simple assertions; incompatible with `allow_parse_error: true`. |
 
+## Target 2.41: Ordinary Results And Operator Turns
+
+An omitted prompt arrow or callable literal now selects [terminal text](dsl.md#ordinary-provider-and-agent-results).
+Previously an omitted arrow selected checked `Value` and a callable literal
+selected checked `String`. Migrate the entire graph before rebuilding. Write
+`-> Value` to retain opaque JSON. For a checked literal use a zero-fill
+`defprompt` with `-> String` and double literal braces in its template.
+Review every omission, including generated calls, imports, roles and children.
+See [migration](../docs/lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
+
+Only 2.41 ordinary provider and Agent nodes carry a mandatory `result_mode`.
+Only 2.41 operator reservations carry `writer_generation` in their service
+payload. The reader selects each shape by the recorded program target.
+The older shapes remain exact. The profile, schema and representation
+stay `evaluated_execution.v1`, `3.0` and `table/1`. See [state](state.md#live-interaction-journal-target-240)
+and [provider transport](providers.md#ordinary-text-delivery).
+
 ## Target 2.40: Typed Host Input And Bounded Python Authoring
 
-Registered source/import/typed-program/REPL/LSP admission is 2.35–2.40, subject
-to each effect's defining-target and independent qualification rules. Target
-2.40 retains the 2.39 inference-default optional effect restrictions,
+The earlier mixed-target compiler admitted 2.35–2.40 with defining-target
+and independent qualification rules. Current source requires 2.41 throughout.
+The 2.40 profile retained the 2.39 inference-default optional effect restrictions,
 caller-owned procedure composition, finite source admission and bounded phased
-providers. Imported older definitions keep their original contracts; a newer
-caller does not reinterpret them. Earlier targets refuse the new evaluated
+providers. In mixed graphs, older definitions kept their original contracts.
+Earlier targets refuse the new evaluated
 host-input effect. Historical target-2.32 `HumanReply` is unchanged and does
 not authorize execution or settlement of retired runs.
 
@@ -1446,10 +1465,10 @@ Requests in transitive parallel workers or child `run-ref` programs are refused;
 public provider, confinement, parallel and LSP qualification gates stay separate.
 
 The bounded `orchestrator.py` authoring package traces once at explicit build,
-emits ordinary source at target 2.40, the default and the only admitted
+emits ordinary source at target 2.41, the default and the only admitted
 `TARGET`, captures supplied
 extern manifests without changing their binding meaning, and invokes the
-checked compiler. Native `ask` requires target 2.40. Immutable sources,
+checked compiler. Native `ask` uses the host-input contract introduced at 2.40. Immutable sources,
 configuration and source maps are retained under `.orchestrate/python/` through
 the canonical isolated-worker and frozen-pin build protocol. It adds no executor,
 checkpoint format, provider adapter, Python resume or old-target bypass.
@@ -2187,8 +2206,8 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
 ## Observation group identity at target 2.40
 
 Observation of a call or direct sequential body adds a checked `par-group` with local `version: 1` and
-scoped source/watch site segments. The source target remains 2.40: old programs
-retain their meaning, effect identities and ordinary resume behavior. Both
+scoped source/watch site segments. Within the 2.40 line this addition preserved earlier meaning, effect identities
+and ordinary resume behavior. Current readers retain the original group shape. Both
 observation spellings lower to the same effect identity structure. New observer
 memo records are additive to the evaluated profile and checked independently;
 old artifacts stay readable. Sequential source admission preserves the one-call
@@ -2203,5 +2222,6 @@ target/identity migration rules.
 use local `par-group` version 2, with one site per named branch and a pure
 join. `lead-scope` owns separate responder and operator sites. Exposure
 marks the checked call without inserting another effect. Existing callable
-bindings keep their meaning. Version 1 observation, ordinary calls and
-previously accepted maps keep their program and site identities.
+bindings kept their meaning within the 2.40 line. Version 1 observation,
+ordinary calls and previously accepted maps kept their program and site
+identities there. The 2.41 mode is part of the program digest.

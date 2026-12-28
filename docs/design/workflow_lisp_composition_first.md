@@ -1,7 +1,7 @@
 # Workflow Lisp Composition-First Procedures
 
 - **Status:** generic unions and `std/improve` (§§3–6) are implemented at
-  their introduction target 2.33; current source admission is target 2.40 only.
+  their introduction target 2.33. Current source admission is target 2.41 only.
   EL-1 procedure contracts, delivered at 2.39, apply to every definition; older
   definition origins named below describe the release tagged `v0.2.1`. The reference module is
   [`std/improve.orc`](../../orchestrator/workflow_lisp/stdlib_modules/std/improve.orc)
@@ -67,7 +67,7 @@ identifiers, explanation surfaces, or executor extraction.
 
 The packaged API is the four-argument form in
 [`std/improve.orc`](../../orchestrator/workflow_lisp/stdlib_modules/std/improve.orc),
-at target 2.40:
+at target 2.41, with signature
 `improve(initial S, review ProcRef[(S) -> Decision[F B]],
 revise ProcRef[(S F) -> S], limit Int) -> Improvement[S F B]`, with
 `:forall (S F B)` and `S is-record`. The five-argument interface below, with
@@ -254,10 +254,10 @@ requires no tracked effects after hook resolution; explicit nonempty requires
 a subset with resolved subject identities preserved. These restrictions attach
 to the definition’s origin, including imported and specialized definitions.
 
-The packaged `improve` module is at 2.40 and carries no authored effect
+The packaged `improve` module is at 2.41 and carries no authored effect
 clause or lowering. Its inferred transitive summaries
 include the provider and command effects of selected adapters, including
-findings validation and imported hooks. The library's move to 2.40 does not
+findings validation and imported hooks. The library's move to 2.41 does not
 select the §8 consumer migration. The below-2.33 behavior in §11 is
 historical evidence, not an admitted source route.
 

@@ -22,6 +22,13 @@ including run evidence. Some templates bypass their CLI's permission checks.
 The standalone isolation backend and result broker do not protect these runs.
 See the [proposed change of default](cli.md#provider-access-migration).
 
+[Ordinary text](providers.md#ordinary-text-delivery) uses the same host
+permissions and closed input. An exact assistant reply can become workflow
+data and reach subsequent calls through authorized inputs. Treat it as
+untrusted. Preserve the value in authority and escape control sequences in
+display views. Logs, activity and recorded exchanges are separate evidence.
+Text grants no new chat or file access, isolation or masking.
+
 [Native provider commands](providers.md#native-provider-commands) run with
 the selected template's permissions. The CLI can load installed skills and
 commands according to its settings. Review them before running in a trusted
@@ -674,6 +681,10 @@ their target and action nonce. Unknown
 delivery leaves the attempt pending. See the [live journal](state.md#live-interaction-journal-target-240).
 
 ### Managed owner controls
+
+For retired evaluated targets, [inspection only](cli.md#executable-support-boundary)
+includes the browser, terminal and monitor. A stored control or old session
+cannot authorize a new submission or editor connection.
 
 The managed writer binds one Linux abstract Unix stream socket for its
 invocation. Discovery uses the pinned run directory's absolute path,

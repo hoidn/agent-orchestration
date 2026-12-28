@@ -19,7 +19,7 @@
   [executor retirement](workflow_lisp_executor_retirement.md),
   `specs/providers.md`, `specs/io.md`, `specs/state.md`;
   plan: [provider result delivery plan](../plans/2026-10-13-provider-result-delivery-plan.md)
-- **Implementation target:** admitted evaluated targets 2.35 and later; no new target or admission change. The original through-2.34 byte comparison is historical qualification.
+- **Implementation target:** checked delivery introduced at 2.35 and retained at 2.41. The original through-2.34 byte comparison is historical qualification.
 
 Execution scope after integration with [executor retirement](workflow_lisp_executor_retirement.md):
 [the CLI cutoff](../../specs/cli.md#executable-support-boundary) rejects executable
@@ -33,8 +33,10 @@ execution. Original qualification results remain in the linked closeout.
 
 ## Scope At Target 2.39
 
-This design's delivery-rendering and ordinary replay rules describe composed
-provider calls. Fragment-backed phased calls retain the `file/1` renderer for
+This design covers checked composed calls. [Ordinary text](live_workflow_results.md)
+uses `text/1` without a bundle, contract suffix or file fallback. Its inline
+commit and replay rules belong to [State](../../specs/state.md#text-results-and-agent-recovery).
+Fragment-backed phased calls retain the `file/1` renderer for
 their generated materialization contract even when ordinary calls select
 `file/2`. The phased result file is a provisional candidate:
 joint validation, natural shutdown and the evaluator's inline-proof memo commit
@@ -52,7 +54,7 @@ verified terminal reply as a JSON String at the ordinary result path and
 validates those bytes. [Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235)
 owns the attempt files. [State](../../specs/state.md#memo-records) pins
 `slash/1` and the canonical command line for replay. The file renderers
-and their legacy replay rules below apply to prompt-driven calls.
+and their legacy replay rules below apply to checked prompt-driven calls.
 
 ## Summary
 
@@ -196,7 +198,7 @@ version that rendering per committed effect.
   prompt, rule R3 of the evaluated design), the environment variable as the
   same target, the statement that a reply does not deliver, then the schema. The relpath guidance is rendered
   under `file` only when the contract's schema contains a `relpath` type.
-- New ordinary evaluated calls select `file/2`: the action and single path
+- New ordinary checked file calls select `file/2`: the action and single path
   lead a nested JSON-shaped type notation. It displays real keys, complete
   union alternatives and guidance at the corresponding fields. Generated
   aliases and JSON pointers remain internal. The
@@ -204,10 +206,10 @@ version that rendering per committed effect.
   records this presentation change; transport and result validation stay the same.
 - The evaluated route records the rendering it used as a provider input part,
   `delivery`, whose value is the canonical digest of the rendering name
-  (`"legacy"`, `"file/1"` or `"file/2"`). On replay of a committed effect the runtime reads
+  (`"legacy"`, `"file/1"`, `"file/2"` or `"file/2-absolute"` for an agy fork). On replay of a committed effect the runtime reads
   the committed row's `delivery` part, absent meaning `legacy`, and renders
   with that selector before comparing parts. New attempts use the current
-  selector, `file/2`, for ordinary file transport; OMP keeps `legacy`.
+  selector, `file/2`, for ordinary file transport. OMP keeps `legacy` and an agy fork uses `file/2-absolute`.
 - The `provider_result_missing` message carries a bounded excerpt of the
   attempt's `stdout.txt` (first 240 characters, whitespace collapsed) after
   the path. The memo `failed` row is unchanged (`specs/state.md` fixes its
@@ -300,7 +302,8 @@ passes `commit.data["input_parts"].get("delivery")` when a commit is present,
 mapping the digest back to a known rendering name and
 treating absence as `legacy`; an unknown digest refuses with
 `effect_input_diverged` naming the part. Without a commit it passes the
-current name, `file/2`, for ordinary file transport (`legacy` for OMP).
+current name, `file/2`, for ordinary checked file transport (`legacy` for OMP,
+`file/2-absolute` for an agy fork).
 The `started` row of a new attempt therefore carries
 the part, and a later runtime replays it by the same rule.
 

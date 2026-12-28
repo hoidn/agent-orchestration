@@ -35,7 +35,7 @@ the same operational identity.
 
 Every procedure composes inline in its caller and an authored `:lowering`
 clause is refused; an intentional boundary uses `defworkflow` plus `call`.
-One source target, 2.40, is admitted
+One source target, 2.41, is admitted
 ([targets and identity](../../specs/versioning.md#targets-and-identity)), so
 the rules this document states for definitions originating at 2.39 are the
 contract. Its rules for origins 2.35–2.38 (authored `inline`,

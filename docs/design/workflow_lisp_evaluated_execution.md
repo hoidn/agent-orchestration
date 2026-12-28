@@ -2,8 +2,8 @@
 
 ## Metadata
 
-- **Status:** current execution contract. One source target, 2.40, is admitted;
-  the targets named below record when each capability arrived
+- **Status:** current execution contract. One source target, 2.41, is admitted.
+  The targets named below record when each capability arrived
   ([targets and identity](../../specs/versioning.md#targets-and-identity)).
   Target 2.35 admits commands, portable
   composed providers without context capture, calls/captures and path-mode run
@@ -19,10 +19,11 @@
   recovery; the [migration plan](../plans/2026-10-16-phased-execution-239-plan.md)
   owns deterministic evidence and remaining verification. Target 2.40 adds serial
   typed host requests and ordinary inline host settlement (§9.5), without a new
-  runtime or coordinator.
+  runtime or coordinator. Target 2.41 adds [ordinary text](live_workflow_results.md)
+  and writer-bound operator reservations.
 - **Current limits:** old executable entries and old-profile resume are retired
   before writes; source compilation/import/tooling requires every module to
-  target 2.40, and a run recorded at 2.35–2.39 is read-only
+  target 2.41, and a run recorded at 2.35–2.40 is read-only
   (`run_target_retired`); evaluated `resume --force-restart` refuses with
   `evaluated_execution_unavailable`. Evaluated LSP F2 is **OPEN_NOT_WAIVED**.
   No current claim establishes universal admitted-program correctness or closes
@@ -99,15 +100,15 @@ rejects executable entries through 2.34 and old-profile resume/invalidation.
 Where this design says "the present route" or "the flat route", it names
 that retired route.
 
-The first release covers four classes of effect: commands (external tools
+The original 2.35 release covered four classes of effect: commands (external tools
 and certified adapters), composed providers, calls of workflows and
 procedures, and path-mode run references. Within composed providers it covers the
 portable subset: no session, no context capture, no managed job, no secrets.
-Every other class (trials, provider supervision, peer groups, phased
+In that original scope every other class (trials, provider supervision, peer groups, phased
 providers, adjudication, requests for human input, resource transitions,
 materialized views, parallel map) and every form left out above enters
 later, each with its own adapter and its own evidence through the public run
-and resume entries. A program at the new target that uses a class or form
+and resume entries. A program at the admitted target that uses a class or form
 outside the release is refused at build with `closed_program_gap`, naming
 the form and its source location. This target-aware admission check is part
 of accepting a typed program at the new target; a defect closing an admitted
@@ -137,6 +138,8 @@ target 2.39 under its [own contract](workflow_lisp_phased_contract_delivery.md#t
 Trials remain retired without a port (§9.2). Target 2.40 admits serial typed
 [host input](workflow_lisp_durable_host_input.md) through the same evaluator,
 identity and memo, with an ordinary commit rather than a coordinator settlement.
+Target 2.41 adds [ordinary text](live_workflow_results.md) and
+[generation-bound operator service input](../../specs/state.md#live-interaction-journal-target-240).
 
 The conditions of the gate report, section 6, bind the first release. Each
 is a rule of this design.
@@ -240,11 +243,19 @@ produces the closed program with these properties.
 | --- | --- | --- |
 | P1 | Whole program. The body of every `call` target is present once, specialized, in the table of definitions (§4.2). Nothing is elaborated after the program is built | Callee bodies are elaborated during lowering |
 | P2 | Only calculus. No node holds a surface expression | Loop state, lists, `list/map`, `path/join-under`, bundle paths and several effect payloads are surface objects |
-| P3 | Complete effects. Each effect node carries its operation class, its resolved target, its inputs as atoms, its result type, the output contract derived from that type, its prompt assembly, its policy, its declared closure (C1) and its repeat rule (`must_not_repeat`) | Contracts, result paths, prompt rows, policy rendering and timeouts are computed in lowering |
+| P3 | Complete effects. Each effect node carries its operation class, its resolved target, its inputs as atoms, its result type, the output contract when required by its operation and mode, its prompt assembly, its policy, its declared closure (C1) and its repeat rule (`must_not_repeat`) | Contracts, result paths, prompt rows, policy rendering and timeouts are computed in lowering |
 | P4 | Sites. The program carries a table of its effect sites: one per `perform` node of each definition, named by the definition and the local path. Two call sites of one procedure are two frames over one site (§6) | One node identity is shared by every inlined copy; an ordinal from a counter tells them apart |
 | P5 | Checked form. A validator checks the normal form at build and artifact read: names in scope, `jump` and `continue` targets, a `continue` naming the loop it is in, the site-table bijection (§6), no recursive call, a budget on every loop, valid operator payloads, and type consistency for every value, effect result, call argument/result and entry result | Only tests check it |
 | P6 | Provenance. Every node keeps its source span and form path under one key. Provenance never enters an identity or the program digest | Spans and type text with file paths enter several identities |
 | P7 | An artifact. The closed program is written as canonical JSON, with its site table, representation version and canonical configuration contribution (§7.3). Its digest, taken without provenance, is the program identity | No such artifact |
+
+At 2.41 every ordinary provider or Agent turn carries `result_mode` through
+WCC and the closed node. The independent checker requires `text` with exactly
+`{"kind":"primitive","name":"String"}`, an inline prompt and no contract,
+output slots or two-turn policy. It requires `checked` with a matching
+contract. Missing, unknown or contradictory modes refuse. Earlier targets
+require the original shape without this field. Phased calls and bare native
+commands use their own shapes. See [source rules](../../specs/dsl.md#ordinary-provider-and-agent-results).
 
 P1/P2 also govern construction. The
 [retained WCC closure contract](workflow_lisp_core_calculus_middle_end.md#132-retained-executable-wcc-closure)
@@ -415,7 +426,7 @@ type environments, externs, configuration, logical asset base and digests of
 the exact source bytes its producer consumed. Before publishing catalogs,
 validate the program's own target, each `module_type_envs` target and the
 transitive `imported_programs` closure against the admitted source target,
-2.40. A current outer target does not admit an embedded module at another target.
+2.41. A current outer target does not admit an embedded module at another target.
 Opaque dependencies supply no typed-body authority and fail the
 missing-snapshot precondition. No old-source analysis or emitter is retained.
 Typed snapshot state is not reconstructed from pickle/capsule persistence.
@@ -843,7 +854,7 @@ for each addition. The closed program has these:
 | `select` | conditional value; each arm carries a prefix of bindings and a value |
 | `block` | a body evaluated for its value, where a value position holds control (a `match` held in a loop-state field) |
 | `context` | a value the run supplies (§4.4): `run-id` |
-| `result_path` | the result file of a committed effect, as a value (§4.4) |
+| `result_path` | the result file of a proven bundle-producing effect, as a value (§4.4) |
 | `let` | sequencing |
 | `perform` | one effect |
 | `call` | evaluation of a definition's body with the arguments bound |
@@ -914,6 +925,10 @@ the closed program, supplied by the evaluator, the same on every resume.
 | X2 | A call that leaves out a compiler-supplied `PhaseCtx` parameter | The record `{run: <the caller's RunCtx>, phase-name, state-root: state/<phase>, artifact-root: artifacts/<phase>}`, built at the call site from the caller's context value and the phase name, with the phase-scoped roots the [state layout](workflow_lisp_state_layout.md) derives. The closed program holds it as an ordinary record; no hidden parameter exists at run time. For admitted derived-child omissions, retain the existing `carried_input_sources` relation, including `ItemCtx.run`, and the child phase constants; an explicit context wins and a carried run is never replaced by a fresh X1 value. Its equality with the present route's value is an open evidence item (§19) |
 | X3 | `phase-target` | The named target's field of the phase context in scope, or the path join `<artifact-root>/<phase>/<target>.md` for a generic `PhaseCtx`, elaborated at the `with-phase` site (§4.3) |
 | X4 | `provider-bundle-path` | The committed attempt's result file, relative to the workspace (§8.2): the header's immutable `result_root` joined with the committed record's run-relative `result_path` (§8.4, *Immutable result root*), so it is the same on every resume. In file delivery it names the destination the performer received (R2). For a native command the coordinator uses that destination. At the new target the form is typed as a path under `.orchestrate/runs` and meets that root whenever the run root lies under `<workspace>/.orchestrate/runs`; both legacy routes type it under `state` and refuse their own value (`outside_under_root`) |
+
+X4 requires a proven bundle-producing origin after aliasing and specialization.
+The checker independently rejects a forged projection from text. The reserved
+memo locator for text never becomes a `committed_result_path`.
 
 **Amendment for target 2.38 confined children, X4 and
 `result_root`** (confined profile; provider admission follows [Providers](../../specs/providers.md); [run-ref design D5](workflow_lisp_run_ref_expression_environments.md#semantic-identity-source-maps-and-ee-amendments)): `provider-bundle-path`
@@ -1021,15 +1036,15 @@ the ordinal rule's moves are measured against the alternative (gate report,
 | M2 | Each record is written and synchronized to disk before the evaluator proceeds. No record may be appended until the program artifact, header, empty journal and their directory entries have been durably published (§8.4) |
 | M3 | A final line without its newline was never written whole and is not a record. The next writer truncates it before appending |
 | M4 | A result exists only as a `committed` record that no later `invalidated` range or `rebased` cut covers (C8, C10). A file at a path, however valid and however recent, is not one |
-| M5 | The `committed` record holds the validated value inline, beside the result locator and digest. The value is the authority; a result file, when the class uses one, is evidence. Target-2.40 host replies use the canonical inline digest without a result file (§9.5) |
+| M5 | The `committed` record holds the validated value inline, beside the result locator and digest. The value is the authority; a result file, when the class uses one, is evidence. Host replies (§9.5) and ordinary text use the canonical inline digest without a result file |
 | M6 | A command that writes to the memo from outside a run (the answer of a request for input, an invalidation) takes the writer's lock and appends under it |
 
 | Record | Written | Content |
 | --- | --- | --- |
-| `started` | Synchronized before attempt view/directory publication; reserves the ordinal, not proof of a launch | identity, attempt ordinal, digest of the resolved input and of each of its parts, declared implementation-file evidence (C2), result path, time; full immutable `host_request` only, and always, for target-2.40 `request_input` (§9.5) |
-| `committed` | After the result passed its contract | identity, attempt ordinal, input digest and parts, the validated value, result path and digest, the digests of the declared files (C2), the identities its input read (C9), `effect_class` from the checked site and the coordinator's proof when required (K5), time; `host_reply` provenance only, and always, for `request_input` (§9.5) |
+| `started` | Synchronized before attempt view/directory publication; reserves the ordinal, not proof of a launch | identity, attempt ordinal, digest of the resolved input and of each of its parts, declared implementation-file evidence (C2), result path, time; full immutable `host_request` only, and always, for `request_input` since 2.40 (§9.5) |
+| `committed` | After the result passed its delivery checks | identity, attempt ordinal, input digest and parts, the validated value, result path and digest, the digests of the declared files (C2), the identities its input read (C9), `effect_class` from the checked site and the coordinator's proof when required (K5), time; `host_reply` provenance only, and always, for `request_input` (§9.5) |
 | `failed` | After an external attempt ended without a valid result; forbidden for `request_input`, which suspends, commits or is invalidated (§9.5) | identity, attempt ordinal, code, exit information, the contract violations if any; for a host command, `closure`: whether its declared files were unchanged when it failed (C4) |
-| `suspended` | Target-2.40 request waits for host input | identity, attempt ordinal and request ID bound to the complete immutable payload in `started`; no terminal |
+| `suspended` | A request at 2.40 or later waits for host input | identity, attempt ordinal and request ID bound to the complete immutable payload in `started`; no terminal |
 | `settled` | After a coordinator's final commit (`by: settle`), or its reconciliation on a memo hit (`by: reconcile`) | identity, attempt ordinal |
 | `invalidated` | Once for the whole suffix, by the explicit continuation (C8) | `from_commit`: byte offset of the chosen active `committed` record's first byte; time. No per-effect records; affected identities/attempts are reconstructed from the preceding journal prefix |
 | `rebased` | Once per accepted edit, by resume preflight, after the edited program's artifact is durable (C10) | `program_digest`, `from_offset` (the cut, or null), time |
@@ -1065,7 +1080,12 @@ digest of its checked node (for an agent turn, of that node seen as a
 provider node) without source positions. A recorded value written under the
 earlier rule, which kept the source positions of operand nodes, is accepted
 when it equals that rule applied to the same node; any other difference
-diverges. A native provider command binds its canonical command line and
+diverges. Ordinary text binds the delivered prompt and `text/1`. The mode
+enters the declaration and program digests, including the Agent provider
+view. A mode change keeps site and activation stable but prevents reuse.
+Replay uses the recorded delivery and refuses `effect_input_diverged` for a
+mismatch. The edit preview identifies the affected calls before acceptance.
+A native provider command binds its canonical command line and
 `slash/1` delivery in the same memo. See the
 [state contract](../../specs/state.md#memo-records) for replay checks and
 [§9.4](#94-the-request-contract) for the request.
@@ -1589,13 +1609,13 @@ These name the memo-backed run contract; the independent closed-artifact
 schema remains `workflow-lisp/closed-program/1`, representation `table/1`.
 The closed artifact's top-level `target` records the entry source target, also
 recorded in the build manifest. It must be a readable label: the current
-`"2.40"`, which every fresh build writes, or one of `"2.35"`–`"2.39"`, which
+`"2.41"`, which every fresh build writes, or one of `"2.35"`–`"2.40"`, which
 the checker still reads for recorded runs;
 it is not a representation version.
 The [versioning contract](../../specs/versioning.md) owns per-target admission.
 The separate internal path-mode run-reference target remains `2.35` (a wire
 value, not a label). Read-back equality and the runtime/profile contracts here
-are unchanged. A run at a 2.35–2.39 label refuses `run_target_retired` before
+are unchanged. A run at a 2.35–2.40 label refuses `run_target_retired` before
 any rebuild or evidence write, so a retarget of its source is never compiled
 against it.
 The [W3 contract](workflow_lisp_write_once.md#9-targets-and-compatibility)
@@ -1611,8 +1631,8 @@ view is reconstructed from the header, checked program and memo, not used
 to infer or upgrade the profile. A missing header with journal activity
 remains `memo_inconsistent`. No legacy state is converted.
 
-**Amendment for target 2.38 confined children** (confined profile; provider admission follows [Providers](../../specs/providers.md); [run-ref design D5](workflow_lisp_run_ref_expression_environments.md#semantic-identity-source-maps-and-ee-amendments)): confined workflow children compile at target 2.38, which
-is registered for the admitted command-only profile. Provider sites remain
+**Amendment for target 2.38 confined children** (confined profile; provider admission follows [Providers](../../specs/providers.md); [run-ref design D5](workflow_lisp_run_ref_expression_environments.md#semantic-identity-source-maps-and-ee-amendments)): confined workflow children now compile at 2.41 under the
+command-only profile introduced at 2.38. Provider sites remain
 closed under the Providers contract; path children keep the internal
 run-reference target 2.35 stated above.
 
@@ -1631,7 +1651,7 @@ Publication and all subsequent header/artifact/memo/evidence IO under a reserved
 
 CLI overrides preserve the parser's values before binding: strings for `--input`, with the last duplicate name winning. An admitted service caller preserves its explicitly supplied JSON values before binding. Read the indicated input file anew, then apply these overrides and bind against the freshly built program; do not seed that operation from historical `bound_inputs` or copy applied defaults into the recipe. Missing or invalid requested files remain preflight failures even if overrides cover their fields. Compare the fresh program digest before binding inputs; only an equal program proceeds to the fresh input-digest comparison. The same recipe supplies initial binding and every resume, without a second read solely for publication; normalize `input_file` before that initial read and use that same locator. With no file or overrides, bind the fresh program's defaults again. The recipe itself adds no program/input identity component and no snapshot guarantee against concurrent file changes.
 
-Previously published headers without `resume_request` remain valid stored authority for read-only projection and invalidation. Resume refuses them with `resume_request_missing` before reading memo records or changing authority, memo, attempts or views; no recipe is inferred or backfilled. A present but malformed recipe is `memo_inconsistent`: its eight fields are mandatory and exact, including string keys and finite JSON-transportable override values; null for the object, missing/unknown fields or invalid locators are not historical absence. New publication requires a valid explicit recipe, validated before creating the run root. This preserves the existing profile/schema and does not convert or retire a run representation. Invalidation never requires current source/configuration/input equality or a rebuild recipe; ordinary stored-authority and journal validation still apply. A caller that selects additional semantic compiler options must have their preservation concretely specified before admission; the ordinary entry's fixed defaults do not silently cover such a caller.
+Previously published headers without `resume_request` remain valid stored authority for read-only projection and, on the current target, invalidation. After target admission resume refuses them with `resume_request_missing` before reading memo records or changing authority, memo, attempts or views; no recipe is inferred or backfilled. A present but malformed recipe is `memo_inconsistent`: its eight fields are mandatory and exact, including string keys and finite JSON-transportable override values; null for the object, missing/unknown fields or invalid locators are not historical absence. New publication requires a valid explicit recipe, validated before creating the run root. This preserves the existing profile/schema and does not convert or retire a run representation. Invalidation never requires current source/configuration/input equality or a rebuild recipe; ordinary stored-authority and journal validation still apply. A caller that selects additional semantic compiler options must have their preservation concretely specified before admission; the ordinary entry's fixed defaults do not silently cover such a caller.
 
 **Amendment for target 2.38 confined children, `resume_request`
 child-recipe variant** (confined profile; provider admission follows [Providers](../../specs/providers.md); [run-ref design D5](workflow_lisp_run_ref_expression_environments.md#semantic-identity-source-maps-and-ee-amendments)): a confined child
@@ -1673,11 +1693,11 @@ Who writes it, and from which facts:
 
 Both publishers and resume derive the relationship with the lexical relative-path function that R3 and the command clause of R2 already use for the workspace-relative result path; no filesystem access, no current-directory guess.
 
-One lexical derivation supplies X4: `<result_root>/<result_path>`, the string join of the validated header fact and the committed record's run-relative `result_path`. Fresh execution, both reuse paths (prefix replay and a reached commit) and view replay, whether synchronized publication or source-free load, use that join and nothing else: no filesystem IO, no current directory, no source recipe, no provider output document. Memo rows, effect identity, input and result digests, the physical destination handed to the performer and the typed root the checker requires (`.orchestrate/runs`) do not change; `state.json` does not duplicate the field. A run whose root is not under `<workspace>/.orchestrate/runs`, whether inside the workspace elsewhere (`--state-dir state` gives `state/<run_id>`) or outside it with leading parent components, refuses at the reached form with the existing path refinement `pure_expr_operand_type_mismatch`, never a plausible default path. X4's refinement failure is an evaluated value error located at the form, like a pure operator's refinement failure: view replay stops there as at any pure failure before its terminal, the runtime appends the ordinary failed terminal, and read-only loaders then report a failed run rather than inconsistent authority. Programs that reach no X4 run under any state directory.
+For proven bundle-producing effects, one lexical derivation supplies X4: `<result_root>/<result_path>`, the string join of the validated header fact and the committed record's run-relative `result_path`. Fresh execution, both reuse paths (prefix replay and a reached commit) and view replay, whether synchronized publication or source-free load, use that join and nothing else: no filesystem IO, no current directory, no source recipe, no provider output document. Memo rows, effect identity, input and result digests, the physical destination handed to the performer and the typed root the checker requires (`.orchestrate/runs`) do not change; `state.json` does not duplicate the field. A run whose root is not under `<workspace>/.orchestrate/runs`, whether inside the workspace elsewhere (`--state-dir state` gives `state/<run_id>`) or outside it with leading parent components, refuses at the reached form with the existing path refinement `pure_expr_operand_type_mismatch`, never a plausible default path. X4's refinement failure is an evaluated value error located at the form, like a pure operator's refinement failure: view replay stops there as at any pure failure before its terminal, the runtime appends the ordinary failed terminal, and read-only loaders then report a failed run rather than inconsistent authority. Programs that reach no X4 run under any state directory.
 
 Resume compares the current relationship, the relative spelling of the selected run root against the resolved resume workspace, with the stored value in header/option preflight, after `resume_run_ref_root_changed` and before the fresh build. A difference refuses `resume_result_root_changed` (exit 2) without reading or writing evidence. The comparison is unconditional and independent of whether the program reaches X4: a resume from a workspace whose relationship to the run root differs refuses even a pure or command-only program. Relocating the whole workspace with the run root inside it keeps the relationship and is accepted, as is an explicit `--state-dir` that names the same relationship.
 
-Historical absence is lazy, as for the run-reference root. The header loads; read-only projection, invalidation and resume of a run whose reached program needs no X4 proceed unchanged; nothing is inferred from the current directory or backfilled. Effect values of such a run carry no workspace-relative result path, and only a reached X4 refuses, with `result_root_missing`: during resume preflight replay, exit 2 before tail repair, dispatch or any write; after continuation has committed new effects, through the existing failed-terminal guard (exit 1), after which the next resume's replay refuses again with exit 2 and duplicates nothing. Read-only replay stops at that form as at any pure failure before its terminal, with no error row. A completed terminal whose replay reaches such an X4 is refused by resume with `result_root_missing` (exit 2) and reported `memo_inconsistent` by read-only replay under V3; genuine publication never produces it, because headers without `result_root` are published only where X4 refuses before any terminal.
+Historical absence is lazy, as for the run-reference root. The header loads for read-only projection. For a current run whose reached program needs no X4, invalidation and resume proceed unchanged. nothing is inferred from the current directory or backfilled. Effect values of such a run carry no workspace-relative result path, and only a reached X4 refuses, with `result_root_missing`: during resume preflight replay, exit 2 before tail repair, dispatch or any write; after continuation has committed new effects, through the existing failed-terminal guard (exit 1), after which the next resume's replay refuses again with exit 2 and duplicates nothing. Read-only replay stops at that form as at any pure failure before its terminal, with no error row. A completed terminal whose replay reaches such an X4 is refused by resume with `result_root_missing` (exit 2) and reported `memo_inconsistent` by read-only replay under V3; genuine publication never produces it, because headers without `result_root` are published only where X4 refuses before any terminal.
 
 Initial publication is durable:
 
@@ -2328,7 +2348,7 @@ strict integer 1 or 2 because retained command-scope preparation consumes the
 producer fact; Bool and unknown values refuse. Current production supplies 2.
 An explicit complete in-memory snapshot retains its own validated producer
 fact through entry selection, imports and specialization. This metadata
-validation does not relax the 2.35 source-target floor, reconstruct an old
+validation does not relax the 2.41 source-target requirement, reconstruct an old
 compiler or establish historical body authenticity.
 
 The source and supplied-program ingress checks remain those in §4.2.1:
@@ -2676,15 +2696,16 @@ closed program, the resolved input, the result path and the workspace. It
 returns a result or a failure. It reads no run state and writes none. A
 coordinator (§9.3) is a performer with a ledger of its own.
 
-| Class | First release (2.35) | Performer built from | Notes |
+| Class | Admission relative to the first release (2.35) | Performer built from | Notes |
 | --- | --- | --- | --- |
 | Command | Yes | `StepExecutor.execute_command` | Independent of the executor today |
-| Provider, composed delivery, portable subset | Yes | `ProviderExecutor.prepare_invocation` and `execute`, with prompt assembly moved out of the executor | The prompt is assembled as the present route assembles it, with the differences of R2 and R3, and of the versioned structured-result contract block that this route renders for its file transport ([provider result delivery](provider_result_delivery.md)) (spike iteration 2, B) |
+| Provider, ordinary text | Since 2.41, subject to [transport admission](../../specs/providers.md#ordinary-text-delivery) | Verified terminal reply | `text/1` binds the delivered prompt and inline string under R2–R4 |
+| Provider, composed checked delivery, portable subset | Yes | `ProviderExecutor.prepare_invocation` and `execute`, with prompt assembly moved out of the executor | Checked prompts use R2 and R3 and the versioned structured-result contract block that this route renders for its file transport ([provider result delivery](provider_result_delivery.md)) (spike iteration 2, B) |
 | Workflow or procedure call | Yes | None. A call is evaluation | Activation frames (§6), no child executor or persisted flat-route call frame |
 | Run reference, path mode | Yes | Reuse the run-ref runtime and ledger behind a changed caller adapter (K7) | The child run is a separate run in its own workspace |
 | Run reference, named-workflow confinement | No; command-only at 2.38 | Existing run-ref coordinator and ledger with the checked private child artifact and confined command performer | The [run-ref design](workflow_lisp_run_ref_expression_environments.md) owns the sibling profile and recovery amendments; public providers remain closed and Agent allocation/turns are excluded from the child |
 | Run reference, bundle mode | Later | The same runtime; the capsule is the child's closed program, built by the parent's build | |
-| Request for input | Target 2.40, serial same-run only | Typed question/answer and ordinary memo commit | One `suspended`, then inline `HostReply[A]` committed by host answer/cancel or resume expiration; no coordinator `settled` |
+| Request for input | Since 2.40, serial same-run only | Typed question/answer and ordinary memo commit | One `suspended`, then inline `HostReply[A]` committed by host answer/cancel or resume expiration; no coordinator `settled` |
 | Resource transition | Later | `execute_transition` | Independent today. Its idempotency key stays |
 | Materialized view | Later | The existing step function | Reads its value from the environment |
 | Trial | Later | The trial runtime behind the coordinator protocol | Has the pair of commits today (K6) |
@@ -2853,9 +2874,9 @@ value, given by a rule. A field not listed here is equal on both routes.
 | Rule | Field | Value |
 | --- | --- | --- |
 | R1 | `provider.context` | Empty. A request carries no run state: no run id, no timestamp, no run root, no inputs, no steps. A provider template that names a run variable fails the attempt as a missing placeholder does today. The run's identity reaches a program only as the `RunCtx` value (X1) |
-| R2 | `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, in the environment of a provider and of a command | The attempt's own result file (§8.2), in one of two spellings by effect class. **Provider clause:** the absolute, lexically normalized path of the pinned attempt directory's `result.json`, the directory the runtime created exclusively and reads by descriptor, so the value names that file whatever working directory the provider is in when it writes. It is derived from the logical run root, never from a process-descriptor alias; the runtime records it nowhere in the memo, and only the provider's own streams can mention it, which enter no identity; for a call launched outside the workspace root (`:workspace`) the prompt sent carries it on the `- path:` line, so `prompt.txt` holds it too, and neither enters any identity (the digest is over R3). **Command clause:** the same file relative to the workspace, as the present route gives its path; the certified adapters and library scripts a command runs accept only that spelling, and they do not change directory |
-| R3 | The prompt's `- path:` line, in the output contract block | The attempt's result file relative to the workspace: the command clause of R2. For a provider, R2 is the workspace's absolute path joined with this line; the prompt is digested and journaled with this line; a call launched outside the workspace root (`:workspace`) is sent R2 on it instead (`prompt.txt` holds the sent form), so no CLI resolves a relative path against its own working directory; the prompt tells the provider to write only to R2 when it is set. Nothing else in the prompt differs from the present route's assembly, apart from the contract block's opening lines that R4 names |
-| R4 | `provider.prompt_content` | Assembled through the existing composition pipeline ([Providers](../../specs/providers.md)): form the tagged prompt extern source or rendered `defprompt` base; apply prompt dependencies to that base at their declared position (`doc` fills use fixed `prepend`); append the separate typed prompt-input block for extern-backed calls; append the output contract through the runtime's existing renderer. `defprompt` text/value/path fills are already rendered in its base and do not add a second typed-input block. Prompt bytes differ as R3 specifies and in the versioned structured-result contract block, which this route renders for the file transport and records per attempt as the `delivery` input part ([provider result delivery](provider_result_delivery.md)) |
+| R2 | `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, in the environment of a checked file provider and of a command | The attempt's own result file (§8.2), in one of two spellings by effect class. **Provider clause:** the absolute, lexically normalized path of the pinned attempt directory's `result.json`, the directory the runtime created exclusively and reads by descriptor, so the value names that file whatever working directory the provider is in when it writes. It is derived from the logical run root, never from a process-descriptor alias; the runtime records it nowhere in the memo, and only the provider's own streams can mention it, which enter no identity; for a call launched outside the workspace root (`:workspace`) the prompt sent carries it on the `- path:` line, so `prompt.txt` holds it too, and neither enters any identity (the digest is over R3). **Command clause:** the same file relative to the workspace, as the present route gives its path; the certified adapters and library scripts a command runs accept only that spelling, and they do not change directory |
+| R3 | The prompt's `- path:` line, in the output contract block | The attempt's result file relative to the workspace: the command clause of R2. For a provider, R2 is the workspace's absolute path joined with this line; the prompt is digested and journaled with this line; a call launched outside the workspace root (`:workspace`) is sent R2 on it instead (`prompt.txt` holds the sent form), so no CLI resolves a relative path against its own working directory; the prompt tells the provider to write only to R2 when it is set. Nothing else in the checked file prompt differs from the present route's assembly, apart from the contract block's opening lines that R4 names |
+| R4 | `provider.prompt_content` | Assembled through the existing composition pipeline ([Providers](../../specs/providers.md)): form the tagged prompt extern source or rendered `defprompt` base; apply prompt dependencies to that base at their declared position (`doc` fills use fixed `prepend`); append the separate typed prompt-input block for extern-backed calls; append the output contract for checked delivery through the runtime's existing renderer. `defprompt` text/value/path fills are already rendered in its base and do not add a second typed-input block. Prompt bytes differ as R3 specifies and in the versioned structured-result contract block, which this route renders for the file transport and records per attempt as the `delivery` input part ([provider result delivery](provider_result_delivery.md)) |
 | R5 | `ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY`, in the provider's environment overlay | `sha256:` and the digest of the identity's canonical text. The same across attempts and resumes, present inside call frames as well. The flat route sends its own site key inside most call frames too (observed on the watchdog's `invoke-repair` frame by the Task 13D consumers conformity review over `tests/test_workflow_evaluated_consumers.py`), with a value that differs from the evaluated digest by rule; the field is therefore excluded from request parity, and the evaluated rule stands |
 | R6 | `provider.cwd` | The workspace, named. The present route inherits the orchestrator's working directory |
 | R7 | `provider_call_policy` and `timeout_sec` | The effect node's policy: `model`, `effort`, `timeout_sec` |
@@ -2864,6 +2885,14 @@ value, given by a rule. A field not listed here is equal on both routes.
 | R10 | `command.env` | The command clause of R2 and `PYTHONDONTWRITEBYTECODE=1` (C4) |
 | R11 | Generated helper commands | None. The present route runs inline Python steps that write managed write roots under `.orchestrate/workflow_lisp/`; the model has no write roots and no call frames, so nothing writes them |
 | R12 | A value in a command argument | Rendered by §§9.1/9.1.3 with checked static-template/value classification and explicit scope captures; preserve successful legacy bytes, including literal `True`/`False` versus substituted `true`/`false`, single-pass runtime strings and selected native/private scope resets |
+
+**Ordinary text (R2–R4).** Keep R4's fills, documents and authorized
+context. Add no result suffix. Remove even an inherited bundle variable.
+Pass `ORCHESTRATOR_ATTEMPT_PROMPT_PATH` for process detection. Record the
+delivered prompt in `prompt.txt` and hash those bytes. The writer commits the
+verified reply inline and ignores stray files. Ordinary uncommitted calls
+retain retry restrictions. A keyed Agent turn uses [native recovery](../../specs/state.md#text-results-and-agent-recovery)
+on the same ordinal. No ordinary text result exposes a committed file path.
 
 **Native provider commands (R2–R4).** `prompt.txt` records the canonical
 command line before adapter translation. The attempt passes
@@ -2997,7 +3026,7 @@ on order. For this profile the runtime derives views by these rules.
 | V3 | A `terminal` record is checked against §7.1: every active coordinator commit, identified by its checked `effect_class`, must have a matching `settled` record for that identity and attempt before the terminal. A completed terminal additionally requires replay to reach the same `halt` with no missing commit; a failed terminal may have an uncommitted failure. Missing proof, class mismatch, missing settlement or adjacent terminals yield `memo_inconsistent`, with no completed outputs |
 | V4 | Liveness comes from the writer's lock, not from a heartbeat: a process that died released it, and the view says `interrupted` at once. The present report says `running` until a heartbeat is 300 seconds old |
 | V5 | `steps`: one row per effect identity, keyed by its canonical text, in order of first `started`. Status, result, error and timing come from the records: `suspended` from an active host suspension, `running` from `started`, `completed` from `committed`, `settling` for a coordinator effect between `committed` and `settled`, `failed` from `failed`, `invalidated` for every commit a range record or a cut covers and every start one retired (C8, C10). `current_step` is the most recent pending start (in a parallel map several effects are in flight); `next_effect` is the first uncommitted effect when nothing is in flight. `workflow_outputs` is the terminal record's value |
-| V6 | Per-attempt files live in the attempt's directory (§8.2): `result.json`, `stdout.txt`, `stderr.txt`, and `prompt.txt` and `usage.json` for a provider, plus `activity.txt` for a call whose stdout is a Claude, Codex or `agy` transport ([run operator visibility](run_operator_visibility.md#live-output), V1 to V3). `stdout.txt` and `stderr.txt` exist from launch and grow, so their presence does not mean the attempt ended. A row's output preview is its committed value from the memo; the view (`load_evaluated_view`) reads nothing under `effects/`. Beyond the view, `report` reads only `attempt-<n>/usage.json` of provider-class steps, or the attempts a row's `metered_attempts` lists (a view of usage, not authority), never a recipe, prompt, stdout or result; the dashboard links and serves the attempt's files by path. Nothing is named by step name; nothing is overwritten by a later attempt |
+| V6 | Per-attempt files live in the attempt's directory (§8.2): `result.json` for file results, `stdout.txt`, `stderr.txt`, and `prompt.txt` and `usage.json` for a provider, plus `activity.txt` for a call whose stdout is a Claude, Codex or `agy` transport ([run operator visibility](run_operator_visibility.md#live-output), V1 to V3). `stdout.txt` and `stderr.txt` exist from launch and grow, so their presence does not mean the attempt ended. A row's output preview is its committed value from the memo; the view (`load_evaluated_view`) reads nothing under `effects/`. Beyond the view, `report` reads only `attempt-<n>/usage.json` of provider-class steps, or the attempts a row's `metered_attempts` lists (a view of usage, not authority), never a recipe, prompt, stdout or result; the dashboard links and serves the attempt's files by path. Nothing is named by step name; nothing is overwritten by a later attempt |
 | V7 | The memo does not carry, and the view does not report: `step_visits`, `transition_count`, `call_frames`, the prompt-context audit, judgment views, observability summaries, provider sessions and observation files, the heartbeat. The readers that need them (the resume planner, the projection integrity audit, the dashboard cursor's frame walk, the human-input guard, the prompt session lookup, the monitor email's log lookup by step name) are not used at the new target, or are adapted to V6 when their class enters. Sessions and observation files enter with the classes that need them, named by identity digest and attempt |
 | V8 | A view launches or reconciles nothing and may be taken while the writer holds the lock. Cost is the journal scan plus pure replay of the reached program; no linear bound in memo length covers unbounded pure work. The spike measured 0.17 seconds for its 5,000-effect specimen (gate report, §5) |
 | V9 | `state.json` is an atomically replaced derived view after each synchronized record, with the header keys `schema_version`, `result_persistence_profile`, `run_id`, `workflow_file`, `workflow_checksum`, `started_at`, `updated_at`, `status`, plus `error`, `workflow_outputs`, `bound_inputs` and effect rows. The exact schema/profile pair in §8.4 routes readers to the adapters below; writing old header keys alone does not establish compatibility |
@@ -3197,7 +3226,7 @@ code to its rule here.
 | `effect_attempt_path_exists` | Exclusive allocation collides after the ordinal's synchronized `started`; append `failed`, preserve the directory, launch nothing (§8.2) |
 | `invalidate_not_committed`, `invalidate_coordinator_committed` | The explicit continuation (C8); `invalidate_coordinator_committed` also a plan whose cancelled range holds a committed coordinator (C10) |
 | `workflow_execution_profile_retired` | Public resume/restart and invalidation select a retired profile; refusal precedes locks/writes (§13 and CLI cutoff) |
-| `evaluated_execution_unavailable` | `resume --force-restart` on an evaluated run (§8.4; the profile has no force-restart); not raised by `run` or ordinary `resume` of an admitted 2.35 entry ([`specs/cli.md`](../../specs/cli.md#diagnostics)) |
+| `evaluated_execution_unavailable` | `resume --force-restart` on a current evaluated run (§8.4; the profile has no force-restart). Ordinary `run` and `resume` do not raise this code for an admitted 2.41 entry ([`specs/cli.md`](../../specs/cli.md#diagnostics)) |
 | `parallel_workspace_shared` | Before any item of a bounded 2.37 `par-map` launches: two items resolve to one working directory (§11) |
 | `parallel_workspace_missing` | Before any item of a bounded `par-map` launches: an item's working directory does not exist or is not a directory (§11); `resume` runs the map once it exists |
 
@@ -3217,7 +3246,7 @@ code to its rule here.
   Recovery is promised only for an exact qualified family in the retirement
   closeout; availability of a complete old checkout is not recovery evidence.
   Package/interpreter identity remains real; do not normalize pins or artifacts.
-- An evaluated module imports modules at its own target, 2.40. Every
+- An evaluated module imports modules at its own target, 2.41. Every
   transitive source/typed-program module declares it. Typed signatures,
   effects and bodies feed closed compilation directly, without a flat emitter.
 - Explicit `kind=compiled` imports remain `.orc`-only and use selected typed
@@ -3238,7 +3267,7 @@ code to its rule here.
 | No committed provider call or child run runs again | Rule E3; K2 to K4 for a coordinator |
 | A changed semantic program/configuration is refused before run-evidence mutation | Fresh build and header comparison (§8.4), with provenance-only edits admitted; changed declared inputs refuse before any launch or reconciliation (C7) |
 | Effect sites are known before a run | The site table, P4 |
-| Wrong-path writes fail closed; stdout is not a result channel | The performer reads only its result path |
+| File delivery fails closed on wrong-path writes | The performer reads the declared path. Text uses only verified terminal evidence |
 | Refusals name their rule | §12 |
 | One run at a time in a workspace | The workspace lock; one writer per memo (M1) |
 | Runs can be inspected from the filesystem | The memo, the attempt directories and the derived views are files |
@@ -3363,7 +3392,7 @@ retains exact tested revisions and qualified evidence.
 | A typed input document can carry records, unions and lists | One command that receives a list of records of unions and returns it unchanged | Public: met, [`tests/test_workflow_evaluated_input_documents.py`](../../tests/test_workflow_evaluated_input_documents.py) (Task 12) |
 | The checked form refuses a tampered type | Tamper a non-operator value, nested nominal descriptor, effect result, entry result and call argument/result in the stored artifact; structural/type validation refuses each, not merely a digest mismatch | Implemented: checker/artifact read-back reject those tamperings, including public CLI artifacts; `tests/test_workflow_lisp_closed_program_artifact.py` and `tests/test_workflow_lisp_closed_program_compile_cli.py` |
 | Complete canonical specialization | Same base/types with different proc targets, value bindings, bound proc arguments and workflow references coexist; captured values retain lexical once-only binding through forwarding and local procedures. Public builds after formatting and relocation have identical keys/digests | Bounded compiler evidence: canonical keys distinguish selected targets/bindings and retain lexical creation bindings in the tested routes. Public formatting/relocation builds preserve keys/digests in `tests/test_workflow_lisp_closed_program_compile_cli.py`; runtime once-only evaluation through public run/resume in [`tests/test_workflow_evaluated_call_captures.py`](../../tests/test_workflow_evaluated_call_captures.py) and [`tests/test_workflow_evaluated_calls.py`](../../tests/test_workflow_evaluated_calls.py) (Task 13B). The [pilot capture correction and qualification](../reports/2026-10-07-evaluated-execution-phase-6a-pilot.md#w3-specimen-and-qualification-status) add effectful lexical-capture/resume evidence; that pilot's pure-inline shadow witness returned 101 rather than lexical 8. The [subsequent uncommitted correction](../reports/2026-10-07-workflow-lisp-pure-capture-correction.md) demonstrates lexical 8 under bounded checks; complete lexical retention remains an obligation, not a passing universal claim |
-| Imported admitted control avoids flat lowering | A 2.35+ entry imports a current-target helper with typed nested control; public closed compilation succeeds from typed interfaces/bodies, without making a flat bundle. Pre-floor dependencies refuse before catalog publication (§13) | Public compile controls preserve current imported-control semantics; historical old-header admission is retired. `tests/test_workflow_lisp_closed_program_compile_cli.py` and `tests/test_workflow_lisp_target_evaluated_execution.py` |
+| Imported admitted control avoids flat lowering | A 2.41 entry imports a current-target helper with typed nested control; public closed compilation succeeds from typed interfaces/bodies, without making a flat bundle. Pre-floor dependencies refuse before catalog publication (§13) | Public compile controls preserve current imported-control semantics; historical old-header admission is retired. `tests/test_workflow_lisp_closed_program_compile_cli.py` and `tests/test_workflow_lisp_target_evaluated_execution.py` |
 | Position-free generated identities | Public path-mode run-ref and `let-proc` builds after blank lines/source relocation; imported private same-named types remain distinct recursively in keys and entry/effect/nested descriptors | Implemented: local callable identities, private nominal descriptors and finalized run-reference signatures omit paths/positions while preserving owners; public relocation/read-back coverage is in `tests/test_workflow_lisp_closed_program_effects.py` and `tests/test_workflow_lisp_closed_program_compile_cli.py` |
 | Common command configuration | Both binding kinds: absent versus empty, malformed/null, normalized duplicates, directory/symlink changes, unreadable entries and output overlap. An unused manifest-entry change changes the program digest. The original ≤2.34 byte/closure comparison is historical; those executable targets now refuse (§13) | Implemented declaration/build checks for both kinds, unused configuration identity, and public CLI carriage; `tests/test_workflow_lisp_command_boundary_closure.py` and `tests/test_workflow_lisp_closed_program_compile_cli.py`. Compile reads no closure bytes. Filesystem/content-hash/recovery checks through public entries in [`tests/test_workflow_evaluated_closure.py`](../../tests/test_workflow_evaluated_closure.py), [`tests/test_workflow_evaluated_closure_evidence.py`](../../tests/test_workflow_evaluated_closure_evidence.py) and [`tests/test_workflow_evaluated_command_origin.py`](../../tests/test_workflow_evaluated_command_origin.py) |
 | Builtin adapter closure | Public compilation automatically injecting `validate_review_findings_v1` carries its checked-in package declaration; removing it refuses, never substitutes `[]`. A moved byte-identical package keeps logical/input digests, changed adapter/shared-helper bytes refuse reuse/retry, and workspace/PYTHONPATH shadowing refuses before dispatch. Check package caches remain outside the closure and preserve historical old-target artifacts without admitting new execution | Implemented public compile: used injected declarations retain trusted package origin and explicit closure through construction/read-back; `tests/test_workflow_lisp_closed_program_compile_cli.py` and `tests/test_workflow_lisp_closed_program_build.py`. Runtime launch-origin, changed-byte, retry and cache-placement checks in [`tests/test_workflow_evaluated_command_origin.py`](../../tests/test_workflow_evaluated_command_origin.py), [`tests/test_workflow_evaluated_resume_retry.py`](../../tests/test_workflow_evaluated_resume_retry.py) (certified package helper retried from its copy) and [`tests/test_workflow_evaluated_closure_bytecode.py`](../../tests/test_workflow_evaluated_closure_bytecode.py) |

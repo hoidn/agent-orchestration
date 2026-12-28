@@ -65,10 +65,10 @@ nonempty result-contract suffix. Expected output positions remain optional;
 when present they join the structured-result candidate validation. Normal
 model, effort, timeout, required documents and result-guidance contracts apply.
 
-- Omitted delivery and explicit `:delivery :composed` retain the existing
-  composed path and its exact request, artifact and memo shapes.
+- Omitted delivery and explicit `:delivery :composed` keep ordinary delivery.
+  The prompt declaration selects [text or checked results](live_workflow_results.md).
 - `:delivery :phased` arrived at target 2.39 and is part of the one admitted
-  target, 2.40.
+  target, 2.41. Checked fragment delivery remains mandatory.
 - `:materialization-attempts` is an integer literal in `1..3`, defaults to `2`
   for phased delivery, and is illegal otherwise. It counts total candidate
   submissions in this attempt, not provider attempts or crash retries.
@@ -90,8 +90,8 @@ model, effort, timeout, required documents and result-guidance contracts apply.
 
 ### Closed Representation And Identity
 
-Use one new internal effect class, `provider_phased`, with exactly the normal
-provider fields: `k`, `class`, `result`, `repeat`, `site`, optional provenance,
+The `provider_phased` class omits the ordinary `result_mode` field. Its
+fields are `k`, `class`, `result`, `repeat`, `site`, optional provenance,
 `provider`, `prompt`, `inputs`, `dependencies`, `policy` and `contract`.
 `repeat` is `rerun`; policy contains literal `delivery: phased` and literal
 `materialization_attempts` in addition to existing ordinary policy operands.
