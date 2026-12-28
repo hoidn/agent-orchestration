@@ -103,12 +103,12 @@ def test_one_source_owns_every_specialized_perform():
 
 def test_imported_calls_and_unused_prompts_are_bound_to_their_module(tmp_path):
     module = tmp_path / "lib.orc"
-    module.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    module.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule lib) (export add)
       (defprompt spare (:fills) -> String "hidden")
       (defproc bump ((x Int)) -> Int (+ x 1))
       (defproc add ((x Int)) -> Int (bump x)))""")
-    built, _ = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    built, _ = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule app) (import lib :only (add)) (export run)
       (defworkflow run () -> Int (add 3)))""")
     index = _index(built, tmp_path, "lib.orc")
@@ -120,7 +120,7 @@ def test_imported_calls_and_unused_prompts_are_bound_to_their_module(tmp_path):
 
 
 def test_duplicate_literals_at_the_same_normalized_position(tmp_path):
-    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\r\n'
+    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\r\n'
            ' (defmodule app) (export run)\r; café 🌱\r\n'
            ' (defun bump ((n Int)) -> Int (+ (+ n 1) 1))\r'
            ' (defworkflow run () -> Int (+ (bump 1) (bump 1))))').encode()
@@ -138,12 +138,12 @@ def test_duplicate_literals_at_the_same_normalized_position(tmp_path):
 
 
 def test_edit_origin_exclusions(tmp_path):
-    raw = b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    raw = b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule app) (export run)
       (defmacro twice (n) (+ n (+ n 7)))
       (defworkflow run () -> Int (let* ((bound 7)) (+ bound (twice 7)))))"""
     _, index = _compile(tmp_path, raw)
-    for token in [b'"2.40"', b"app", b"run", b"Int", b"(n)", b"twice", b"(bound 7)", b"(export run)"]:
+    for token in [b'"2.41"', b"app", b"run", b"Int", b"(n)", b"twice", b"(bound 7)", b"(export run)"]:
         assert not _rows(index, token)
     assert len(_rows(index, b"bound")) == 1
     assert len(index.uses(_one(index, b"(twice 7)"))) == 1
@@ -156,7 +156,7 @@ def test_edit_origin_exclusions(tmp_path):
 
 
 def test_macro_argument_used_as_a_binder_has_no_edit_target(tmp_path):
-    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule app) (export run)
       (defmacro mixed (name) (let* ((name 3)) (+ name name)))
       (defworkflow run () -> Int (mixed x)))""")
@@ -165,7 +165,7 @@ def test_macro_argument_used_as_a_binder_has_no_edit_target(tmp_path):
 
 
 def test_nested_macro_and_helper_roots_are_counted_once_per_copy(tmp_path):
-    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule app) (export run)
       (defmacro twice (n) (+ n n))
       (defmacro wrap (n) (twice n))
@@ -180,7 +180,7 @@ def test_nested_macro_and_helper_roots_are_counted_once_per_copy(tmp_path):
 
 
 def test_macro_root_is_counted_even_when_a_name_or_inline_template(tmp_path):
-    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule app) (export run)
       (defmacro same (n) n)
       (defworkflow run ((x String)) -> String
@@ -191,7 +191,7 @@ def test_macro_root_is_counted_even_when_a_name_or_inline_template(tmp_path):
 
 
 def test_inline_template_is_a_distinct_authored_token(tmp_path):
-    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\r'
+    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\r'
            ' (defmodule app) (export run)\r\n; 😀\r'
            ' (defworkflow run () -> String (providers.writer "café\\n🌱"))'
            ')').encode()
@@ -203,7 +203,7 @@ def test_inline_template_is_a_distinct_authored_token(tmp_path):
 
 
 def test_macro_around_helper_anchors_only_the_replacement(tmp_path):
-    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule app) (export run) (defmacro same (n) n)
         (defun bump ((n Int)) -> Int (+ n 1))
         (defworkflow run () -> Int (same (bump 2))))""")
@@ -216,7 +216,7 @@ def test_timing_alias_is_not_an_authored_reference(tmp_path):
     from tests.test_workflow_lisp_timing import DECLARATIONS, GUARD
 
     path = tmp_path / "app.orc"
-    path.write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    path.write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule app) (import std/timing :only (when-ready VisitOutcome)) (export run)
       {DECLARATIONS}
       (defworkflow run ((guide Guide)) -> Bool (let* ((reviewer (agent provider))) {GUARD})))""")
@@ -228,7 +228,7 @@ def test_timing_alias_is_not_an_authored_reference(tmp_path):
 
 
 def test_enum_member_is_one_pure_expression(tmp_path):
-    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule app) (export run) (defenum Choice yes no)
         (defworkflow run () -> Choice (let* ((value Choice.yes)) value)))""")
     (use,) = index.uses(_one(index, b"Choice.yes"))
@@ -240,7 +240,7 @@ def test_enum_member_is_one_pure_expression(tmp_path):
     ("(+ x (let* ((x 2)) (+ x x)))", ["root", "let", "let"]),
 ])
 def test_name_uses_retain_the_checked_lexical_binding(tmp_path, body, expected):
-    built, index = _compile(tmp_path, f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    built, index = _compile(tmp_path, f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule app) (export run) (defworkflow run ((x Int)) -> Int {body}))""".encode())
     bindings = [json.loads(index.uses(row)[0].binding) for row in _rows(index, b"x")]
     assert [binding["kind"] for binding in bindings] == expected
@@ -250,7 +250,7 @@ def test_name_uses_retain_the_checked_lexical_binding(tmp_path, body, expected):
 
 
 def test_decimal_exponents_are_authored_float_tokens(tmp_path):
-    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(tmp_path, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule app) (export run) (defworkflow run () -> Float 1e2))""")
     assert len(index.uses(_one(index, b"1e2"))) == 1
 
@@ -258,7 +258,7 @@ def test_decimal_exponents_are_authored_float_tokens(tmp_path):
 def test_generated_python_sources_are_excluded(tmp_path):
     root = tmp_path / ".orchestrate/python"
     root.mkdir(parents=True)
-    _, index = _compile(root, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    _, index = _compile(root, b"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule app) (export run) (defworkflow run () -> Int 7))""")
     assert not index.rows
 

@@ -60,7 +60,7 @@ def test_source_free_short_command_keeps_producer_binding(tmp_path, procedure):
     assert native.command_boundaries["inspect"].must_not_repeat
     producer.unlink()
     consumer = tmp_path / "consumer.orc"
-    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule consumer) (export run) (defworkflow run () -> Int (call dep)))''')
     (tmp_path / "consumer.py").write_text("print(2)\n")
     typed = compile_typed_program(consumer, entry_workflow="run", source_roots=(tmp_path,),
@@ -87,7 +87,7 @@ def test_typed_import_empty_external_argv_requires_source(tmp_path, procedure, n
     command = '(command-result inspect :argv ("python" "original.py") :returns Int)'
     helper = (f'(defproc probe () -> Int {command})'
               if procedure else '')
-    producer.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule producer) (export run) {helper}
       (defworkflow run () -> Int {"(probe)" if procedure else command}))''')
     native = compile_typed_program(producer, entry_workflow="run", source_roots=(tmp_path,),
@@ -109,7 +109,7 @@ def test_typed_import_empty_external_argv_requires_source(tmp_path, procedure, n
         invalid = replace(native, imported_programs={"broken": invalid})
     producer.unlink()
     consumer = tmp_path / "consumer.orc"
-    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule consumer) (export run) (defworkflow run () -> Int (call dep)))''')
     with pytest.raises(LispFrontendCompileError) as caught:
         compile_typed_program(consumer, entry_workflow="run", source_roots=(tmp_path,),
@@ -281,7 +281,7 @@ def test_mixed_schema_typed_imports_keep_each_original_snapshot_after_source_del
     child_path = tmp_path / "cp" / "child.orc"
     child_path.parent.mkdir()
     child_path.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule cp/child) (export run)
           (defworkflow run ((n Int)) -> Int
             (let* ((provider-result (provider-result provider :prompt prompt
@@ -316,7 +316,7 @@ def test_mixed_schema_typed_imports_keep_each_original_snapshot_after_source_del
 
     parent_path = tmp_path / "cp" / "parent.orc"
     parent_path.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule cp/parent) (export run)
           (defworkflow run ((n Int)) -> Int
             (let* ((child-result (call dep :n n))
@@ -357,7 +357,7 @@ def test_mixed_schema_typed_imports_keep_each_original_snapshot_after_source_del
 
     consumer_path = tmp_path / "cp" / "consumer.orc"
     consumer_path.write_text(
-        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule cp/consumer) (export run)
           (defworkflow run ((n Int)) -> Int (call parent :n n)))''',
         encoding="utf-8",
@@ -772,7 +772,7 @@ def test_old_entry_keeps_compiling_when_imported_snapshots_conflict(
         producer_path.write_text(
             f'''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule producer)
   (export get)
   (defworkflow get () -> Int {value}))
@@ -792,7 +792,7 @@ def test_old_entry_keeps_compiling_when_imported_snapshots_conflict(
     parent_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule parent)
   (export run)
   (defworkflow run () -> Int (call one)))
@@ -1248,7 +1248,7 @@ def test_old_source_producer_retains_typed_snapshot_without_flat_bundles(
     entry.parent.mkdir(parents=True)
     source = '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/producer)
   (export get)
   (defproc private-inc ((n Int)) -> Int (+ n 1))
@@ -1298,7 +1298,7 @@ def test_typed_snapshot_copies_certified_adapter_configuration(
     entry.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/producer)
   (export get)
   (defworkflow get ((n Int)) -> Int n))
@@ -1347,7 +1347,7 @@ def test_typed_program_can_import_an_explicit_source_snapshot(tmp_path: Path) ->
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/producer)
   (export get)
   (defproc private-inc ((n Int)) -> Int (+ n 1))
@@ -1467,7 +1467,7 @@ def test_typed_snapshot_keeps_its_schema_across_a_direct_import(tmp_path: Path) 
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/producer)
   (export get)
   (defproc private-inc ((n Int)) -> Int (+ n 1))
@@ -1539,7 +1539,7 @@ def test_source_manifest_compilation_uses_current_schema(
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/producer)
   (export get)
   (defproc private-inc ((n Int)) -> Int (+ n 1))
@@ -1610,7 +1610,7 @@ def test_typed_snapshot_contract_survives_deleted_nested_nominal_sources(
     types_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule types)
   (export Outer)
   (defrecord Inner (x Int))
@@ -1622,7 +1622,7 @@ def test_typed_snapshot_contract_survives_deleted_nested_nominal_sources(
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule child)
   (import types)
   (export get)
@@ -1670,7 +1670,7 @@ def test_typed_snapshot_contract_survives_deleted_nested_nominal_sources(
     assert retained.field_types["inner"].field_types["x"].name == "Int"
     assert retained.field_types["inner"].name == inner_type.name
     assert Path(retained.field_types["inner"].definition.span.start.path) == types_path
-    assert typed.workflow_type_env("child::get").target_dsl_version == "2.40"
+    assert typed.workflow_type_env("child::get").target_dsl_version == "2.41"
     types_path.unlink()
     producer_path.unlink()
     consumer_path.unlink()
@@ -1695,7 +1695,7 @@ def test_typed_product_preserves_grouped_inputs_and_defaults(tmp_path: Path) -> 
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule producer)
   (export get)
   (defrecord Pair (left Int) (right Int))
@@ -1749,7 +1749,7 @@ def test_typed_product_groups_private_context_by_its_source_formal(
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule producer)
   (import std/phase :only (with-phase))
   (export entry run-phase)
@@ -1843,7 +1843,7 @@ def test_standalone_old_source_producer_retains_snapshot_and_passes_trace(
     entry = tmp_path / "producer.orc"
     source = '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defproc private-inc ((n Int)) -> Int (+ n 1))
   (defworkflow get ((n Int)) -> Int (private-inc n)))
 '''
@@ -1926,7 +1926,7 @@ def test_graph_source_producer_passes_one_trace_through_delegation_and_reads(
     entry.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/entry)
   (import cp/child :only (inc))
   (export run)
@@ -1937,7 +1937,7 @@ def test_graph_source_producer_passes_one_trace_through_delegation_and_reads(
     child.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/child)
   (export inc)
   (defworkflow inc ((n Int)) -> Int (+ n 1)))
@@ -1987,7 +1987,7 @@ def test_graph_source_producer_reads_each_source_once(
     entry.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/entry)
   (import cp/child :only (inc))
   (export run)
@@ -1998,7 +1998,7 @@ def test_graph_source_producer_reads_each_source_once(
     child.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/child)
   (export inc)
   (defworkflow inc ((n Int)) -> Int (+ n 1)))
@@ -2041,7 +2041,7 @@ def test_standalone_old_source_compilation_withholds_conflicting_snapshot(
         producer_path.write_text(
             f'''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule producer)
   (export get)
   (defworkflow get () -> Int {value}))
@@ -2063,7 +2063,7 @@ def test_standalone_old_source_compilation_withholds_conflicting_snapshot(
     caller_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule caller)
   (export run)
   (defworkflow run () -> Int (call first)))
@@ -2092,7 +2092,7 @@ def test_imported_private_enum_owners_survive_evaluated_retyping(tmp_path: Path)
         pure_check = f"{module}-pure-check"
         (tmp_path / "cp" / f"{module}.orc").write_text(
             f'''(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40")
+  (:language "0.1") (:target-dsl "2.41")
   (defmodule cp/{module}) (export {export_name} {pure_check} legacy)
   (defenum Status {values})
   (defrecord Result (status Status))
@@ -2116,7 +2116,7 @@ def test_imported_private_enum_owners_survive_evaluated_retyping(tmp_path: Path)
         assert f"cp/{module}::legacy" in flat.entry_result.typed_program.workflows
 
     old_source = f'''(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40") (defmodule cp/entry)
+  (:language "0.1") (:target-dsl "2.41") (defmodule cp/entry)
   (import cp/alpha :as alpha :only (get-alpha alpha-pure-check))
   (import cp/beta :as beta :only (get-beta beta-pure-check))
   (export run)
@@ -2173,7 +2173,7 @@ def test_old_imported_enum_snapshot_keeps_its_owner_after_source_deletion(
 ) -> None:
     producer_path = tmp_path / "producer.orc"
     producer_path.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule producer) (export get)
           (defenum Status DONE BLOCKED)
           (defrecord Result (status Status))
@@ -2194,7 +2194,7 @@ def test_old_imported_enum_snapshot_keeps_its_owner_after_source_deletion(
 
     consumer_path = tmp_path / "consumer.orc"
     consumer_path.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule consumer) (export run)
           (defenum Status LOCAL OTHER)
           (defworkflow run () -> Bool (call dep)))''',
@@ -2235,7 +2235,7 @@ def test_operator_binding_object_order_is_not_argument_order(tmp_path: Path) -> 
     updates = " ".join(f":f{index} {index}" for index in range(11))
     source = tmp_path / "entry.orc"
     source.write_text(
-        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule entry) (export run)
   (defrecord State {fields})
   (defworkflow run ((state State)) -> State (record-update state {updates})))
@@ -2307,7 +2307,7 @@ def test_required_drain_context_stays_an_explicit_entry_input(
 def test_omitted_non_synthesizable_drain_context_is_refused(tmp_path: Path) -> None:
     source = tmp_path / "entry.orc"
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule entry) (export run)
           (defrecord DrainCtx
             (state-root Path.state-root)
@@ -2386,7 +2386,7 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
             assert Path(diagnostic.span.start.path) == source
 
     invalid_root = tmp_path / "invalid"
-    invalid_source = install_producer(invalid_root, "2.40", ".orchestrate/runs")
+    invalid_source = install_producer(invalid_root, "2.41", ".orchestrate/runs")
     old = compile_stage3_entrypoint(
         invalid_source,
         entry_workflow="producer::entry",
@@ -2413,7 +2413,7 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
         workflow_type_envs={name: environments[id(env)] for name, env in snapshot.workflow_type_envs.items()},
         procedure_type_envs={name: environments[id(env)] for name, env in snapshot.procedure_type_envs.items()})
 
-    invalid_source.write_text(producer_source("2.40", "state"), encoding="utf-8")
+    invalid_source.write_text(producer_source("2.41", "state"), encoding="utf-8")
     assert_code(
         lambda: compile_typed_program(
             invalid_source,
@@ -2424,10 +2424,10 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
         invalid_source,
     )
 
-    invalid_source.write_text(producer_source("2.40", "state"), encoding="utf-8")
+    invalid_source.write_text(producer_source("2.41", "state"), encoding="utf-8")
     source_consumer = invalid_root / "source-consumer.orc"
     source_consumer.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
  (defmodule source-consumer) (import producer :only (Projection entry)) (export run)
  (defworkflow run () -> Projection (call entry)))''',
         encoding="utf-8",
@@ -2441,7 +2441,7 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
 
     snapshot_consumer = invalid_root / "snapshot-consumer.orc"
     snapshot_consumer.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
  (defmodule snapshot-consumer) (export run)
  (defpath ResultBundle :kind relpath :under "state" :must-exist false)
  (defrecord Projection (text String))
@@ -2461,7 +2461,7 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
 
     uncalled_consumer = invalid_root / "uncalled-consumer.orc"
     uncalled_consumer.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
  (defmodule uncalled-consumer) (export run)
  (defpath ResultBundle :kind relpath :under "state" :must-exist false)
  (defrecord Projection (text String))
@@ -2489,7 +2489,7 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
     assert_code(lambda: consume(snapshot), "provider_bundle_path_target_invalid", invalid_source)
 
     valid_root = tmp_path / "valid"
-    valid_source = install_producer(valid_root, "2.40", ".orchestrate/runs")
+    valid_source = install_producer(valid_root, "2.41", ".orchestrate/runs")
     valid_old = compile_stage3_entrypoint(
         valid_source,
         entry_workflow="producer::entry",
@@ -2498,7 +2498,7 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
     )
     valid_snapshot = replace(valid_old.entry_result.typed_program,
         entry=valid_old.entry_result.typed_program.workflows["producer::entry"])
-    valid_source.write_text(producer_source("2.40", ".orchestrate/runs"), encoding="utf-8")
+    valid_source.write_text(producer_source("2.41", ".orchestrate/runs"), encoding="utf-8")
     direct = checked(
         compile_typed_program(
             valid_source,
@@ -2508,10 +2508,10 @@ def test_evaluated_provider_bundle_path_root_applies_to_source_and_snapshot_bodi
     )
     assert len(direct.sites) == 1
 
-    valid_source.write_text(producer_source("2.40", ".orchestrate/runs"), encoding="utf-8")
+    valid_source.write_text(producer_source("2.41", ".orchestrate/runs"), encoding="utf-8")
     source_consumer = valid_root / "source-consumer.orc"
     source_consumer.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
  (defmodule source-consumer) (import producer :only (Projection entry)) (export run)
  (defworkflow run () -> Projection (call entry)))''',
         encoding="utf-8",
@@ -2609,7 +2609,7 @@ def test_old_typed_producer_import_never_emits_flat_workflows(
 
     producer = tmp_path / "producer.orc"
     header = "" if standalone else "(defmodule producer) (export get)"
-    producer.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    producer.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       {header}
       (defproc inc ((n Int)) -> Int (+ n 1))
       (defworkflow get ((n Int :default 3)) -> Int (inc n)))''')
@@ -2619,13 +2619,13 @@ def test_old_typed_producer_import_never_emits_flat_workflows(
         manifest, workspace_root=tmp_path, source_roots=(tmp_path,),
     )
     imported = bindings[0].typed_program
-    assert imported.target == "2.40"
+    assert imported.target == "2.41"
     assert imported.entry_module == ("entry" if standalone else "producer")
     assert imported.entry.definition.name == ("entry::get" if standalone else "producer::get")
     assert imported.producer_lowering_schema == 2
     assert imported.source_file_digests["entry" if standalone else "producer"] == hashlib.sha256(producer.read_bytes()).hexdigest()
     consumer = tmp_path / "consumer.orc"
-    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    consumer.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule consumer) (export run)
       (defworkflow run () -> Int (call dep)))''')
     analysis = build.build_frontend_bundle_in_memory(build.FrontendBuildRequest(
@@ -2634,7 +2634,7 @@ def test_old_typed_producer_import_never_emits_flat_workflows(
 
     ))
     assert analysis.entry_selection.canonical_name == "consumer::run"
-    assert analysis.compile_result.entry_result.typed_program.imported_programs["dep"].target == "2.40"
+    assert analysis.compile_result.entry_result.typed_program.imported_programs["dep"].target == "2.41"
     assert {producer, consumer} <= {path for path, _ in analysis.source_read_trace.revision_vector}
     assert manifest in dict(analysis.configuration_trace.revision_vector)
     from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
@@ -2651,7 +2651,7 @@ def test_typed_enum_let_binding_is_not_a_workflow_reference(tmp_path):
     from orchestrator.workflow_lisp.build import FrontendBuildRequest
     from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
     source = tmp_path / 'entry.orc'
-    source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (export run)
       (defenum Choice yes no)
       (defworkflow run () -> Choice (let* ((value Choice.yes)) value)))''')

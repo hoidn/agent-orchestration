@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule pure_projection_boundary_decision_consumer/helper)
   (import pure_projection_boundary_decision_consumer/types :only
     (ConsumerPath ConsumerRoute PathDecision SharedDecision))

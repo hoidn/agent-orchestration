@@ -18,7 +18,7 @@ from tests.test_workflow_evaluated_providers import _cli as _provider_cli, _fixt
 from tests.test_workflow_evaluated_resume import _resume_cli
 
 
-COMMAND_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+COMMAND_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule parallel/cwd-cli) (export run)
   (defpath Findings :kind relpath :under "artifacts/work" :must-exist true)
   (defrecord Seen (item String) (data String) (finding String) (cwd String)
@@ -30,7 +30,7 @@ COMMAND_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
         :inputs ((items items)) :returns Seen))))
 '''
 
-ADAPTER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+ADAPTER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule parallel/adapter-cli) (export run)
   (defpath Findings :kind relpath :under "artifacts/work" :must-exist true)
   (defrecord ReviewFindings (schema_version String) (items_path Findings))
@@ -42,7 +42,7 @@ ADAPTER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
         :returns ReviewFindings))))
 '''
 
-INLINE_ADAPTER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+INLINE_ADAPTER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule parallel/inline-adapter-cli) (export run)
   (defpath Findings :kind relpath :under "artifacts/work" :must-exist true)
   (defrecord ReviewFindings (schema_version String) (items_path Findings))
@@ -55,7 +55,7 @@ INLINE_ADAPTER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
         :returns ReviewFindings))))
 '''
 
-OUTSIDE_CWD_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+OUTSIDE_CWD_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule parallel/outside-cwd) (export run)
   (defrecord Seen (cwd String) (data String) (root String))
   (defworkflow run ((repo String)) -> List[Seen]
@@ -79,7 +79,7 @@ value = {"item": sys.argv[2], "data": Path(sys.argv[1]).read_text(),
 result_path.write_text(json.dumps(value))
 '''
 
-PARALLEL_INDEX_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PARALLEL_INDEX_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule parallel/index-cli) (export run)
   (defworkflow run () -> List[Int]
     (list/map-effect ((repo (list "alpha" "beta"))) :max 2 :parallel 2
@@ -87,7 +87,7 @@ PARALLEL_INDEX_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
       (command-result fetch :argv ("python" SCRIPT repo "${loop.index}") :returns Int))))
 '''
 
-PROVIDER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROVIDER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Findings :kind relpath :under "artifacts/work" :must-exist true)
   (defrecord ReviewFindings (schema_version String) (items_path Findings))

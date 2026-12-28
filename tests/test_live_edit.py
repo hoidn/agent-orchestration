@@ -58,7 +58,7 @@ def _edit_kit(root, monkeypatch):
     monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
     source = kit.ws / "main.orc"
     helper = kit.ws / "helper.orc"
-    helper.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    helper.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule helper) (export serial-prompt Report)
       (defpath Report :kind relpath :under "reviews" :must-exist true)
       (defprompt serial-prompt (:fills) -> Report "future"))''')
@@ -377,7 +377,7 @@ def test_shared_helper(tmp_path):
     _fixture(tmp_path)
     shim = tmp_path / "bin/codex"
     shim.write_text(shim.read_text().replace('{"ok": true}', '"ok"'))
-    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defprompt message (:fills) -> String "shared")
       (defproc first () -> String (providers.review (message)))
@@ -926,7 +926,7 @@ def test_future_edit_after_c8_checks_only_the_replacement_execution(tmp_path):
     (tmp_path / "commands.json").write_text(json.dumps({
         "step": {"stable_command": ["python", "step.py"], "closure": ["step.py"]}
     }))
-    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defworkflow run () -> String
         (let* ((a (command-result step :argv ("python" "step.py" "a" 1) :returns Int))

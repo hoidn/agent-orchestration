@@ -21,7 +21,7 @@ from orchestrator.workflow_lisp.loops import _placeholder_literals
 _HELPER_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule rich_loop_values/helper)
   (export Task Progress Report advance)
   (defrecord Task (id String))
@@ -37,7 +37,7 @@ _HELPER_SOURCE = """\
 _ENTRY_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule rich_loop_values/entry)
   (import rich_loop_values/helper :only (Task Progress Report advance))
   (export run)
@@ -98,7 +98,7 @@ _MULTI_ITERATION_ENTRY_SOURCE = _ENTRY_SOURCE.replace(
 _ROOT_LIST_ENTRY_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule rich_loop_values/entry)
   (import rich_loop_values/helper :only (Task Report))
   (export run)
@@ -123,7 +123,7 @@ _ROOT_LIST_ENTRY_SOURCE = """\
 _ROOT_LIST_UNION_ENTRY_SOURCE = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule rich_loop_values/entry)
   (import rich_loop_values/helper :only (Task))
   (export run)

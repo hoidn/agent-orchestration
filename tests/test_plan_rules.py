@@ -84,7 +84,7 @@ def test_the_demo_plan_bounds_seven_agent_steps_and_three_commands(tmp_path):
 
 
 def test_plan_refuses_native_provider_command(tmp_path):
-    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule plan) (export run)
       (defworkflow run ((job String)) -> String
         (providers.worker /review :model "claude-sonnet-5-5" :effort "high")))"""
@@ -111,7 +111,7 @@ PARALLEL_MAP = demo_plan().replace(
     "               (notes (list/map-effect ((f s.patch.files)) :max 2 :parallel 2 :workspace f\n"
     "                        (provider-result providers.worker :model \"claude-sonnet-5-5\" :effort \"high\"\n"
     "                          :prompt (implement :job f))))")
-BUILT_IN_ADAPTER = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BUILT_IN_ADAPTER = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord ReviewFindings (items List[String]))
@@ -215,7 +215,7 @@ def test_the_check_reads_the_program_it_built_not_the_file_written_after(tmp_pat
 
 def test_a_plan_importing_a_module_beside_it_is_refused(tmp_path):
     """apply copies plan.orc alone, so a module beside it would be missing when the plan runs."""
-    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (import helper :only (echo CheckRun))
   (export run)
@@ -223,7 +223,7 @@ def test_a_plan_importing_a_module_beside_it_is_refused(tmp_path):
     (call echo :job job)))
 """
     directory, loaded = plan_dir(tmp_path, source)
-    (directory / "helper.orc").write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    (directory / "helper.orc").write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule helper)
   (export echo CheckRun)
   (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))

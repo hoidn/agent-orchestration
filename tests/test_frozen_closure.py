@@ -657,14 +657,14 @@ def test_a_frozen_link_moved_to_a_copy_with_the_same_bytes_is_refused(tmp_path: 
         1, 2, "frozen_closure_changed", _started(failed))
 
 
-IMPORTED_CHECKER = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+IMPORTED_CHECKER = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib/checker) (export verify)
   (defrecord Check (passed Bool) (order Float) (findings List[String]) (checked_sha256 String))
   (defworkflow verify () -> Bool
     (let* ((check (command-result check :argv ("python" "check_order.py" "work/latest.py") :returns Check)))
       check.passed)))
 """
-IMPORTING_MAIN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+IMPORTING_MAIN = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Code :kind relpath :under "work" :must-exist true)
   (defprompt implement (:fills (task :text)) -> Code

@@ -24,7 +24,7 @@ from tests.workflow_lisp_improve_stdlib_sources import REVIEW_PROBE, REVISE_PROB
 from tests.source_edits import replace_exact
 
 
-HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n'
+HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n'
 
 SUMMARIZE = """  (defrecord Summary (outcome String) (title String) (score Int))
   (defproc summarize ((outcome String) (candidate Candidate)) -> Summary

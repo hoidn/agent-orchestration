@@ -1,4 +1,4 @@
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord BuildRun (build_exit Int) (smoke_exit Int) (build_log String) (smoke_log String))

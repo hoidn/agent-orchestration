@@ -341,7 +341,7 @@ def test_a_host_request_given_directly_to_continue_compiles_like_the_let_bound_f
 
     source = tmp_path / "ask.orc"
     source.write_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n'
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n'
         "  (defmodule ask) (import std/host :only (HostReply)) (export run)\n"
         "  (defenum Approval APPROVED DENIED)\n"
         "  (defworkflow run () -> HostReply[Approval]\n"

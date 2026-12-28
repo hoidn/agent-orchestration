@@ -21,7 +21,7 @@ from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 
 
-W3_TARGET = "2.40"
+W3_TARGET = "2.41"
 MODULE = "w3/local_hooks"
 DECLARATIONS = """\
 (defrecord HookContext (left Int) (right Int))
@@ -650,7 +650,7 @@ def test_extern_explicit_inferred_capture_equivalence_and_root_precedence(tmp_pa
 
 
 # A local whose body is a loop with a loop state, built and run through the public command line (`m::run`,
-# target 2.40, the stand-in command of the defect backlog). The loop counts to `v` in three state fields, so a
+# target 2.41, the stand-in command of the defect backlog). The loop counts to `v` in three state fields, so a
 # carrier that loses a field, or a loop that exhausts instead of finishing, gives another value.
 COUNT = ("(loop/recur ((s (loop-state (i Int 0) (t Int 0)))) :max 5 :on-exhausted 0 "
          "(if (= s.i v) (done s.t) (continue (loop-state :like s :i (+ s.i 1) :t (+ s.t 10)))))")

@@ -11,7 +11,7 @@ from tests.workflow_lisp_closed_program_helpers import install
 
 
 INT_SOURCE = '''(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40")
+  (:language "0.1") (:target-dsl "2.41")
   (defmodule probe/shared_int) (export run)
   (defrecord Output (n Int))
   (defunion Choice (YES (n Int)) (NO (n Int)))
@@ -22,7 +22,7 @@ INT_SOURCE = '''(workflow-lisp
     (extract (variant Choice YES :n 7))))'''
 
 PATH_SOURCE = '''(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40")
+  (:language "0.1") (:target-dsl "2.41")
   (defmodule probe/shared_path) (export run)
   (defpath ReportPath :kind relpath :under "state" :must-exist true)
   (defpath ArtifactPath :kind relpath :under "state" :must-exist true)
@@ -35,7 +35,7 @@ PATH_SOURCE = '''(workflow-lisp
     (project (variant Choice REPORT :artifact path))))'''
 
 NESTED_SOURCE = '''(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40")
+  (:language "0.1") (:target-dsl "2.41")
   (defmodule probe/shared_nested) (export run)
   (defrecord Payload (item-id String))
   (defrecord Output (status String))
@@ -76,7 +76,7 @@ def test_closed_shared_union_projection_preserves_resolved_proof(
     assert restored.digest == closed.digest
 
 
-HELPER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HELPER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule helper) (export project Output Payload)
   (defrecord Payload (item-id String))
   (defrecord Output (status String))
@@ -85,7 +85,7 @@ HELPER_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
     (command-result probe
       :argv ("python" "probe.py" choice.selection.item-id) :returns Output)))'''
 
-ENTRY_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+ENTRY_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule entry) (import helper :as h) (export run)
   (defrecord Payload (item-id FIELD_TYPE))
   (defunion Choice (A (selection Payload)) (B (selection Payload)))
@@ -143,7 +143,7 @@ def test_imported_proof_survives_deleted_sources_and_relocation(tmp_path):
     assert ClosedProgram.from_artifact(first.artifact()).digest == first.digest
 
 
-MATCH_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MATCH_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule probe/shared_match) (export run)
   (defrecord Output (status String))
   (defunion Inner (A (a String)) (B (b String)))
@@ -175,7 +175,7 @@ def test_shared_full_union_followed_by_real_match_keeps_variant_proof(tmp_path):
     assert evaluate_closed_program(restored, {"flag": False}, effect_handler=command).value == {"status": "right"}
 
 
-PREFIX_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PREFIX_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule probe/shared_prefix) (export run)
   (defrecord Payload (item-id String))
   (defrecord Output (status String))
@@ -243,7 +243,7 @@ def test_shared_fact_concatenation_aligns_ordinary_prefix_and_suffix(tmp_path):
     assert hash(replace(field, shared_field_types=())) == hash(field)
 
 
-BOUND_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BOUND_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule probe/shared_bound) (export run)
   (defrecord Output (n Int))
   (defunion Choice (YES (n Int)) (NO (n Int)))
@@ -447,7 +447,7 @@ def test_union_leaf_projection_preserves_shared_suffix_alignment(tmp_path, share
         _union_variant_expr_value_at_path,
     )
     from orchestrator.workflow_lisp.typecheck import typecheck_expression
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule probe/concat) (export run)
       (defrecord Payload (item-id String))
       (defrecord Envelope (selection Payload))

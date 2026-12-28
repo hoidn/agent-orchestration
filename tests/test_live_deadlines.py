@@ -319,7 +319,7 @@ def test_active_scope_reentry(tmp_path, monkeypatch):
     (tmp_path / 'a' / 'work').mkdir(parents=True)
     body = mapped(f'(let* ((lead (agent provider))) (with-lead lead {LOOP}))',
                   source='(list "a")').replace(':parallel 2', ':parallel 1')
-    program = build(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    program = build(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule managed) (export run)
         (defworkflow run () -> List[Int] {body}))''', providers={'provider': 'codex'})
     with _publish(tmp_path, program) as authority:

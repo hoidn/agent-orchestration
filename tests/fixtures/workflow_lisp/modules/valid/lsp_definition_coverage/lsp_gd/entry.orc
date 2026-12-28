@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule lsp_gd/entry)
   (import lsp_gd/types :as types :only (Note Outcome describe))
   (export run)

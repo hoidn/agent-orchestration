@@ -16,7 +16,7 @@ def test_bound_proc_reference_executes_merged_specialization_after_readback(
 ) -> None:
     source_path = install(
         tmp_path,
-        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule cp/bound) (export run)
           (defproc helper ((fixed Int) (x Int)) -> Int
             (+ fixed x))

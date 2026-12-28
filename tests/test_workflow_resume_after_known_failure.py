@@ -65,7 +65,7 @@ SEQUENCE = PRELUDE + """  (defworkflow run () -> Note
 
 def _install(root: Path, source: str, *, broken: tuple[str, ...] = ()) -> dict[str, Path]:
     probe = _write_probe(root, "probe", PROBE)
-    _write_sources(root, {"grt/entry.orc": source.replace("TARGET", "2.40").replace("PROBE", probe.as_posix())})
+    _write_sources(root, {"grt/entry.orc": source.replace("TARGET", "2.41").replace("PROBE", probe.as_posix())})
     for name in broken:
         probe.with_name(f"{name}.broken").write_text("", encoding="utf-8")
     files = _public_run_files(root, {"probe": probe})

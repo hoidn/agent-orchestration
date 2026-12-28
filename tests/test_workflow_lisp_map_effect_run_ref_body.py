@@ -67,7 +67,7 @@ DEFINITIONS = '''
   (defproc via-generic :forall (S) ((s S) (f ProcRef[Int -> Bool]) (xs List[Int])) :where ((S is-record)) -> Int
     (list/length (list/map-effect ((x xs)) :max 2 (f x))))
 '''
-LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule lib) (export lib-w0 lib-w1)
+LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41") (defmodule lib) (export lib-w0 lib-w1)
   (defworkflow lib-w0 ((n Int)) -> Bool (= n 1))
   (defworkflow lib-w1 ((n Int)) -> Bool (let* ((a CALL)) a.value)))'''
 TWO_REFS_LOCAL = "(let-proc ((h ((n Int)) -> Bool (let* ((a CALL) (b CALL)) b.value))) {})"
@@ -151,7 +151,7 @@ FREE = {
 def run(tmp_path, count: str):
     calls = []
     parent, source, refs = _public_fixture(
-        tmp_path, parent_target="2.40", imports="(import lib :only (lib-w0 lib-w1))",
+        tmp_path, parent_target="2.41", imports="(import lib :only (lib-w0 lib-w1))",
         definitions=lambda call: calls.append(call) or replace_exact(DEFINITIONS, "CALL", call, count=9),
         body=lambda call: f"(= {count.replace('CALL', call)} 2)")  # a body may hold the call or not
     (parent / "lib.orc").write_text(replace_exact(LIB, "CALL", calls[0]))

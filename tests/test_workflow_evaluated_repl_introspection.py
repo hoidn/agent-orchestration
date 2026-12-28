@@ -41,7 +41,7 @@ def test_public_repl_module_introspection(tmp_path):
     ).replace("  (defrecord Plan (steps List[String]))\n", "")
     fixture = _fixture(tmp_path, source)
     prompt = '(defprompt inspect-prompt (:fills (task :text) (steps :value List[String])) -> Plan "Fixture café {task} {steps}")'
-    library = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    library = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule library) (export Plan Status helper inspect-prompt)
       (defenum Status READY DONE)
       (defrecord Plan (steps List[String]))

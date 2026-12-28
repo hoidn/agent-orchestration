@@ -24,7 +24,7 @@ print(json.dumps(payload))
 
 SOURCE = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule tgt/entry)
   (export run)
   (defrecord Candidate (title String) (score Int))

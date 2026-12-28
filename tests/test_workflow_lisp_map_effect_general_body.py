@@ -21,7 +21,7 @@ from tests.workflow_evaluated_recovery_helpers import resume
 
 FIXTURE = Path(__file__).parent / "fixtures" / "map_effect_cap_pre_change"
 ITEMS = ("a", "b", "c")
-PROGRAM = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROGRAM = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defunion Pick (ONE (n Int)) (TWO))
   (defproc fetch ((repo String)) -> Int
@@ -244,7 +244,7 @@ def test_run_recorded_before_the_change_resumes_to_the_same_cap_failure(tmp_path
 
 # ---- Phase 3a: every parallel item is unproven, also with several effects ------------------------------------------
 
-TWO_STEP_PARALLEL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+TWO_STEP_PARALLEL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run () -> List[Int]
     (list/map-effect ((repo (list "alpha" "beta" "gamma"))) :max 3 :parallel 2
@@ -301,7 +301,7 @@ def test_parallel_map_in_a_serial_map_body_runs(tmp_path, body, value, runs):
 
 
 def test_parallel_map_in_a_loop_body_runs(tmp_path):
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run () -> Int
     (loop/recur :max 3 :state 0 :on-exhausted 0
@@ -317,7 +317,7 @@ def test_parallel_map_in_a_loop_body_runs(tmp_path):
 
 
 def test_computed_max_in_a_procedure_used_twice_and_through_bind_proc(tmp_path):
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defproc each ((n Int) (xs List[String])) -> List[Int] (list/map-effect ((repo xs)) :max n {FIRST}))
   (defproc apply-it ((f ProcRef[(List[String]) -> List[Int]]) (xs List[String])) -> List[Int] (f xs))

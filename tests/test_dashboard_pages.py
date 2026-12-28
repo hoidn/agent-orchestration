@@ -188,7 +188,7 @@ def test_a_hostile_stream_line_and_hostile_values_are_escaped(tmp_path):
         == (True, False)
 
 
-_HOSTILE_MAP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_HOSTILE_MAP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule hostile_map) (export run)
   (defworkflow run () -> List[Int]
     (list/map-effect ((repo (list "<img src=x>"))) :max 1 :parallel 1 :workspace repo
@@ -221,7 +221,7 @@ def test_the_commands_block_holds_report_and_resume_lines(tmp_path):
 def test_the_activity_tab_shows_the_last_sixty_lines(tmp_path):
     (tmp_path / "shown.py").write_text('import os\nfor n in range(1, 101): print(f"line {n:03}")\n'
                                        'open(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"], "w").write("1")\n')
-    (tmp_path / "one.orc").write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    (tmp_path / "one.orc").write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule one) (export run)
   (defworkflow run () -> Int (command-result shown :argv ("python" "shown.py") :returns Int)))
 ''')
@@ -252,7 +252,7 @@ def test_an_interrupted_run_shows_its_unfinished_row_interrupted_and_no_elapsed_
         "Interrupted", "1 done · 1 interrupted", "unknown", "unknown", "interrupted", "")
 
 
-_RECORD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_RECORD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule record_result) (export run)
   (defrecord Out (report String) (rounds Int) (ok Bool))
   (defworkflow run () -> Out (record Out :report "reviews/r1/review.md" :rounds 2 :ok true)))
@@ -278,7 +278,7 @@ def test_attempt_files_are_listed_by_name_with_a_differing_label_and_the_locator
 # A completed run after `invalidate` and `resume` (the end of docs/tutorial_first_pipeline.md): the resumed run took
 # a shorter path, so two committed rows stay invalidated.
 
-_GROW = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+_GROW = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule grow) (export run)
   (defrecord Outcome (reached Bool) (pads Int))
   (defworkflow run ((file String) (target Int)) -> Outcome

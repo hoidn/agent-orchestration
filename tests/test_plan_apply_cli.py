@@ -203,7 +203,7 @@ def test_a_planner_that_declines_after_a_refused_draft(tmp_path):
     assert not list((tmp_path / "ws" / ".orchestrate" / "plans").glob("*/plan.orc"))
 
 
-COMMAND_PLAN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+COMMAND_PLAN = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))

@@ -393,7 +393,7 @@ def test_closed_entry_elaborates_admitted_older_target_imported_helper(
 ) -> None:
     helper = tmp_path / "older.orc"
     helper.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule older) (export get Box)
           (defrecord Box (n Int))
           (defunion Choice (Ready (value Box)) (Empty))
@@ -1847,7 +1847,7 @@ def test_closed_imported_old_snapshot_survives_source_deletion_and_is_reachable(
     producer_path.write_text(
         '''(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule cp/producer)
   (export get)
   (defproc seed ((n Int)) -> Int
@@ -2229,7 +2229,7 @@ def test_prepared_lists_specialize_old_header_imports_without_reentry(tmp_path: 
           (defmodule cp/list_import) (import lib :as old) (export run)
           (defworkflow run () -> List[List[Int]]
             (list (old.singleton 4 5) (old.singleton true 8))))''',
-        "lib.orc": '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        "lib.orc": '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule lib) (export singleton)
           (defproc singleton :forall (T) ((value T) (n Int)) -> List[Int]
             (list (+ n 1))))''',

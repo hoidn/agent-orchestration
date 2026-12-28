@@ -520,7 +520,7 @@ def test_k3_missing_receipt_revalidates_owner_after_negative_read(tmp_path, monk
 
 
 def test_sequential_helper_in_bounded_loop_commits_each_activation(tmp_path, monkeypatch):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule phased239) (export run)
       (defpath Note :kind relpath :under "docs" :must-exist true)
       (defpath Report :kind relpath :under "outputs" :must-exist false)

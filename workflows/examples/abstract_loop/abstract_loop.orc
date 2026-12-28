@@ -1,7 +1,7 @@
-;; Workflow Lisp 2.40. Run with python3 run.py in this directory.
+;; Workflow Lisp 2.41. Run with python3 run.py in this directory.
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule abstract_loop)
   (export run)
 

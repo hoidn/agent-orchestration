@@ -31,7 +31,7 @@ from tests.source_edits import replace_exact
 
 
 
-PROVIDER_PATH_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROVIDER_PATH_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath ResultBundle :kind relpath :under ".orchestrate/runs" :must-exist false)
   (defrecord Result (ok Bool))
@@ -118,7 +118,7 @@ def test_public_runtime_captures_keep_nested_reference_values(tmp_path, monkeypa
         "(bind-proc (proc-ref helper) :fixed x)) x)"
         if nested else "(invoke (bind-proc (proc-ref helper) :fixed x) x)"
     )
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule cp/captures) (export run)
       (defproc helper ((fixed Int) (x Int)) -> Int (+ fixed x))
       (defproc apply-one ((callback ProcRef[Int -> Int]) (x Int)) -> Int
@@ -138,14 +138,14 @@ def test_public_runtime_captures_keep_nested_reference_values(tmp_path, monkeypa
 def test_public_sibling_local_captures_survive_source_free_readback(tmp_path, monkeypatch, choice):
     source_path = (Path(__file__).parent / "fixtures" /
                    "workflow_lisp" / "closed_program" / "local_proc_specializations.orc")
-    source = replace_exact(source_path.read_text(), '"TARGET"', '"2.40"')
+    source = replace_exact(source_path.read_text(), '"TARGET"', '"2.41"')
     files, inputs = pure_files(tmp_path, source, {"choice": choice, "input": 4})
     _, result = assert_pure_public(files, inputs, 11, monkeypatch)
     assert result.descriptor == {"kind": "primitive", "name": "Int"}
 
 
 def test_public_bound_proc_captures_once_before_sibling_shadow(tmp_path, monkeypatch):
-    files, inputs = pure_files(tmp_path, replace_exact(_BIND_PROC_CAPTURE_SOURCE, "TARGET", "2.40"), {})
+    files, inputs = pure_files(tmp_path, replace_exact(_BIND_PROC_CAPTURE_SOURCE, "TARGET", "2.41"), {})
     script = tmp_path / "add.py"
     script.write_text('''import json, os, sys
 from pathlib import Path
@@ -183,7 +183,7 @@ def test_public_run_and_phase_context_match_existing_route(tmp_path, monkeypatch
         if explicit else
         "(defworkflow entry ((payload Int)) -> Observed (call leaf :payload payload))"
     )
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule context_probe)
       (import std/context :only (RunCtx PhaseCtx))
       (import std/phase :only (with-phase)) (export entry)
@@ -235,7 +235,7 @@ def test_public_item_carried_run_and_explicit_phase_keep_all_fields(tmp_path, ex
     override = (''' :phase-ctx (record PhaseCtx :run item-ctx.run :phase-name payload.phase
                   :state-root item-ctx.state-root :artifact-root item-ctx.artifact-root)'''
                 if explicit else "")
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule context_probe) (import std/context :only (RunCtx PhaseCtx ItemCtx))
       (import std/phase :only (with-phase)) (export entry)
       (defrecord Observed (run-id RunId) (run-state Path.state-root)
@@ -362,7 +362,7 @@ def test_public_named_phase_targets_reach_real_provider_in_named_order(tmp_path,
     payload = {"variant": "COMPLETED", "implementation_state": "COMPLETED",
                "execution_report_path": context["execution_report_target"]}
     monkeypatch.setenv("PROVIDER_SHIM_RESULT", json.dumps(payload))
-    root = tmp_path / "2.40"
+    root = tmp_path / "2.41"
     files, input_file = prepare_phase_provider(root, source, inputs)
     monkeypatch.setenv("PATH", closed_path(root / "bin"))
     monkeypatch.chdir(root)
@@ -379,7 +379,7 @@ def test_public_named_phase_targets_reach_real_provider_in_named_order(tmp_path,
 def test_public_hidden_generic_phase_target_preserves_refinement(tmp_path, monkeypatch, phase):
     from tests.test_workflow_lisp_closed_program_elaboration import _GENERIC_PHASE_TARGET_SOURCE
 
-    source = replace_exact(replace_exact(_GENERIC_PHASE_TARGET_SOURCE, "TARGET", "2.40"), "with-phase ctx implementation", "with-phase ctx " + phase)
+    source = replace_exact(replace_exact(_GENERIC_PHASE_TARGET_SOURCE, "TARGET", "2.41"), "with-phase ctx implementation", "with-phase ctx " + phase)
     files, inputs = pure_files(tmp_path, source, {})
     compile_public(files)
     monkeypatch.chdir(tmp_path)

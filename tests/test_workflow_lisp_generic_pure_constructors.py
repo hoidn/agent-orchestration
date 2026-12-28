@@ -28,7 +28,7 @@ from orchestrator.workflow_lisp.type_env import RecordTypeRef, UnionTypeRef
 from tests.workflow_evaluated_totality_helpers import _log, _public_run_files, _write_probe, _write_sources
 from tests.workflow_evaluated_totality_helpers import _public_run
 
-HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n'
+HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n'
 
 
 # `check` constructs over its own parameter and calls `lift`, a second

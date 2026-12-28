@@ -41,7 +41,7 @@ def _sources(root: Path) -> dict[str, Path]:
     module = files["module"] = root / "src/consumer/local.orc"
     module.write_bytes(b"""(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule consumer/local)
   (import std/context :only (RunCtx))
   (export step)
@@ -74,7 +74,7 @@ def test_relocated_package_keeps_the_original_stdlib_and_private_forms(tmp_path,
     ).replace("(defworkflow alternate-run () -> Int (increment 8))",
               "(defworkflow alternate-run ((ctx PhaseCtx)) -> Int (with-phase ctx implementation (increment 8)))"))
     app = workspace / "src/app.orc"
-    app.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule app)
+    app.write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.41") (defmodule app)
         (import std/context :only (RunCtx)) (export run) (defworkflow run () -> Int 3))""")
     launched = _cli(workspace, "run", "src/app.orc", "--source-root", "src", "--editable", package=package)
     assert launched.returncode == 0, launched.stderr
@@ -416,7 +416,7 @@ def imported_expressions(tmp_path):
     shim = tmp_path / "bin/codex"
     shim.write_text(shim.read_text().replace('{"ok": true}', '"ok"'))
     module = files["module"]
-    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\r\n'
+    raw = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41")\r\n'
            '  (defmodule consumer/local) (export step ask other)\r; café 🌱\r\n'
            '  (defmacro mixed (name) (let* ((name 3)) (+ name name)))\r'
            '  (defun pick ((n Int)) -> String (if (= n 1) "α" "α"))\r\n'

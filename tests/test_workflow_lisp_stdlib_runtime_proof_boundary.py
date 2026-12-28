@@ -13,7 +13,7 @@ from orchestrator.workflow_lisp.workflows import ExternalToolBinding
 # An effectful workflow, so the low-level state-path lint applies to its parameters.
 _SOURCE = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule proof_boundary)
   (export drain)
   (defrecord Count (n Int))

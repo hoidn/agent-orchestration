@@ -125,7 +125,7 @@ def test_the_prompt_reaches_pi_on_standard_input(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "call.json").read_text()) == {"argv": BASE[1:], "stdin": "write the essay"}
 
 
-TYPED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+TYPED_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (headline String) (word_count Int))
   (defworkflow run ((topic String)) -> Result

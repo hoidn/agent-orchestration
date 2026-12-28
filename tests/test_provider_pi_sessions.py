@@ -274,7 +274,7 @@ if step.get("fail"):
     sys.exit(1)
 '''
 
-HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "{task}")

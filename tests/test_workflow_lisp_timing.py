@@ -17,7 +17,7 @@ from tests.workflow_lisp_closed_program_helpers import build
 
 @pytest.mark.parametrize("ready", [True, False])
 def test_ordinary_loop_branch_shape(tmp_path, ready):
-    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule baseline) (export run)
       (defproc check () -> Bool (command-result check :argv ("python" "probe.py") :returns Bool))
       (defproc build () -> String (command-result build :argv ("python" "probe.py") :returns String))
@@ -68,7 +68,7 @@ DECLARATIONS = """(defpath Guide :kind relpath :under "out" :must-exist false)
 
 
 def compile_timing(tmp_path, body=GUARD, result="Bool", declarations=""):
-    source = f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule timing) (import std/timing :only (when-ready VisitOutcome)) (export run)
       {DECLARATIONS}
       {declarations}

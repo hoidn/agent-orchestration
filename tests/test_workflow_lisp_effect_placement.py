@@ -15,7 +15,7 @@ import pytest
 from tests.test_cli_run_output import cli, effect_rows, env
 from tests.workflow_evaluated_commit_kill import kill_after_first_commit
 
-HEADER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HEADER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Pair (a Int) (b Int))
   (defrecord Tri (a Int) (b Int) (c Int))

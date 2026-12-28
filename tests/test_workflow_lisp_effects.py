@@ -24,7 +24,7 @@ def _write_effect_module(path: Path, *, effect_kind: str) -> Path:
             f"""
             (workflow-lisp
               (:language "0.1")
-              (:target-dsl "2.40")
+              (:target-dsl "2.41")
               (defrecord Result
                 (ok Bool))
               (defproc sample

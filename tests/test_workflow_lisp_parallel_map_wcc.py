@@ -18,7 +18,7 @@ from tests.workflow_lisp_closed_program_helpers import BOUNDARIES, install
 
 
 def source(body, *, declarations="", result="List[Box]", params="", imports=""):
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule parallel) {imports} (export run) (defrecord Box (n Int))
       {declarations}
       (defworkflow run ({params}) -> {result} {body}))'''
@@ -130,7 +130,7 @@ def test_helper_bodies_use_real_wcc_preparation(tmp_path, kind):
     if kind == "imported-workflow":
         sources = {"parallel.orc": source(MAP.replace(COMMAND, '(call helper.worker :repo repo)'),
             imports='(import helper :as helper :only (worker Box))', result="List[helper.Box]"),
-            "helper.orc": f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+            "helper.orc": f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
               (defmodule helper) (export worker Box) (defrecord Box (n Int)) {workflow})'''}
     typed, builder, body = prepare(tmp_path, sources, entry_path="parallel.orc" if isinstance(sources, dict) else None)
     node, = parallel_nodes(body)

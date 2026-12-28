@@ -44,7 +44,7 @@ def _checked_parent_program(root, fixture, structure="direct", returns="String")
     elif structure == "loop":
         body = f'''(loop/recur ((state (loop-state (current String payload)))) :max 2
           :on-exhausted "exhausted" (done {body}))'''
-    source.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule parent) (export run) {definitions}
       (defworkflow run ((payload String)) -> String {body}))''')
     build = FrontendBuildRequest(source_path=source, workspace_root=root)

@@ -84,7 +84,7 @@ def test_public_parent_child_matrix_and_k7(tmp_path, child_target):
     _assert_readonly_resumes(parent, authority, refs)
 
 
-@pytest.mark.parametrize("child_target", ["2.24", "2.40"])
+@pytest.mark.parametrize("child_target", ["2.24", "2.41"])
 def test_public_legacy_parent_retains_child_target_boundary(tmp_path, child_target):
     parent, source, refs = _public_fixture(tmp_path, child_target=child_target, parent_target="2.24")
     result = _run_cli(parent, str(source), "--run-ref-root", str(refs))

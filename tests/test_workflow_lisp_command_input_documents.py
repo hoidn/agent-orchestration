@@ -20,7 +20,7 @@ def _commands(tmp_path: Path, names=("emit",)):
     return _parse_command_boundaries_manifest(json.loads(path.read_text()), manifest_path=path)
 
 
-def _source(body: str, *, target="2.40", params="", declarations="", returns="String"):
+def _source(body: str, *, target="2.41", params="", declarations="", returns="String"):
     return f'''(workflow-lisp (:language "0.1") (:target-dsl "{target}")
       (defmodule cp/closed_elaboration) (export run)
       {declarations}
@@ -172,7 +172,7 @@ def test_operand_order_survives_nested_let_if_and_import(tmp_path, first, fields
 
     library = tmp_path / "cp" / "library.orc"
     library.parent.mkdir()
-    library.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    library.write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule cp/library) (export text)
       (defproc text () -> String
         (command-result text :argv ("python" "text.py") :returns String)))''')
@@ -231,7 +231,7 @@ def test_legacy_node_serialization_matches_frozen_source_bytes(source, expected)
     from orchestrator.workflow_lisp.expressions import elaborate_expression
     from tests.test_workflow_lisp_command_adapters import _expression_syntax
 
-    expr = elaborate_expression(_expression_syntax(source), bound_names=frozenset(), target_dsl_version="2.40")
+    expr = elaborate_expression(_expression_syntax(source), bound_names=frozenset(), target_dsl_version="2.41")
     payload = _json_data(expr)
     assert "inputs_present" not in payload and "operand_order" not in payload
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -249,7 +249,7 @@ def test_empty_expanded_document_field_is_rejected():
     empty_pairs = replace(pairs, items=(empty_pair,))
     datum = replace(node.datum, items=(*node.datum.items[:5], empty_pairs, *node.datum.items[6:]))
     with pytest.raises(LispFrontendCompileError) as caught:
-        elaborate_expression(replace(node, datum=datum), bound_names=frozenset(), target_dsl_version="2.40")
+        elaborate_expression(replace(node, datum=datum), bound_names=frozenset(), target_dsl_version="2.41")
     assert caught.value.diagnostics[0].code == "command_result_inputs_invalid"
 
 
@@ -259,10 +259,10 @@ def test_legacy_command_semantic_identity_keeps_its_frozen_fields():
     from tests.test_workflow_lisp_command_adapters import _expression_syntax
 
     source = '(command-result emit :argv ("python" "emit.py") :returns String)'
-    expr = elaborate_expression(_expression_syntax(source), bound_names=frozenset(), target_dsl_version="2.40")
+    expr = elaborate_expression(_expression_syntax(source), bound_names=frozenset(), target_dsl_version="2.41")
     expected = "CommandResultExpr(step_name='emit',argv=(LiteralExpr(value='python',literal_kind='string'),LiteralExpr(value='emit.py',literal_kind='string')),adapter_name=None,adapter_inputs=(),return_spec=ReturnSpec(type_name='String',guidance=None))"
     assert _semantic_identity(expr) == expected
-    empty = elaborate_expression(_expression_syntax(replace_exact(source, ':returns', ':inputs () :returns')), bound_names=frozenset(), target_dsl_version="2.40")
+    empty = elaborate_expression(_expression_syntax(replace_exact(source, ':returns', ':inputs () :returns')), bound_names=frozenset(), target_dsl_version="2.41")
     assert _semantic_identity(empty) != expected
     reordered = replace(empty, operand_order=("inputs", "argv"))
     assert _semantic_identity(reordered) != _semantic_identity(empty)
@@ -417,8 +417,8 @@ def test_omitted_argv_cannot_infer_certified_adapter_mode(tmp_path, inputs):
 
 @pytest.mark.parametrize(
     ("target", "procedure", "argv"),
-    [("2.40", False, ''), ("2.40", True, ':argv ("python" "prepare.py")')],
-    ids=["2.40-workflow-argv-omitted", "2.40-procedure-argv-given"],
+    [("2.41", False, ''), ("2.41", True, ':argv ("python" "prepare.py")')],
+    ids=["2.41-workflow-argv-omitted", "2.41-procedure-argv-given"],
 )
 @pytest.mark.parametrize("subject", ["direct", "let", "if", "helper", "macro"])
 def test_nested_match_keeps_resolved_command_subject(tmp_path, target, procedure, argv, subject):

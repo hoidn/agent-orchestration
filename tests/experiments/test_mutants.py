@@ -41,7 +41,7 @@ from tests.workflow_lisp_closed_program_helpers import crash_signature
 MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
-SEED = r"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SEED = r"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule fixture) (export run)
   (defrecord Change (summary String)) (defrecord CheckReport (passed Bool) (excerpt String))
   (defunion Verdict (MET (evidence String)) (NOT_MET (reason String)))
@@ -127,7 +127,7 @@ COUNTS = {
 # Every name position holds a list headed like an expression: the entry's parameter `and`, the
 # binding `record`, the map binder `not`, the loop binder `if`, the arm's pattern `(done x)`, the
 # loop-state field `or`, the parameter list `(call)`. One expression occurs twice, side by side.
-NAMES = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+NAMES = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule names)
   (defworkflow run ((and List[Int])) -> Int
     (let* ((record (list/map ((not and)) (+ (+ not 1) (+ not 1)))))

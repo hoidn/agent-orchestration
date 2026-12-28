@@ -58,7 +58,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps("built
 
 
 def source(body, *, allocation=AGENT):
-    return f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule live) (import std/timing :only (when-ready)) (export run)
       {PROCS}
       (defworkflow run ((guide Guide)) -> Bool

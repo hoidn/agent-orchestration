@@ -6,7 +6,7 @@
 ; Instead it reads the Dockerfile and smoke.sh without running anything, has the reviewer
 ; review them, and reports plainly that the build and smoke test never ran and
 ; that no build log or smoke output exists for the reviewer to read.
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
 

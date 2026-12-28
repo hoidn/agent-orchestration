@@ -27,7 +27,7 @@ from tests.test_workflow_evaluated_resume_kills import (
 
 def _source(definitions: str, body: str, returns: str = "Int") -> str:
     imports, definitions = (definitions, "") if definitions.startswith("(import") else ("", definitions)
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule m)
   {imports}
   (export run)
@@ -46,7 +46,7 @@ EMIT_PY = (
 )
 
 
-LIBRARY = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LIBRARY = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule lib/hl)
   (export helper hfun)
   (defproc helper ((x Int)) -> Int (+ x 1))

@@ -93,7 +93,7 @@ def test_stage3_materializes_combined_workflow_and_proc_ref_specialization(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport :kind relpath :under \"artifacts/work\" :must-exist true)",
                 "  (defrecord WorkflowInput (report WorkReport))",
                 "  (defrecord WorkflowOutput (report WorkReport))",
@@ -149,7 +149,7 @@ def test_linked_stage3_materializes_imported_workflow_ref_procedure_specializati
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/types)",
                 "  (export WorkReport WorkflowInput WorkflowOutput)",
                 "  (defpath WorkReport :kind relpath :under \"artifacts/work\" :must-exist true)",
@@ -164,7 +164,7 @@ def test_linked_stage3_materializes_imported_workflow_ref_procedure_specializati
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/procedures)",
                 "  (import demo/types :only (WorkflowInput WorkflowOutput))",
                 "  (export invoke-runner)",
@@ -182,7 +182,7 @@ def test_linked_stage3_materializes_imported_workflow_ref_procedure_specializati
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/entry)",
                 "  (import demo/types :only (WorkflowInput WorkflowOutput))",
                 "  (import demo/procedures :only (invoke-runner))",
@@ -224,7 +224,7 @@ def _write_workflow_ref_key_collision(tmp_path: Path) -> Path:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord WorkflowInput (label String))",
                 "  (defrecord WorkflowOutput (label String))",
                 "  (defworkflow echo-helper",
@@ -344,7 +344,7 @@ def test_linked_stage3_disambiguates_colliding_canonical_workflow_ref_targets(
                 [
                     "(workflow-lisp",
                     '  (:language "0.1")',
-                    '  (:target-dsl "2.40")',
+                    '  (:target-dsl "2.41")',
                     f"  (defmodule {module_name})",
                     "  (import demo/types :only (WorkflowInput WorkflowOutput))",
                     f"  (export {workflow_name})",
@@ -361,7 +361,7 @@ def test_linked_stage3_disambiguates_colliding_canonical_workflow_ref_targets(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/types)",
                 "  (export WorkflowInput WorkflowOutput)",
                 "  (defrecord WorkflowInput (label String))",
@@ -375,7 +375,7 @@ def test_linked_stage3_disambiguates_colliding_canonical_workflow_ref_targets(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/procedures)",
                 "  (import demo/types :only (WorkflowInput WorkflowOutput))",
                 "  (export invoke-runner)",
@@ -393,7 +393,7 @@ def test_linked_stage3_disambiguates_colliding_canonical_workflow_ref_targets(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule demo/entry)",
                 "  (import demo/types :only (WorkflowInput WorkflowOutput))",
                 "  (import demo/procedures :only (invoke-runner))",
@@ -455,7 +455,7 @@ def test_workflow_ref_top_level_param_is_allowed_but_nested_return_transport_is_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord WorkflowInput",
                 "    (report String))",
                 "  (defrecord WorkflowOutput",

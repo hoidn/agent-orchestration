@@ -177,7 +177,7 @@ def _write_transitive_import_workspace(
     old_producer.parent.mkdir(parents=True)
     old_producer.write_text("""(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule unused/entry)
   (export run)
   (defworkflow run () -> Int 9))

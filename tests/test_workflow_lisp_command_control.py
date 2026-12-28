@@ -138,7 +138,7 @@ def _compile_imported_helper_snapshot(tmp_path, reference, provider):
     leaf_path = tmp_path / "leaf.orc"
     (tmp_path / "prompt.md").write_text("Return the requested Leaf record.")
     leaf_body = '(provider-result providers.execute :prompt prompts.execute :inputs () :returns Leaf)' if provider else '(record Leaf :n 7)'
-    leaf_path.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+    leaf_path.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         '(defmodule leaf) (export get) (defrecord Leaf (n Int)) '
         f'(defworkflow get () -> Leaf {leaf_body}))')
     leaf = compile_stage3_entrypoint(leaf_path, source_roots=(tmp_path,), workspace_root=tmp_path,
@@ -147,7 +147,7 @@ def _compile_imported_helper_snapshot(tmp_path, reference, provider):
          validate_shared=True).entry_result.typed_program
     leaf = replace(leaf, entry=leaf.workflows["leaf::get"])
     owner_path = tmp_path / "owner.orc"
-    owner_path.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+    owner_path.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         '(defmodule owner) (export get) (defrecord Leaf (n Int)) (defrecord Result (i Int) (s String)) '
         '(defproc helper () -> Result '
         '(let* ((r (call dep)) (shadow true)) (record Result :i r.n :s "owner"))) '
@@ -172,7 +172,7 @@ def _compile_imported_snapshot_caller(tmp_path, snapshot):
     from orchestrator.workflow_lisp.closed.frontend import compile_typed_program
 
     caller_path = tmp_path / "caller.orc"
-    caller_path.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+    caller_path.write_text('(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         '(defmodule caller) (export run) (defrecord Result (i Int) (s String)) (defworkflow run ((shadow String)) -> String '
         '(let* ((r (call dep))) shadow)))')
     return compile_typed_program(caller_path, entry_workflow="run", workspace_root=tmp_path,

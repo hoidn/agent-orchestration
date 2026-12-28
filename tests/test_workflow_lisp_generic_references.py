@@ -51,7 +51,7 @@ def test_role_bound_once_is_called_with_prompts_of_three_result_types(tmp_path):
         "role<m::ask@providers.a>", "role<m::jot@providers.a>", "role<m::tally@providers.a>"}
 
 
-RUN_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+RUN_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")

@@ -17,18 +17,18 @@ from tests.agent_session_shims import closed_path
 
 REPO = Path(__file__).resolve().parents[1]
 KIT = REPO / "scripts" / "invariants"
-BUILDS = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BUILDS = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule tiny) (export run)
   (defworkflow run ((n Int)) -> Int (+ n 1)))
 '''
 REFUSED = BUILDS.replace("(defmodule tiny)", "(defmodule refused)").replace("(+ n 1)", "(+ missing 1)")
-NAMES_A_PROVIDER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+NAMES_A_PROVIDER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule asks) (export run)
   (defprompt ask (:fills (q :text)) -> String "Answer {q}.")
   (defworkflow run ((q String)) -> String
     (provider-result providers.coder :model "m" :prompt (ask :q q))))
 '''
-NAMES_A_PROMPT_EXTERN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+NAMES_A_PROMPT_EXTERN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule extern) (export run)
   (defworkflow run ((q String)) -> String
     (provider-result providers.worker.codex :prompt prompts.review :inputs (q) :returns String)))

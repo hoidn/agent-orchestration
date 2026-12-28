@@ -288,7 +288,7 @@ def test_command_result_adapter_accepts_recursive_record_input(tmp_path: Path) -
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -408,7 +408,7 @@ def test_omitted_command_argv_keeps_hidden_effect_refusal(tmp_path):
     assert diagnostic.expansion_stack
 
 
-MOVE_SOURCE = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MOVE_SOURCE = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Moved (item String))
   (defworkflow run ((item String)) -> Moved

@@ -24,7 +24,7 @@ def fixture_source(expanded: bool, fields: tuple[str, str] = ("second", "first")
 
     inputs = ":inputs (" + " ".join(f"({name} (produce-{name}))" for name in fields) + ") "
     returns = ":returns Approval " if expanded else ""
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule deduplication) (import std/host :only (HostReply)) (export run)
   (defpath Evidence :kind relpath :under "artifacts" :must-exist true)
   (defenum Approval APPROVED DENIED)

@@ -93,7 +93,7 @@ def test_elaborate_record_and_union_payload_field_guidance(tmp_path: Path) -> No
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ReviewResult",
                 '    (approved Bool :description "No blockers remain." :example true))',
                 "  (defunion Decision",
@@ -120,7 +120,7 @@ def test_schema_include_preserves_field_guidance(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defschema ReviewFields",
                 '    (approved Bool :description "No blockers remain." :example true))',
                 "  (defrecord ReviewResult",
@@ -143,7 +143,7 @@ def test_schema_include_guidance_does_not_override_duplicate_local_field(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defschema ReviewFields",
                 '    (approved Bool :description "Included guidance."))',
                 "  (defrecord ReviewResult",
@@ -175,7 +175,7 @@ def test_elaborate_field_rejects_invalid_guidance(tmp_path: Path, field_source: 
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 f"  (defrecord ReviewResult {field_source}))",
             ]
         ),
@@ -192,7 +192,7 @@ def test_elaborate_rejects_enum_member_and_union_variant_guidance(tmp_path: Path
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 '  (defenum Decision (APPROVE :description "Approve.")))',
             ]
         ),
@@ -206,7 +206,7 @@ def test_elaborate_rejects_enum_member_and_union_variant_guidance(tmp_path: Path
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defunion Decision",
                 '    (Approved :description "Approve." (approved Bool))))',
             ]
@@ -352,7 +352,7 @@ def test_guidance_example_rejects_runtime_binding_with_same_constant_diagnostic(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow binding-example ((input Bool))",
                 "    -> (result Bool :example input)",
                 "    input))",
@@ -376,7 +376,7 @@ def test_guidance_example_validates_annotated_record_fields_during_compile(tmp_p
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 '  (defrecord ReviewResult (approved Bool :example "yes"))',
                 "  (defworkflow review () -> Bool true))",
             ]
@@ -396,7 +396,7 @@ def test_guidance_example_valid_module_compiles_through_stage3(tmp_path: Path) -
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ReviewResult",
                 '    (approved Bool :example true)',
                 '    (score Float :example 0.91))',
@@ -419,7 +419,7 @@ def test_root_and_record_bundle_guidance_lower_to_exact_wire_shapes(tmp_path: Pa
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ReviewResult",
                 '    (approved Bool :description "No blockers remain." :example true)',
                 '    (score Float :format-hint "Inclusive range [0, 1]." :example 0.91)))',
@@ -500,7 +500,7 @@ def test_nested_guidance_context_is_rfc6901_prefix_ordered_and_not_concatenated(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Location",
                 '    (code String :description "Stable leaf code."))',
                 "  (defrecord Blocker",
@@ -561,7 +561,7 @@ def test_union_guidance_preserves_variant_fields_and_guidance_by_variant(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Details",
                 "    (approved Bool)",
                 "    (score Float))",
@@ -643,7 +643,7 @@ def test_guidance_free_contract_callers_ignore_annotated_definition_examples(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ReviewResult",
                 '    (approved Bool :description "No blockers." :example true))',
                 "  (defunion Decision",
@@ -768,7 +768,7 @@ def test_guidance_example_validates_effect_boundary_occurrence(tmp_path: Path) -
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow review () -> Bool",
                 "    (provider-result providers.review",
                 "      :prompt prompts.review",
@@ -939,7 +939,7 @@ def test_typecheck_workflow_definitions_rejects_unknown_callees(tmp_path: Path) 
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow missing-helper",
                 "    ((input ChecksResult)",
                 "     (report_path WorkReport))",
@@ -1067,7 +1067,7 @@ def test_derive_structured_result_contract_adds_distinct_shared_field_subjects(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord ReportEnvelope",
                 "    (path String))",
                 "  (defunion Decision",
@@ -1138,7 +1138,7 @@ def test_typecheck_workflow_definitions_rejects_return_type_mismatches(tmp_path:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow mismatch",
                 "    ((report_path WorkReport))",
                 "    -> ImplementationSummary",
@@ -1192,7 +1192,7 @@ def test_typecheck_provider_result_requires_record_or_union_return_types(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow provider-attempt",
                 "    ((input ChecksResult)",
                 "     (report_path WorkReport))",
@@ -1228,7 +1228,7 @@ def test_typecheck_provider_result_rejects_missing_or_mismatched_externs(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow provider-attempt",
                 "    ((input ChecksResult)",
                 "     (report_path WorkReport))",
@@ -1267,7 +1267,7 @@ def test_typecheck_provider_result_rejects_missing_or_mismatched_externs(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow provider-attempt",
                 "    ((input ChecksResult)",
                 "     (report_path WorkReport))",
@@ -1324,7 +1324,7 @@ def test_typecheck_command_result_rejects_inline_shell_and_python_glue(tmp_path:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow wrapped-shell",
                 "    ((report_path WorkReport))",
                 "    -> ChecksResult",
@@ -1356,7 +1356,7 @@ def test_typecheck_command_result_rejects_inline_shell_and_python_glue(tmp_path:
                 [
                     "(workflow-lisp",
                     '  (:language "0.1")',
-                    '  (:target-dsl "2.40")',
+                    '  (:target-dsl "2.41")',
                     "  (defworkflow wrapped-shell",
                     "    ((report_path WorkReport))",
                     "    -> ChecksResult",
@@ -1400,7 +1400,7 @@ def test_typecheck_command_result_accepts_external_tool_and_certified_adapter_bi
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow run-checks",
                 "    ((report_path WorkReport))",
                 "    -> ChecksResult",
@@ -1462,7 +1462,7 @@ def test_typecheck_command_result_rejects_missing_semantic_adapter_metadata(tmp_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow normalize",
                 "    ((report_path WorkReport))",
                 "    -> ImplementationSummary",
@@ -1517,7 +1517,7 @@ def test_command_adapter_missing_contract_serializes_as_authority_validation_pas
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow normalize",
                 "    ((report_path WorkReport))",
                 "    -> ImplementationSummary",
@@ -1837,7 +1837,7 @@ def test_derive_structured_result_contract_keeps_repeated_union_fields_variant_s
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath AcceptedReport",
                 "    :kind relpath",
                 '    :under "artifacts/accepted"',
@@ -2010,7 +2010,7 @@ def test_workflow_signature_contract_flattening_rejects_projection_name_collisio
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -2141,7 +2141,7 @@ def test_nested_union_boundary_projection_retains_direct_result_authority(
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defunion Usage",
                 "    (KNOWN (amount Int))",
                 "    (UNKNOWN))",
@@ -2246,7 +2246,7 @@ def test_build_workflow_catalog_rejects_unsupported_boundary_types_in_validated_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defpath WorkReport",
                 "    :kind relpath",
                 '    :under "artifacts/work"',
@@ -2268,7 +2268,7 @@ def test_build_workflow_catalog_rejects_unsupported_boundary_types_in_validated_
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defworkflow summarize",
                 "    ((input InvalidInput))",
                 "    -> InvalidOutput",
@@ -2625,7 +2625,7 @@ def test_guidance_constant_retains_lexical_bindings_and_lazy_branches(
     type_name: str, source: str, expected: object,
 ) -> None:
     syntax_module = build_syntax_module(read_sexpr_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40"))',
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41"))',
         source_path="guidance_constants.orc",
     ))
     env = FrontendTypeEnvironment.from_module(elaborate_definition_module(syntax_module))

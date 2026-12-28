@@ -28,7 +28,7 @@ from orchestrator.workflow_lisp.workflows import ExternalToolBinding
 from tests.test_workflow_evaluated_cli import _run_args
 
 
-HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n'
+HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n'
 
 PRELUDE = HEADER + """  (defmodule gpr_entry)
   (import std/improve :only (Decision))

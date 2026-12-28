@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule wcc_m3_nested_join_inside_arm)
   (export summarize)
   (defpath WorkReport

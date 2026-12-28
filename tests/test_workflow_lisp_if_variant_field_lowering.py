@@ -39,7 +39,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(result
 
 def _source(declarations: str, workflow: str) -> str:
     return (
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n (defmodule m)\n (export run)\n'
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41")\n (defmodule m)\n (export run)\n'
         f" {declarations}\n {workflow})\n"
     )
 
@@ -360,7 +360,7 @@ def _refused_at(tmp_path: Path, declarations: str, workflow: str, read: str) -> 
     return stderr.split(location, 1)[1].split("]", 1)[0]
 
 
-PROMPT_SOURCE = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+PROMPT_SOURCE = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule m) (export run)
   (defrecord Result (ok Bool))
   (defunion A (OK (msg String)) (BAD (why String)))

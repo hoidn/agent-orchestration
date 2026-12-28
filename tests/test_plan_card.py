@@ -111,7 +111,7 @@ def test_a_prompt_with_tag_characters_is_flagged(tmp_path):
     assert [line for line in card_lines(allowed.closed_program, loaded) if TRIPWIRE in line]
 
 
-LITERAL_FILL = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LITERAL_FILL = """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule plan)
   (export run)
   (defrecord Patch (summary String) (files List[String]))

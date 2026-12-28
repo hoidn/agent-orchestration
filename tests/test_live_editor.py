@@ -248,7 +248,7 @@ def test_preview_preserves_reviewer_evidence_paths(tmp_path, monkeypatch):
 
     install(tmp_path, monkeypatch, [True])
     guard = CHECK.replace("((path guide))", "(guide)")
-    (tmp_path / "live.orc").write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    (tmp_path / "live.orc").write_text(f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
         (defmodule live) (import std/timing :only (when-ready)) (export run)
         (defpath Guide :kind relpath :under "out/public" :must-exist false)
         (defworkflow run ((guide Guide) (other Guide)) -> Bool

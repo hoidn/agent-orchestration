@@ -377,7 +377,7 @@ def test_the_demo_commands_run_as_written(tmp_path):
 
 # ---- a fork passes only on a check it ran itself (review finding 2) -----------------------------------------------
 
-GATED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+GATED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule pipe) (export run)
   (defrecord Note (summary String))
   (defrecord Gate (go Bool))

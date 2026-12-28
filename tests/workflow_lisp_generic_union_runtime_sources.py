@@ -8,7 +8,7 @@ hook work is not replayed on resume.
 from __future__ import annotations
 
 
-HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n'
+HEADER = '(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n'
 
 
 OUTCOME_PROBE = """import json, os, sys

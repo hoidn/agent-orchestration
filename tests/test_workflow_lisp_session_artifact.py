@@ -73,7 +73,7 @@ def _session_source(clause: str = ":session-artifact omp_session", *, extra: str
     )
 
 
-def _elaborate_session(source: str, *, target: str = "2.40"):
+def _elaborate_session(source: str, *, target: str = "2.41"):
     return elaborate_expression(
         _expression_syntax(source),
         bound_names=frozenset({"providers.session", "prompts.session"}),
@@ -81,7 +81,7 @@ def _elaborate_session(source: str, *, target: str = "2.40"):
     )
 
 
-def _elaborate_diagnostic_code(source: str, *, target: str = "2.40") -> str:
+def _elaborate_diagnostic_code(source: str, *, target: str = "2.41") -> str:
     with pytest.raises(LispFrontendCompileError) as excinfo:
         _elaborate_session(source, target=target)
     return excinfo.value.diagnostics[0].code
@@ -106,7 +106,7 @@ def _typecheck_session(
     source: str,
     *,
     session_artifact_allowed: bool = False,
-    target: str = "2.40",
+    target: str = "2.41",
 ):
     expr = _elaborate_session(source, target=target)
     return typecheck_expression(
@@ -176,7 +176,7 @@ def _compile_source(
 
 
 def test_syntax_supported_versions_include_current_source() -> None:
-    assert "2.40" in _syntax_module().SUPPORTED_TARGET_DSL_VERSIONS
+    assert "2.41" in _syntax_module().SUPPORTED_TARGET_DSL_VERSIONS
 
 
 def test_elaborate_admits_session_artifact_for_current_source_as_bare_symbol_declaration() -> None:
@@ -299,7 +299,7 @@ def test_traversal_does_not_visit_session_artifact_spec() -> None:
 
 def test_stage3_procedure_placement_rejected(tmp_path: Path) -> None:
     source = (
-        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.40\") "
+        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.41\") "
         "(defmodule procedure) "
         "(defproc worker () -> String "
         " "
@@ -320,7 +320,7 @@ def test_stage3_phase_placement_rejected(tmp_path: Path) -> None:
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule phase)",
             "  (import std/phase :only (with-phase))",
             "  (defpath WorkReport",
@@ -362,7 +362,7 @@ def test_stage3_loop_placement_rejected(tmp_path: Path) -> None:
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule loop)",
             "  (export gate)",
             "  (defworkflow gate () -> Bool",
@@ -396,7 +396,7 @@ def test_stage3_imported_workflow_placement_rejected(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule lib)",
                 "  (export helper)",
                 "  (defworkflow helper () -> String",
@@ -415,7 +415,7 @@ def test_stage3_imported_workflow_placement_rejected(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule main)",
                 "  (import lib :only (helper))",
                 "  (export run)",
@@ -444,7 +444,7 @@ def test_stage3_function_placement_rejected_by_purity_enforcement(
     tmp_path: Path,
 ) -> None:
     source = (
-        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.40\") "
+        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.41\") "
         "(defmodule fn_placement) "
         "(defun helper () -> String "
         "(provider-result providers.session :prompt prompts.session "
@@ -458,7 +458,7 @@ def test_stage3_function_placement_rejected_by_purity_enforcement(
 
 def test_stage3_if_branch_placement_rejected(tmp_path: Path) -> None:
     source = (
-        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.40\") "
+        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.41\") "
         "(defmodule if_placement) "
         "(defworkflow run () -> String "
         "(if true "
@@ -482,7 +482,7 @@ def test_stage3_live_provider_boundary_placement_rejected(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule live_placement)",
             "  (defworkflow orchestrate () -> String",
             "    (with-live-providers",
@@ -528,7 +528,7 @@ def test_stage3_two_exports_never_get_implicit_selection(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule two_exports)",
             "  (export bridge session_run)",
             "  (defrecord WorkflowInput (value String))",
@@ -554,7 +554,7 @@ def test_stage3_two_exports_never_get_implicit_selection(
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (defmodule entry_selection_reject)",
             "  (export run)",
             "  (defworkflow helper () -> String",

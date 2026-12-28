@@ -1,4 +1,4 @@
-(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule phase_reference_owners)
   (import std/phase :only (ReviewDecision ReviewFindings ReviewLoopResult review-revise-loop))
   (export run)

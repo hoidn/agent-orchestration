@@ -559,7 +559,7 @@ def test_public_run_displays_provider_timeout_value_and_minimum(
     entry = tmp_path / "grt" / "entry.orc"
     entry.parent.mkdir(parents=True, exist_ok=True)
     entry.write_text(
-        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.40\") "
+        "(workflow-lisp (:language \"0.1\") (:target-dsl \"2.41\") "
         "(defmodule grt/entry) (export run) "
         "(defworkflow run () -> Bool "
         "(provider-result providers.execute :prompt prompts.execute :inputs () "
@@ -649,7 +649,7 @@ def test_macro_hygiene_provider_call_policy_uses_keyword_roles_in_reordered_form
         [
             "(workflow-lisp",
             '  (:language "0.1")',
-            '  (:target-dsl "2.40")',
+            '  (:target-dsl "2.41")',
             "  (make-policy policy)",
             "  (defmacro make-policy (workflow-name)",
             "    (defworkflow workflow-name",
@@ -745,7 +745,7 @@ def test_wcc_provider_call_policy_payload_preserves_absence() -> None:
     assert not {"model", "effort", "timeout_sec"} & perform.operation_payload.keys()
 
 
-TIMEOUT_PROGRAM = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+TIMEOUT_PROGRAM = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule timeouts) (export run)
   (defrecord Answer (ok Bool))
   (defrecord Limits (sec Int))

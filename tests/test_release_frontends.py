@@ -13,7 +13,7 @@ MANIFEST = ("--command-boundaries-file", str(EXAMPLES / "python_command_loop.com
 # Independent authoring catches changes to the Python generator that recompiling
 # its own output would miss. Internal binding names and source spans may differ.
 DIRECT = """(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40")
+  (:language "0.1") (:target-dsl "2.41")
   (defmodule counter) (export run)
   (defworkflow run ((limit Int)) -> Int
     (loop/recur :max limit :state 0 :on-exhausted count
@@ -58,7 +58,7 @@ def test_command_loop_release_contract(tmp_path):
 
 
 def test_release_refuses_a_retired_entry_before_publication(tmp_path):
-    (tmp_path / "counter.orc").write_text(DIRECT.replace('"2.40"', '"2.39"'))
+    (tmp_path / "counter.orc").write_text(DIRECT.replace('"2.41"', '"2.39"'))
     result = cli(tmp_path, "compile", "counter.orc")
     assert result.returncode == 2
     assert "[workflow_execution_target_retired]" in result.stderr

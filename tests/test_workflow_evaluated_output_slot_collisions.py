@@ -68,7 +68,7 @@ def test_control_plain_provider_with_distinct_slots_commits(tmp_path, row_id):
     assert (done.returncode, launches) == (0, 1), done.stderr
 
 
-UNION_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+UNION_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Report :kind relpath :under "artifacts" :must-exist false)
   (defunion Choice (Ready (n Int) READY_EXTRA) (Skip (reason String)))
@@ -98,7 +98,7 @@ def test_union_slot_is_refused_before_launch_only_when_every_answer_collides(tmp
     assert (done.returncode, len(provider_fixture._requests(tmp_path)), code) == wanted, done.stderr
 
 
-LINK_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LINK_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Report :kind relpath :under "artifacts" :must-exist false)
   (defrecord Result (ok Bool))
@@ -131,7 +131,7 @@ def test_slot_through_a_link_an_earlier_step_made_out_of_the_workspace_is_refuse
             _written(root)) == (1, True, 0, (1, 1)), done.stderr
 
 
-AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defpath Report :kind relpath :under "artifacts" :must-exist false)
   (defrecord Draft (text String) FIELD)
@@ -243,7 +243,7 @@ def test_phased_provider_with_colliding_slots_is_refused_without_a_process(tmp_p
 
 
 def _phased_source(root: Path, code: str | None) -> None:
-    """The public phased fixture at 2.40 with `code`'s collision, or the fixture as it is (no collision)."""
+    """The public phased fixture at 2.41 with `code`'s collision, or the fixture as it is (no collision)."""
     source = root / "tests/fixtures/phased_239/main.orc"
     text = (REPO / "tests/fixtures/phased_239/main.orc").read_text(encoding="utf-8").replace('"2.39"', '"2.40"')
     for old, new in PHASED_SHAPES.get(code, []):

@@ -476,7 +476,7 @@ def test_api_run_does_not_read_inputs_json_beside_the_source(tmp_path: Path, mon
     assert (without_inputs.exit_code != 0, with_inputs.exit_code) == (True, 0)
 
 
-REVIEW_ORC = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+REVIEW_ORC = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export review)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text) (rules :value List[String])) -> Result "{task} {rules}")

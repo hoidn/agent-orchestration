@@ -14,7 +14,7 @@ from orchestrator.workflow.evaluated.memo import read_memo
 def build(root: Path, *, options=':timeout-sec 60', declarations='', question='question', params='', inputs=(), body=None, state_dir=None, answer_type='Approval'):
     source = root / 'host' / 'entry.orc'
     source.parent.mkdir(exist_ok=True)
-    source.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule host/entry) (import std/host :only (HostReply)) (export run)
       (defenum Approval APPROVED DENIED) {declarations}
       (defworkflow run ((question String :default "Approve?"){params}) -> HostReply[{answer_type}]

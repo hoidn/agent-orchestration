@@ -11,7 +11,7 @@ from tests.test_workflow_lisp_closed_command_requests import _prepared_entry
 from tests.workflow_evaluated_consumer_sources import install_shims, requests
 
 
-HEADER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HEADER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
 (defmodule bound_identity) (export run)
 (defrecord Pair (left String) (right String))
 (defprompt label (:fills (value :text)) -> String "{value}")

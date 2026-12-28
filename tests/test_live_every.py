@@ -20,7 +20,7 @@ def program(root, **options):
 def script(*, action='(reviewer (focus) :context ctx)', source=None, interval="100ms", cap=2, monitor="pi"):
     if source is None:
         source = '(provider-result author :prompt (job) :model "gpt-6-luna" :effort "low" :timeout-sec 12)'
-    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule periodic) (import std/timing :only (VisitOutcome)) (export run)
       (defprompt job (:fills) -> String "Work")
       (defprompt focus (:fills) -> String "Inspect")

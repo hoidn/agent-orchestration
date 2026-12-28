@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule pure_projection_binding_type_mismatch)
   (export ConsumerRoute Result project run)
 

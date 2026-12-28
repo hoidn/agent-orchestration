@@ -260,7 +260,7 @@ def test_with_observer_hover_covers_both_builtin_reviewer_profiles() -> None:
 
 
 def test_live_form_heads_and_nested_keywords_have_position_hover(tmp_path: Path) -> None:
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (export run)
       (defrecord Observed (value String) (reviews List[String]))
       (defprompt write-guide (:fills) -> String "Write.")
@@ -320,7 +320,7 @@ def test_live_form_heads_and_nested_keywords_have_position_hover(tmp_path: Path)
 
 
 def test_observer_source_named_watch_is_not_the_watch_form(tmp_path: Path) -> None:
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (export run)
       (defrecord Observed (value String) (reviews List[String]))
       (defprompt write-guide (:fills) -> String "Write.")
@@ -353,7 +353,7 @@ def test_observer_source_named_watch_is_not_the_watch_form(tmp_path: Path) -> No
 
 
 def test_local_callables_named_watch_and_expose_keep_callable_hover(tmp_path: Path) -> None:
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule entry) (export run)
       (defproc watch ((value Int)) -> Int value)
       (defproc expose ((value Int)) -> Int value)
@@ -379,7 +379,7 @@ def test_local_callables_named_watch_and_expose_keep_callable_hover(tmp_path: Pa
 
 def test_the_type_table_names_exactly_the_built_in_primitives_and_constructors() -> None:
     span = SourceSpan(SourcePosition("<t>", 1, 1, 0), SourcePosition("<t>", 1, 2, 1))
-    environment = FrontendTypeEnvironment.from_module(WorkflowLispModule("0.1", "2.40", None, (), (), (), span))
+    environment = FrontendTypeEnvironment.from_module(WorkflowLispModule("0.1", "2.41", None, (), (), (), span))
     primitives = {name for name in (*PRELUDE_PRIMITIVE_TYPE_NAMES, "Value", "Agent")
                   if type(environment.resolve_type(name, span=span, form_path=())) is PrimitiveTypeRef}
     constructors = {"Optional": "Optional[String]", "List": "List[String]", "Map": "Map[String, Int]",

@@ -2,7 +2,7 @@
 ;; Item 1 runs in `dir_a` (the source's workspace), item 2 in `dir_b`, a directory the TUI has never opened; each forks
 ;; the source through the TUI's `/fork` and asks the fork, in two turns, for the code word only the seed was given.
 ;; Bind with agy.json. Run only under the plan's L1 approval row.
-(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule fork_parallel) (export run)
+(workflow-lisp (:language "0.1") (:target-dsl "2.41") (defmodule fork_parallel) (export run)
   (defrecord Recall (word String))
   (defprompt recall (:fills (topic :text)) -> Recall
     "Which {topic} were you asked to remember earlier in this conversation? Put it in `word`. Change no other files.")

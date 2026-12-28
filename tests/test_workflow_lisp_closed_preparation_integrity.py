@@ -671,7 +671,7 @@ def test_reused_carrier_record_keeps_its_local_nominal_and_run_ref_owner(tmp_pat
     assert len(seen) == 1
 
 
-_ONE_LINE = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule m) (export run) '
+_ONE_LINE = ('(workflow-lisp (:language "0.1") (:target-dsl "2.41") (defmodule m) (export run) '
              '(defworkflow run () -> Int 1))')
 
 
@@ -789,7 +789,7 @@ _TOO_LONG = "1" * 5000  # beyond CPython's limit on converting a decimal string 
 
 
 def _module(name, *forms):
-    return f'(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule {name}) {" ".join(forms)})'
+    return f'(workflow-lisp (:language "0.1") (:target-dsl "2.41") (defmodule {name}) {" ".join(forms)})'
 
 
 def _too_long_literal_project(root, where):

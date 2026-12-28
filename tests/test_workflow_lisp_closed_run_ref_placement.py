@@ -41,7 +41,7 @@ def _placement_source(root, position, locality, *, twice=False, map_shape="singl
     if locality == "imported":
         imports = '(import placement/helper :only (invoke))'
         sources["placement/helper.orc"] = f'''(workflow-lisp
-          (:language "0.1") (:target-dsl "2.40")
+          (:language "0.1") (:target-dsl "2.41")
           (defmodule placement/helper) (export invoke) {helper})'''
         helper = ""
     elif locality == "direct":
@@ -71,7 +71,7 @@ def _placement_source(root, position, locality, *, twice=False, map_shape="singl
           (list/map ((child second)) child.value))'''
     result = "List[String]" if position == "map" else "String"
     sources["placement/entry.orc"] = f'''(workflow-lisp
-      (:language "0.1") (:target-dsl "2.40")
+      (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/entry) {imports} (export run)
       (defunion Choice (YES (value String))) {helper}
       (defworkflow run ((payload String)) -> {result} {bodies[position]}))'''
@@ -121,7 +121,7 @@ def test_inline_inner_loop_run_ref_keeps_specialized_boundary(tmp_path, position
         :on-exhausted "exhausted" (fn (state) (done state.current))))'''
     body = '(list/map-effect ((item (list payload))) :max 1 (invoke item))' if in_map else '(invoke payload)'
     result = "List[String]" if in_map else "String"
-    source = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/inline_loop) (export run) {helper}
       (defworkflow run ((payload String)) -> {result} {body}))''')
     built = build_closed_program_bundle(FrontendBuildRequest(
@@ -141,7 +141,7 @@ def test_imported_inline_chain_keeps_inner_loop_effect_cardinality(tmp_path, twi
     projected = f'(let* ((child {_path_form(revision)})) child.value)'
     result = projected if twice else 'state.current'
     helper = tmp_path / "placement" / "helper.orc"
-    helper.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    helper.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/helper) (export invoke)
       (defproc leaf ((payload String)) -> String
         (loop/recur ((state (loop-state (current String {projected})))) :max 1
@@ -207,7 +207,7 @@ def test_closed_effect_map_keeps_existing_effect_boundaries(tmp_path, kind):
         "provider": '(provider-result reviewer :prompt prompt :inputs (item) :returns String)',
     }
     source = install(tmp_path, f'''(workflow-lisp
-      (:language "0.1") (:target-dsl "2.40") (defmodule placement/existing) (export run)
+      (:language "0.1") (:target-dsl "2.41") (defmodule placement/existing) (export run)
       (defworkflow run () -> List[String]
         (list/map-effect ((item (list "payload"))) :max 1 {effects[kind]})))''')
     built = build_closed_program_bundle(FrontendBuildRequest(
@@ -236,7 +236,7 @@ def test_placement_projects_actual_typed_child_result(tmp_path, position):
     repository = tmp_path / "repository-typed"
     result_type = {"budget": "Int", "match": "Choice"}[position]
     child_body = {"budget": "count", "match": '(variant Choice YES :value payload)'}[position]
-    child_source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    child_source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/child) (export run Choice)
       (defunion Choice (YES (value String)))
       (defworkflow run ((payload String) (count Int :default 1)) -> {result_type}
@@ -259,7 +259,7 @@ def test_placement_projects_actual_typed_child_result(tmp_path, position):
     }
     source = install(tmp_path, {
         "placement/child.orc": child_source,
-        "placement/typed.orc": f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        "placement/typed.orc": f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule placement/typed) (import placement/child :only (Choice)) (export run)
           (defworkflow run ((payload String) (count Int :default 1)) -> String {bodies[position]}))''',
     }, entry_path="placement/typed.orc")
@@ -293,7 +293,7 @@ def test_closed_loop_run_ref_keeps_path_defaults(tmp_path):
     fixture = _build_path_fixture(tmp_path, case="defaults")
     revision = fixture.materialized_source.repository_revision_id
     perform = _path_form(revision).replace(':returns String', '')
-    source = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = install(tmp_path, f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/defaults) (export run)
       (defworkflow run ((payload String)) -> String
         (loop/recur ((state (loop-state (current String payload)))) :max 1
@@ -365,7 +365,7 @@ def test_closed_permission_keeps_pure_and_shape_refusals(tmp_path, locality, pos
 def test_closed_entry_allows_imported_effectful_if_condition(tmp_path):
     source, revision = _placement_source(tmp_path, "body", "imported")
     helper = tmp_path / "placement" / "helper.orc"
-    helper.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    helper.write_text(f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/helper) (export invoke)
       (defproc invoke ((payload String)) -> String
         (if (let* ((child {_path_form(revision)})) true) payload payload)))''')
@@ -405,7 +405,7 @@ def test_path_run_ref_is_admitted_in_evaluated_loop_body(tmp_path) -> None:
       :inputs (:payload state.current) :returns String
       :policy (:environment :deterministic-effect-free :setup ()))'''
     source.write_text(f'''(workflow-lisp
-      (:language "0.1") (:target-dsl "2.40")
+      (:language "0.1") (:target-dsl "2.41")
       (defmodule placement/loop_entry) (export run)
       (defworkflow run ((payload String)) -> String
         (loop/recur ((state (loop-state (current String payload)))) :max 1

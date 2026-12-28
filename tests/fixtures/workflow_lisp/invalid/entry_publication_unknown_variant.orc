@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule entry_publication_unknown_variant)
   (export entry-publication-unknown-variant)
   (defunion EntryPublicationResult

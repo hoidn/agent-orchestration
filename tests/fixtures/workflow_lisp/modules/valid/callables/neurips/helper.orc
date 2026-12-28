@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule neurips/helper)
   (import neurips/types :only (ChecksResult ImplementationSummary WorkReport))
   (export provider-attempt secondary)

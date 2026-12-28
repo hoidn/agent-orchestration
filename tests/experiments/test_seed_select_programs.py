@@ -173,7 +173,7 @@ def final_solution(world):
 # --- every program ------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("program", sorted(kit.CALLS))
-def test_program_compiles_at_2_40(program):
+def test_program_compiles_at_2_41(program):
     proc = subprocess.run(
         [sys.executable, "-B", "-m", "orchestrator", "compile", str(PROGRAMS / f"{program}.orc"),
          "--entry-workflow", f"{program}::run", "--source-root", str(PROGRAMS),

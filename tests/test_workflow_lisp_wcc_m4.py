@@ -93,7 +93,7 @@ def test_wcc_m4_accepts_imported_procedure_calling_owner_module_workflow(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule pkg/helpers)",
                 "  (export WorkReport Outcome route)",
                 '  (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)',
@@ -121,7 +121,7 @@ def test_wcc_m4_accepts_imported_procedure_calling_owner_module_workflow(tmp_pat
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defmodule pkg/entry)",
                 "  (import pkg/helpers :only (WorkReport Outcome route))",
                 "  (export drain)",
@@ -201,7 +201,7 @@ def test_wcc_m4_rejects_runtime_proc_ref_in_loop_state(tmp_path: Path) -> None:
             [
                 "(workflow-lisp",
                 '  (:language "0.1")',
-                '  (:target-dsl "2.40")',
+                '  (:target-dsl "2.41")',
                 "  (defrecord Output",
                 "    (value String))",
                 "  (defproc echo",

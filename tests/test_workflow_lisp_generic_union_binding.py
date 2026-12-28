@@ -44,7 +44,7 @@ DECISION = """  (defunion Decision :forall (F B)
 
 def _write(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "module.orc"
-    path.write_text(f'(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n{body})\n', encoding="utf-8")
+    path.write_text(f'(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n{body})\n', encoding="utf-8")
     return path
 
 
@@ -260,7 +260,7 @@ def _tags_module(tmp_path: Path, left: str, right: str) -> Path:
     path.write_text(
         f"""(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule t3/tags)
   (import gu/lib :as lib)
   (import cx/a :only (Item))

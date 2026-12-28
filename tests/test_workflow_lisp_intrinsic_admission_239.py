@@ -107,14 +107,14 @@ def _diagnostics_for_private_rejection(path: Path, root: Path):
 )
 def test_target_239_refuses_direct_private_expansion_heads(expression: str) -> None:
     with pytest.raises(LispFrontendCompileError) as caught:
-        _elaborate(expression, "2.40")
+        _elaborate(expression, "2.41")
 
     diagnostic = caught.value.diagnostics[0]
     assert diagnostic.code == "private_form_not_admitted"
     assert diagnostic.span.start.path == "expression_test.orc"
 
 
-@pytest.mark.parametrize("target", ("2.40",))
+@pytest.mark.parametrize("target", ("2.41",))
 def test_completion_hides_private_and_fallback_heads_only_for_target_239(
     tmp_path: Path,
     target: str,
@@ -126,7 +126,7 @@ def test_completion_hides_private_and_fallback_heads_only_for_target_239(
     from orchestrator.workflow_lisp.form_registry import registered_form_heads
 
     source = replace_exact(
-        PHASE_SCOPE_FIXTURE.read_text(encoding="utf-8"), '(:target-dsl "2.40")', f'(:target-dsl "{target}")'
+        PHASE_SCOPE_FIXTURE.read_text(encoding="utf-8"), '(:target-dsl "2.41")', f'(:target-dsl "{target}")'
     )
     path = _write_module(tmp_path, "phase_scope_stdlib_targets", source)
     result = _compile(path, tmp_path)
@@ -149,7 +149,7 @@ def test_completion_hides_private_and_fallback_heads_only_for_target_239(
 
 def test_target_239_refuses_bare_compatibility_heads() -> None:
     with pytest.raises(LispFrontendCompileError) as caught:
-        _elaborate('(with-phase ctx implementation "body")', "2.40")
+        _elaborate('(with-phase ctx implementation "body")', "2.41")
 
     diagnostic = caught.value.diagnostics[0]
     assert diagnostic.code == "procedure_call_unknown"
@@ -187,7 +187,7 @@ def test_target_239_with_phase_build_readback_and_phase_target_runtime(
     from tests.test_workflow_lisp_closed_phase_target import _context, _source
     from tests.workflow_lisp_closed_program_helpers import build
 
-    source = replace_exact(_source(), "TARGET", "2.40")
+    source = replace_exact(_source(), "TARGET", "2.41")
     if nested:
         source = replace_exact(
             source,
@@ -245,7 +245,7 @@ def test_target_239_refuses_user_macro_private_head_synthesis_with_origin_span(
 ) -> None:
     source = f'''(workflow-lisp
       (:language "0.1")
-      (:target-dsl "2.40")
+      (:target-dsl "2.41")
       (defmodule user_macro)
       (export run)
       (defmacro {macro_name} ({params}) {macro_body})
@@ -265,7 +265,7 @@ def test_target_239_refuses_caller_spliced_private_head_inside_real_stdlib_macro
 ) -> None:
     source = '''(workflow-lisp
       (:language "0.1")
-      (:target-dsl "2.40")
+      (:target-dsl "2.41")
       (defmodule caller_splice)
       (import std/phase :only (with-phase))
       (export run)
@@ -289,7 +289,7 @@ def test_target_239_refuses_caller_spliced_private_head_inside_real_stdlib_macro
 def test_target_239_rejects_fake_std_phase_private_form_origin(tmp_path: Path) -> None:
     source = '''(workflow-lisp
       (:language "0.1")
-      (:target-dsl "2.40")
+      (:target-dsl "2.41")
       (defmodule std/phase)
       (export run)
       (defmacro with-phase (ctx phase body) (__with-phase__ ctx phase body))
@@ -307,7 +307,7 @@ def test_target_239_refuses_fake_std_module_shadowing_packaged_phase(
 ) -> None:
     fake_phase = '''(workflow-lisp
       (:language "0.1")
-      (:target-dsl "2.40")
+      (:target-dsl "2.41")
       (defmodule std/phase)
       (export with-phase)
       (defmacro with-phase (ctx phase body) (__with-phase__ ctx phase body)))'''
@@ -317,7 +317,7 @@ def test_target_239_refuses_fake_std_module_shadowing_packaged_phase(
         "entry",
         '''(workflow-lisp
           (:language "0.1")
-          (:target-dsl "2.40")
+          (:target-dsl "2.41")
           (defmodule entry)
           (import std/phase :only (with-phase))
           (export run)

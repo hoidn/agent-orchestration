@@ -21,7 +21,7 @@ from tests.workflow_lisp_improve_stdlib_sources import REVIEW_PROBE, REVISE_PROB
 
 MODULE = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (export run)
   (defrecord Candidate (title String) (score Int))
@@ -250,7 +250,7 @@ REFINE_HEADER = """(defproc refine ((seed Candidate)) -> Candidate
     """
 ENTRY = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (import grt/lib :only (Candidate review revise refine))
   (export run)

@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule imported_stdlib_macro_payload_helper_effect_position_invalid/entry)
   (import imported_stdlib_macro_payload_helper_effect_position_invalid/std_payload_helpers
     :only (SelectionPayload

@@ -154,7 +154,7 @@ def test_parametric_specialization_preserves_the_authored_procedure_head_span(
     source = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defrecord Payload
     (value String))
   (defproc inspect
@@ -190,7 +190,7 @@ def test_macro_expanded_calls_do_not_claim_direct_authored_callee_provenance(
     source = """\
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defrecord Payload
     (value String))
   (defproc make-payload

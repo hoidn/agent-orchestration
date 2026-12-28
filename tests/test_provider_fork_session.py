@@ -37,7 +37,7 @@ CODEX_ID = "22222222-2222-4222-8222-222222222222"
 AGY_ID = "aa0d3579-2329-4902-b84b-f1f8a44d179b"
 UNKNOWN_ID = "99999999-9999-4999-8999-999999999999"
 
-HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")

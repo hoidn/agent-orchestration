@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule generic_loop_union_cross_module/entry)
   (import generic_loop_union_cross_module/helper :only (LoopResult drain-generic))
   (export drain-status)

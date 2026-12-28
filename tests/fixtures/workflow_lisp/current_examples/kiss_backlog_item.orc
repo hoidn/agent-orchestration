@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule kiss_backlog_item)
   (import std/phase :only
     (ReviewDecision ReviewFindings ReviewLoopResult ReviewReportPath review-revise-loop with-phase))

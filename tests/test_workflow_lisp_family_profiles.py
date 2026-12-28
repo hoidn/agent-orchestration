@@ -22,7 +22,7 @@ GENERIC_FAMILY_PROFILE_FIXTURE = (
 # The profile fixture's prompt rows name this workflow and its `providers.execute` call.
 TYPED_PROMPT_INPUT_PHASE_SOURCE = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule typed_prompt_input_phase)
   (defpath DesignDocPath :kind relpath :under "docs/design" :must-exist true)
   (defpath WorkReport :kind relpath :under "artifacts/work" :must-exist true)

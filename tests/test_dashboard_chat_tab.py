@@ -443,7 +443,7 @@ while not release.exists() and time.monotonic() < deadline:
 ''', encoding="utf-8")
         standin.chmod(0o700)
     (kit.ws / "main.orc").write_text(
-        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defworkflow run () -> String (providers.agy {prompt})))''')
     (kit.ws / "inputs.json").write_text("{}")

@@ -36,7 +36,7 @@ OUTCOME = """  (defunion Outcome :forall (T E)
 def _write(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "module.orc"
     path.write_text(
-        f'(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.40")\n{body})\n',
+        f'(workflow-lisp\n  (:language "0.1")\n  (:target-dsl "2.41")\n{body})\n',
         encoding="utf-8",
     )
     return path
@@ -114,7 +114,7 @@ def test_generic_union_declaration_keeps_its_type_parameters(tmp_path: Path) -> 
 def test_concrete_applications_compile_through_shared_validation(tmp_path: Path) -> None:
     result = _compile(FIXTURES / "concrete_outcome.orc", tmp_path)
 
-    assert result.typed_program.target == "2.40"
+    assert result.typed_program.target == "2.41"
     assert "entry::entry" in result.typed_program.workflows
 
 

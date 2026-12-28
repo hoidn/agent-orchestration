@@ -22,7 +22,7 @@ def _workspace(root: Path, provider: str, source: str) -> Path:
     return root
 
 
-CODEX_CHAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+CODEX_CHAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defprompt chat-prompt (:fills (text :text)) -> String "{text}")
   (defproc review ((p Provider) (focus String)) -> String (p /review focus))
@@ -61,7 +61,7 @@ if index != 2:  # The first skill attempt must not pass without a terminal event
 
 
 def test_resume_refuses_a_surviving_native_attempt_before_launching_another(tmp_path):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defworkflow run () -> String (providers.codex /review)))'''
     root = _workspace(tmp_path / "ws", "codex", source)
@@ -128,7 +128,7 @@ if os.environ.get("STANDIN_BLOCK") == "1":
 
 @pytest.mark.parametrize("flags", [[], ["--dry-run"]])
 def test_unsupported_command_on_a_later_branch_stops_before_any_launch(tmp_path, flags):
-    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defworkflow run ((focus String)) -> String
         (if (= focus "") (providers.codex /review) (providers.codex /compact))))'''
@@ -199,7 +199,7 @@ def test_public_cli_codex_review_chat_skill_and_resume_keep_string_lineage(tmp_p
 ])
 def test_public_cli_routes_literal_slash_input_through_native_transports(tmp_path, provider, slash):
     model = ' :model "pi-test"' if provider == "pi" else ""
-    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defworkflow run () -> String
         (providers.{provider} {slash} "literal ${{MODEL}}\\n--tools"{model})))'''

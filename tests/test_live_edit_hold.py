@@ -54,7 +54,7 @@ def _draft(root, run, operator, *, editor_open=None):
 
 def _serial(root, monkeypatch):
     _fixture(root)
-    (root / "main.orc").write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    (root / "main.orc").write_text('''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule main) (export run)
       (defworkflow run () -> String
         (let* ((first (providers.review "first")))

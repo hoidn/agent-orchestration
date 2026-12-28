@@ -21,7 +21,7 @@ import pytest
 from tests.agent_session_shims import closed_path, install_agent_shims
 from tests.stand_in_kit import kill_processes_under
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
@@ -31,7 +31,7 @@ SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
 # An `asset_file` prompt must exist when `run` launches (design E2, refused with `prompt_asset_missing`); the read
 # failure applies to one that becomes unreadable after the launch. So its fixture runs a command first that breaks
 # the prompt as `break.json` says, and the provider step then reads it.
-BREAKING_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+BREAKING_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
@@ -248,7 +248,7 @@ def test_empty_prompt_file_is_still_a_prompt(tmp_path):
     assert (_run(tmp_path).returncode, _launches(tmp_path)) == (0, 1)
 
 
-AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+AGENT_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Draft (text String))
   (defworkflow run ((task String)) -> Draft

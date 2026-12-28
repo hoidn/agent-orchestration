@@ -7,7 +7,7 @@ from orchestrator.py import (
     ask, match, proc, record, when, workflow,
 )
 
-TARGET = "2.40"
+TARGET = "2.41"
 
 
 class Evidence(RelPath, under="artifacts", must_exist=True):

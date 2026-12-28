@@ -63,7 +63,7 @@ def test_public_templates_keep_legacy_literals_and_runtime_strings_as_data(tmp_p
     source = tmp_path / "evaluated" / "templates.orc"
     source.parent.mkdir(parents=True)
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule evaluated/templates) (export run)
           (defworkflow run ((n Int) (opaque String)) -> Int
             (command-result emit :argv ("python" "probe.py"
@@ -88,7 +88,7 @@ def test_public_templates_keep_legacy_literals_and_runtime_strings_as_data(tmp_p
     _assert_two_public_resumes(tmp_path, tmp_path / "argv.jsonl")
 
 
-SURFACE_COMPOSITION_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SURFACE_COMPOSITION_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
 (defmodule r12/entry) (export run)
 (defrecord Result (seen String))
 (defunion Choice (A) (B))
@@ -135,7 +135,7 @@ def test_public_surface_composition_keeps_exact_argv(tmp_path: Path) -> None:
     )
 
 
-GUARDED_COMPOSITION_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+GUARDED_COMPOSITION_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
 (defmodule r12/entry) (export run)
 (defrecord Result (seen String)) (defunion Choice (A) (B))
 (defproc helper ((state_root String)) -> Result
@@ -192,7 +192,7 @@ def test_union_slot_selects_active_field_before_suffix_or_dispatch(
     source = tmp_path / "evaluated" / "union_slot.orc"
     source.parent.mkdir(parents=True)
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule evaluated/union_slot) (export run)
           (defunion Choice (A (i Int)) (B))
           (defworkflow run ((choice Choice)) -> Int
@@ -224,7 +224,7 @@ def test_public_command_uses_explicit_workspace_when_state_dir_is_external(tmp_p
     source = tmp_path / "evaluated" / "external_state.orc"
     source.parent.mkdir(parents=True)
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule evaluated/external_state) (export run)
           (defworkflow run () -> Int
             (command-result emit :argv ("python" "probe.py") :returns Int)))
@@ -276,7 +276,7 @@ def test_public_certified_adapter_uses_package_closure_without_bytecode_cache(tm
     source = tmp_path / "evaluated" / "certified_adapter.orc"
     source.parent.mkdir(parents=True)
     source.write_text(
-        '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
           (defmodule evaluated/certified_adapter) (export run)
           (defpath ReviewFindingsJsonPath :kind relpath :under "artifacts/work" :must-exist true)
           (defrecord ReviewFindings (schema_version String) (items_path ReviewFindingsJsonPath))
@@ -316,8 +316,8 @@ def test_public_certified_document_is_delivered_and_included_in_input_digest(tmp
     fixture = Path(__file__).parent / "fixtures/workflow_lisp/valid/certified_adapter_call.orc"
     source.write_text(
         fixture.read_text(encoding="utf-8").replace(
-            '(:target-dsl "2.40")',
-            '(:target-dsl "2.40")\n  (defmodule r12/entry) (export normalize-summary)',
+            '(:target-dsl "2.41")',
+            '(:target-dsl "2.41")\n  (defmodule r12/entry) (export normalize-summary)',
         ),
         encoding="utf-8",
     )

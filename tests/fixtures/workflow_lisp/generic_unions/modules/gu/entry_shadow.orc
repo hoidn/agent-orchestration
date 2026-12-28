@@ -1,6 +1,6 @@
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule gu/entry_shadow)
   (import gu/lib :as lib :only (lib-ok))
   (export relay-ok)

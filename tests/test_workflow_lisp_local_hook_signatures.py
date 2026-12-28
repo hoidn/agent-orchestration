@@ -8,7 +8,7 @@ from orchestrator.workflow_lisp.procedures import GeneratedLocalProcedure
 from tests.test_workflow_lisp_procedures import _write_module
 
 
-W3_TARGET = "2.40"
+W3_TARGET = "2.41"
 MODULE = "w3/local_hook_signatures"
 
 DECLARATIONS = """\

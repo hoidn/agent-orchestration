@@ -813,7 +813,7 @@ def test_neovim_colours_the_whole_language_through_compile_edit_and_a_broken_sav
 # S3 of the highlighting plan: members, fields and macros, on a one-file module.
 SHAPES = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule shapes)
   (export pick)
   (defenum Pace SLOW FAST)

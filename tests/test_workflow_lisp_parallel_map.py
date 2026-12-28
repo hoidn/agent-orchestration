@@ -27,14 +27,14 @@ from tests.workflow_lisp_closed_program_helpers import BOUNDARIES, install
 FORM = '(list/map-effect ((repo repos)) :max 4 :parallel 2 :workspace repo (call child :value repo))'
 
 
-def parse(source=FORM, *, target="2.40", names=frozenset({"repos"}), procedures=frozenset()):
+def parse(source=FORM, *, target="2.41", names=frozenset({"repos"}), procedures=frozenset()):
     tree = read_sexpr_text(source, source_path="parallel.orc")
     datum = tree.items[0]
     node = syntax.SyntaxNode(datum, datum.span, "parallel.orc", ("workflow-lisp", "parallel"))
     return elaborate_expression(node, target_dsl_version=target, bound_names=names, procedure_names=procedures)
 
 
-def typed(source=FORM, *, target="2.40", values=None, expr=None):
+def typed(source=FORM, *, target="2.41", values=None, expr=None):
     expr = expr or parse(source, target=target, names=frozenset(values or {"repos"}))
     string = PrimitiveTypeRef("String")
     env = FrontendTypeEnvironment({"String": string, "Int": PrimitiveTypeRef("Int")}, target_dsl_version=target)
@@ -89,7 +89,7 @@ def test_workspace_is_in_item_scope_but_source_is_not():
     assert stamped.workspace_expr.args[0].capture_origin is None
 
 
-@pytest.mark.parametrize("target", ["2.40"])
+@pytest.mark.parametrize("target", ["2.41"])
 def test_serial_map_preserves_rewrite_and_absent_field_identities(target, tmp_path):
     source = FORM.replace(" :parallel 2 :workspace repo", "")
     expr = parse(source, target=target)
@@ -161,7 +161,7 @@ def test_workspace_normalization_keeps_item_bindings_inside_map():
     assert free_expr_names(normalized) == {"repos"}
 
 
-def inline_program(*, target="2.40", body="(child repo)", workspace="repo", impure_workspace=False):
+def inline_program(*, target="2.41", body="(child repo)", workspace="repo", impure_workspace=False):
     clauses = f":parallel 2 :workspace {workspace}"
     cwd_body = (
         '(let* ((output (command-result fetch :argv ("python" "probe.py") :returns Box))) value)'
@@ -184,7 +184,7 @@ def compile_inline(tmp_path, **options):
     )
 
 
-@pytest.mark.parametrize("target", ["2.40"])
+@pytest.mark.parametrize("target", ["2.41"])
 def test_real_pipeline_accepts_inline_pure_body(target, tmp_path):
     program = compile_inline(tmp_path, target=target)
     expr = program.entry.typed_body.expr

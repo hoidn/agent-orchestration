@@ -26,7 +26,7 @@ from tests.workflow_lisp_improve_stdlib_sources import _PROBE_PRELUDE, _PROBE_WR
 
 MODULE = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (export run)
   (defpath OutPath :kind relpath :under "artifacts/work" :must-exist false)
@@ -235,7 +235,7 @@ def test_a_match_subject_that_applies_a_typed_prompt_runs_as_the_let_bound_form(
 # A pure procedure copied into its caller retains lexical scope in current source.
 LIB = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/lib)
   (export shadow)
   (defproc shadow ((n Int)) -> Int
@@ -243,7 +243,7 @@ LIB = """(workflow-lisp
 """
 ENTRY = """(workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule grt/entry)
   (import grt/lib :only (shadow))
   (export run)

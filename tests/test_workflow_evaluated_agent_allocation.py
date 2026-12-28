@@ -14,7 +14,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 from tests.agent_session_shims import install_agent_shims, shim_requests
 from tests.test_workflow_evaluated_invalidate import _cli
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Note (text String))
   (defworkflow run ((task String) (n Int)) -> Note

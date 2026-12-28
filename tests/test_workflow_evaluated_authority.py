@@ -57,7 +57,7 @@ def _float_input_program(root: Path):
     source = root / "authority" / "inputs.orc"
     source.parent.mkdir(parents=True)
     source.write_text(
-        '(workflow-lisp (:language "0.1") (:target-dsl "2.40") '
+        '(workflow-lisp (:language "0.1") (:target-dsl "2.41") '
         '(defmodule authority/inputs) (export run) '
         '(defworkflow run ((score Float)) -> Float score))\n',
         encoding="utf-8",

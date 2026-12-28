@@ -9,7 +9,7 @@ from tests.source_edits import replace_exact
 
 
 SOURCE = '''(workflow-lisp
-  (:language "0.1") (:target-dsl "2.40")
+  (:language "0.1") (:target-dsl "2.41")
   (defmodule nested/control)
   (import std/improve :only (Decision))
   (export run)

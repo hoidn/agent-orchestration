@@ -16,7 +16,7 @@ import sys
 
 from tests.agent_session_shims import closed_path
 
-SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt ask (:fills (q :text)) -> Result "Answer {q}.")
@@ -138,7 +138,7 @@ def test_nonpositive_default_continues_by_the_printed_run_after_the_edit(tmp_pat
             _shell(root, fresh).returncode, _launches(root)) == ([], 0, 1), lines
 
 
-LIMIT_FROM_A_STEP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+LIMIT_FROM_A_STEP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defrecord Limits (sec Int))
@@ -298,7 +298,7 @@ def test_editable_timeout_scans_past_blockers_before_candidate_display_cap(tmp_p
     assert refs_before == tree_bytes(refs)
 
 
-MAP_OVER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+MAP_OVER = '''(workflow-lisp (:language "0.1") (:target-dsl "2.41")
   (defmodule main) (export run)
   (defrecord Result (ok Bool))
   (defprompt ask (:fills (q :text)) -> Result "Answer {q}.")
