@@ -1,13 +1,13 @@
 # Workflow Lisp Library Reference
 
-Status: informative reference for admitted compositions at the evaluated target 2.40.
+Status: informative reference for admitted compositions at the evaluated target 2.41.
 Use this page to choose a reusable API, an example workflow, or a composition
 pattern for generating, evaluating, selecting and improving candidates. The
 [drafting guide](lisp_workflow_drafting_guide.md) owns general authoring judgment;
 [capability status](capability_status_matrix.md), the linked designs and
 [normative CLI contract](../specs/cli.md) own availability and execution.
 
-Every imported source module must declare target 2.40 ([migration](lisp_workflow_drafting_guide.md#migrating-from-an-older-target)).
+Package 0.5.0 requires target 2.41 in every module ([migration](lisp_workflow_drafting_guide.md#migrating-from-an-older-target)).
 The packaged libraries use admitted source; frozen earlier specimens remain
 historical data and cannot be imported or analyzed by the current frontend.
 
@@ -15,15 +15,15 @@ historical data and cannot be imported or analyzed by the current frontend.
 
 | Task | Entry | Kind | Current availability |
 | --- | --- | --- | --- |
-| Bind a provider, model, effort and timeout once and call it with prompts | [Roles with `std/ask`](#roles-with-stdask) | Library API | Target 2.40; [`ask_roles.orc`](../workflows/examples/ask_roles.orc) run with stand-in providers only |
+| Bind a provider, model, effort and timeout once and call it with prompts | [Roles with `std/ask`](#roles-with-stdask) | Library API | Target 2.41; [`ask_roles.orc`](../workflows/examples/ask_roles.orc) run with stand-in providers only |
 | Review one named branch periodically | [Periodic review with `every`](lisp_workflow_drafting_guide.md#178-review-a-named-branch-at-intervals) | Branch syntax and the `VisitOutcome` type from `std/timing` | Observe an expression or send text to a direct worker. Reviewers need a separate provider slot while the worker runs. |
 | Wait for a reviewer to judge a document | [Guarded work with `std/timing`](lisp_workflow_drafting_guide.md#177-wait-for-evidence-before-starting-work) | Library syntax | A dedicated Pi agent checks captured evidence. The guarded expression starts only on a positive Boolean. |
-| Ask for a durable typed decision | [Host replies with `std/host`](#host-replies-with-stdhost) | Generic union plus evaluated effect | Target 2.40 serial requests; external settlement and ordinary resume |
-| Generate independent code changes, then choose one | [Generate candidates and select](#generate-candidates-and-select) | Example workflow | Frozen 2.35 source, which this release refuses (see the section); serial, bounded, manually prepared clones |
-| Review and revise one typed candidate | [Review and revise with `std/improve`](#review-and-revise-with-stdimprove) | Library API | local-hook API at 2.40, with a maintained 2.40 caller |
+| Ask for a durable typed decision | [Host replies with `std/host`](#host-replies-with-stdhost) | Generic union plus evaluated effect | Target 2.41 serial requests; external settlement and ordinary resume |
+| Generate independent code changes, then choose one | [Generate candidates and select](#generate-candidates-and-select) | Example workflow | 2.41 suite copy for bounded serial generation in manually prepared clones. Frozen 2.35 source requires `v0.2.1`. |
+| Review and revise one typed candidate | [Review and revise with `std/improve`](#review-and-revise-with-stdimprove) | Library API | local-hook API at 2.41, with a maintained 2.41 caller |
 | Score a candidate with a deterministic executable | [Evaluate with an external command](#evaluate-with-an-external-command) | Composition pattern | Typed `command-result` with a declared command boundary |
-| Search across candidates under an evaluation budget | [Iterative search](#iterative-search) | Example workflow | Maintained compact controller at 2.40; application-defined policy |
-| Keep one conversation across review and revise | [`design_review_execute_agents.orc`](../workflows/examples/design_review_execute_agents.orc); [Agent sessions](lisp_workflow_drafting_guide.md#agent-sessions-target-238) | Example workflow | Implemented at 2.38; [deterministic and bounded adapter-smoke evidence](reports/2026-10-14-agent-sessions-pq1a-qualification.md) and [PQ-1c four-turn comparison](../experiments/pq1c/README.md#result) recorded (1.4–1.7× cost, no invalidation across committed turns, no quality claim) |
+| Search across candidates under an evaluation budget | [Iterative search](#iterative-search) | Example workflow | Maintained compact controller at 2.41; application-defined policy |
+| Keep one conversation across review and revise | [`design_review_execute_agents.orc`](../workflows/examples/design_review_execute_agents.orc); [Agent sessions](lisp_workflow_drafting_guide.md#agent-sessions-target-238) | Example workflow | Introduced at 2.38 and available at 2.41; [deterministic and bounded adapter-smoke evidence](reports/2026-10-14-agent-sessions-pq1a-qualification.md) and [PQ-1c four-turn comparison](../experiments/pq1c/README.md#result) recorded (1.4–1.7× cost, no invalidation across committed turns, no quality claim) |
 
 These entries do different work. Selection compares alternatives; review/revise
 changes a candidate; an evaluator supplies evidence; a search controller decides
@@ -32,6 +32,8 @@ or merge API. Choose the policy before composing the calls; the
 [workflow design lessons](orc_workflow_design_lessons.md) explain the observed
 tradeoffs and their evidence limits.
 
+Before launching any provider, [review the access policy](../specs/providers.md#provider-access-decision)
+and [check workspace trust](../specs/security.md#provider-access-threat-model).
 Run the commands below from the repository root unless the linked operating
 recipe explicitly sets a candidate workspace. Compile/dry-run validates source,
 bindings and inputs; it does not execute providers or certify declared command
@@ -48,7 +50,8 @@ refuses it with `workflow_execution_target_retired`; the operating recipe
 linked below runs on the release tagged `v0.2.1`. **What runs on this release**
 is the copy the test suite keeps at
 `tests/fixtures/workflow_lisp/current_examples/best_of_n.orc`: the same text
-with the 2.40 header and nothing else changed. It compiles here with the same
+with the 2.41 header and nothing else changed. Both prompts already declare
+checked results. It compiles here with the same
 provider bindings (the command below), and the suite runs it through the public
 command line with stand-in providers
 (`tests/test_workflow_evaluated_consumers.py`). No copy is maintained under
@@ -72,7 +75,7 @@ example, rather than a library default. No external prompt or command manifest
 is needed.
 
 Complete canonical module, with the frozen file's header; with
-`(:target-dsl "2.40")` in its place it is the text this release compiles:
+`(:target-dsl "2.41")` in its place it is the text this release compiles:
 
 ```lisp
 (workflow-lisp
@@ -151,10 +154,10 @@ baseline, and passes the clone paths in `repos`. The
 shows clone preparation, typed JSON inputs, compile, dry-run, execution, resume
 and report from the shared candidate working root. Its input task must describe
 a real change in the chosen base repository; the shown `calc.py` task is an
-illustration. On this release, put the 2.40 copy's path in the recipe's
+illustration. On this release, put the 2.41 copy's path in the recipe's
 `SOURCE` and its directory in `SOURCE_ROOT`; the recipe is written for the
-frozen file and was not rerun with real providers at 2.40. For source/binding verification alone, on this
-release:
+frozen file. Its live evidence belongs to that earlier version.
+To check the 2.41 source and bindings, run the following.
 
 ```bash
 python -m orchestrator compile tests/fixtures/workflow_lisp/current_examples/best_of_n.orc \
@@ -187,7 +190,7 @@ unrestricted clones.
 ## Review and revise with `std/improve`
 
 **Kind:** library API imported from `std/improve`.
-**Availability:** the W3 local-hook API, with the packaged module at target 2.40;
+**Availability:** the W3 local-hook API, with the packaged module at target 2.41;
 remaining composition and tooling limits are stated below.
 
 `improve` takes a record candidate and typed review/revise procedure references.
@@ -207,12 +210,12 @@ runtime failure behavior; they do not become `EXHAUSTED`.
 
 The call is `(improve initial review revise limit)`, with hooks
 `review(S) -> Decision[F B]` and `revise(S F) -> S`. The packaged module
-(`stdlib_modules/std/improve.orc`) declares target 2.40, as every importer
+(`stdlib_modules/std/improve.orc`) declares target 2.41, as every importer
 does. Complete imported snapshots retain producer
 authority. See the v2.36 entry of [versioning](../specs/versioning.md)
 for snapshot conflicts and resume guards.
 
-W3 is implemented at 2.36; the [closeout](reports/2026-10-07-evaluated-execution-phase-4c-w3-closeout.md) owns exact qualification and delivery evidence.
+W3 arrived at 2.36. The [closeout](reports/2026-10-07-evaluated-execution-phase-4c-w3-closeout.md) owns exact qualification and delivery evidence.
 The following two source forms have bounded public compile/run and
 committed-stop/resume/completed-replay evidence with deterministic provider
 shims in `tests/test_workflow_evaluated_consumers.py`. This does not qualify
@@ -225,8 +228,8 @@ arbitrary compositions, package upgrades, all old checkpoints or evaluated LSP.
 
 The maintained
 [`improve_experiment_proposal.orc`](../workflows/examples/improve_experiment_proposal.orc)
-targets 2.40 and uses inferred signatures and lexical captures from W3. The
-imported `std/improve` module targets 2.40 as well.
+targets 2.41 and uses inferred signatures and lexical captures from W3. The
+imported `std/improve` module targets 2.41 as well.
 `propose` retains an intentional empty restriction; `execute` retains the named
 launch-command ceiling. Neither procedure authors a lowering strategy.
 Its complete module follows
@@ -245,7 +248,7 @@ binds the workspace-owned launcher described below.
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule improve_experiment_proposal)
   (import std/improve :only (Decision improve))
   (export run-experiment)
@@ -329,7 +332,7 @@ become BLOCKED on round three, so no fourth candidate is produced. Consult the
 whole fixture for those guards rather than copying a truncated hook body.
 The separate canonical
 [`reviewed_change.orc`](../experiments/orc_vs_single_call/workflows/reviewed_change.orc)
-targets 2.40 and uses its own hand-written loop; it is not this W3 consumer.
+targets 2.41 and uses its own hand-written loop; it is not this W3 consumer.
 
 #### Compile, run and resume the maintained proposal
 
@@ -338,7 +341,7 @@ externs; the command manifest supplies the required `closure` declaration.
 Compilation validates that declaration without reading the launcher's bytes;
 dry-run also binds the typed inputs and does not certify command bytes.
 The input file supplies `question`. Compilation uses the maintained entry
-at 2.40 without rewriting its source:
+at 2.41 without rewriting its source:
 
 ```bash
 python -m orchestrator compile workflows/examples/improve_experiment_proposal.orc \
@@ -383,7 +386,7 @@ package or declared closure changes retain existing resume refusals; migrating
 or retargeting an old source does not promise compatible resume. The
 [evaluated lifecycle recipe](lisp_workflow_drafting_guide.md#a-complete-235-recipe-compile-run-resume-report-invalidate)
 and [CLI contract](../specs/cli.md#evaluated-execution-target-235) own operator
-behavior at target 2.40.
+behavior at target 2.41.
 
 #### `improve` rejections
 
@@ -422,7 +425,7 @@ binding comes from the command manifest below.
 ```lisp
 (workflow-lisp
   (:language "0.1")
-  (:target-dsl "2.40")
+  (:target-dsl "2.41")
   (defmodule mlevolve_pair/evaluate_one)
   (export evaluate-one)
 
@@ -564,7 +567,7 @@ is not a sealed benchmark or evidence of live model quality.
 **Kind:** example workflow with application-defined search policy.
 **Availability:** the maintained
 [`search_compact.orc`](../experiments/mlevolve_pair/search_compact.orc) targets
-2.40 and is the complete runnable source for this entry. Its `branch-step`
+2.41 and is the complete runnable source for this entry. Its `branch-step`
 procedure omits the mirrored command ledger and authored lowering strategy;
 the compiler infers its command effects. It defines every type,
 `result`, `branch-step`, seed and controller expression; use the whole module.
@@ -672,7 +675,13 @@ result type:
   `model` and `effort`, `String` values; `timeout`, an `Int` of at least 1
   (a value below 1 refuses the call when it is reached,
   `provider_timeout_nonpositive`); `prompt`, a `defprompt` application.
-- **Output:** the prompt's declared result, as for the call written in place.
+- **Output.** The actual prompt selects both type and delivery. Two
+  `Prompt[String]` arguments through the same role can use different
+  transports. Omit the arrow for terminal text on an eligible route.
+  Write `-> String` for a checked JSON string or `-> Value` for opaque
+  JSON. Use checked contracts for the Claude examples here. See
+  [plain text and checked results](lisp_workflow_drafting_guide.md#plain-text-and-checked-results)
+  for the two string modes in one procedure.
 - **Identity:** each call has the identity of the call written in place
   followed by the frame of `std/ask::ask<m::do-step@providers.claude>`;
   renaming the prompt or binding another extern moves it, a new model, effort
@@ -683,10 +692,10 @@ result type:
   passed to a procedure, returned or stored, and no role crosses `call`, so a
   workflow binds its own roles, with literal models or, when a model
   changes per run, from its inputs. An agent turn is written in
-  place. `ask` makes composed calls from a fresh session: for
+  place. `ask` makes composed calls from a fresh session. For
   [two-turn delivery](lisp_workflow_drafting_guide.md#two-turn-contract-delivery)
   or a [forked session](lisp_workflow_drafting_guide.md#provider-calls-from-an-existing-session)
-  bind the role from the wrapper those recipes show. A role bound with a provider extern can be called inside a
+  bind the role from the wrapper those recipes show and pass a checked prompt. A role bound with a provider extern can be called inside a
   `let-proc` local; one bound from a `Provider` parameter cannot.
 
 The rules are the frontend specification's
@@ -699,7 +708,7 @@ shows a complete program.
 
 ## Host replies with `std/host`
 
-**Kind:** ordinary first-order generic union, used by the target-2.40 evaluated
+**Kind:** ordinary first-order generic union, used by the target-2.41 evaluated
 `request-input` effect. Import `HostReply` from `std/host`; Python reexports the
 same descriptor rather than defining a second nominal union.
 

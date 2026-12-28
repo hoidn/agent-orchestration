@@ -143,6 +143,23 @@ them is unverified unless you check it by hand.
   [Workflow Lisp drafting guide](../docs/lisp_workflow_drafting_guide.md) and
   registry-approved `.orc` examples rather than historical YAML flows.
 
+## Target 2.41 Result Modes And Recovery
+
+Use the [delivery examples](../docs/lisp_workflow_drafting_guide.md#plain-text-and-checked-results)
+and [migration guide](../docs/lisp_workflow_drafting_guide.md#migrating-from-an-older-target).
+The current selectors use closed-path stand-ins and copies of frozen histories.
+Check the committed value and delivery mode, the presence of a result file
+for checked calls, and zero new launches on replay. Run the multi-module
+checks in tmux.
+
+```bash
+pytest -q -n 16 --dist=worksteal tests/test_workflow_evaluated_prompt_values.py tests/test_one_target_admission.py tests/test_release_recovery.py
+```
+
+For continuation checks use the matching release with its own tests.
+Use `v0.2.1` for 2.35–2.39 and `archive/last-2.40-b014f8486` (local
+package 0.4.1) for 2.40. Keep the original fixtures frozen.
+
 ## Target 2.40 Host Input And Native Python
 
 The [delivery plan](../docs/plans/2026-10-22-durable-host-input-plan.md) owns
@@ -166,7 +183,7 @@ evidence override, invalidation, source/input preflight and idempotency. Host
 checks cover CLI, report/dashboard and request-keyed monitor notifications.
 Python owners cover declarations, supported operators, lazy branches and serial
 loops, imports, symbolic coercion refusals, immutable snapshots/frozen capture,
-2.40 host asks, mapped diagnostics and resume without the
+2.41 host asks, mapped diagnostics and resume without the
 original module/template. Assert typed outcomes, lineage, call counts and
 unchanged evidence on refusals; do not assert literal question or guide wording.
 Public Lisp/Python approval smoke is additionally required for integration;

@@ -26,12 +26,10 @@ pre-2.35 experiment targets. For current admission and execution,
 use the [drafting guide](lisp_workflow_drafting_guide.md#2a-program-shapes-what-runs-today);
 do not downgrade a new workflow to reproduce a historical workaround.
 
-Working examples:
-[`reviewed_change.orc`](../experiments/orc_vs_single_call/workflows/reviewed_change.orc)
-(2.40) and
-[`best_of_n.orc`](../experiments/orc_vs_single_call/workflows/best_of_n.orc),
-which is frozen at 2.35 and refused by this release; its 2.40 copy is named in
-the [best-of-N reference](lisp_library_reference.md#generate-candidates-and-select).
+For target 2.41, use [`reviewed_change.orc`](../experiments/orc_vs_single_call/workflows/reviewed_change.orc)
+and the [best-of-N suite copy](lisp_library_reference.md#generate-candidates-and-select).
+The [frozen 2.35 source](../experiments/orc_vs_single_call/workflows/best_of_n.orc)
+requires `v0.2.1`.
 
 ## Before Drafting
 
@@ -110,18 +108,20 @@ provider authentication, model quality, native isolation or a successful run.
 
 ## Provider And Delivery Pitfalls
 
-Each cost at least one paid call. `--dry-run` catches none of them.
+Check [result delivery](lisp_workflow_drafting_guide.md#plain-text-and-checked-results)
+before launching. A text call on an unsupported route fails preflight with
+`provider_final_text_unsupported`. The following pitfalls can cost paid calls.
 
 | Pitfall | What to do |
 | --- | --- |
 | `claude_unrestricted_workspace` and `codex_unrestricted_workspace` have no default model or effort | pass `:model` and `:effort` on every `provider-result`; neither compile nor `--dry-run` checks them (the flat route's `provider_parameters_missing` check retired with that route), and the run fails with `provider_preparation_failed` when it reaches the call |
 | No `:timeout-sec` | set one on every call that edits a repository |
-| An agent answers in prose and the call reports `provider_result_missing` | inspect the attempt's runtime-selected delivery contract and missing-result diagnostics. The runtime renders transport/path instructions; authored prompts describe the task and typed outcome. |
+| A checked call reports `provider_result_missing` after a prose reply | inspect the attempt's runtime-selected delivery contract and missing-result diagnostics. The runtime renders transport/path instructions; authored prompts describe the task and typed outcome. |
 | A provider writes outside the selected result path | preserve the runtime delivery path while using tool working directories; inspect the recorded attempt delivery rather than adding another result channel. |
 
-Each call gets a fresh, exclusively created attempt directory for its result
-file, so a provider that delivers nothing in a later loop iteration fails with
-`provider_result_missing` instead of repeating its previous answer. Provider
+Each checked call gets a new output path in an exclusive attempt directory.
+A missing bundle in a later iteration fails with `provider_result_missing`.
+A text call commits only the verified terminal reply of its own turn. Provider
 `codex` defaults to `gpt-5.5` and passes `:effort` as
 `model_reasoning_effort`.
 
@@ -129,7 +129,7 @@ file, so a provider that delivers nothing in a later loop iteration fails with
 
 1. Compile with `--dry-run`.
 2. Run every branch once with stand-in agents: scripts on `PATH` named after the
-   agent CLI that write a fixed result. Check the ordered calls and the outcome
+   agent CLI that supply the right delivery for each call. Check the ordered calls and the outcome
    of each branch.
 3. In a loop, check that round two receives round two's findings, not round
    one's.

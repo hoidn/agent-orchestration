@@ -126,7 +126,7 @@ A prompt fill takes a Python list, an enum member or a computed value such as
 name or a field of one in place. An empty list is refused by the compiler;
 give it an item or pass a typed parameter.
 
-The module's `TARGET` defaults to 2.40, the only admitted target; an older
+Package 0.5.0 defaults `TARGET` to 2.41 in every module. An older
 value refuses when the generated source is compiled (`target_dsl_unsupported`,
 see [Migrating from an older target](lisp_workflow_drafting_guide.md#migrating-from-an-older-target)).
 Procedures infer effects; explicit effect descriptors are a checked upper bound.
@@ -140,11 +140,19 @@ documents the declaration API and concrete `.orc` imports.
 
 ## Call A Provider
 
-Unlike the local example, this one launches a provider CLI and spends provider
-usage. Save it as `review.py` in an empty directory, with a `providers.json`
-beside it that binds the role to a template (`{"providers.review":
-"claude_unrestricted_workspace"}`); the source names no template, so the same
-file runs against another binding or a stand-in.
+`Prompt`, `@prompt` and `Prompt.extern` require `returns=`. For a
+provider, `returns=str` generates a checked string contract. The decorated
+function's `-> str` describes the template. An imported Lisp prompt keeps
+its original delivery, including [plain text](lisp_workflow_drafting_guide.md#plain-text-and-checked-results)
+when the declaration omits the arrow. Use an eligible Codex route for that
+case. The `ask` host answer has its own `returns=` rule below.
+
+[Review provider access](../specs/providers.md#provider-access-decision)
+and [check workspace trust](../specs/security.md#provider-access-threat-model).
+This example spends provider calls. Save it as `review.py` in a trusted
+directory with a `providers.json` containing
+`{"providers.review":"claude_unrestricted_workspace"}`. This binding
+allows host access without permission prompts.
 
 ```python
 import sys
@@ -176,17 +184,20 @@ if __name__ == "__main__":
     run(__file__, inputs={"task": sys.argv[1], "session": sys.argv[2]}, chat=False)
 ```
 
-Run it from that directory, with `SESSION_ID` the id of an existing Claude
-Code session to fork from:
+Check the source and binding from that directory. For execution, choose
+one of the last two commands with an authenticated Claude Code CLI on PATH.
+Replace `SESSION_ID` with an existing session ID to fork from.
 
 ```sh
+python -m orchestrator py check review.py --entry-workflow review
+python -m orchestrator py run review.py --dry-run --no-chat --input task="Review the parser." --input session=SESSION_ID
 python review.py "Review the parser." SESSION_ID
 python -m orchestrator py run review.py --no-chat --input task="Review the parser." --input session=SESSION_ID
 ```
 
-The file launches itself through `run(__file__, ...)`; `py run` imports it
-without running that block. Neither passes a manifest: both find
-`providers.json` beside the source.
+The file launches itself through `run(__file__, ...)`. The `py run` command
+imports it without running that block. Both find `providers.json` beside the
+source.
 
 `Provider` and its call take seven options: `model`, `effort`, `timeout_sec`,
 `delivery` (`"composed"`, `"phased"` or `"two-turn"`),
