@@ -10,6 +10,10 @@
 
 **Spec** — L5, case 6 of [live workflows](../superpowers/specs/2026-12-26-live-workflows-design.md#untyped-calls-return-text). Read the [results design](../design/live_workflow_results.md) alongside this plan. The [roadmap](2026-12-26-live-workflows-roadmap.md) selects implementation. Task 5 controls release.
 
+For the latest local result see the [verified 2.41 build](#verified-241-build)
+and [corrections from final review](#corrections-from-final-review). For
+new workflows use the [current guide](../lisp_workflow_drafting_guide.md#plain-text-and-checked-results).
+
 ## Global Constraints
 
 - Tasks 1–2 can start independently of the other lanes. L3 direct agent skills require both proofs. Keep [headless command dispatch](../../specs/providers.md#native-provider-commands) and live steering outside these commits.
@@ -952,7 +956,10 @@ and two OMP tests without a configured broker. The expected failures
 were the missing observed size and cap in a refusal (F39) and a watcher
 remaining on a completed run after a late refusal (F50).
 
-### Local 2.41 candidate
+### Superseded local 2.41 build
+
+Use the [verified 2.41 build](#verified-241-build) for local checks.
+This earlier build failed [final review](#corrections-from-final-review).
 
 These are the retained Linux artifacts of
 `02b82c4948591947ad9c144d8f2d92fb3cffcdde`. All six hashes
@@ -1015,3 +1022,150 @@ These checks use stand-ins. The [provider ledger](2026-12-26-live-provider-compa
 records the separate installed evidence and remaining gaps. Hosted
 checks, isolated provider host qualification and publication are
 outside this local verification. No public package or tag was created.
+
+### Corrections from final review
+
+Final review of `dcc3353e8` closed the nine earlier minor findings and
+found three problems in the results path and one inaccurate diagnostic.
+We reproduced all four on the full `02b82c494` wheel with stand-ins.
+**Do not use that build for new work.** The checks and hashes above
+identify the previous candidate for comparison.
+
+- Seven ordinary Codex cases completed and published downstream work
+  despite contradictory metadata or ambiguous JSON. They changed the
+  item or completion turn ID, supplied failure status or an error on
+  the final item or completion, or repeated the text field. Matching
+  explicit IDs and a stream without IDs were positive controls.
+- A wrong user key initially stopped an Agent turn. On resume the
+  native success overrode the contradiction. All four turns could
+  commit even after the captured stream was removed. A different turn
+  or thread and a second set of seven boundary, item, error and response
+  conflicts also allowed new work. A transport closing without a final
+  boundary was the positive recovery control.
+- In the REPL, `:result` and a binding printed C1 and bidirectional
+  control characters and Unicode line and paragraph separators to a
+  pseudoterminal. The stored value and piped JSON were correct.
+  `:where` refused the inline value with the correct code but
+  incorrectly described the provider call as a computation.
+
+We then checked incomplete streams separately. A provider can send
+notifications before its response to `turn/start`. In five more cases
+a contradictory notification followed by a lost response allowed
+the same incorrect recovery. A clean disconnect with matching notices
+correctly recovered from native evidence.
+
+At `a49af3c96` the exec collector checks supplied identities, terminal
+metadata and duplicate fields while preserving checked activity. The
+bridge checks notifications as they arrive and keeps contradictions
+distinct from transport loss. Recovery leaves a conflicted receipt
+unresolved even if the captured stream is removed. Terminal JSON
+escapes unsafe characters. Piped output and stored values stay exact.
+The [REPL](../../specs/cli.md) reports no result file for inline text.
+
+The staged regressions failed before the corresponding fixes, including
+ten checks for a lost response after a contradiction. All 690 selected
+tests then passed on both 3.11.18 and 3.15.3. They cover 33 conflicts
+with and without captured evidence and three genuine interruptions
+with and without that evidence. They also cover ordinary callers,
+managed Codex, the navigator, observers, checked results and the REPL.
+
+The scoped review confirmed all those cases and found one more order
+of events. After the user input completed, an extra user start could
+slip through before the assistant replied. With the original stand-in
+we observed six incorrect successes on the first run. The new regression
+covered a foreign or repeated request key on either side of the RPC
+reply, with and without a saved capture. All eight cases failed before
+the change.
+
+At `b8e8d75ea`, [ordinary turns](../../orchestrator/providers/bundled/live_codex.py)
+refuse any further user item after the initial input completes. Managed
+turns retain their own checks for steering, keyed completion and
+overload. An independent reviewer verified the distinction. Both
+interpreters passed all 259 cases in the following selection.
+
+```sh
+pytest -q -n 8 --dist=worksteal tests/test_workflow_evaluated_agent_turn_recovery.py \
+  tests/test_live_codex.py tests/test_live_workflow_cli.py
+```
+
+The repeated probes with the original stand-in confirmed refusal on
+the first run and on resume. No further call ran and the journal
+stayed byte-identical on resume. An initial user start followed by a
+matching completion succeeded.
+
+All earlier final-review probes also passed on this revision under
+Python 3.11.18 and 3.15.3. Offline readback of the recorded Codex
+0.180.0 exchanges matched the terminal file for ordinary exec and
+the text, turn identity, digest and predecessor for the two keyed
+turns. This check made no new provider calls.
+
+The two Task 4 and 5 selections passed 387 and 206 checks. Three
+concurrent runs of the combined CLI scenario each completed in under
+19 seconds. Each produced 77 journal rows, ten commits, one expired
+review, zero steering instructions on the retry, one rebase and one
+execution of the replacement. Usage and the exact string agreed on
+replay. The compiler comparison against `aaf60a98e` reproduced the
+reviewed 65, 142 and 12 changes. All 58 recorded outcomes matched.
+All 2,245 protected files were unchanged.
+
+The 10% sample and the runbook check using `--seed 4197` both passed
+3,143 with 103 skipped and one expected failure. The exclusions were
+90 historical cases, 12 live or infrastructure opt-ins and one blocked
+provider test. There were no new or increased Ruff F or C901 findings
+at complexity 12. The documentation checks covered 80 changed pages
+and 1,675 incoming links from 331 other pages.
+
+Both Python versions passed 551 release contract checks and 18,965
+changed-module cases under the same commit command as above. Both
+skipped 199 cases and had one expected failure.
+
+The local Linux release check repeated the command above at
+`b8e8d75ea`. All six distributions passed clean installation, dependency,
+import and CLI checks. All 19 frozen recovery tests passed. The
+unsampled suite passed 31,331 with 1,026 skipped and two expected
+failures in 1,243.13 seconds on CPython 3.11.18. The exclusion groups
+and expected failures (F39 and F50) were the same as on the earlier
+build. The paired runs above included F39 and skipped the real
+Claude smoke.
+
+Each of the six clean installations in the separate rollback rehearsal
+also passed all 19 recovery cases. With the installed full wheel,
+the lifecycle and seven previews passed using only the exported tests.
+The four signal checks stopped the peer in 197–217 ms with the pending
+record intact. The independent reply, input, recovery and REPL probes
+matched the checkout. The three saved Codex exchanges decoded exactly
+with the installed library.
+
+The two installed clients agreed on 23 history reports. The successor
+refused all 207 mutations without a file or timestamp change. The
+13 paired checks passed, including the mailbox after synchronizing
+with the original writer. The new client read all 135 archived programs
+and refused the same 796 mode changes. The 2.41 graph ran and five
+old or mixed graphs stopped before publication.
+
+On the current target, all 37 routing, 52 alias and eight independent
+CLI checks passed. The Lisp and Python calls preserved the two string
+modes and failed on missing required bundles. Both mode switches
+repeated exactly one call. The five Agent scenarios recovered four
+turns in order without extra dispatch. A different predecessor key
+was refused. Replaying a conversation preserved writer attribution.
+
+These checks used local installations, stand-ins and saved evidence.
+The [installed capability limits](2026-12-26-live-provider-compatibility.md)
+still apply. The [publication checks](../release_runbook.md#verify-one-release-candidate)
+remain separate.
+
+### Verified 2.41 build
+
+The local Linux check retained these six distributions from
+`b8e8d75eaf2508a0d01e0c489bfe2219f80d9ada`. All hashes matched on retention
+and before installation. A rebuild can differ.
+
+| File | SHA-256 |
+| --- | --- |
+| `orchestrator-0.5.0-py3-none-any.whl` | `edb4aab413ba4ef7745699af344962e42cc81e8943d3a25bbac12f83f4129518` |
+| `orchestrator-0.5.0.tar.gz` | `94108b78f686b9d1d10d8ed80ad2bcba0ad22ddb2af3886657359232749fc43f` |
+| `orchestrator_core-0.5.0-py3-none-any.whl` | `c12b6340f38265e4aee05d009b2dba669e6cc0ecc68aefe2dc3d86b77c4f53c4` |
+| `orchestrator_core-0.5.0.tar.gz` | `fad14db3613736ea16fe12edce96ec90e0c5df4f97003211a18589f23276c988` |
+| `orchestrator_pi-0.5.0-py3-none-any.whl` | `21b900806014d0dcad2f246e3658c4c7689941fcf556a6836e2745ece9495310` |
+| `orchestrator_pi-0.5.0.tar.gz` | `d35407293e33e34dc9fcc683edf56936980b282970450916f529512ace879cd5` |
