@@ -57,7 +57,10 @@ from orchestrator.workflow.view_renderer import (
 from orchestrator.workflow.type_descriptor import _named_type_basename
 from .targets import READABLE_PROGRAM_TARGET_DSL_VERSIONS, target_dsl_uses_evaluated_execution, target_dsl_supports_parallel_map
 
-from .targets import ORDINARY_RESULT_MODE_MIN_TARGET_DSL_VERSION, PATH_MODE_RUN_REF_TARGET_DSL_VERSION
+from .targets import (
+    PATH_MODE_RUN_REF_TARGET_DSL_VERSION, PHASED_PROVIDER_TARGET_ERROR, requires_ordinary_result_mode,
+    supports_phased_provider,
+)
 from . import check_agents
 from .node_walk import _ast_nodes, _effect_value_children, control_children, control_has_effect, group_branches
 from .names import (
@@ -4621,7 +4624,7 @@ class _Checker:
         prompt = node["prompt"]
         slash = isinstance(prompt, Mapping) and "slash_command" in prompt
         ordinary = node["class"] == "provider" and not slash
-        mode_required = ordinary and self.tree["target"] >= ORDINARY_RESULT_MODE_MIN_TARGET_DSL_VERSION
+        mode_required = ordinary and requires_ordinary_result_mode(self.tree["target"])
         mode = node.get("result_mode")
         if mode_required:
             if mode not in ("text", "checked"):
@@ -4789,8 +4792,8 @@ class _Checker:
             if slash:
                 return
             if effect_class == "provider_phased":
-                if self.tree["target"] < "2.39":
-                    self.fail("effect_class", "phased provider requires target 2.39", node)
+                if not supports_phased_provider(self.tree["target"]):
+                    self.fail("effect_class", PHASED_PROVIDER_TARGET_ERROR, node)
                 if not isinstance(prompt, Mapping) or set(prompt) != {"template", "fills"}:
                     self.fail("effect_shape", "phased provider requires a fragment-backed prompt", node)
             if not isinstance(prompt, Mapping):

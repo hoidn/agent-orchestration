@@ -2,7 +2,9 @@
 
 CURRENT_TARGET_DSL_VERSION = "2.41"
 ORDINARY_RESULT_MODE_MIN_TARGET_DSL_VERSION = "2.41"
+OPERATOR_GENERATION_MIN_TARGET_DSL_VERSION = "2.41"
 LIVE_CONTROL_MIN_TARGET_DSL_VERSION = "2.40"
+PHASED_PROVIDER_MIN_TARGET_DSL_VERSION = "2.39"
 EVALUATED_EXECUTION_MIN_TARGET_DSL_VERSION = "2.35"
 # A wire value, not a source target: every path-mode run-reference config records this string, and the
 # checker requires it. It is spelled on its own so that moving the evaluated-execution floor does not
@@ -12,6 +14,10 @@ PARALLEL_MAP_MIN_TARGET_DSL_VERSION = "2.37"
 RUN_REF_CONFINED_MIN_TARGET_DSL_VERSION = "2.38"
 AGENT_SESSIONS_MIN_TARGET_DSL_VERSION = "2.38"
 DEFAULT_LOWERING_SCHEMA = 2
+
+HOST_INPUT_TARGET_ERROR = f"host input requires target {LIVE_CONTROL_MIN_TARGET_DSL_VERSION}"
+LIVE_CONTROL_TARGET_ERROR = f"scoped live interaction requires target {LIVE_CONTROL_MIN_TARGET_DSL_VERSION}"
+PHASED_PROVIDER_TARGET_ERROR = f"phased provider requires target {PHASED_PROVIDER_MIN_TARGET_DSL_VERSION}"
 
 # Source admission (lane D stage 4, ruling R2): every module of a source graph declares the current target.
 SUPPORTED_TARGET_DSL_VERSIONS = frozenset({CURRENT_TARGET_DSL_VERSION})
@@ -55,6 +61,22 @@ def retired_target_migration(target: str) -> str:
 
     return (f"target DSL {target} is no longer compiled; migrate the source to {CURRENT_TARGET_DSL_VERSION} "
             f"({MIGRATION_SECTION}), or use the release tagged {retired_release(target)}")
+
+
+def supports_phased_provider(target: str) -> bool:
+    return target in READABLE_PROGRAM_TARGET_DSL_VERSIONS and target >= PHASED_PROVIDER_MIN_TARGET_DSL_VERSION
+
+
+def supports_live_control(target: str) -> bool:
+    return target in READABLE_PROGRAM_TARGET_DSL_VERSIONS and target >= LIVE_CONTROL_MIN_TARGET_DSL_VERSION
+
+
+def requires_ordinary_result_mode(target: str) -> bool:
+    return target in READABLE_PROGRAM_TARGET_DSL_VERSIONS and target >= ORDINARY_RESULT_MODE_MIN_TARGET_DSL_VERSION
+
+
+def requires_operator_generation(target: str) -> bool:
+    return target in READABLE_PROGRAM_TARGET_DSL_VERSIONS and target >= OPERATOR_GENERATION_MIN_TARGET_DSL_VERSION
 
 
 def target_dsl_supports_parallel_map(target_dsl_version: str) -> bool:

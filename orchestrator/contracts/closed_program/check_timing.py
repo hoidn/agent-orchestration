@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from ..provider_slash import is_provider_slash_command
 from .node_walk import _ast_nodes, _value_nodes
-from .targets import LIVE_CONTROL_MIN_TARGET_DSL_VERSION
+from .targets import supports_live_control
 
 _INT = {"kind": "primitive", "name": "Int"}
 _STRING = {"kind": "primitive", "name": "String"}
@@ -129,7 +129,7 @@ def check_guard(checker, loop, env):
     if "guard" not in loop:
         return
     try:
-        _require(checker.tree["target"] >= LIVE_CONTROL_MIN_TARGET_DSL_VERSION, "unsupported timing target")
+        _require(supports_live_control(checker.tree["target"]), "unsupported timing target")
         turn, success = _guard_header(loop)
         if not hasattr(checker, "_guard_bindings"):
             roots = (checker.tree["body"], *(row["body"] for row in checker.definitions.values()))

@@ -12,6 +12,7 @@ from orchestrator.workflow.evaluated.provider_io import ProviderIOActivation, Pr
 from orchestrator.contracts.closed_program.check_live import LiveReach, _AgentOwnership, is_named_group
 from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.contracts.closed_program.sites import _ast_nodes, _effect_value_children
+from orchestrator.contracts.closed_program.targets import requires_operator_generation
 
 from .calls import call_environment, call_result
 from .live_interaction import LiveSiteClasses, SiteAuthority, checked_site
@@ -151,7 +152,7 @@ def site_classes(program: ClosedProgram) -> dict[str, str]:
         allocations.sites if scopes else {},
         timing_sites=_deadlines(timing, allocations),
         timers=_timers(timing, allocations),
-        operator_generation=program.tree["target"] >= "2.41",
+        operator_generation=requires_operator_generation(program.tree["target"]),
     )
     return LiveSiteClasses({identity: node["class"] for identity, node in nodes.items()}, authority)
 

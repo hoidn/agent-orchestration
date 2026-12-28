@@ -316,6 +316,35 @@ def test_pre_change_agent_turns_resume_without_dispatch(tmp_path: Path) -> None:
     assert _rows(run_root) == recorded and _no_dispatch(tmp_path)
 
 
+def test_relocated_pending_turn_refuses_until_resumed_in_its_original_workspace(tmp_path):
+    from tests.test_release_recovery import _snapshot
+
+    original = tmp_path / "original"
+    run_root, env = _legacy_run("agent_turn_pending", original)
+    relocated = tmp_path / "relocated"
+    shutil.copytree(original, relocated)
+    relocated_run = relocated / ".orchestrate" / "runs" / run_root.name
+    assert json.loads((relocated_run / "closed_program.json").read_bytes())["target"] == "2.41"
+    before = (run_root / "memo.jsonl").read_bytes()
+    assert (relocated_run / "memo.jsonl").read_bytes() == before
+    counters = _snapshot(relocated / "bin")
+    relocated_env = {**env, "PATH": closed_path(relocated / "bin"), "AGENT_SHIM_PLAN": "{}",
+                     "CODEX_HOME": str(relocated / "codex"), "CLAUDE_CONFIG_DIR": str(relocated / "claude")}
+
+    refused = _cli(relocated, relocated_env, "resume", run_root.name)
+
+    assert refused.returncode == 2 and "[agent_policy_mismatch]" in refused.stderr, refused.stderr
+    assert (relocated_run / "memo.jsonl").read_bytes() == (run_root / "memo.jsonl").read_bytes() == before
+    assert not (relocated / "requests.jsonl").exists()
+    assert _snapshot(relocated / "bin") == counters
+
+    recovered = _cli(original, env, "resume", run_root.name)
+    assert recovered.returncode == 0, recovered.stderr
+    assert _rows(run_root)[-1]["outcome"] == "completed"
+    requests = [json.loads(line) for line in (original / "requests.jsonl").read_text().splitlines()]
+    assert [request["tool"] for request in requests] == ["claude", "codex"]
+
+
 def test_pre_change_pending_agent_turn_is_recovered_at_its_ordinal(tmp_path) -> None:
     """The pending `b1` reaches comparison point 2 after the committed `a1` passed point 1; the turns started after
     the recovery record the new rule, and the journal that mixes both rules then resumes with nothing to do."""
