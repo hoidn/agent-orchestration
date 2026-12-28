@@ -1,11 +1,14 @@
 """Live ingress through the actual coordinator with closed-PATH native stand-ins."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from orchestrator.providers import types
 from orchestrator.workflow.evaluated import effect_execution, live_interaction, runtime
+from orchestrator.workflow.evaluated.machine import site_classes
+from orchestrator.workflow.evaluated.memo import MemoError, reduce_memo
 from tests.agent_session_shims import install_agent_shims
 from tests.test_live_scheduler import _Adapter, _program, _run
 
@@ -366,6 +369,39 @@ def test_conversation_checks_latest_program_predecessor(tmp_path, monkeypatch):
     assert second.data["proof"]["predecessor"] == first.data["identity"]
     assert second.data["value"] == "operator"
 
+    _check_operator_replay(site_classes(program), snapshot, reservation, second)
+    generation = reservation.data["service_input"]["payload"]["writer_generation"]
+    assert len(generation) == 64 and set(generation) <= set("0123456789abcdef")
+
+
+def _check_operator_replay(sites, snapshot, reservation, second):
+    service = reservation.data["service_input"]
+    payload = service["payload"]
+    legacy = {key: value for key, value in payload.items() if key != "writer_generation"}
+    prefix = snapshot.raw[:reservation.offset]
+
+    def replay(fields, table, *, started=False):
+        row = {**reservation.data, "service_input": {**service, "payload": fields}}
+        if fields is None:
+            del row["service_input"]
+        suffix = snapshot.raw[reservation.end:] if started else b""
+        return reduce_memo(prefix + json.dumps(row).encode() + b"\n" + suffix, table)
+
+    assert replay(payload, sites, started=True).active_commits[second.data["identity"]].data == second.data
+    with pytest.raises(MemoError, match="lacks checked service input"):
+        replay(None, sites)
+    for value in (None, 0, "a" * 63, "a" * 65, "A" * 64, "g" * 64):
+        with pytest.raises(MemoError, match="writer generation"):
+            replay({**legacy, "writer_generation": value}, sites)
+    with pytest.raises(MemoError, match="writer generation"):
+        replay(legacy, sites)
+    with pytest.raises(MemoError, match="bind its checked service input"):
+        replay({**payload, "writer_generation": "b" * 64}, sites, started=True)
+    prior = live_interaction.LiveSiteClasses(sites, replace(sites.authority, operator_generation=False))
+    assert replay(legacy, prior).live.turns
+    with pytest.raises(MemoError):
+        replay(payload, prior)
+
 
 def test_dry_run_refuses_unavailable_managed_provider(tmp_path, monkeypatch):
     from tests.test_workflow_evaluated_invalidate import _cli
@@ -389,7 +425,7 @@ def test_checked_lead_profile_cannot_be_dropped_after_scope_exit(tmp_path, monke
 
     _install_restricted_pi(tmp_path, monkeypatch)
     from tests.workflow_lisp_closed_program_helpers import build
-    program = build(tmp_path, """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    program = build(tmp_path, """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule restricted) (export run)
       (defprompt task (:fills) -> String "Consider the supplied evidence.")
       (defworkflow run () -> String
@@ -479,7 +515,7 @@ def test_restricted_profile_preflight_refuses_required_agent_file_output(tmp_pat
     from tests.workflow_lisp_closed_program_helpers import build
 
     _install_restricted_pi(tmp_path, monkeypatch)
-    program = build(tmp_path, """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    program = build(tmp_path, """(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule restricted) (export run)
       (defpath Report :kind relpath :under "artifacts" :must-exist false)
       (defprompt task (:fills (report :path :out Report)) -> String "Report {report}")

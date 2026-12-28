@@ -753,6 +753,8 @@ def test_idle_lead_conversation(tmp_path, monkeypatch):
         assert captures(tmp_path) == before
         (tmp_path / "release").touch()
         finished(proc)
+    service, = [row["service_input"] for row in rows(run) if row.get("service_input")]
+    assert service["payload"]["writer_generation"] == live["generation"]
     assert report(tmp_path, run)["workflow_outputs"] == "lead result"
     replay(tmp_path, run, tmp_path)
 

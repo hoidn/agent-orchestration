@@ -262,7 +262,7 @@ def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypat
     original = (root / "live.orc").read_bytes()
     with launch(root, *ARGS, "--editable") as proc:
         run = run_dir(root)
-        _, start = _idle(root, run, "one")
+        first_generation, start = _idle(root, run, "one")
         first_nonce, second_nonce = uuid4().hex, uuid4().hex
         start = _converse_and_wait(root, run, start, first_nonce)
         first = _lead_switch(root, run, "one", b'"future"', '"replacement"')
@@ -275,7 +275,7 @@ def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypat
         assert send(root, run, "converse", middle["key"], "Duplicate", nonce=first_nonce)["disposition"] == "rejected"
         middle = _converse_and_wait(root, run, middle, second_nonce)
         second = _lead_switch(root, run, "two", b'"replacement"', '"future"')
-        _, final = _idle(root, run, "three")
+        last_generation, final = _idle(root, run, "three")
         assert final["predecessor"] == middle["predecessor"] and final["selection"] not in {start["selection"], middle["selection"]}
         _converse_and_wait(root, run, final, uuid4().hex)
         (root / "three/release").touch()
@@ -289,6 +289,8 @@ def test_switch_idle_lead_twice_and_return_to_first_revision(tmp_path, monkeypat
         assert second["program"] == base["program_digest"] != first["program"]
         assert second["revision"] == base["source_revision"] != first["revision"]
         services = [entry for entry in snapshot.live.turns.values() if entry.data.get("service_input")]
+        assert [entry.data["service_input"]["payload"]["writer_generation"] for entry in services] == [
+            first_generation, generation, last_generation]
         assert [entry.data["activation"].rsplit(" / ", 1)[-1] for entry in services] == [f"operator[{i}]" for i in range(3)]
         for entry, revision in zip(services, (second, first, second), strict=True):
             attempt = entry.data["activation"], entry.data["attempt"]

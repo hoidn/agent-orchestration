@@ -22,7 +22,7 @@ PROVIDERS = {"provider": "probe-provider", "author": "author-provider", "tester"
 
 
 def source(body, declarations="", *, result="String"):
-    return f"""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    return f"""(workflow-lisp (:language "0.1") (:target-dsl "2.41")
       (defmodule live) (export run)
       (defprompt scope-change (:fills) -> String "Scope.")
       (defprompt write-change (:fills (brief :text)) -> String "Write {{brief}}.")

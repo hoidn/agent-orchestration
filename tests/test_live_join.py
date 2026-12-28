@@ -1039,7 +1039,7 @@ def test_joined_conversation_shows_exact_operator_outcome(tmp_path, monkeypatch,
         # Expire the queued conversation before any service reservation exists.
         (tmp_path / "sitecustomize.py").write_text("""
 from orchestrator.workflow.evaluated.live_routing import Routes
-def expire(self, agent, scope, expected, nonce, prompt):
+def expire(self, agent, scope, expected, nonce, prompt, writer_generation):
     self.expire_queued_operator(scope, agent)
 Routes._offer_operator = expire
 """)
@@ -1103,6 +1103,7 @@ def test_uncertain_conversation_follows_only_its_exact_nonce(tmp_path, monkeypat
                     service_row = wait(lambda: next((row for row in rows(run)
                         if row["record"] == "live_turn_reserved"
                         and (row.get("service_input") or {}).get("payload", {}).get("nonce") == nonce), None))
+                    assert service_row["service_input"]["payload"]["writer_generation"] == dropped["generation"]
                     service = next(node for node in project(run).nodes
                                    if node.identity == service_row["activation"] and node.attempt == service_row["attempt"])
                     operator.wait_for(f"Operator turn {service.key}".encode(), timeout=5)
@@ -1164,12 +1165,12 @@ from pathlib import Path
 from orchestrator.workflow.evaluated.live_routing import Routes
 
 offer = Routes._offer_operator
-def hold(self, agent, scope, expected, nonce, prompt):
+def hold(self, agent, scope, expected, nonce, prompt, writer_generation):
     marker = Path("hold-operator-nonce")
     if marker.exists() and nonce == marker.read_text() and not Path("release-operator").exists():
         Path("operator-held").touch()
         return
-    return offer(self, agent, scope, expected, nonce, prompt)
+    return offer(self, agent, scope, expected, nonce, prompt, writer_generation)
 Routes._offer_operator = hold
 """)
     path = os.pathsep.join([environment(tmp_path)["PYTHONPATH"], str(tmp_path)])
@@ -1226,11 +1227,11 @@ Routes._offer_operator = hold
 
 
 def test_operator_fingerprint_binds_all_route_fields():
-    exact = ("scope", "predecessor", "nonce", "prompt")
+    exact = ("scope", "predecessor", "nonce", "prompt", "a" * 64)
     expected = live_control.operator_fingerprint(*exact)
-    variants = (("other scope", *exact[1:]), (exact[0], "other predecessor", *exact[2:]),
-                (*exact[:2], "other nonce", exact[3]), (*exact[:3], "other prompt"))
-    assert all(live_control.operator_fingerprint(*variant) != expected for variant in variants)
+    for index in range(len(exact)):
+        variant = (*exact[:index], "b" * 64, *exact[index + 1:])
+        assert live_control.operator_fingerprint(*variant) != expected
 
 
 @pytest.mark.parametrize("drop_response", [False, True])

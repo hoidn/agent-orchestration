@@ -267,6 +267,7 @@ def test_checked_sites_follow_helper_calls(tmp_path):
     scopes = [identity for identity, node in nodes.items() if node["k"] == "lead-scope"]
     assert len(scopes) == 2
     classes = site_classes(program)
+    assert classes.authority.operator_generation
     for scope in scopes:
         assert "ask-in-scope" in scope
         assert classes[scope] == "lead_scope"

@@ -47,8 +47,8 @@ def _digest(*items):
     return canonical_sha256(items).removeprefix("sha256:")
 
 
-def operator_fingerprint(scope, predecessor, nonce, prompt):
-    return _digest("operator", scope, predecessor, nonce, prompt)
+def operator_fingerprint(scope, predecessor, nonce, prompt, writer_generation):
+    return _digest("operator", scope, predecessor, nonce, prompt, writer_generation)
 
 
 def _run(files):
@@ -708,7 +708,8 @@ class _Targets:
             try:
                 payload = inputs["payload"]
                 scope = entry.data["anchor"]["scope"]
-                recorded = (scope, payload["expected_predecessor"], payload["nonce"], payload["prompt"])
+                recorded = (scope, payload["expected_predecessor"], payload["nonce"], payload["prompt"],
+                            payload["writer_generation"])
             except (KeyError, TypeError):
                 continue
             if payload["nonce"] == nonce and operator_fingerprint(*recorded) == fingerprint:

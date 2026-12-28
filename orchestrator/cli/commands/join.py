@@ -324,7 +324,7 @@ class Navigator:
             scope = next(row for row in self.view.controls["scopes"] if row["key"] == control.target)
             predecessor = _select(self.view, control.predecessor, "inspect").identity
             conversation = self.focus, control.nonce, operator_fingerprint(
-                scope["scope"], predecessor, control.nonce, control.payload)
+                scope["scope"], predecessor, control.nonce, control.payload, control.generation)
         try:
             decision = submit(self.run, control, fresh=True)
         except (OSError, ValueError, TypeError, RecursionError):

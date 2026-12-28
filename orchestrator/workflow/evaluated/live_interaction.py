@@ -106,6 +106,7 @@ class SiteAuthority:
 
     timing_sites: Mapping[str, DeadlineSite] = field(default_factory=dict)
     timers: Mapping[str, TimerSite] = field(default_factory=dict)
+    operator_generation: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "timers", MappingProxyType(dict(self.timers)))

@@ -151,6 +151,7 @@ def site_classes(program: ClosedProgram) -> dict[str, str]:
         allocations.sites if scopes else {},
         timing_sites=_deadlines(timing, allocations),
         timers=_timers(timing, allocations),
+        operator_generation=program.tree["target"] >= "2.41",
     )
     return LiveSiteClasses({identity: node["class"] for identity, node in nodes.items()}, authority)
 
